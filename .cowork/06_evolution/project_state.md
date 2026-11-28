@@ -9,14 +9,14 @@
 | 현재 Phase | Verify — Gate 4 Pass(이 PC 로컬 범위, 2026-11-21 Human 수락). MS-001~006·008·009 Done, MS-007 In Progress |
 | 개발 방식 | TDD Approved — 실패 테스트 → 최소 구현 → 리팩토링 |
 | 활성 Intent | INT-001 Approved |
-| 활성 Milestone | MS-007 In Progress — 실사용처(TASK-026) 잔여(TASK-024·038·039 2026-11-24, TASK-040 2026-11-25 Done). [MS-011](../04_implementation/milestones/MS-011.md) RT 로거 비교 근거와 채택 편의 In Progress(2026-11-23 등록, TASK-042 2026-11-26 Done, 043·044 Planned). [MS-010](../04_implementation/milestones/MS-010.md) 릴리즈와 배포 In Progress — 0·1단계 Done(2026-11-22 [v0.1.0 미리보기](https://github.com/lim8603/dot-logger/releases/tag/v0.1.0)), 1a v0.1.1(TASK-041) Planned, 2단계부터 TASK-026 뒤이고 그 전에 추가 기능 논의(2026-11-23 Human). 3a 1.0.0 직전 재검증(24h·멀티 OS CI·게이트, T8) 2026-11-24 추가. [MS-012](../04_implementation/milestones/MS-012.md) InfluxDB 연동 재검증과 사용 안내 **Done**(2026-11-27, TASK-045~047, EV-132~135). [MS-013](../04_implementation/milestones/MS-013.md) 출력 구성 선택과 네트워크 전용 모드 **Planned — Approved r10**(2026-11-28, REV-074~083 수렴·REV-083 Pass, 설계 결정 Human 승인, ADR-017~019, TASK-048~054 등록·[일정 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록), 착수는 TASK-041 뒤). MS-009 Done |
-| 활성 Task | **진행: [TASK-041](../04_implementation/tasks/TASK-041.md) v0.1.1 In Progress(2026-11-28 S1 Done — CHANGELOG·README·릴리즈 노트·버전 0.1.1, S2 CI 대기, S3 태그 Human 확인) → MS-013 [TASK-048](../04_implementation/tasks/TASK-048.md) S1(골든) → … TASK-053(일정 MS-013 §7.1)** · TASK-048~054 Planned(2026-11-28 등록) · MS-012 Done 2026-11-27(TASK-045 [EV-132](../05_verification/verification_evidence.md#ev-132)·[EV-133](../05_verification/verification_evidence.md#ev-133), TASK-046 [EV-134](../05_verification/verification_evidence.md#ev-134), TASK-047 [EV-135](../05_verification/verification_evidence.md#ev-135) f6a/b/c Pass) · [TASK-041](../04_implementation/tasks/TASK-041.md) v0.1.1 Planned(REV-073·MS-012 뒤, 태그는 Human 확인 뒤) · TASK-042 Done(2026-11-26, README 지연 표·[EV-129](../05_verification/verification_evidence.md#ev-129)) · TASK-041 Planned · TASK-043·044 Planned(0.2 후보, 기능 논의) · TASK-018 Cancelled(B2) |
+| 활성 Milestone | MS-007 In Progress — 실사용처(TASK-026) 잔여(TASK-024·038·039 2026-11-24, TASK-040 2026-11-25 Done). [MS-011](../04_implementation/milestones/MS-011.md) RT 로거 비교 근거와 채택 편의 In Progress(2026-11-23 등록, TASK-042 2026-11-26 Done, 043·044 Planned). [MS-010](../04_implementation/milestones/MS-010.md) 릴리즈와 배포 In Progress — 0·1단계 Done(2026-11-22 [v0.1.0 미리보기](https://github.com/lim8603/dot-logger/releases/tag/v0.1.0)), 1a v0.1.1(TASK-041) Planned, 2단계부터 TASK-026 뒤이고 그 전에 추가 기능 논의(2026-11-23 Human). 3a 1.0.0 직전 재검증(24h·멀티 OS CI·게이트, T8) 2026-11-24 추가. [MS-012](../04_implementation/milestones/MS-012.md) InfluxDB 연동 재검증과 사용 안내 **Done**(2026-11-27, TASK-045~047, EV-132~135). [MS-013](../04_implementation/milestones/MS-013.md) 출력 구성 선택과 네트워크 전용 모드 **Planned — Approved r10**(2026-11-28, REV-074~083 수렴·REV-083 Pass, 설계 결정 Human 승인, ADR-017~019, TASK-048~054 등록·[일정 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록), 착수 가능 — TASK-041 Done). MS-009 Done |
+| 활성 Task | **다음: MS-013 [TASK-048](../04_implementation/tasks/TASK-048.md) S1(골든) → … TASK-053(일정 MS-013 §7.1)** · TASK-048~054 Planned(2026-11-28 등록) · MS-012 Done 2026-11-27(TASK-045 [EV-132](../05_verification/verification_evidence.md#ev-132)·[EV-133](../05_verification/verification_evidence.md#ev-133), TASK-046 [EV-134](../05_verification/verification_evidence.md#ev-134), TASK-047 [EV-135](../05_verification/verification_evidence.md#ev-135) f6a/b/c Pass) · [TASK-041](../04_implementation/tasks/TASK-041.md) v0.1.1 **Done**(2026-11-28, 태그 `v0.1.1`·[EV-136](../05_verification/verification_evidence.md#ev-136)) · TASK-042 Done(2026-11-26, README 지연 표·[EV-129](../05_verification/verification_evidence.md#ev-129)) · TASK-043·044 Planned(0.2 후보, 기능 논의) · TASK-018 Cancelled(B2) |
 | 미처리 리뷰 | 없음 — REV-074~083(MS-013 설계 리뷰 10회) **Closed**(2026-11-28, [REV-083](../05_verification/reviews/REV-083_MS013_R10_DESIGN_REVIEW.md) Pass·새 지적 0건으로 반복 종료, 57건 모두 수용) · 이전 REV-001~073 Closed |
-| 상태 | 42/54 Task Done(TASK-018 Cancelled, TASK-045·046·047 2026-11-27), MS-009 Done. CI(3 OS × 2 Rust·exchange·audit·Miri) 최근 코드 커밋 모두 Pass(`e097c61` run `45976241015` 19개 작업, 약 55분, 2026-11-27 — TASK-046 v3 하네스). 최신 회귀 [EV-133](../05_verification/verification_evidence.md#ev-133)(두 Rust 각 750 Pass·5 ignored), 이전 [EV-131](../05_verification/verification_evidence.md#ev-131): 두 Rust 각 750 Pass·5 ignored(이전 EV-115 742), Clippy(Linux·macOS·Windows 교차)·외부 소비자·feature 조합·CI 범위 Miri 통과. T3 해소: `a0fcfcf`에서 CI 9개 작업 Pass, macOS ignore 없음([EV-116](../05_verification/verification_evidence.md#ev-116)), GAP-004 Closed. **Gate 4 Pass(로컬 범위)·Gate 5 Not Ready** |
+| 상태 | 43/54 Task Done(TASK-018 Cancelled, TASK-041 2026-11-28), MS-009 Done. CI(3 OS × 2 Rust·exchange·audit·Miri) 최근 코드 커밋 모두 Pass(`ed2b66a` run `46141876909` 19개 작업, 약 51분, 2026-11-28 — v0.1.1 릴리즈 커밋, EV-136). 최신 회귀 [EV-133](../05_verification/verification_evidence.md#ev-133)(두 Rust 각 750 Pass·5 ignored), 이전 [EV-131](../05_verification/verification_evidence.md#ev-131): 두 Rust 각 750 Pass·5 ignored(이전 EV-115 742), Clippy(Linux·macOS·Windows 교차)·외부 소비자·feature 조합·CI 범위 Miri 통과. T3 해소: `a0fcfcf`에서 CI 9개 작업 Pass, macOS ignore 없음([EV-116](../05_verification/verification_evidence.md#ev-116)), GAP-004 Closed. **Gate 4 Pass(로컬 범위)·Gate 5 Not Ready** |
 | 언어 | 대화·작업 문서 한국어. 공식 산출물 언어는 생성 전 확인 |
 | 보고 형식 | 요약정리 → 파일 변경표 → 클래스 변경표 → 리뷰 포인트 — [소통 규칙](../01_cowork_protocol/communication_convention.md) |
-| 갱신 | 2026-11-28 / #001 — REV-083 반입(MS-013 리뷰 수렴), ADR-017~019·FR-019a~023·NFR-009·010·TC-015·TASK-048~054 등록, MS-013 일정(§7.1) / AI |
-| 세션 상태 | **진행 — 2026-11-28 #002(TASK-041 v0.1.1).** S1 Done, S2 CI 대기, S3 태그 Human 확인 → 다음 MS-013 TASK-048. 이전 #001 마감(MS-013 승인·등록·일정화). RT 커널(7.0.0-44-realtime), governor `powersave`. 최근 코드 CI `45990805261`(`762e384`) 19/19 Pass(이후 문서 커밋만) |
+| 갱신 | 2026-11-28 / #002 — TASK-041 v0.1.1 Done(태그·pre-release·태그 소비자, EV-136) / AI |
+| 세션 상태 | **2026-11-28 #002(TASK-041 v0.1.1 Done).** 다음 시작점은 **MS-013 TASK-048 S1**(레거시 골든). 이전 #001 마감(MS-013 승인·등록·일정화). RT 커널(7.0.0-44-realtime), governor `powersave`. 최근 코드 CI `46141876909`(`ed2b66a`, 태그 `v0.1.1`) 19/19 Pass |
 | 최근 완료 세션 | [최근 작업·이력](#최근-작업이력) 참조 |
 
 ## 현재 결정과 제약
@@ -55,12 +55,11 @@
 
 ## 활성 Task 요약
 
-Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(42건: TASK-001~017·019~025·027~040·042·045~047).
+Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(43건: TASK-001~017·019~025·027~042·045~047).
 
 | Task | 제목 | 담당 | 상태 | 갱신 | 다음 액션 |
 |---|---|---|---|---|---|
-| TASK-041 | v0.1.1 패치 릴리즈 | AI | In Progress | 2026-11-28 | S1 Done. S2 릴리즈 커밋 CI → S3 태그·pre-release는 Human 확인 뒤 |
-| TASK-048~054 | MS-013 단계 0~6(골든·spike·H6 → core observer → 네트워크 출력·회계·종료 → 옵션 파일 → 스위치·wire → 처리량 공개 → DB 게이트) | AI | Planned | 2026-11-28 | TASK-041 뒤 TASK-048 S1부터 순서대로, 스텝·일정은 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록) |
+| TASK-048~054 | MS-013 단계 0~6(골든·spike·H6 → core observer → 네트워크 출력·회계·종료 → 옵션 파일 → 스위치·wire → 처리량 공개 → DB 게이트) | AI | Planned | 2026-11-28 | 다음: TASK-048 S1부터 순서대로(TASK-041 Done), 스텝·일정은 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록) |
 | TASK-043 | RT용 미룬 서식 로그 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |
 | TASK-044 | `Record` derive 또는 prost 연동 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |
 | TASK-026 | dot-probe 실제 첫 적용과 화면 연동 | AI | Planned | 2026-11-13 | 프로젝트 마지막 단계(일정 판단 밖) |
@@ -78,15 +77,15 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 
 ## 다음 시작점
 
-0. **현재(2026-11-28 #001):** MS-013 리뷰 수렴(REV-083 Pass) → ADR-017~019·FR/NFR·TC-015·TASK-048~054 등록, 일정 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록). 다음은 **TASK-041 v0.1.1**(태그는 Human 확인) → **TASK-048 S1**(레거시 골든) → S5 H6 go/no-go(Human 보고) → TASK-049~053.
-1. **순서(2026-11-23 Human):** ~~TASK-024 S5~~(2026-11-24 Done) → ~~TASK-039 할당 경로~~(2026-11-24 Done, EV-125) → ~~TASK-040 혼합 장시간~~(2026-11-25 Done, EV-126) → ~~TASK-042 `try_log` 지연 분포~~(2026-11-26 Done, EV-129) → **REV-073 반입·조치 → MS-012(TASK-045~047)**(2026-11-26) → **TASK-041** v0.1.1(태그 Human 확인) → **MS-013 TASK-048~053**(기능 논의에서 채택한 출력 구성 안건, 2026-11-28 등록) → **MS-010 2단계 전 남은 기능 논의** → TASK-026.
+0. **현재(2026-11-28 #002):** TASK-041 v0.1.1 Done([pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.1.1), EV-136). 다음은 **TASK-048 S1**(레거시 골든, 일정 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록)) → S5 H6 go/no-go(Human 보고) → TASK-049~053.
+1. **순서(2026-11-23 Human):** ~~TASK-024 S5~~(2026-11-24 Done) → ~~TASK-039 할당 경로~~(2026-11-24 Done, EV-125) → ~~TASK-040 혼합 장시간~~(2026-11-25 Done, EV-126) → ~~TASK-042 `try_log` 지연 분포~~(2026-11-26 Done, EV-129) → **REV-073 반입·조치 → MS-012(TASK-045~047)**(2026-11-26) → ~~TASK-041 v0.1.1~~(2026-11-28 Done, EV-136) → **MS-013 TASK-048~053**(기능 논의에서 채택한 출력 구성 안건, 2026-11-28 등록) → **MS-010 2단계 전 남은 기능 논의** → TASK-026.
    - 기능 논의 안건: facade DB 출력·재시작 자동 복구·ENOSPC 뒤 회복과 `IoPoisoned` 뒤 RT 수락 정책·Health 회복 표시(`RecordsFailed`가 `SyncOverdue`를 가림)·외부 공간 압박 시 링 최소 보존·**원격 구독 keepalive(조용한 단절 미감지, EV-123 F4)**·CLI `tail` 종료 결과 구분(`Gone`/초과 끊김이 `unknown`)·**원격 구독 실패 원인 구분(로컬 예산 부족과 서버 구독 한도가 같은 `ClientError::Remote(Limit)`, viewer는 둘 다 「upstream unavailable」로 알리고 재시도 — 설정 오류가 시간 초과로만 보임, EV-124. CLI `tail`도 출력 상한 도달과 서버 한도가 같은 `limit`·exit 3, EV-126)**·**Windows·macOS 짧은 대기 해상도(작은 슬롯 처리량 — Windows CI에서 작은 기록 약 1,300건/s, 링·이벤트 시험 5개가 조합당 약 6분, EV-128)**·**레벨 skip 호출의 시계 읽기 약 100 ns(레벨 확인을 앞당기면 거의 0, TASK-042 S1)**·**TASK-043 RT 미룬 서식 로그·TASK-044 derive/prost(0.2 후보)**·**`Writer` 연결 거부(요청 전송 전)도 `Unknown` — `NotSent` 구분 여부(EV-135 관찰 ①)**·**InfluxDB 3 조회(SQL/InfluxQL) — `query_numeric`은 v3에서 Flux 404(TASK-046, EV-134, MS-012 M3)**·**출력 구성 선택·네트워크 전용 연구 모드(2026-11-26 Human R1~R3 → [MS-013](../04_implementation/milestones/MS-013.md) Approved r10, TASK-048~054)**·B1/B2.
    - 장시간·대용량 실행은 시간·쓰기량을 먼저 알리고 승인받는다. 채움 시험은 같은 실행 맥락에서 대상 tmpfs를 확인한 뒤에만.
 2. **마지막 단계:** TASK-026 실사용처 적용은 일정 판단 밖이다. TASK-024는 2026-11-24 Done이고, 24h·멀티 OS CI·게이트는 1.0.0 직전에 다시 한다(MS-010 3a, T8). TASK-018은 Cancelled(B2).
 
 ### 기능 논의 안건 — 출력 구성 선택과 네트워크 전용 모드 → [MS-013](../04_implementation/milestones/MS-013.md)
 
-Human 요구 R1~R3, 결정 C1~C11, 설계와 회차별 반영 이력은 [MS-013](../04_implementation/milestones/MS-013.md)에 있다. REV-074~082의 지적 57건은 r2~r10에 반영됐다. [REV-083](../05_verification/reviews/REV-083_MS013_R10_DESIGN_REVIEW.md)에서 이전 지적 해소와 새 지적 0건을 확인해 독립 재리뷰 반복 조건을 충족했다. 설계 결정(MS-013 §2.2 P1~P7·§2.3 H1·H3~H8·§2.4·§9.2 Q1~Q8)은 2026-11-28 Human 「모두 권고대로 승인」. 2026-11-28 개발 세션이 반입하고 ADR-017~019·FR/NFR·TC-015·TASK-048~054를 등록했다(MS-013 §7.1 일정). 구현은 TASK-041 뒤 TASK-048부터.
+Human 요구 R1~R3, 결정 C1~C11, 설계와 회차별 반영 이력은 [MS-013](../04_implementation/milestones/MS-013.md)에 있다. REV-074~082의 지적 57건은 r2~r10에 반영됐다. [REV-083](../05_verification/reviews/REV-083_MS013_R10_DESIGN_REVIEW.md)에서 이전 지적 해소와 새 지적 0건을 확인해 독립 재리뷰 반복 조건을 충족했다. 설계 결정(MS-013 §2.2 P1~P7·§2.3 H1·H3~H8·§2.4·§9.2 Q1~Q8)은 2026-11-28 Human 「모두 권고대로 승인」. 2026-11-28 개발 세션이 반입하고 ADR-017~019·FR/NFR·TC-015·TASK-048~054를 등록했다(MS-013 §7.1 일정). 구현은 TASK-048부터(TASK-041 2026-11-28 Done).
 
 ## 승인·재개 제약
 
@@ -134,6 +133,7 @@ Human 요구 R1~R3, 결정 C1~C11, 설계와 회차별 반영 이력은 [MS-013]
 
 ## 최근 작업·이력
 
+- 2026-11-28 #002 — TASK-041 v0.1.1: CHANGELOG `[0.1.1]`·README·버전 0.1.1·MCAP 헤더 버전 문자열, CI run `46141876909` 19/19, 태그 `v0.1.1`(`ed2b66a`)·pre-release·태그 소비자 Pass([EV-136](../05_verification/verification_evidence.md#ev-136)).
 - 2026-11-28 #001(이어서) — REV-083 반입(Pass·0건, REV-074~083 Closed) → MS-013 Approved r10, [ADR-017](../03_design_artifacts/adrs/ADR-017_output_model_copy_observer.md)~019·FR-019a~023·NFR-009·010·TC-015·TASK-048~054 등록, 일정 MS-013 §7.1.
 - 2026-11-27~28 — MS-013 r1~r10: REV-074~082 지적 57건 모두 수용(r2~r10), REV-083 Pass, 2026-11-28 설계 결정 Human 승인. 회차별 원문은 [상태 아카이브](state_archive.md) #037·MS-013 §11~19(비공개 세션 로그: `session_2026-11-27_00{1,2}.md`·`session_2026-11-28_001.md`).
 

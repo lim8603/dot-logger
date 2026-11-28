@@ -2136,3 +2136,12 @@ Human 세션 마감 및 커밋/푸시 요청으로 소스 `d63fdea0f26efb700abcf
 REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progress·Yellow·Gate4/5 Not Ready와 TASK-022 수치 승인/제품 성능 NotRun을 유지한다. native/CI는 공개 후(T3), 실제 LAN/전체RSS/운영 backend/CLI·실앱/PC 실측/UPS는 후속이다. 상시 서버·새 Task·배포·계정/과금/CI 조회나 차단 재시도는 수행하지 않았다.
 
 - 현재(2026-11-01 #008): TASK-017 고정 routed RunCheck·원 source/CLI 권한·시계/취소·실제 exporter host 실행은 EV-035/REV-033 Closed로 수락. 로컬 기능 잔여 완료, Task In Progress/통합·환경 수락 대기는 유지.
+
+<a id="ev-136"></a>
+### EV-136 — v0.1.1 릴리즈 커밋 CI·태그·태그 소비자(TASK-041)
+
+- **릴리즈 커밋(`ed2b66a`, run `46141876909`, 2026-11-28 11:52~12:43 UTC):** CHANGELOG `[0.1.1]`·README 설치 태그·검증 절, 버전 0.1.1(워크스페이스·`dot-logger-mcap`), MCAP 헤더 `library` = `dot-logger/<crate 버전>`. **19/19 Pass** — contracts(ubuntu·macOS 각 2 Rust, Windows 2 Rust × 3 shard), audit, integration-surface, raw-memory, exchange-write/read 3 OS.
+- **로컬(같은 변경, 푸시 전):** Rust 1.96.0 all-features fmt·Clippy(`-D warnings`) Pass, 750 Pass·실패 0·5 ignored(EV-133과 같음).
+- **태그·pre-release:** 주석 태그 `v0.1.1`(태그 객체 `1cb14a7`, 커밋 `ed2b66a` — CI를 통과한 커밋 그대로, 날짜 확정 커밋 없음), [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.1.1), 본문 = CHANGELOG `[0.1.1]` 절. Human 「CI 통과하면 진행해」(2026-11-28).
+- **태그 소비자:** 워크스페이스 밖 임시 프로젝트(edition 2024, lock 없음)가 `dot-logger = { git = …, tag = "v0.1.1", default-features = false }`로 `tests/api-consumer`를 Rust 1.96.0에서 `run`·`run --features remote` 모두 통과(lock 출처 `?tag=v0.1.1#ed2b66a`, `dot-logger`·`dot-logger-mcap` 0.1.1, 25초). 임시 빌드 출력은 지웠다.
+- **범위:** 성능·장시간은 새로 재지 않았다. 0.1.1 검증 범위의 장시간·장애 근거는 EV-119·120·123·126(코드 `641929c` 이후 바뀐 제품 코드는 RV-199 회계·헤더 문자열·InfluxDB 문서뿐).

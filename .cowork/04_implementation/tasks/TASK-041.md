@@ -8,9 +8,9 @@
 | 설계 | [릴리즈 노트 §버전·호환 정책](../../07_delivery/release_note.md#버전호환-정책) · [MS-010](../milestones/MS-010.md) |
 | ADR | ADR-009 개정 2 |
 | 담당 | AI |
-| 상태 | In Progress |
+| 상태 | Done |
 | 마지막 갱신일 | 2026-11-28 |
-| 다음 액션 | S2 릴리즈 커밋 CI Pass 확인 → Human 확인 뒤 S3 태그·pre-release |
+| 다음 액션 | 없음 — 다음은 MS-013 TASK-048 |
 | 의존 | TASK-037 |
 | 예상 소요 | 0.5 인일 |
 
@@ -23,8 +23,8 @@ v0.1.0 미리보기는 macOS·Windows에서 facade 파일 출력이 `start()`부
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S1 | 공개 문서 | `CHANGELOG.md` 0.1.1 절(수정·검증 범위·v0.1.0 알려진 이슈), README 설치 태그·검증 절, 릴리즈 노트 | Done(2026-11-28) — 아래 §S1 결과 |
-| S2 | 릴리즈 커밋 CI | 전체 CI Pass | In Progress — 로컬 회귀 Pass, CI 대기 |
-| S3 | 태그·pre-release | 주석 태그 `v0.1.1`, GitHub pre-release. 외부 공개 동작이라 Human 확인 뒤 실행 | Planned |
+| S2 | 릴리즈 커밋 CI | 전체 CI Pass | Done — `ed2b66a` run `46141876909` 19/19([EV-136](../../05_verification/verification_evidence.md#ev-136)) |
+| S3 | 태그·pre-release | 주석 태그 `v0.1.1`, GitHub pre-release. 외부 공개 동작이라 Human 확인 뒤 실행 | Done — 2026-11-28 Human 「CI 통과하면 진행해」, 태그 `v0.1.1` → `ed2b66a`, [pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.1.1), 태그 소비자 Pass |
 
 ## S1 결과(2026-11-28)
 
@@ -37,4 +37,4 @@ v0.1.0 미리보기는 macOS·Windows에서 facade 파일 출력이 `start()`부
 
 ## 완료 기준
 
-- [ ] 태그 커밋 CI Pass, 태그 소비자 빌드 확인, Human 확인.
+- [x] 태그 커밋 CI Pass(run `46141876909` 19/19), 태그 소비자 빌드 확인(`run`·`--features remote`), Human 확인(2026-11-28 「CI 통과하면 진행해」) — [EV-136](../../05_verification/verification_evidence.md#ev-136).

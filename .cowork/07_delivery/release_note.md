@@ -10,7 +10,7 @@
 | --- | --- |
 | 프로젝트 | dot-logger |
 | 버전 | 0.1.1 (패치 미리보기). 이전 0.1.0 (첫 릴리즈, 미리보기) |
-| 릴리즈 일자 | 0.1.1: 2026-11-28 예정 — 주석 태그 `v0.1.1`은 CI Pass와 Human 확인 뒤([TASK-041](../04_implementation/tasks/TASK-041.md)). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
+| 릴리즈 일자 | 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
 | 상태 | **초안.** 2026-11-22 TASK-036·T3 결과로 배포 대상·알려진 이슈를 갱신했다. 외부 공개본은 저장소의 `CHANGELOG.md`(영어, FR 번호 없음) |
 
 ---

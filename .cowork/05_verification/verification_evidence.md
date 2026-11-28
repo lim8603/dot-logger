@@ -2171,4 +2171,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **결함:** 보존 가득 참(`AdapterFailure`)으로 배치가 일부 실패하면 `settle`이 flush 뒤 `written..appended`를 Written으로 확정해 파일에 남기지만, `write_batch`는 tap에 `refs[..written]`만 넘겼다 → `remote()` 구독자가 파일에 있는 기록을 Gap 없이 놓침(실측 2건, EV-137).
 - **Red:** `facade_remote` `f13_tap_copies_every_record_the_file_holds_after_a_full_retention` — 8건씩 속도 조절, 「수신 + 실패 = 보낸 수」까지 대기, 끝에 수신 = 파일 기록. 수정 전 2건이 끝내 오지 않아 구독 lease 만료로 실패(10.2 s).
 - **수정:** `logger/host.rs` — `settle`이 파일이 가진 앞쪽 기록 수(`done`)를 돌려주고, `write_batch` 오류 경로는 `settle` 뒤 `tap.offer(&refs[..done])`. 성공 경로 불변.
+- **CI:** `2017ae3` run `46153930518` 19/19 Pass(2026-11-28 14:17~15:19 UTC) — macOS `Plan` 실측값(`46bbf0e`, run `46153456990` 19/19)과 tap 수정 포함.
 - **Green:** 새 시험 3회 Pass(각 4.0 s), tap 골든 2개 Pass(prefix 불변식은 두 동작 모두 허용, 주석만 갱신). 두 Rust workspace all-features 각 **757 Pass·실패 0·5 ignored**, Clippy Pass. CHANGELOG Unreleased Fixed.

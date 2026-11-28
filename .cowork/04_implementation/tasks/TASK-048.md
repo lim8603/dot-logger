@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-11-28 |
-| 다음 액션 | S1 CI 확인(macOS `Plan` 값) → S2 spike ①②⑤ |
+| 다음 액션 | S2 spike ①②⑤(spike 브랜치, 병합 안 함) |
 | 의존 | TASK-041(Q1) |
 | 예상 소요 | 3~4 인일 |
 
@@ -22,7 +22,7 @@
 
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
-| S1 | 레거시 골든 | 대표 구성의 `Plan` 산식, 출력 ID·sync/barrier 순서, 부분 쓰기 tap prefix, 시작 실패 정리, 파일 내구성을 고정하는 시험이 지금 코드에서 두 Rust Pass. 단계 1·2는 이 시험을 **수정하지 않고** 통과해야 한다 | Done(로컬, 2026-11-28) — 골든 6개, [EV-137](../../05_verification/verification_evidence.md#ev-137). CI 확인 중 |
+| S1 | 레거시 골든 | 대표 구성의 `Plan` 산식, 출력 ID·sync/barrier 순서, 부분 쓰기 tap prefix, 시작 실패 정리, 파일 내구성을 고정하는 시험이 지금 코드에서 두 Rust Pass. 단계 1·2는 이 시험을 **수정하지 않고** 통과해야 한다 | Done(2026-11-28) — 골든 6개, [EV-137](../../05_verification/verification_evidence.md#ev-137). CI `2017ae3` run `46153930518` 19/19(macOS 실측 `Plan` 값 포함) |
 | S2 | spike ①②⑤ — observer 복사·예산·경우표 | 제품 코드 밖(spike 브랜치, 병합 안 함)에서 확인: dispatcher 분배 안 복사의 `SharedPayload` 수명 0턴, tracked target 0개 구성의 completion·sync·loss bank 동작(K12), 복사 예산 드롭, §5.1 경우표 ①~⑤(혼합 구성의 ② 채널 불변 포함). 판정을 EV에 기록 | Planned |
 | S3 | spike ③ — 명령 CAS·제어 영역 | §5.6 명령 결과표 경로별 결과 하나, CAS 직후 host 정지 → 기한 + 100 ms 반환·재개 뒤 효과 1회, 커밋 전 host 종료 → `WorkerFailed`·효과 0, epoch 게시 전후 host 종료 → `HostFailed`/`Applied`, IO panic(`worker_failed`만) 중 `Committed` → `Applied` | Planned |
 | S4 | spike ④ — 호출자 감독 종료 | §7 단계 0 ④ 목록 전부(무보고 host → `Unresponsive`, `finish` 실패·지연, `finish` 대기 중 host 기한 보고 1회, 봉인 잠금 실패 턴, 발행 셀 기록 전 IO 정지, 네트워크 스레드 panic의 host 정산, 회수 지연, 모드 4종의 `Closed` 조건과 보고 값) | Planned |

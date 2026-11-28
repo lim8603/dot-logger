@@ -7,6 +7,14 @@ version.
 
 ## [Unreleased]
 
+### Fixed
+
+- Remote subscribers of the default `Logger` (`remote()`) missed records
+  when a full continuous retention failed part of a write batch: records
+  the output still flushed into the file after the failure were not copied
+  to subscribers, and no Gap reported them. Subscribers now receive every
+  record the first file output holds.
+
 ## [0.1.1] — 2026-11-28 (preview)
 
 A patch preview. File output now starts on macOS and Windows, and the

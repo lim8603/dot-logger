@@ -484,3 +484,128 @@ fn f13_remote_apply_config_changes_the_level_and_refuses_routes() {
         assert_eq!(stored, [(0, 1), (2, 2), (3, 3)]);
     }
 }
+
+/// TASK-048 S1 finding (EV-137): when a full continuous retention fails part
+/// of a batch, the output still flushes the records appended before the
+/// failure into the file. Subscribers must receive those too: everything the
+/// file holds, in order, and every other record counted failed.
+#[test]
+fn f13_tap_copies_every_record_the_file_holds_after_a_full_retention() {
+    let temp = Temp::new();
+    let big = 64 * 1024;
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(16, big)),
+        )
+        // Smallest valid retention for 64 KiB records; 192 records overfill it.
+        .file_output(&temp.0, Retention::continuous(8 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("w")
+        .remote(server())
+        .start()
+        .unwrap();
+    let address = logger.remote_addr().unwrap();
+    let rt = runtime();
+    let cancel = Cancellation::new();
+    let receive = client_budget();
+    let mut config = RemoteConfig::new(format!("http://{address}"));
+    config.timeout = Duration::from_millis(200);
+    let mut client = rt.block_on(RemoteClient::connect(config, &cancel)).unwrap();
+    let mut stream = rt
+        .block_on(client.subscribe(
+            &receive,
+            SubscriptionFilter {
+                channel: None,
+                minimum_level: Level::Trace,
+                originals: true,
+                overflow: OverflowPolicy::Gap,
+            },
+            ReceiverConfig {
+                records: 16,
+                record_bytes: big,
+                ttl: Duration::from_secs(10),
+            },
+            &cancel,
+        ))
+        .unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let failed = |logger: &Logger| logger.health().outputs[0].failed_records;
+    let mut received: Vec<u64> = Vec::new();
+    let begun = std::time::Instant::now();
+    let mut sent = 0_u64;
+    // Bursts of 8 stay below the 16-record subscription window (no Gap).
+    while sent < 192 {
+        for _ in 0..8 {
+            let mut payload = vec![0u8; big];
+            payload[..8].copy_from_slice(&sent.to_le_bytes());
+            while let Err(error) = writer.try_log(blob, &payload[..]) {
+                assert!(error.is_capacity(), "{error:?}");
+                std::thread::yield_now();
+            }
+            sent += 1;
+        }
+        // Every sent record is received or failed; nothing else.
+        while received.len() as u64 + failed(&logger) < sent {
+            assert!(
+                begun.elapsed() < Duration::from_secs(30),
+                "sent {sent}, received {}, failed {}",
+                received.len(),
+                failed(&logger)
+            );
+            match rt.block_on(stream.next(&cancel)) {
+                Ok(Some(RemoteEvent::Record(record))) => {
+                    rt.block_on(stream.handoff(
+                        record,
+                        |_, payload| {
+                            received.push(u64::from_le_bytes(payload[..8].try_into().unwrap()));
+                            true
+                        },
+                        &cancel,
+                    ))
+                    .unwrap();
+                }
+                Ok(Some(RemoteEvent::Gap { first, last })) => panic!("gap {first}..={last}"),
+                Err(ClientError::Remote(RemoteError::TimedOut)) => {}
+                Ok(None) => panic!("subscription ended"),
+                Err(error) => panic!("subscription failed: {error:?}"),
+            }
+        }
+    }
+    drop(writer);
+    let failed = failed(&logger);
+    assert!(failed > 0, "the retention must fill");
+    let directory = logger.directories()[0].clone();
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("shutdown must close");
+    };
+    assert_eq!(report.core.required.failed, failed, "{report:?}");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&directory)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "mcap"))
+        .collect();
+    files.sort_by_key(|p| {
+        p.file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.parse::<u64>().ok())
+    });
+    let mut stored = Vec::new();
+    for file in files {
+        let bytes = std::fs::read(file).unwrap();
+        for item in dot_logger::storage::NativeReader::new(&bytes, big, 1).unwrap() {
+            stored.push(u64::from_le_bytes(
+                item.unwrap().payload[..8].try_into().unwrap(),
+            ));
+        }
+    }
+    assert_eq!(
+        received, stored,
+        "subscribers must get every record the file holds"
+    );
+    assert_eq!(stored.len() as u64 + failed, sent);
+}

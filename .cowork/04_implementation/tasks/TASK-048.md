@@ -33,7 +33,7 @@
 
 - 골든 파일: `crates/dot-logger/tests/tc_015_golden.rs`(`Plan` 6구성·출력 ID/네임스페이스/내구성·주기 sync 전 출력·뒤 출력 시작 실패 정리), `crates/dot-logger-client/tests/tc_015_golden_tap.rs`(tap 첫 파일 출력만·부분 쓰기 prefix). 공개 관측점만 써서 내부 리팩토링에 묶이지 않는다.
 - 기존 시험이 이미 고정한 것은 다시 만들지 않았다: 라우팅 기본(`tc_013_routing` f16), bind 실패·host 시작 실패 listener 닫힘(`facade_remote` f13), 디렉터리 없음·이름 중복·링 크기(`tc_013_facade` f21·f23·f24·f44), 기한 초과·파일 실패(f4·f5).
-- **발견:** 보존 가득 참 배치에서 flush로 파일에 확정된 `written..appended` 기록이 tap으로 복사되지 않음(구독자가 Gap 없이 놓침, EV-137). 골든은 prefix 불변식으로 두 동작을 모두 허용. 수정 여부는 Human.
+- **발견:** 보존 가득 참 배치에서 flush로 파일에 확정된 `written..appended` 기록이 tap으로 복사되지 않음(구독자가 Gap 없이 놓침, EV-137). 골든은 prefix 불변식으로 두 동작을 모두 허용. 2026-11-28 Human 「지금 고쳐줘」 → 수정·f13 시험([EV-138](../../05_verification/verification_evidence.md#ev-138)).
 
 ## Human 확인 필요 사항
 

@@ -1095,10 +1095,12 @@ fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
             }
         }
         Err(error) => {
+            // Copy what the file holds: the written prefix, plus the appended
+            // records `settle` flushed after the failure (EV-137).
+            let kept = settle(target.log, &refs, error, flags, target.status);
             if let Some(tap) = target.tap.as_mut() {
-                tap.offer(&refs[..error.written]);
+                tap.offer(&refs[..kept]);
             }
-            settle(target.log, &refs, error, flags, target.status);
         }
     }
     drop(refs);
@@ -1107,13 +1109,14 @@ fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
 }
 
 /// Finish a partially failed batch without ever appending its prefix again.
+/// Returns how many leading records the file holds (reported Written).
 fn settle(
     log: &mut Log,
     batch: &[&Delivery<'_>],
     error: RetentionBatchError,
     flags: &Shared,
     status: &OutputStatus,
-) {
+) -> usize {
     let RetentionBatchError {
         error,
         appended,
@@ -1148,6 +1151,7 @@ fn settle(
     for delivery in &batch[done..] {
         report(delivery, Update::Failed(reason));
     }
+    done
 }
 
 /// After an IO panic: fail every remaining delivery and barrier until stopped.

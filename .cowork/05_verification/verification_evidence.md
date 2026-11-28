@@ -2161,6 +2161,14 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 | tap 범위 | `golden_tap_copies_only_what_the_first_file_output_wrote` | `remote()` 구성(C5): 구독자는 첫 파일 출력에 쓰인 기록만 순서대로 받고, 출력 1에만 라우팅된 채널은 받지 않음 |
 | 부분 쓰기 tap prefix | `golden_tap_copies_the_written_prefix_of_a_failed_batch` | 연속 보존 가득 참: 받은 기록 = 파일 기록의 순서 있는 prefix, 실패 기록은 받지 않음, 파일 기록 + 실패 = 보낸 수, `io_failed` 거짓 |
 
-- **발견(기존 결함, 수정 안 함):** 보존 가득 참(`AdapterFailure`)이고 `appended > written`이면 `settle`이 flush 뒤 `written..appended`를 Written으로 확정해 파일에 남기지만, tap은 `refs[..error.written]`만 받는다(`logger/host.rs` `write_batch`). 실측: 파일 0~121, 구독자 0~119, 실패 70(122~191) — **구독자가 파일에 있는 기록 2건을 Gap 없이 놓친다.** 골든은 지금 동작과 고친 동작을 모두 허용하는 불변식(prefix)으로 고정했다. 수정 여부는 Human 판단(기능 논의 안건 후보).
+- **발견(기존 결함, 수정 안 함):** 보존 가득 참(`AdapterFailure`)이고 `appended > written`이면 `settle`이 flush 뒤 `written..appended`를 Written으로 확정해 파일에 남기지만, tap은 `refs[..error.written]`만 받는다(`logger/host.rs` `write_batch`). 실측: 파일 0~121, 구독자 0~119, 실패 70(122~191) — **구독자가 파일에 있는 기록 2건을 Gap 없이 놓친다.** 골든은 지금 동작과 고친 동작을 모두 허용하는 불변식(prefix)으로 고정했다. → 2026-11-28 Human 「지금 고쳐줘」로 수정([EV-138](#ev-138)).
 - **돌연변이 확인:** `FACADE_LOCKS`·`MUTEX_BYTES`를 잠시 바꾸면 `Plan` 골든이 구성마다 차이를 보이며 실패(되돌림 뒤 `git status`는 새 시험 2개만).
 - **회귀(로컬):** 두 Rust(1.96.0·1.85.0) workspace all-features 각 **756 Pass·실패 0·5 ignored**(이전 750 + 골든 6). 골든은 all-features·no-default-features 모두 Pass, tap 골든 3회 반복 Pass(4~10 s). Clippy(all targets/features, no-default-features, `remote`만, `-D warnings`)·fmt Pass.
+
+<a id="ev-138"></a>
+### EV-138 — tap flush 꼬리 결함 수정(EV-137 발견, 2026-11-28 Human 「지금 고쳐줘」)
+
+- **결함:** 보존 가득 참(`AdapterFailure`)으로 배치가 일부 실패하면 `settle`이 flush 뒤 `written..appended`를 Written으로 확정해 파일에 남기지만, `write_batch`는 tap에 `refs[..written]`만 넘겼다 → `remote()` 구독자가 파일에 있는 기록을 Gap 없이 놓침(실측 2건, EV-137).
+- **Red:** `facade_remote` `f13_tap_copies_every_record_the_file_holds_after_a_full_retention` — 8건씩 속도 조절, 「수신 + 실패 = 보낸 수」까지 대기, 끝에 수신 = 파일 기록. 수정 전 2건이 끝내 오지 않아 구독 lease 만료로 실패(10.2 s).
+- **수정:** `logger/host.rs` — `settle`이 파일이 가진 앞쪽 기록 수(`done`)를 돌려주고, `write_batch` 오류 경로는 `settle` 뒤 `tap.offer(&refs[..done])`. 성공 경로 불변.
+- **Green:** 새 시험 3회 Pass(각 4.0 s), tap 골든 2개 Pass(prefix 불변식은 두 동작 모두 허용, 주석만 갱신). 두 Rust workspace all-features 각 **757 Pass·실패 0·5 ignored**, Clippy Pass. CHANGELOG Unreleased Fixed.

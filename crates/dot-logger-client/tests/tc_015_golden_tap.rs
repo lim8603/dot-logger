@@ -272,10 +272,10 @@ fn golden_tap_copies_only_what_the_first_file_output_wrote() {
 /// received is an in-order prefix of what the file holds, and every sent
 /// record is either in the file or counted failed.
 ///
-/// Today the prefix stops at the batch's `written` count, so records the
-/// output flushes into the file after the failed one (`written..appended`)
-/// are in the file but not copied, without a Gap (TASK-048 S1 finding). This
-/// golden allows both that and copying them.
+/// Until TASK-048 S1 the prefix stopped at the batch's `written` count, so
+/// records flushed after the failed one (`written..appended`) were in the
+/// file but not copied, without a Gap (EV-137). They are copied now, and
+/// `facade_remote` f13 pins received == file; this golden pins the prefix.
 #[test]
 fn golden_tap_copies_the_written_prefix_of_a_failed_batch() {
     let temp = Temp::new();

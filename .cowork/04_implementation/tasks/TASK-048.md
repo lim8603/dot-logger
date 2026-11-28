@@ -8,9 +8,9 @@
 | 설계 | MS-013 §5.1(경우표)·§5.6(명령 결과표)·§5.9(종료 판정표)·§7 단계 0·§8.2 H6 프로필 |
 | ADR | [ADR-017](../../03_design_artifacts/adrs/ADR-017_output_model_copy_observer.md)·[ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md) |
 | 담당 | AI |
-| 상태 | Planned |
+| 상태 | In Progress |
 | 마지막 갱신일 | 2026-11-28 |
-| 다음 액션 | S1 — TASK-041 v0.1.1 뒤 착수. 레거시 골든 |
+| 다음 액션 | S1 CI 확인(macOS `Plan` 값) → S2 spike ①②⑤ |
 | 의존 | TASK-041(Q1) |
 | 예상 소요 | 3~4 인일 |
 
@@ -22,12 +22,18 @@
 
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
-| S1 | 레거시 골든 | 대표 구성의 `Plan` 산식, 출력 ID·sync/barrier 순서, 부분 쓰기 tap prefix, 시작 실패 정리, 파일 내구성을 고정하는 시험이 지금 코드에서 두 Rust Pass. 단계 1·2는 이 시험을 **수정하지 않고** 통과해야 한다 | Planned |
+| S1 | 레거시 골든 | 대표 구성의 `Plan` 산식, 출력 ID·sync/barrier 순서, 부분 쓰기 tap prefix, 시작 실패 정리, 파일 내구성을 고정하는 시험이 지금 코드에서 두 Rust Pass. 단계 1·2는 이 시험을 **수정하지 않고** 통과해야 한다 | Done(로컬, 2026-11-28) — 골든 6개, [EV-137](../../05_verification/verification_evidence.md#ev-137). CI 확인 중 |
 | S2 | spike ①②⑤ — observer 복사·예산·경우표 | 제품 코드 밖(spike 브랜치, 병합 안 함)에서 확인: dispatcher 분배 안 복사의 `SharedPayload` 수명 0턴, tracked target 0개 구성의 completion·sync·loss bank 동작(K12), 복사 예산 드롭, §5.1 경우표 ①~⑤(혼합 구성의 ② 채널 불변 포함). 판정을 EV에 기록 | Planned |
 | S3 | spike ③ — 명령 CAS·제어 영역 | §5.6 명령 결과표 경로별 결과 하나, CAS 직후 host 정지 → 기한 + 100 ms 반환·재개 뒤 효과 1회, 커밋 전 host 종료 → `WorkerFailed`·효과 0, epoch 게시 전후 host 종료 → `HostFailed`/`Applied`, IO panic(`worker_failed`만) 중 `Committed` → `Applied` | Planned |
 | S4 | spike ④ — 호출자 감독 종료 | §7 단계 0 ④ 목록 전부(무보고 host → `Unresponsive`, `finish` 실패·지연, `finish` 대기 중 host 기한 보고 1회, 봉인 잠금 실패 턴, 발행 셀 기록 전 IO 정지, 네트워크 스레드 panic의 host 정산, 회수 지연, 모드 4종의 `Closed` 조건과 보고 값) | Planned |
 | S5 | H6 1차 판정·기준선 | §8.2 H6 프로필로 P, 0.8P, 포화 감소 측정(tmpfs, SSD 쓰기 0, 30분 이내). Windows·macOS 새 스레드 대기 방식의 깨우기 측정. legacy tap 처리량 기준선. **go/no-go를 Human에게 보고**(탈락하면 단계 1 전에 설계 재검토 → 정정 ADR) | Planned |
 | S6 | 마감·재산정 | spike 결과로 단계 1~5 인일·스텝을 다시 산정해 MS-013·TASK-049~053 갱신. 골든 커밋, 두 Rust 회귀·Clippy·CI Pass, EV, 자가검토 | Planned |
+
+## S1 결과(2026-11-28)
+
+- 골든 파일: `crates/dot-logger/tests/tc_015_golden.rs`(`Plan` 6구성·출력 ID/네임스페이스/내구성·주기 sync 전 출력·뒤 출력 시작 실패 정리), `crates/dot-logger-client/tests/tc_015_golden_tap.rs`(tap 첫 파일 출력만·부분 쓰기 prefix). 공개 관측점만 써서 내부 리팩토링에 묶이지 않는다.
+- 기존 시험이 이미 고정한 것은 다시 만들지 않았다: 라우팅 기본(`tc_013_routing` f16), bind 실패·host 시작 실패 listener 닫힘(`facade_remote` f13), 디렉터리 없음·이름 중복·링 크기(`tc_013_facade` f21·f23·f24·f44), 기한 초과·파일 실패(f4·f5).
+- **발견:** 보존 가득 참 배치에서 flush로 파일에 확정된 `written..appended` 기록이 tap으로 복사되지 않음(구독자가 Gap 없이 놓침, EV-137). 골든은 prefix 불변식으로 두 동작을 모두 허용. 수정 여부는 Human.
 
 ## Human 확인 필요 사항
 

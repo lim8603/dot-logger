@@ -2145,3 +2145,22 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **태그·pre-release:** 주석 태그 `v0.1.1`(태그 객체 `1cb14a7`, 커밋 `ed2b66a` — CI를 통과한 커밋 그대로, 날짜 확정 커밋 없음), [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.1.1), 본문 = CHANGELOG `[0.1.1]` 절. Human 「CI 통과하면 진행해」(2026-11-28).
 - **태그 소비자:** 워크스페이스 밖 임시 프로젝트(edition 2024, lock 없음)가 `dot-logger = { git = …, tag = "v0.1.1", default-features = false }`로 `tests/api-consumer`를 Rust 1.96.0에서 `run`·`run --features remote` 모두 통과(lock 출처 `?tag=v0.1.1#ed2b66a`, `dot-logger`·`dot-logger-mcap` 0.1.1, 25초). 임시 빌드 출력은 지웠다.
 - **범위:** 성능·장시간은 새로 재지 않았다. 0.1.1 검증 범위의 장시간·장애 근거는 EV-119·120·123·126(코드 `641929c` 이후 바뀐 제품 코드는 RV-199 회계·헤더 문자열·InfluxDB 문서뿐).
+
+<a id="ev-137"></a>
+### EV-137 — TASK-048 S1 레거시 골든(MS-013 단계 0)
+
+- **대상:** `crates/dot-logger/tests/tc_015_golden.rs`(4개), `crates/dot-logger-client/tests/tc_015_golden_tap.rs`(2개). 제품 코드 변경 없음. 기준 revision `ed2b66a`(v0.1.1). MS-013 단계 1·2는 이 두 파일을 **수정하지 않고** 통과해야 한다.
+- **골든 항목:**
+
+| MS-013 §7 항목 | 시험 | 고정한 것 |
+|---|---|---|
+| `Plan` 산식 | `golden_plan_of_representative_configurations` | 대표 구성 6개(L1 preset, 명시 예산·출력 3·index 라우팅·raw/Important writer, 부분 예산·IO 2·batching, 이벤트 창·telemetry·level 분류, L1 + remote 기본 한도, L1 + tracing)의 `Plan` 값 전부(메모리 7구획·`required_bytes`·sync·drop·batch·quota·preset 채움·경고). 필드를 펼쳐 비교해 `Plan`·`MemoryBudget`에 필드가 늘어도 깨지지 않는다. Apple은 잠금당 64 B 값을 따로 둔다(로컬에서 `MUTEX_BYTES`를 잠시 64로 바꿔 계산, 되돌림 확인 — CI macOS가 확인) |
+| 출력 ID·내구성 | `golden_output_ids_namespaces_and_durable_routing` | 출력 ID = 파일 선언 순서 1부터, 네임스페이스 `<dir>/<32자 hex session>/<id>`(같은 base 2개 + 다른 base), 각 파일 `FileInfo.target`·session·sequence 0부터·revision/producers/channels, 손실 보고 `observer` = 출력 ID, 라우팅(`[0]`·`[2,1]`·기본)대로 기록, 성공 뒤 `.active` 0·CRC 통과, `totals`·`required` 기록 300·할당 600·완료 600·실패/drop/unknown/pending 0 |
+| sync/barrier | `golden_periodic_sync_covers_every_file_output` | 주기 sync가 라우팅 0인 출력까지 모든 파일 출력에 미침(`since_sync` 모두 `Some`), 빈 출력도 세그먼트를 게시 |
+| 시작 실패 정리 | `golden_start_failure_at_a_later_output_removes_earlier_namespaces` | 뒤 출력의 여유 공간 하한 실패(`Storage(Capacity)`) 때 앞 출력이 만든 네임스페이스를 같은 base·다른 base·3출력 배치에서 모두 지움(base 비어 있음). bind 실패·host 시작 실패 뒤 listener 닫힘은 기존 `facade_remote` f13이 고정 |
+| tap 범위 | `golden_tap_copies_only_what_the_first_file_output_wrote` | `remote()` 구성(C5): 구독자는 첫 파일 출력에 쓰인 기록만 순서대로 받고, 출력 1에만 라우팅된 채널은 받지 않음 |
+| 부분 쓰기 tap prefix | `golden_tap_copies_the_written_prefix_of_a_failed_batch` | 연속 보존 가득 참: 받은 기록 = 파일 기록의 순서 있는 prefix, 실패 기록은 받지 않음, 파일 기록 + 실패 = 보낸 수, `io_failed` 거짓 |
+
+- **발견(기존 결함, 수정 안 함):** 보존 가득 참(`AdapterFailure`)이고 `appended > written`이면 `settle`이 flush 뒤 `written..appended`를 Written으로 확정해 파일에 남기지만, tap은 `refs[..error.written]`만 받는다(`logger/host.rs` `write_batch`). 실측: 파일 0~121, 구독자 0~119, 실패 70(122~191) — **구독자가 파일에 있는 기록 2건을 Gap 없이 놓친다.** 골든은 지금 동작과 고친 동작을 모두 허용하는 불변식(prefix)으로 고정했다. 수정 여부는 Human 판단(기능 논의 안건 후보).
+- **돌연변이 확인:** `FACADE_LOCKS`·`MUTEX_BYTES`를 잠시 바꾸면 `Plan` 골든이 구성마다 차이를 보이며 실패(되돌림 뒤 `git status`는 새 시험 2개만).
+- **회귀(로컬):** 두 Rust(1.96.0·1.85.0) workspace all-features 각 **756 Pass·실패 0·5 ignored**(이전 750 + 골든 6). 골든은 all-features·no-default-features 모두 Pass, tap 골든 3회 반복 Pass(4~10 s). Clippy(all targets/features, no-default-features, `remote`만, `-D warnings`)·fmt Pass.

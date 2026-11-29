@@ -2273,3 +2273,38 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **모델에서 시험하지 못한 것:** host의 보조 CAS(IO 스레드가 셀 CAS 없이 끝난 경우). 모델의 IO 스레드는 모든 경로에서 CAS하므로, 단계 2에서 조기 반환을 주입해 시험한다.
 - **한계:** L1 고정·`loss_file` 스레드·`Detached`의 자원·실제 hub 봉인·위치 정산 계수는 모델에 없다. 이들은 §5.4 시험(단계 2)으로 남긴다. 시간 값은 모델용으로 줄였다(기한 100 ms, 유예 300 ms).
 - **쓰기량·시간:** 디스크 측정 없음, 시험 실행 각 1분 이내.
+
+<a id="ev-142"></a>
+### EV-142 — TASK-048 S5 H6 1차 판정(MS-013 §8.2 H6 프로필, NFR-009)
+
+- **대상:** 로컬 spike 브랜치 `spike/task-048-s2-observer` `6b1d755`(**병합·push 안 함**).
+  - spike 전용 환경 변수 `DOT_LOGGER_SPIKE_OBSERVE=<MiB>`가 있으면 facade host가 `Router::with_observer`로 **모든 채널을 observe**한다. 링 64 MiB, 턴당 복사 예산 = `bytes_per_turn`.
+  - 소비 스레드 1개가 링을 계속 비우며 payload마다 crc32를 계산한다 — 「구독 1개 정상 수신」의 대용이다. hub·gRPC·인코딩은 없다.
+  - 하네스는 `examples/h6.rs`. 쓰기 직전 같은 프로세스에서 tmpfs·여유 공간 ≥ 4 GiB를 단언한다.
+- **프로필(§8.2):**
+  - 같은 하네스의 결정적 입력이다. writer 2개: 256 B 제어 기록과 64 KiB raw 프레임, soak 비율 5,000 : 10 /s에 배율 k.
+  - quota 고정: 소형 16,384 슬롯, raw 64 슬롯. memory 512 MiB, IO 스레드 1개.
+  - 파일 출력 1개: `/dev/shm`(tmpfs), ring 2 GiB, `sync_every` 100 ms, drop 3 s.
+  - 무손실 = 60 s 동안 `Capacity` 거절 0 && `is_success()` && `complete == assigned`.
+- **환경:** Linux 7.0.0-44-realtime, 16 CPU, governor `powersave`, affinity 없음, Rust 1.96.0 release. **AI 세션 작업 중 실행**(EV-130의 대기 중 사건 없음 조건). SSD 쓰기 0(tmpfs만, 빌드 산출물 제외). 측정 시간 약 13분.
+- **P(파일만):**
+  - 10 s 탐색: k = 40·45·50·55는 무손실, 60은 거절 1, 80은 7, 100은 86,073.
+  - 60 s 확인: k = 50·55·58 무손실.
+  - → **P = k 58 = 112.25 MB/s·290,580 건/s**(60에서 10 s 안에 거절이 나므로 경계는 58~60).
+- **H6 판정 — 합격(go 권고):**
+
+| 기준(H6, 2026-11-28 승인) | 파일만 | 파일 + observer | 판정 |
+|---|---|---|---|
+| 0.8P(k 46.4) 60 s 무손실 | — | 거절 0·`complete == assigned`·89.80 MB/s, 복사 13,947,840건·5.39 GB, `ring_full`·`copy_budget_dropped` 0 | **합격** |
+| (참고) P(k 58) 60 s | 무손실 112.25 MB/s | **무손실** 112.25 MB/s, 복사 17,434,800건, `ring_full` 0 | P에서도 무손실 |
+| 포화 처리량 감소 ≤ 10%(60 s × 3회 교대) | 209.54·208.89·210.57 MB/s(평균 209.67), 412,831 건/s | 199.05·199.21·198.65 MB/s(평균 198.97), 392,222 건/s | **−5.10%(바이트)·−4.99%(건수)**, 합격 |
+
+  - 포화 실행은 6회 모두 `is_success()`이고 `complete == assigned`였다. observer 쪽은 L1 보존식이 성립했다(관측 = 복사, `ring_full` 0).
+  - 회차 사이 흩어짐: 파일만 ±0.8 MB/s, observer ±0.3 MB/s로 감소폭(약 10.7 MB/s)보다 작다.
+- **해석과 한계(S6·단계 5로 넘김):**
+  - 네트워크 쪽은 대용(링 비우기 + crc32)이다. 실제 hub 분배·protobuf 인코딩·gRPC 송신은 네트워크 스레드에서 돌므로 dispatcher 복사 비용과는 별개다. 하지만 CPU·메모리 대역 경합은 더 커질 수 있다 → **확정 판정은 단계 5**(MS-013 §7).
+  - spike 링 쓰기는 `write_chunk`(0 채움) + 바이트 반복 복사라 최적화되지 않았다. 제품 구현(`copy_from_slice`)이 이보다 느려질 이유는 없다.
+  - 포화에서는 두 writer가 모두 최대로 돌아 소형·대형 비율이 soak 비율이 아니다(바이트 기준 약 50 : 50).
+  - 링 64 MiB는 메모리 예산 밖이다(spike).
+  - `powersave`·RT 커널 한 대의 측정이다.
+- **S5 남은 항목(이번 실행 밖):** legacy tap 처리량 기준선(gRPC 구독자 필요), Windows·macOS 새 스레드 대기 방식의 깨우기 측정(CI 필요).

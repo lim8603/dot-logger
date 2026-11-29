@@ -267,11 +267,18 @@ impl State {
     }
     /// Records of this revision and channel go to the copy observer.
     pub(crate) fn observed(&self, revision: u64, channel: u32) -> bool {
-        let Some(c) = self.channels.iter().position(|id| *id == channel) else {
-            return false;
-        };
-        self.bank(revision)
-            .is_some_and(|b| b.observe[c].load(Ordering::Relaxed))
+        self.channels
+            .iter()
+            .position(|id| *id == channel)
+            .is_some_and(|c| self.observed_at(revision, c))
+    }
+    /// As `observed`, by registered channel index (admission path).
+    pub(crate) fn observed_at(&self, revision: u64, channel_index: usize) -> bool {
+        self.bank(revision).is_some_and(|b| {
+            b.observe
+                .get(channel_index)
+                .is_some_and(|o| o.load(Ordering::Relaxed))
+        })
     }
     pub(crate) fn contains(&self, revision: u64) -> bool {
         self.bank(revision).is_some()

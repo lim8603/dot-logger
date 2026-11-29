@@ -74,6 +74,8 @@ pub(crate) struct Registry {
     pub(crate) revision: u64,
     pub(crate) targets: Box<[TargetContract]>,
     routes: Box<[RoutePlan]>,
+    /// Configured copy observer; Router and config banks must agree (REV-085 RV-280).
+    observer: Option<u32>,
     pub(crate) producers: Box<[ProducerState]>,
     pub(crate) limits: Limits,
     readers: AtomicUsize,
@@ -264,6 +266,7 @@ impl Registry {
             })
             .collect();
         Ok(Self {
+            observer: routing.observer.as_ref().map(|o| o.id),
             loss: None,
             control_attached: AtomicBool::new(false),
             control_epoch: AtomicU64::new(0),
@@ -356,7 +359,8 @@ impl Registry {
         })
     }
     pub(crate) fn matches(&self, routing: &RoutingConfig) -> bool {
-        routing.targets.len() == self.targets.len()
+        self.observer == routing.observer.as_ref().map(|o| o.id)
+            && routing.targets.len() == self.targets.len()
             && routing.routes.len() == self.routes.len()
             && routing.targets.iter().all(|r| {
                 self.targets
@@ -953,10 +957,13 @@ impl Reservation<'_> {
             .channel_index
             .store(self.route.channel_index, Ordering::Relaxed);
         // An observer-only record ends with no loss cause (MS-013 §5.1 ④).
-        let observed = self.updates.map_or(self.route.observe, |u| {
-            u.observed(self.revision, self.route.channel_id)
-        });
-        if selected == 0 && !observed {
+        // Read only when no target was selected, by the registered channel
+        // index: the file path keeps its admission cost (REV-085 RV-283).
+        if selected == 0
+            && !self.updates.map_or(self.route.observe, |u| {
+                u.observed_at(self.revision, self.route.channel_index)
+            })
+        {
             if let Some(bank) = self.registry.loss.as_deref() {
                 bank.ingress(
                     self.producer_id,

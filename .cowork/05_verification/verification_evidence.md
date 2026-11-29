@@ -2422,3 +2422,24 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - `check-external-consumer.py`(1.96.0) Pass, `check-integration-surface.py` Pass(facade 표면 불변).
   - 리터럴 갱신: 컴파일러 오류 위치에만 `observe: None`·`observer: None`을 넣었다(23개 파일). 공유 파일이 경로를 바꿔 중복 보고되어 생긴 중복 삽입은 제거했다.
 - **남은 것(S5):** CI(3 OS × 2 Rust·exchange·audit·Miri), dot-probe 빌드 영향 목록, 단계 1 단독 독립 리뷰.
+
+<a id="ev-145"></a>
+### EV-145 — TASK-049 REV-085 조치(core observer 단독 리뷰, Conditional P1 1·P2 4·P3 3)
+
+- **대상:** 이 EV를 넣은 main 커밋(코드와 문서). 이전 코드 `8dbe850`.
+- **조치:**
+
+| ID | 조치 | 시험 |
+|---|---|---|
+| RV-280(P1) | `Registry`가 observer ID를 보관하고, `Registry::matches`가 observer 유무·ID를 대조한다. `enable_config_updates`(이미 `matches`를 거침)와 `Router::new`가 함께 막힌다. 그래서 「bank만 observer를 아는」 구성이 시작하지 않는다 | `observer_must_agree_across_registry_config_banks_and_router`: Registry 없음 + bank 있음 → `Untracked`, Router에만 있음 → `InputsMismatch`, Registry 있음 + Router 없음 → `InputsMismatch` |
+| RV-281 | 링 예약을 두 끝이 공유하는 `Arc<Shared>`로 옮겼다. 마지막 끝이 사라질 때 반환한다(rtrb backing과 같은 수명). 예약에 공유 상태와 `Box<Observer>` 크기를 포함한다 | `the_reservation_lives_until_both_ring_ends_are_gone`: reader 마지막·Router 마지막 두 순서 |
+| RV-282 | `Router::new`가 `budget.limit_bytes() == memory.external_bytes`를 확인한다(다르면 `InvalidConfig`). 계약에 「세션당 장부 하나를 복제해 공유」를 명시 | `a_ledger_from_another_plan_is_refused` |
+| RV-283 | 입구 등록은 선택 target 0일 때만, 등록 때 확정한 채널 인덱스로(`State::observed_at`) bank를 읽는다. 파일 target이 있는 기존 경로의 추가 조회는 0 | 기존 회귀(경우표 ②④⑤·revision 시험 Pass) |
+| RV-284 | L1 계수에 seqlock(기록 하나의 `observed`+결과를 한 구간으로)을 둔다. `ObserverReader::counts()`는 3회 시도 뒤 직전 일관 스냅샷을 돌려주므로 늘 보존식을 만족한다. dispatcher 쪽 값은 정확하다. `backlog()`의 표본 의미를 계약에 적음 | `a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots`: 소비자 스레드의 스냅샷 모두 보존, 끝 스냅샷 = 정확값 |
+| RV-285 | 검증 책임 분담을 API §25.1에 명시: 정체성·일관성은 세 곳, 크기·예산은 Router만 | 문서 |
+| RV-286 | 0 B 기록으로 항목 영역만 채워 `ring_records`개 뒤 `ring_full`(제어 자리 보존). 다른 스레드 소비자로 67 B payload 영역 wrap·FIFO(`accepted_seq` 증가)·내용 무결성 3,000턴. 격리 시험이 입구 결과를 실제 오류 변형(`Capacity` 등)·`accepted_seq` 그대로 비교 | `the_entry_area_keeps_its_control_slots`, 위 동시 시험, 격리 시험 개정 |
+| RV-287 | TASK-049 목표와 CHANGELOG에 breaking 범위(필드 2·변형 1)와 추가 API(`QueryBudget: Clone`·`Debug` 포함)를 적음 | 문서 |
+
+- **검출력(돌연변이 4개, 확인 뒤 되돌림):** 각각 3회 실행에서 시험 1개 이상 실패 — `matches`의 observer 대조 제거, 제어 자리 보존 제거(`<= CONTROL_SLOTS` → `== 0`), seqlock 없는 reader 계수, 장부 한도 확인 제거.
+- **골든 `Plan`:** 다시 바뀌지 않음(`Registry` 224 B·`Router` 304 B 그대로, 임시 probe로 측정). F1의 1회 갱신은 `8dbe850` 그대로다.
+- **회귀:** 두 Rust(1.96.0·1.85.0) workspace all-features 각 **773 Pass·실패 0·5 ignored**(768 + 5). `tc_015_observer` 15개 10회 연속 Pass. Clippy(all-features, `dot-logger` no-default-features, `-D warnings`) Pass.

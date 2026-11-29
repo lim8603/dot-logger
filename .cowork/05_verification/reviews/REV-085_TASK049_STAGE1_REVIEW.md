@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-11-29 / Codex |
 | 대상 | [요청서](REV-085_REQUEST.md), main 문서 `4d152bc`, 제품·시험 `1091484..8dbe850`(S2 `65ba8a1`), API §25.1·EV-144 |
 | 종합 판정 | **Conditional** |
-| 상태 | **Open** |
+| 상태 | **Resolved**(2026-11-29 개발 세션 조치 — 리뷰 세션 확인 뒤 Closed) |
 
 ## 1. 요약정리
 
@@ -46,14 +46,14 @@
 
 | ID | 중요도 | 위치 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-280 | **P1** | [completion/mod.rs:358](../../../crates/dot-logger/src/completion/mod.rs#L358), [routing/mod.rs:517](../../../crates/dot-logger/src/routing/mod.rs#L517) | 설정 bank가 Router에 없는 observer를 활성화하면 기록이 누락되고 `NoRoute`도 집계되지 않음 | Registry·State·Router에서 구성된 observer ID(존재 포함)를 맞추고 patch 회귀를 추가 | 대기 | Open |
-| RV-281 | P2 | [routing/observer.rs:59](../../../crates/dot-logger/src/routing/observer.rs#L59), [routing/mod.rs:722](../../../crates/dot-logger/src/routing/mod.rs#L722) | Router를 내리면 살아 있는 reader의 링 메모리까지 예약에서 빠짐 | 공유 링 메모리의 청구를 마지막 읽기·쓰기 끝이 사라질 때까지 유지 | 대기 | Open |
-| RV-282 | P2 | [routing/mod.rs:630](../../../crates/dot-logger/src/routing/mod.rs#L630), [query/mod.rs:142](../../../crates/dot-logger/src/query/mod.rs#L142) | 다른 계획의 큰 장부를 넣으면 Router의 검증된 external 구획을 넘겨도 시작됨 | 해당 계획의 한도를 검증하고 세션 장부를 한 번만 생성·공유하는 계약을 명시 | 대기 | Open |
-| RV-283 | P2 | [completion/mod.rs:943](../../../crates/dot-logger/src/completion/mod.rs#L943), [control/config_update.rs:268](../../../crates/dot-logger/src/control/config_update.rs#L268) | 기존 파일 경로에서도 RT admission에 채널 검색과 bank 조회가 추가됨 | observe가 필요한 분기에서 기존 채널 인덱스로 읽고 RT 경로 설명과 검증을 맞춤 | 대기 | Open |
-| RV-284 | P2 | [routing/observer.rs:23](../../../crates/dot-logger/src/routing/observer.rs#L23), [routing/observer.rs:195](../../../crates/dot-logger/src/routing/observer.rs#L195) | reader의 동시 L1 읽기가 비보존 값을 정상적으로 반환할 수 있음 | 일관된 스냅샷을 제공하거나 동시 표본의 의미와 보존식 판정 시점을 명문화 | 대기 | Open |
-| RV-285 | P3 | [routing/mod.rs:559](../../../crates/dot-logger/src/routing/mod.rs#L559), [completion/mod.rs:141](../../../crates/dot-logger/src/completion/mod.rs#L141), API §25.1 | Router·Registry·State에 공통이라고 적힌 링 크기 검증은 Router에만 있음 | 공통 규칙을 검증하거나 단계별 검증 책임과 오류 타입을 계약에 명시 | 대기 | Open |
-| RV-286 | P3 | [tc_015_observer.rs:434](../../../crates/dot-logger/tests/tc_015_observer.rs#L434), [tc_015_observer.rs:473](../../../crates/dot-logger/tests/tc_015_observer.rs#L473) | 항목 제한·동시 소비·실제 입구 `Capacity`를 독립적으로 단언하지 않음 | 0 B 기록으로 항목 경계·별도 스레드 drain으로 wrap/FIFO를 확인하고 입구 오류를 그대로 비교 | 대기 | Open |
-| RV-287 | P3 | [TASK-049 목표](../../04_implementation/tasks/TASK-049.md#목표), API §25.1 | Task 목표가 공개 변경을 Route 필드 하나로 적어 직접 소비자의 이관 범위를 축소 | API·CHANGELOG에 맞춰 두 필드와 enum 변형, 추가 공개 타입을 Task에 기록 | 대기 | Open |
+| RV-280 | **P1** | [completion/mod.rs:358](../../../crates/dot-logger/src/completion/mod.rs#L358), [routing/mod.rs:517](../../../crates/dot-logger/src/routing/mod.rs#L517) | 설정 bank가 Router에 없는 observer를 활성화하면 기록이 누락되고 `NoRoute`도 집계되지 않음 | Registry·State·Router에서 구성된 observer ID(존재 포함)를 맞추고 patch 회귀를 추가 | 수용 — `Registry` observer ID·`matches` 대조, 시험 | Resolved |
+| RV-281 | P2 | [routing/observer.rs:59](../../../crates/dot-logger/src/routing/observer.rs#L59), [routing/mod.rs:722](../../../crates/dot-logger/src/routing/mod.rs#L722) | Router를 내리면 살아 있는 reader의 링 메모리까지 예약에서 빠짐 | 공유 링 메모리의 청구를 마지막 읽기·쓰기 끝이 사라질 때까지 유지 | 수용 — 예약을 공유 `Arc`로, 두 순서 시험 | Resolved |
+| RV-282 | P2 | [routing/mod.rs:630](../../../crates/dot-logger/src/routing/mod.rs#L630), [query/mod.rs:142](../../../crates/dot-logger/src/query/mod.rs#L142) | 다른 계획의 큰 장부를 넣으면 Router의 검증된 external 구획을 넘겨도 시작됨 | 해당 계획의 한도를 검증하고 세션 장부를 한 번만 생성·공유하는 계약을 명시 | 수용 — 장부 한도 확인·계약 명시, 시험 | Resolved |
+| RV-283 | P2 | [completion/mod.rs:943](../../../crates/dot-logger/src/completion/mod.rs#L943), [control/config_update.rs:268](../../../crates/dot-logger/src/control/config_update.rs#L268) | 기존 파일 경로에서도 RT admission에 채널 검색과 bank 조회가 추가됨 | observe가 필요한 분기에서 기존 채널 인덱스로 읽고 RT 경로 설명과 검증을 맞춤 | 수용 — 선택 0일 때만 인덱스로 조회 | Resolved |
+| RV-284 | P2 | [routing/observer.rs:23](../../../crates/dot-logger/src/routing/observer.rs#L23), [routing/observer.rs:195](../../../crates/dot-logger/src/routing/observer.rs#L195) | reader의 동시 L1 읽기가 비보존 값을 정상적으로 반환할 수 있음 | 일관된 스냅샷을 제공하거나 동시 표본의 의미와 보존식 판정 시점을 명문화 | 수용 — seqlock 스냅샷·계약 명시, 동시 시험 | Resolved |
+| RV-285 | P3 | [routing/mod.rs:559](../../../crates/dot-logger/src/routing/mod.rs#L559), [completion/mod.rs:141](../../../crates/dot-logger/src/completion/mod.rs#L141), API §25.1 | Router·Registry·State에 공통이라고 적힌 링 크기 검증은 Router에만 있음 | 공통 규칙을 검증하거나 단계별 검증 책임과 오류 타입을 계약에 명시 | 수용 — 검증 책임 분담 명시 | Resolved |
+| RV-286 | P3 | [tc_015_observer.rs:434](../../../crates/dot-logger/tests/tc_015_observer.rs#L434), [tc_015_observer.rs:473](../../../crates/dot-logger/tests/tc_015_observer.rs#L473) | 항목 제한·동시 소비·실제 입구 `Capacity`를 독립적으로 단언하지 않음 | 0 B 기록으로 항목 경계·별도 스레드 drain으로 wrap/FIFO를 확인하고 입구 오류를 그대로 비교 | 수용 — 0 B 항목 경계·동시 소비·실제 오류 비교 | Resolved |
+| RV-287 | P3 | [TASK-049 목표](../../04_implementation/tasks/TASK-049.md#목표), API §25.1 | Task 목표가 공개 변경을 Route 필드 하나로 적어 직접 소비자의 이관 범위를 축소 | API·CHANGELOG에 맞춰 두 필드와 enum 변형, 추가 공개 타입을 Task에 기록 | 수용 — TASK 목표·CHANGELOG | Resolved |
 
 ### 상세 내역
 
@@ -73,6 +73,6 @@
 
 **RV-287 [리뷰어]** TASK-049 목표의 공개 변경 설명을 API §25.1 및 CHANGELOG와 일치시킨다. 직접 사용자에게는 `Route`와 `RoutingConfig`의 리터럴 변경, `Resource::External`에 대한 exhaustive match 변경이 필요하다. `QueryBudget`의 Clone·Debug와 나머지 observer 타입·메서드는 추가 API다.
 
-### [처리담당]
+### [처리담당] 반입·조치 (2026-11-29, 개발 세션)
 
-개발 세션 반입 대기. 지적별 수용 여부와 검증 근거는 처리담당이 기록한다.
+8건 모두 수용·조치. 상세·시험·돌연변이·회귀는 [EV-145](../verification_evidence.md#ev-145). 골든 `Plan`은 다시 바뀌지 않았다(크기 측정). 두 Rust 각 773 Pass.

@@ -23,6 +23,8 @@ version.
   field; struct literals need `observe: None` and `observer: None`.
 - `config::Resource` has a new `External` variant (observer ring
   reservations); exhaustive matches need an arm for it.
+- `query::QueryBudget` now implements `Clone` (clones share one ledger)
+  and `Debug`.
 
 ### Fixed
 

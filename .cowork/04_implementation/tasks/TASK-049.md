@@ -16,7 +16,10 @@
 
 ## 목표
 
-core에 복사 observer(`Route.observe`, observer 링)를 넣고 내부 출력 모델을 정리한다. 공개 변경은 core `Route` 필드 추가 하나다(breaking). 기존 facade 사용은 바꾸지 않는다.
+core에 복사 observer(`Route.observe`, observer 링)를 넣고 내부 출력 모델을 정리한다. 기존 facade 사용은 바꾸지 않는다. 공개 변경(API §25.1, CHANGELOG — REV-085 RV-287):
+
+- **breaking(core 직접 사용자):** `Route.observe`·`RoutingConfig.observer` 필드 추가(구조체 리터럴 변경), `config::Resource::External` 변형 추가(exhaustive match 변경).
+- **추가:** `ObserverConfig`, `ObserverReader`, `ObservedRecord`, `ObserverReadError`, `ObserverCounts`, `Volume`, `Router::take_observer`, `Dispatcher::set_observer_enabled`·`observer_counts`, `QueryBudget`의 `Clone`·`Debug`.
 
 ## 작업 단계
 

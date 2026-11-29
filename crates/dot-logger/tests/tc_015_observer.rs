@@ -611,7 +611,7 @@ fn registry_and_router_must_agree_on_observe() {
 fn file_and_rt_results_are_identical_whether_the_reader_runs_or_not() {
     #[derive(Debug, PartialEq)]
     struct Run {
-        ingress: Vec<&'static str>,
+        ingress: Vec<String>,
         turns: Vec<(usize, usize, usize, bool)>,
         drops: Vec<DispatchOutcome>,
         written: Vec<u8>,
@@ -660,20 +660,24 @@ fn file_and_rt_results_are_identical_whether_the_reader_runs_or_not() {
                             Ok(mut loan) => {
                                 loan.payload_mut().fill(step);
                                 match p.try_record_raw(meta(), loan) {
-                                    Ok(RawRecordOutcome::Accepted(_)) => "raw accepted",
-                                    Ok(_) => "raw other",
-                                    Err(_) => "raw rejected",
+                                    Ok(RawRecordOutcome::Accepted(r)) => {
+                                        format!("raw accepted {}", r.accepted_seq)
+                                    }
+                                    Ok(other) => format!("raw {other:?}"),
+                                    Err(e) => format!("raw submit {:?}", e.reason),
                                 }
                             }
-                            Err(_) => "raw capacity",
+                            Err(e) => format!("raw acquire {e:?}"),
                         });
                     }
                     let mut m = meta();
                     m.importance = Some(importance);
                     out.ingress.push(match p.try_record_small(m, &[step]) {
-                        Ok(RecordOutcome::Accepted(_)) => "small accepted",
-                        Ok(_) => "small other",
-                        Err(_) => "small capacity",
+                        Ok(RecordOutcome::Accepted(r)) => {
+                            format!("small accepted {}", r.accepted_seq)
+                        }
+                        Ok(other) => format!("small {other:?}"),
+                        Err(e) => format!("small {e:?}"),
                     });
                     let r = d.turn(now, &mut events).unwrap();
                     out.turns
@@ -708,9 +712,222 @@ fn file_and_rt_results_are_identical_whether_the_reader_runs_or_not() {
         "the reader state must change the ring side: {with_reader:?} / {without_reader:?}"
     );
     assert!(
-        running.ingress.iter().any(|r| r.ends_with("capacity")),
+        running.ingress.iter().any(|r| r.ends_with("Capacity")),
         "the scenario must reach RT Capacity: {:?}",
         running.ingress
     );
     assert_eq!(running, stopped);
+}
+
+// --------------------------------------------------------- REV-085 fixes
+
+/// RV-280: the observer must agree across the registry, the config banks and
+/// the router; a mismatch fails at start, never later as a silent drop.
+#[test]
+fn observer_must_agree_across_registry_config_banks_and_router() {
+    let plan = plan();
+    let channels = [ChannelConfig::new(7, 99, 1)];
+    let without = config(vec![route(7, vec![10], None)], None);
+    let with = config(vec![route(7, vec![10], None)], Some(observer(8, 1024, 128)));
+    // registry without observer, config banks with one
+    let mut owner =
+        CaptureOwner::new_tracked(&plan, 42, 1, &channels, &without, tracked(&[10])).unwrap();
+    assert_eq!(
+        owner.enable_config_updates(&with),
+        Err(ConfigUpdateError::Untracked)
+    );
+    owner.scope(|scope| {
+        // router with an observer the registry does not have
+        assert!(matches!(
+            Router::new(&plan, scope.map(|(_, c)| c).collect(), with.clone()),
+            Err(RoutingError::InputsMismatch)
+        ));
+    });
+    // registry with observer, router without
+    let mut owner =
+        CaptureOwner::new_tracked(&plan, 42, 1, &channels, &with, tracked(&[10])).unwrap();
+    owner.enable_config_updates(&with).unwrap();
+    owner.scope(|scope| {
+        assert!(matches!(
+            Router::new(&plan, scope.map(|(_, c)| c).collect(), without),
+            Err(RoutingError::InputsMismatch)
+        ));
+    });
+}
+
+/// RV-281: the ring reservation is returned when both ends are gone,
+/// whichever goes last.
+#[test]
+fn the_reservation_lives_until_both_ring_ends_are_gone() {
+    let plan = plan();
+    for reader_last in [true, false] {
+        let budget = QueryBudget::new(&plan);
+        let mut obs = observer(8, 4096, 128);
+        obs.budget = budget.clone();
+        let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
+        let reader = owner.scope(|scope| {
+            let mut router = Router::new(
+                &plan,
+                scope.map(|(_, c)| c).collect(),
+                config(vec![route(7, vec![10], Some(OBS))], Some(obs)),
+            )
+            .unwrap();
+            let reader = router.take_observer().unwrap();
+            if reader_last {
+                drop(router);
+                assert!(budget.used_bytes() >= 4096, "the reader keeps the ring");
+                Some(reader)
+            } else {
+                drop(reader);
+                assert!(budget.used_bytes() >= 4096, "the router keeps the ring");
+                drop(router);
+                None
+            }
+        });
+        if reader_last {
+            assert!(budget.used_bytes() >= 4096);
+            drop(reader);
+        }
+        assert_eq!(budget.used_bytes(), 0, "reader_last={reader_last}");
+    }
+}
+
+/// RV-282: a ledger from another plan is refused.
+#[test]
+fn a_ledger_from_another_plan_is_refused() {
+    let plan = plan();
+    let mut other = support::plan().config().clone();
+    other.memory.external_bytes = 2 * EXTERNAL;
+    other.memory.total_bytes += 2 * EXTERNAL;
+    let other = dot_logger::config::SessionBuilder::new(other)
+        .validate(&dot_logger::platform::PlatformCapabilities::default())
+        .unwrap();
+    let mut obs = observer(8, 1024, 128);
+    obs.budget = QueryBudget::new(&other);
+    let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
+    owner.scope(|scope| {
+        assert!(matches!(
+            Router::new(
+                &plan,
+                scope.map(|(_, c)| c).collect(),
+                config(vec![route(7, vec![10], Some(OBS))], Some(obs))
+            ),
+            Err(RoutingError::InvalidConfig)
+        ));
+    });
+}
+
+/// RV-286: with only zero-byte records the entry area alone limits the
+/// ring: `ring_records` entries, the control slots stay free.
+#[test]
+fn the_entry_area_keeps_its_control_slots() {
+    let plan = plan();
+    let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
+    owner.scope(|mut scope| {
+        let (mut p, a) = scope.next().unwrap();
+        let (_, b) = scope.next().unwrap();
+        let mut router = Router::new(
+            &plan,
+            vec![a, b],
+            config(
+                vec![route(7, vec![10], Some(OBS))],
+                Some(observer(2, 1024, 128)),
+            ),
+        )
+        .unwrap();
+        let reader = router.take_observer().unwrap();
+        router.scope(|mut d, _| {
+            for _ in 0..3 {
+                p.try_record_small(meta(), &[]).unwrap();
+            }
+            d.turn(Instant::now(), &mut [None; 8]).unwrap();
+            let c = d.observer_counts().unwrap();
+            assert_eq!((c.copied, c.ring_full), (vol(2, 0), vol(1, 0)));
+        });
+        assert_eq!(reader.backlog(), vol(2, 0));
+    });
+}
+
+/// RV-284·286: a reader on another thread drains while the dispatcher
+/// wraps a small payload area: entries arrive in order with intact
+/// contents, and every concurrent snapshot is conserved.
+#[test]
+fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let plan = plan();
+    let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
+    let done = AtomicBool::new(false);
+    owner.scope(|mut scope| {
+        let (mut p, a) = scope.next().unwrap();
+        let (_, b) = scope.next().unwrap();
+        // 67-byte payload area (the largest record is 64 B): 1..=16-byte records wrap it
+        let mut router = Router::new(
+            &plan,
+            vec![a, b],
+            config(
+                vec![route(7, vec![10], Some(OBS))],
+                Some(observer(4, 67, 128)),
+            ),
+        )
+        .unwrap();
+        let mut reader = router.take_observer().unwrap();
+        std::thread::scope(|threads| {
+            let consumer = threads.spawn(|| {
+                let mut buf = [0u8; 16];
+                let (mut got, mut last_seq, mut snapshots) = (0u64, 0u64, 0u64);
+                loop {
+                    let c = reader.counts();
+                    assert!(c.is_conserved(), "{c:?}");
+                    snapshots += 1;
+                    match reader.try_next(&mut buf).unwrap() {
+                        Some(e) => {
+                            let payload = &buf[..e.len];
+                            let b0 = payload[0];
+                            assert_eq!(e.len, usize::from(b0 % 16) + 1);
+                            assert!(payload.iter().all(|x| *x == b0), "intact payload");
+                            assert!(e.record.receipt.accepted_seq > last_seq, "FIFO");
+                            last_seq = e.record.receipt.accepted_seq;
+                            got += 1;
+                        }
+                        None if done.load(Ordering::Acquire) => {
+                            if reader.try_next(&mut buf).unwrap().is_none() {
+                                break;
+                            }
+                            got += 1;
+                        }
+                        None => std::hint::spin_loop(),
+                    }
+                }
+                (got, snapshots, reader.counts())
+            });
+            router.scope(|mut d, mut outputs| {
+                let now = Instant::now();
+                let mut events = [None; 16];
+                let mut n = 0u8;
+                for _ in 0..3000 {
+                    let len = usize::from(n % 16) + 1;
+                    if p.try_record_small(meta(), &vec![n; len]).is_ok() {
+                        n = n.wrapping_add(1);
+                    }
+                    d.turn(now, &mut events).unwrap();
+                    while let Some(Ok(item)) = outputs[0].try_next(now) {
+                        drop(item);
+                    }
+                }
+                done.store(true, Ordering::Release);
+                let exact = d.observer_counts().unwrap();
+                let (got, snapshots, last) = consumer.join().unwrap();
+                assert!(snapshots > 100);
+                assert_eq!(
+                    got, exact.copied.records,
+                    "every copied record arrives once"
+                );
+                assert!(
+                    exact.copied.records > 100 && exact.ring_full.records > 0,
+                    "{exact:?}"
+                );
+                assert_eq!(last, exact, "a quiet ring gives the exact counts");
+            });
+        });
+    });
 }

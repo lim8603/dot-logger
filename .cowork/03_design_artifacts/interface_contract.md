@@ -1431,19 +1431,20 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | `RoutingConfig.observer: Option<ObserverConfig>` | 0.2는 observer 하나. `None`이면 지금 구성과 동작이 같다 |
 | `ObserverConfig { id, ring_records, ring_bytes, copy_bytes_per_turn, enabled, budget }` | `ring_records`: 링 기록 항목 수. `ring_bytes`: payload 바이트 영역. `copy_bytes_per_turn`: 턴당 복사 상한. `enabled`: 시작 때 스위치. `budget`: external 구획 장부(`QueryBudget`, 단계 2의 hub와 같은 장부를 쓴다) |
 | `Router::take_observer() -> Option<ObserverReader>` | 링 소비 쪽을 한 번만 꺼낸다. 두 번째부터, 그리고 observer가 없으면 `None` |
-| `ObserverReader` | `Send + 'static`(capture owner 수명과 무관). `try_next(&mut self, out: &mut [u8]) -> Result<Option<ObservedRecord>, ObserverReadError>` — `out`이 payload보다 작으면 `BufferTooSmall`이고 항목을 소비하지 않는다. `counts() -> ObserverCounts`, `backlog() -> Volume` |
+| `ObserverReader` | `Send + 'static`(capture owner 수명과 무관). `try_next(&mut self, out: &mut [u8]) -> Result<Option<ObservedRecord>, ObserverReadError>` — `out`이 payload보다 작으면 `BufferTooSmall`이고 항목을 소비하지 않는다. `counts() -> ObserverCounts` — dispatcher가 돌아가는 중에도 **일관된 스냅샷**(seqlock, 3회 시도. 실패하면 직전 일관 스냅샷이라 늦을 수 있음)이고 늘 `is_conserved()`. 정확한 값은 `Dispatcher::observer_counts()`(유일한 기록자 스레드) 또는 정지한 링. `backlog() -> Volume` — 두 링의 표본이라 `bytes`는 아직 게시 전 항목의 payload를 포함할 수 있고 `records`는 게시된 항목만 센다. 링 예약은 **reader와 dispatcher 쪽이 모두 사라질 때** 돌려준다(REV-085 RV-281) |
 | `ObservedRecord { record: CapturedRecord, len }` | 입구 receipt·metadata·revision 그대로, `len` = `out`에 쓴 바이트 |
 | `Dispatcher::set_observer_enabled(bool)` · `Dispatcher::observer_counts() -> Option<ObserverCounts>` | 스위치는 dispatcher(host)만 바꾼다. 공개 스위치 API·명령 셀은 단계 4(§25.4) |
 | `ObserverCounts { observed, copied, ring_full, copy_budget_dropped, switched_off, output_failed }` · `Volume { records, bytes }` · `ObserverCounts::is_conserved()` | MS-013 §5.4 L1. `observed = copied + ring_full + copy_budget_dropped + switched_off + output_failed`(건수·바이트 각각). `output_failed`는 단계 2(네트워크 스레드 실패) 전까지 0 |
 | `QueryBudget: Clone` | 같은 external 장부를 observer와 단계 2 hub가 나눠 쓴다(복제는 같은 장부를 가리킨다) |
 | `Resource::External` | observer 링 예약이 external 구획을 넘을 때 `RoutingError::Config(ConfigError::BudgetExceeded { resource: External, .. })` |
 
-**시작 검증(`Router::new`·`CaptureOwner::new_tracked`의 `Registry`·설정 갱신 `State`가 같은 `RoutingConfig`로 판정):**
+**시작 검증 — 책임 분담(REV-085 RV-280·285):** 정체성·일관성은 세 곳(`Router::new`, `CaptureOwner::new_tracked`의 `Registry`, 설정 갱신 `State`)이 모두 판정한다. `Registry`는 observer ID를 기억하고, `Registry::matches`가 Router·`enable_config_updates`의 `RoutingConfig`와 observer 유무·ID까지 대조한다(불일치는 `RoutingError::InputsMismatch`·`ConfigUpdateError::Untracked`). 크기·예산(링·턴 예산 하한, 장부, 예약)은 할당하는 `Router::new`만 판정한다(`InvalidConfig`·`BudgetExceeded{External}`).
 
 - `Route.observe`는 `None`이거나 `RoutingConfig.observer`의 `id`여야 한다. observer 없이 `Some`이면 `InvalidConfig`.
 - `targets`가 비어도 **observer가 구성돼 있으면** 시작한다(네트워크 전용, MS-013 §5.1 경우표 ④). observer도 없으면 지금처럼 거절한다(①).
 - `ring_records ≥ 1`, `ring_bytes ≥ 가장 큰 기록`, `copy_bytes_per_turn ≥ 가장 큰 기록`(small·raw slot 최대). 아니면 `InvalidConfig`.
-- 링 예약 = payload 영역 `ring_bytes` + 항목 영역 `(ring_records + 제어 자리 5) × 항목 크기`. 제어 자리 5는 단계 4 표시 K = 4와 종료 표시 1을 위해 미리 잡는다. 예약은 `budget`에서 Router 수명 동안 잡고, 실패하면 `Resource::External`.
+- 링 예약 = payload 영역 `ring_bytes` + 항목 영역 `(ring_records + 제어 자리 5) × 항목 크기` + 링 머리·공유 계수기·dispatcher 쪽 상자. 제어 자리 5는 단계 4 표시 K = 4와 종료 표시 1을 위해 미리 잡는다. 실패하면 `Resource::External`.
+- `budget`은 **이 계획의 external 구획 장부**여야 한다. 한도가 `memory.external_bytes`와 다르면 `InvalidConfig`다. 세션마다 `QueryBudget::new(plan)`을 한 번 만들어 observer와 hub(단계 2)가 복제해 나눠 쓴다(REV-085 RV-282).
 - `Registry::matches`는 `targets`와 함께 `observe`도 대조한다.
 
 **분배(dispatcher 한 분배 안, MS-013 §5.1):**
@@ -1465,7 +1466,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 **링 형식:** 단일 생산자(dispatcher)·단일 소비자 비차단 링 두 개다. 항목 링(`CapturedRecord`)과 payload 바이트 링이다. 생산자는 payload를 먼저 게시한 뒤 항목을 게시한다. 소비자는 항목을 본 뒤에만 payload를 읽는다. 항목 순서가 링 일련번호다(단계 4 표시가 같은 순서를 공유).
 
-**RT 경로:** `Writer`·`Producer` 호출 경로는 바뀌지 않는다.
+**RT 경로:** `Writer`·`Producer` 코드는 바뀌지 않는다. 입구 등록(`Reservation::commit`)은 **선택된 target이 0일 때만** observe를 등록 시 확정한 채널 인덱스로 bank에서 읽는다. 파일 target이 있는 기존 경로에는 추가 조회가 없다(REV-085 RV-283).
 
 **시험 빌드 전용:** 보유 턴 계측(`SharedPermit` 태어난 턴, dispatcher 턴 수)은 crate 안 `cfg(test)`에만 있다. 제품 빌드의 구조체 크기와 `Plan`에 영향이 없다.
 

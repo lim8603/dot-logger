@@ -634,6 +634,11 @@ impl<'owner> Router<'owner> {
                 let bytes = observer::reservation_bytes(&observer_config)
                     .ok_or(RoutingError::Config(ConfigError::ArithmeticOverflow))?;
                 let budget = &observer_config.budget;
+                // The ledger must be this plan's external partition, shared
+                // by the session (REV-085 RV-282).
+                if budget.limit_bytes() != plan.config().memory.external_bytes {
+                    return Err(RoutingError::InvalidConfig);
+                }
                 let reservation = budget.reserve(bytes).map_err(|_| {
                     RoutingError::Config(ConfigError::BudgetExceeded {
                         resource: Resource::External,

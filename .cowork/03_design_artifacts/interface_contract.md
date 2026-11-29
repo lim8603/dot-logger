@@ -1416,3 +1416,53 @@ facade는 L=max(16384, 4K)로 baseline·final과 주기 관측 두 번의 여유
 viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고정 snapshot과 mono 반열린 구간을 가진다. viewer가 처리하는 `seek`는 cursor를 0으로 되돌리고 세대를 올린다. 최초 응답이 늦어도 snapshot은 유지하고 이전 페이지/출력은 폐기한다. 같은 세대의 blob을 논리 레코드 크기 상한 안에서 부분 읽기한다. 시간 및 데이터 프레임은 모두 session mono ns다. 터미널 `speed N/D`는 현재 재생 위치에서 양수 유리수 배속을 바꾼다.
 
 소켓당 페이지 하나, blob 하나, WS 대기 프레임 하나를 보유하며 한 재생 구간은 최대 4,096페이지다. WS 쓰기 기한은 S2와 같다. 이미 보낸 바이트는 시각 이동 뒤에도 소비처 이력에 남을 수 있다. 원격 스냅샷 TTL 및 실제 reader 수명은 기존 host 계약을 따른다. 재생 실패를 표시한 뒤 다음 `seek`에서 새 연결과 스냅샷을 연다. 스키마가 불일치한 채널은 광고를 회수하고 다른 채널은 계속 재생한다. `--replay-blob-bytes`의 상한은 16 MiB에서 전송 여유 1 KiB를 뺀 값이다. [ADR-014](adrs/ADR-014_viewer_live_websocket.md#s3-기록-재생-개정--2026-11-18) · [실행 가이드](../../crates/dot-logger-viewer/README.md#remote-recorded-playback)
+
+## 25. MS-013 출력 구성 — 2026-11-29~
+
+설계 원본은 [MS-013](../04_implementation/milestones/MS-013.md) §5·§6, 결정은 [ADR-017](adrs/ADR-017_output_model_copy_observer.md)이다. 이 절은 단계별 공개 계약만 적는다.
+
+### 25.1 core 복사 observer (TASK-049, 단계 1)
+
+**공개 변경(0.2 breaking, core만):**
+
+| 항목 | 계약 |
+|---|---|
+| `Route.observe: Option<u32>` | 이 채널의 기록을 복사할 observer ID. `None`이면 지금과 같다. 설정 갱신(`ConfigPatch.routes`)에서도 같은 필드로 revision마다 바꾼다 |
+| `RoutingConfig.observer: Option<ObserverConfig>` | 0.2는 observer 하나. `None`이면 지금 구성과 동작이 같다 |
+| `ObserverConfig { id, ring_records, ring_bytes, copy_bytes_per_turn, enabled, budget }` | `ring_records`: 링 기록 항목 수. `ring_bytes`: payload 바이트 영역. `copy_bytes_per_turn`: 턴당 복사 상한. `enabled`: 시작 때 스위치. `budget`: external 구획 장부(`QueryBudget`, 단계 2의 hub와 같은 장부를 쓴다) |
+| `Router::take_observer() -> Option<ObserverReader>` | 링 소비 쪽을 한 번만 꺼낸다. 두 번째부터, 그리고 observer가 없으면 `None` |
+| `ObserverReader` | `Send + 'static`(capture owner 수명과 무관). `try_next(&mut self, out: &mut [u8]) -> Result<Option<ObservedRecord>, ObserverReadError>` — `out`이 payload보다 작으면 `BufferTooSmall`이고 항목을 소비하지 않는다. `counts() -> ObserverCounts`, `backlog() -> Volume` |
+| `ObservedRecord { record: CapturedRecord, len }` | 입구 receipt·metadata·revision 그대로, `len` = `out`에 쓴 바이트 |
+| `Dispatcher::set_observer_enabled(bool)` · `Dispatcher::observer_counts() -> Option<ObserverCounts>` | 스위치는 dispatcher(host)만 바꾼다. 공개 스위치 API·명령 셀은 단계 4(§25.4) |
+| `ObserverCounts { observed, copied, ring_full, copy_budget_dropped, switched_off, output_failed }` · `Volume { records, bytes }` · `ObserverCounts::is_conserved()` | MS-013 §5.4 L1. `observed = copied + ring_full + copy_budget_dropped + switched_off + output_failed`(건수·바이트 각각). `output_failed`는 단계 2(네트워크 스레드 실패) 전까지 0 |
+| `QueryBudget: Clone` | 같은 external 장부를 observer와 단계 2 hub가 나눠 쓴다(복제는 같은 장부를 가리킨다) |
+| `Resource::External` | observer 링 예약이 external 구획을 넘을 때 `RoutingError::Config(ConfigError::BudgetExceeded { resource: External, .. })` |
+
+**시작 검증(`Router::new`·`CaptureOwner::new_tracked`의 `Registry`·설정 갱신 `State`가 같은 `RoutingConfig`로 판정):**
+
+- `Route.observe`는 `None`이거나 `RoutingConfig.observer`의 `id`여야 한다. observer 없이 `Some`이면 `InvalidConfig`.
+- `targets`가 비어도 **observer가 구성돼 있으면** 시작한다(네트워크 전용, MS-013 §5.1 경우표 ④). observer도 없으면 지금처럼 거절한다(①).
+- `ring_records ≥ 1`, `ring_bytes ≥ 가장 큰 기록`, `copy_bytes_per_turn ≥ 가장 큰 기록`(small·raw slot 최대). 아니면 `InvalidConfig`.
+- 링 예약 = payload 영역 `ring_bytes` + 항목 영역 `(ring_records + 제어 자리 5) × 항목 크기`. 제어 자리 5는 단계 4 표시 K = 4와 종료 표시 1을 위해 미리 잡는다. 예약은 `budget`에서 Router 수명 동안 잡고, 실패하면 `Resource::External`.
+- `Registry::matches`는 `targets`와 함께 `observe`도 대조한다.
+
+**분배(dispatcher 한 분배 안, MS-013 §5.1):**
+
+- 기록의 revision으로 `targets`와 `observe`를 정한다(설정 갱신 bank). observe 대상이고 observer가 있으면 그 기록은 「observed」다.
+- 이벤트 자리는 파일 target 수만큼만 예약한다. observer-only 기록은 이벤트를 쓰지 않는다(`Unrouted`를 내지 않음).
+- `SharedPayload`를 만든 뒤 파일 target에 먼저 분배하고, 이어서 같은 분배 안에서 복사한다. 판정 순서는 스위치 꺼짐 → `switched_off`, 턴 예산 초과 → `copy_budget_dropped`, 항목 또는 바이트 영역 부족 → `ring_full`, 아니면 복사 → `copied`다. 가장 오래된 항목은 지우지 않는다. observer는 guard를 받지 않으므로 원본 보유는 분배 1회를 넘지 않는다.
+- 파일 분배 결과(이벤트·`Capacity`·raw 회수)는 observer 유무·링 상태와 무관하다.
+
+**완료·손실(경우표):**
+
+| 경우(기록의 revision 기준) | core 이벤트 | 완료 셀 | 손실 계수 |
+|---|---|---|---|
+| ② `targets=[]`, `observe=None` | `Unrouted` | 0, 즉시 종결 | `NoRoute`(지금 그대로) |
+| ④ `targets=[]`, `observe=Some` | 없음 | 0, 즉시 종결 | 없음(어느 cause도 아님). `totals.records`에는 `assigned` 0으로 들어간다 |
+| ⑤ `targets ≥ 1`, `observe=Some` | 파일 target별 | 파일 target만 | 파일 target만 |
+
+- 파일 target이 0인 구성에서 sync를 요청하면 지금처럼 거절된다(`ControlError::InvalidConfig`). facade는 주기 sync를 생략한다(단계 2).
+
+**링 형식:** 단일 생산자(dispatcher)·단일 소비자 비차단 링 두 개다. 항목 링(`CapturedRecord`)과 payload 바이트 링이다. 생산자는 payload를 먼저 게시한 뒤 항목을 게시한다. 소비자는 항목을 본 뒤에만 payload를 읽는다. 항목 순서가 링 일련번호다(단계 4 표시가 같은 순서를 공유).
+
+**RT 경로:** `Writer`·`Producer` 호출 경로는 바뀌지 않는다.

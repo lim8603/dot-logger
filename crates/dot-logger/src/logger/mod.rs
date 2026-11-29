@@ -42,6 +42,7 @@ mod budget;
 mod event;
 mod health;
 mod host;
+mod output;
 mod preset;
 mod remote;
 #[cfg(feature = "tracing-adapter")]
@@ -554,7 +555,7 @@ pub enum PlanWarning {
 #[derive(Default)]
 pub struct LoggerBuilder {
     budget: Option<Budget>,
-    outputs: Vec<(PathBuf, Retention)>,
+    outputs: output::Outputs,
     channels: Vec<ChannelSpec>,
     writers: Vec<(String, Option<WriterQuota>)>,
     telemetry: bool,
@@ -590,7 +591,7 @@ impl LoggerBuilder {
     /// namespace is created inside it. May be called more than once.
     pub fn file_output(mut self, directory: impl AsRef<Path>, retention: Retention) -> Self {
         self.outputs
-            .push((directory.as_ref().to_path_buf(), retention));
+            .push_file(directory.as_ref().to_path_buf(), retention);
         self
     }
     /// Register a channel for records of type `T`, routed to every file output.
@@ -703,7 +704,7 @@ impl LoggerBuilder {
             None => vec![Missing::Budget],
             Some(budget) => budget::missing(budget, &quotas),
         };
-        for item in self.outputs.iter().flat_map(|(_, r)| r.missing()) {
+        for item in self.outputs.files().flat_map(|(_, r)| r.missing()) {
             if !missing.contains(&item) {
                 missing.push(item);
             }
@@ -735,7 +736,7 @@ impl LoggerBuilder {
         // Output targets per channel, 1-based like the core target IDs.
         let routes = channels
             .iter()
-            .map(|spec| route_targets(spec.outputs.as_deref(), self.outputs.len()))
+            .map(|spec| route_targets(spec.outputs.as_deref(), self.outputs.file_count()))
             .collect::<Result<Vec<_>, _>>()?;
         let storage: Vec<StorageChannel> = channels
             .iter()
@@ -757,7 +758,7 @@ impl LoggerBuilder {
                 })
             })
             .collect::<Result<_, StartError>>()?;
-        let retention: Vec<Retention> = self.outputs.iter().map(|(_, r)| *r).collect();
+        let retention: Vec<Retention> = self.outputs.files().map(|(_, r)| r).collect();
         #[cfg(feature = "remote")]
         let remote = match &self.remote {
             None => None,
@@ -848,7 +849,7 @@ impl LoggerBuilder {
             remote,
             ..
         } = self.resolve()?;
-        for (directory, _) in &self.outputs {
+        for (directory, _) in self.outputs.files() {
             if !directory.is_dir() {
                 return Err(StartError::Io(std::io::ErrorKind::NotFound.into()));
             }
@@ -938,7 +939,7 @@ impl LoggerBuilder {
             #[cfg(feature = "tracing-adapter")]
             sink,
         };
-        let shared = Arc::new(Shared::new(self.outputs.len(), self.telemetry));
+        let shared = Arc::new(Shared::new(self.outputs.file_count(), self.telemetry));
         #[cfg(feature = "remote")]
         shared.placed(remote_placed);
         // One request channel per event output, served by its IO thread.
@@ -965,7 +966,7 @@ impl LoggerBuilder {
             retention: derived.retention,
             marks,
             channels: storage,
-            outputs: self.outputs.iter().map(|(d, _)| d.clone()).collect(),
+            outputs: self.outputs.files().map(|(d, _)| d.clone()).collect(),
             tuning: derived.tuning,
             origin,
             shared: Arc::clone(&shared),

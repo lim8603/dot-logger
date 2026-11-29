@@ -2480,3 +2480,4 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **자동 총예산 구성:** total·output에 10% 올림 여유가 더해진다(예: l1 total +72~73, output +30~31).
   - **고정 총예산 구성:** total 불변, output −46.
 - **기록:** Apple 값 파싱에서 1.85.0 로그의 `failures:` 줄이 기대값과 실측값 사이에 끼어 처음엔 「두 툴체인이 다름」으로 보였다. 구성 이름만 받도록 고쳐 두 툴체인 값이 같음을 확인했다.
+- **CI:** `e806590` run `46247359177` **19/19 Pass**(2026-11-29 09:25~10:21 UTC, 3 OS × 2 Rust·exchange·audit·Miri). REV-085 종료 뒤 변경 확인(리뷰 세션, 새 지적 0건).

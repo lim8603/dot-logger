@@ -394,8 +394,9 @@ pub struct Router<'owner> {
     updates: Option<&'owner crate::control::config_update::State>,
     completion: Option<Completion<'owner>>,
     feedback: Feedback,
-    observer: Option<Box<observer::Observer>>,
-    observer_reader: Option<ObserverReader>,
+    // Both observer ends in one box: the router grows by one pointer only,
+    // so existing output reservations keep their margins (TASK-049 CI).
+    observer: Option<Box<observer::Slot>>,
 }
 #[derive(Clone, Copy)]
 struct Limits {
@@ -628,8 +629,8 @@ impl<'owner> Router<'owner> {
             }));
         }
         // The ring is charged to the external partition for the router's life.
-        let (observer, observer_reader) = match config.observer.take() {
-            None => (None, None),
+        let observer = match config.observer.take() {
+            None => None,
             Some(observer_config) => {
                 let bytes = observer::reservation_bytes(&observer_config)
                     .ok_or(RoutingError::Config(ConfigError::ArithmeticOverflow))?;
@@ -647,7 +648,10 @@ impl<'owner> Router<'owner> {
                     })
                 })?;
                 let (observer, reader) = observer::Observer::new(&observer_config, reservation);
-                (Some(Box::new(observer)), Some(reader))
+                Some(Box::new(observer::Slot {
+                    observer,
+                    reader: Some(reader),
+                }))
             }
         };
         let inputs = inputs
@@ -721,13 +725,12 @@ impl<'owner> Router<'owner> {
             completion,
             feedback: Feedback::new(feedback_capacity),
             observer,
-            observer_reader,
         })
     }
     /// The observer ring's reading side, once (API §25.1). `None` without an
     /// observer or after the first call.
     pub fn take_observer(&mut self) -> Option<ObserverReader> {
-        self.observer_reader.take()
+        self.observer.as_mut().and_then(|slot| slot.reader.take())
     }
 
     /// Share the output bytes remaining after concrete routing reservations.
@@ -810,7 +813,7 @@ impl<'owner> Router<'owner> {
                 updates: self.updates,
                 completion: self.completion,
                 feedback: &mut self.feedback,
-                observer: self.observer.as_deref_mut(),
+                observer: self.observer.as_deref_mut().map(|slot| &mut slot.observer),
             },
             readers,
         )

@@ -130,6 +130,13 @@ fn flatten(c: &ObserverCounts) -> [u64; 12] {
     })
 }
 
+/// The router's one boxed observer allocation: the dispatcher side and the
+/// reader until `Router::take_observer` hands it out.
+pub(crate) struct Slot {
+    pub(crate) observer: Observer,
+    pub(crate) reader: Option<ObserverReader>,
+}
+
 /// Dispatcher side, owned by the router.
 pub(crate) struct Observer {
     pub(crate) id: u32,
@@ -150,7 +157,7 @@ pub struct ObserverReader {
 
 /// External bytes one observer reserves: the payload area, the entry area
 /// with its control slots, the fixed ring headers and counters, and the boxed
-/// dispatcher side.
+/// slot holding both ends.
 pub(crate) fn reservation_bytes(config: &ObserverConfig) -> Option<usize> {
     config
         .ring_records
@@ -160,7 +167,7 @@ pub(crate) fn reservation_bytes(config: &ObserverConfig) -> Option<usize> {
         .checked_add(2 * size_of::<rtrb::RingBuffer<u8>>())?
         .checked_add(size_of::<Shared>() + 2 * size_of::<usize>())?
         // The boxed dispatcher side itself.
-        .checked_add(size_of::<Observer>())
+        .checked_add(size_of::<Slot>())
         .filter(|n| *n <= isize::MAX as usize)
 }
 

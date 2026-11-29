@@ -2455,3 +2455,28 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
     - 결과: `taskset -c 0` 8/8, 일반 8/8, 1.85.0 Pass. reader가 나뉜 payload의 뒷조각을 버리는 돌연변이에서 「intact payload」 단언이 실패한다.
   - **RV-292:** `done`을 drop guard(`DoneOnDrop`)로 세운다. 정상 종료와 producer panic 모두에서 reader가 끝나고 `thread::scope`가 반환한다. reader 루프 전체에도 제한(20 s)을 두었다. `go` 직후 producer panic을 주입한 판은 매달리지 않고 1 s 안에 실패로 끝났다(주입 되돌림). 정상 판은 CPU 1개 8/8·일반 8/8 Pass.
 
+
+<a id="ev-146"></a>
+### EV-146 — TASK-049 S5 CI 발견: macOS 예산 정확 맞춤 시험과 Router 크기, `Plan` 골든 최종값
+
+- **발견:** CI run `46242856341`(`8dbe850`)의 macOS 1.85.0·1.96.0에서 `tc_004_storage` 5개가 실패했다.
+  - 대상: `an_expired_written_record…` 등 SegmentWriter 두 개가 출력 예산을 정확히 나눠 쓰는 시험.
+  - 오류: `Budget { required: 126208, available: 126184 }`, 24 B 부족.
+  - 원인: Linux는 여유가 남았지만 Apple은 구조체 크기가 달라 원래 여유가 약 40 + 8k B(k = route 수)뿐이었다. Router +64 B·route +8 B가 그 여유를 넘었다.
+  - 이후 커밋(`73417f4`·`06ba9fd`·`7c7dc2c`·`3bc8cdb`)도 Router 크기가 같아 같은 결과가 예상되어 진행 중 실행 5개를 취소했다. `73417f4`의 Linux 동시 시험 실패는 RV-289에서 이미 고친 이전 판이다.
+- **조치(시험은 수정하지 않음 — TASK-049 S2 조건 「`tc_004_storage` 수정 없이」):**
+  - Router가 observer 두 끝을 **상자 하나**(`observer::Slot { observer, reader }`)에 담는다.
+  - Router 240 → 256 B(+16, `u128` 정렬)로, 이전 +64에서 줄었다. `take_observer`는 상자 안 reader를 꺼낸다. 예약은 `Slot` 크기를 센다.
+- **확인:**
+  - 임시 브랜치 `tmp/task049-golden-macos-2`(run `46247081057`, 확인 뒤 원격·로컬 삭제)의 macOS arm64 1.85.0·1.96.0에서 `tc_004_storage` 26/26 Pass.
+  - 로컬 두 Rust 각 773 Pass, Clippy Pass.
+- **`Plan` 골든 최종값(F1):**
+  - **재조정 경위:** `8dbe850`에서 고친 바이트를 단계 1 최종 후보 값으로 다시 맞췄다. F1 조건은 「단계 1에서 1회, 최종 바이트는 단계 1 후보에서 확정」이다. 단계 1 전(`1091484`) 대비 순변화는 1회이고, 바이트가 아닌 필드는 6개 구성 모두 같다(스크립트 단언).
+  - **단계 1 전 대비 순변화(Linux와 macOS arm64 동일 산식):** Δrequired = 16(Router) + 40(설정 bank `State`) + 10n.
+    - n=1 구성: +66
+    - l1_tracing(n=2): +76
+    - explicit_three_outputs(n=3): +86
+  - **control:** Δcontrol = 40 + 2n(+42·+44·+46).
+  - **자동 총예산 구성:** total·output에 10% 올림 여유가 더해진다(예: l1 total +72~73, output +30~31).
+  - **고정 총예산 구성:** total 불변, output −46.
+- **기록:** Apple 값 파싱에서 1.85.0 로그의 `failures:` 줄이 기대값과 실측값 사이에 끼어 처음엔 「두 툴체인이 다름」으로 보였다. 구성 이름만 받도록 고쳐 두 툴체인 값이 같음을 확인했다.

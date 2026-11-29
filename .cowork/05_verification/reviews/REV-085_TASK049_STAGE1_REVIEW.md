@@ -5,11 +5,11 @@
 | 일자 / 리뷰어 | 2026-11-29 / Codex |
 | 대상 | [요청서](REV-085_REQUEST.md), main 문서 `4d152bc`, 제품·시험 `1091484..8dbe850`(S2 `65ba8a1`), API §25.1·EV-144 |
 | 종합 판정 | **Conditional** |
-| 상태 | **Resolved**(2026-11-29 — RV-280~290 조치 확인됨, RV-291 조치. 리뷰 세션 확인 뒤 Closed) |
+| 상태 | **Open**(2026-11-29, RV-280~291 조치 확인, RV-292 P3 Open) |
 
 ## 1. 요약정리
 
-**최초 P1 1건, P2 4건, P3 3건.** 첫 조치 재확인에서 P2 2건과 P3 1건(RV-288~290), 두 번째에서 P3 1건(RV-291)을 추가했다. Registry는 같은 채널의 observe 유무만 비교한다. 그래서 Router에 observer가 없는 구성에서도 설정 bank가 observer를 활성화하는 패치를 받아, 수락한 기록을 내보낼 곳과 손실 계수가 모두 없는 상태를 만들 수 있다. 외부 예산은 다른 계획의 장부로 우회할 수 있고, reader가 링을 보유하는 동안 먼저 반환될 수도 있다.
+**최초 P1 1건, P2 4건, P3 3건.** 첫 조치 재확인에서 P2 2건과 P3 1건(RV-288~290), 이후 재확인에서 P3 2건(RV-291·292)을 추가했다. Registry는 같은 채널의 observe 유무만 비교한다. 그래서 Router에 observer가 없는 구성에서도 설정 bank가 observer를 활성화하는 패치를 받아, 수락한 기록을 내보낼 곳과 손실 계수가 모두 없는 상태를 만들 수 있다. 외부 예산은 다른 계획의 장부로 우회할 수 있고, reader가 링을 보유하는 동안 먼저 반환될 수도 있다.
 
 | 확인 | 결과 |
 |---|---|
@@ -58,6 +58,7 @@
 | RV-289 | P2 | [tc_015_observer.rs:871](../../../crates/dot-logger/tests/tc_015_observer.rs#L871), [tc_015_observer.rs:921](../../../crates/dot-logger/tests/tc_015_observer.rs#L921) | 동시 시험의 복사 건수와 포화 단언이 스케줄링에 의존해 정상 구현에서 실패함 | 신호를 주고받아 wrap·포화·관측을 각각 만들고 마지막 항목까지 동일한 검증을 실행 | 수용 — 신호 기반 포화·종료 뒤 검증, CPU 1개 Pass | Resolved |
 | RV-290 | P3 | [completion/mod.rs:361](../../../crates/dot-logger/src/completion/mod.rs#L361), [capture/mod.rs:317](../../../crates/dot-logger/src/capture/mod.rs#L317) | 같은 observer를 선언하더라도 초기 route가 다른 ID를 가리키면 설정 갱신이 이를 수락 | 초기 route의 `Some(id)`를 configured ID까지 대조 | 수용 — route별 ID 대조·단언 | Resolved |
 | RV-291 | P3 | [tc_015_observer.rs:940](../../../crates/dot-logger/tests/tc_015_observer.rs#L940) | 초기 포화는 제어하지만 이후 소비 진행과 payload wrap을 보장하지 않으며, 포화 계수 회귀 시 시험이 끝나지 않을 수 있음 | 생산·소비 진행을 제한 시간과 함께 동기화하고 실제 payload wrap을 단언 | 수용 — 제한 시간 진행 신호·링 8바퀴·split 직접 단언 | Resolved |
+| RV-292 | P3 | [tc_015_observer.rs:920](../../../crates/dot-logger/tests/tc_015_observer.rs#L920), [tc_015_observer.rs:963](../../../crates/dot-logger/tests/tc_015_observer.rs#L963) | 생산자 panic 시 reader가 종료 신호를 받지 못해 scoped join이 끝나지 않음 | 실패로 스코프를 빠져나갈 때도 종료를 알리고 reader의 대기에 상한을 적용 | 대기 | Open |
 
 ### 상세 내역
 
@@ -106,3 +107,7 @@
 
 수용했다. 동시 시험의 1단계 채움에 상한을 두었다. 2단계는 링이 차면 reader 진행을 제한 시간 안에서 기다리고, 복사 바이트가 67 B 링을 8바퀴 돌 때까지 진행한다. reader가 링 끝에서 나뉜 기록을 직접 세어 ≥ 1을 단언한다. CPU 1개 8/8·일반 8/8 Pass이고, 뒷조각을 버리는 돌연변이에서 실패한다(EV-145 후속 조치).
 
+### [리뷰어] RV-291 재확인 (2026-11-29, Codex)
+
+- **RV-291:** `7c7dc2c`는 초기 포화 확인 횟수와 생산 단계 대기 시간을 제한하고, 소비 신호로 생산을 재개한다. 소비자가 실제 바이트 오프셋으로 링 끝 분할을 세고 해당 payload까지 검사한다. Rust 1.96.0 격리 worktree에서 all-features observer 15개와 core 골든 4개가 통과했다. 동시 시험은 일반 12/12회, CPU 1개 고정 12/12회 통과했다.
+- **RV-292:** `go` 이후 reader는 `done`이 참일 때만 읽기 루프를 종료한다. 생산자의 `turn().unwrap()` 실패 또는 10초 진행 단언 실패는 `done.store(true, …)`보다 앞에서 panic을 낸다. 그 경우 `thread::scope`가 reader를 기다리고, reader는 비어 있는 링을 계속 읽으며 양쪽이 끝나지 않는다. 임시 시험에서 `go` 직후 생산자 panic을 주입하니 panic 메시지가 출력된 뒤에도 프로세스가 종료되지 않아 외부 3초 제한으로 중단했다. 정상·실패 양쪽에서 reader 종료 신호를 보장하는 drop guard와 유한 대기를 사용하면 회귀 시 시험이 스스로 실패를 보고할 수 있다.

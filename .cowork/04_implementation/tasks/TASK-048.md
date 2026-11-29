@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-11-29 |
-| 다음 액션 | S3 spike ③(명령 CAS·제어 영역) |
+| 다음 액션 | S4 spike ④(호출자 감독 종료) |
 | 의존 | TASK-041(Q1) |
 | 예상 소요 | 3~4 인일 |
 
@@ -24,7 +24,7 @@
 |---|---|---|---|
 | S1 | 레거시 골든 | 대표 구성의 `Plan` 산식, 출력 ID·sync/barrier 순서, 부분 쓰기 tap prefix, 시작 실패 정리, 파일 내구성을 고정하는 시험이 지금 코드에서 두 Rust Pass. 단계 1·2는 이 시험을 **수정하지 않고** 통과해야 한다(예외: 아래 F1 결정의 `Plan` 예약 바이트 1회 갱신) | Done(2026-11-28) — 골든 6개, [EV-137](../../05_verification/verification_evidence.md#ev-137). CI `2017ae3` run `46153930518` 19/19(macOS 실측 `Plan` 값 포함) |
 | S2 | spike ①②⑤ — observer 복사·예산·경우표 | 제품 코드 밖(spike 브랜치, 병합 안 함)에서 확인: dispatcher 분배 안 복사의 `SharedPayload` 수명 0턴, tracked target 0개 구성의 completion·sync·loss bank 동작(K12), 복사 예산 드롭, §5.1 경우표 ①~⑤(혼합 구성의 ② 채널 불변 포함). 판정을 EV에 기록 | Done(2026-11-29) — ①②⑤ 합격, [EV-139](../../05_verification/verification_evidence.md#ev-139). 로컬 spike `8b4d7f3`(병합·push 안 함). **F1: 설계의 `Route.observe`·Router 필드가 골든 `Plan` 예약 바이트를 바꿈(+88~106 B, 6/6 구성, 산식 값 불변) → 2026-11-29 Human 승인(A안, 아래)** |
-| S3 | spike ③ — 명령 CAS·제어 영역 | §5.6 명령 결과표 경로별 결과 하나, CAS 직후 host 정지 → 기한 + 100 ms 반환·재개 뒤 효과 1회, 커밋 전 host 종료 → `WorkerFailed`·효과 0, epoch 게시 전후 host 종료 → `HostFailed`/`Applied`, IO panic(`worker_failed`만) 중 `Committed` → `Applied` | Planned |
+| S3 | spike ③ — 명령 CAS·제어 영역 | §5.6 명령 결과표 경로별 결과 하나, CAS 직후 host 정지 → 기한 + 100 ms 반환·재개 뒤 효과 1회, 커밋 전 host 종료 → `WorkerFailed`·효과 0, epoch 게시 전후 host 종료 → `HostFailed`/`Applied`, IO panic(`worker_failed`만) 중 `Committed` → `Applied` | Done(2026-11-29) — 6개 조건 합격, [EV-140](../../05_verification/verification_evidence.md#ev-140). 로컬 spike `d0fd480`(독립 모델, 병합·push 안 함). 돌연변이 4개 검출, 결정적 훅 필요성 확인 |
 | S4 | spike ④ — 호출자 감독 종료 | §7 단계 0 ④ 목록 전부(무보고 host → `Unresponsive`, `finish` 실패·지연, `finish` 대기 중 host 기한 보고 1회, 봉인 잠금 실패 턴, 발행 셀 기록 전 IO 정지, 네트워크 스레드 panic의 host 정산, 회수 지연, 모드 4종의 `Closed` 조건과 보고 값) | Planned |
 | S5 | H6 1차 판정·기준선 | §8.2 H6 프로필로 P, 0.8P, 포화 감소 측정(tmpfs, SSD 쓰기 0, 30분 이내). Windows·macOS 새 스레드 대기 방식의 깨우기 측정. legacy tap 처리량 기준선. **go/no-go를 Human에게 보고**(탈락하면 단계 1 전에 설계 재검토 → 정정 ADR) | Planned |
 | S6 | 마감·재산정 | spike 결과로 단계 1~5 인일·스텝을 다시 산정해 MS-013·TASK-049~053 갱신. 골든 커밋, 두 Rust 회귀·Clippy·CI Pass, EV, 자가검토 | Planned |

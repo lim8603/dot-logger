@@ -2192,3 +2192,36 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **F1 교차 검토(2026-11-29, 같은 프로젝트 GPT 세션):** A안(단계 1 observer 도입 때 `required`·`total`·`output` 기대값 1회 갱신) 권고로 의견 일치. 추가 조건 제안: 기대값은 제품 `size_of` 산식을 재사용하지 말고 고정값으로 두되 타입별 크기 차이 × 수량과 예산 파급(고정 총예산은 그대로, 자동 총예산은 필요량과 여유 올림을 각각 대조)을 독립 리뷰에 남김. `control`은 `Registry::required` 등에서 실제 차이가 입증될 때만 포함(spike의 `RoutePlan.observe`는 control에 들어가지만 이번 6개 구성에서 차이 0). 나머지 필드·비교 방식·다른 골든·기존 회귀는 그대로. 새 값은 macOS arm64 포함 CI 두 Rust로 확인. 최종 바이트는 spike 수치가 아니라 단계 1 후보에서 확정.
 - **기타 한계(단계 1로 넘김):** observe는 초기 route에서 고정(설정 갱신 revision별 observe 미구현 — 단계 1은 revision bank에 둘 것), 링 예약을 메모리 예산에 넣지 않음(단계 2 external), `Registry::matches`가 observe를 비교하지 않음, 링 쓰기가 `write_chunk`(0 채움) + 바이트 반복 복사(H6 측정 전 `copy_from_slice`로 바꿀 것), 보유 턴 계측은 단계 1에서 crate 안 `cfg(test)` 단위 시험으로 옮겨 제품 크기에 영향이 없게 할 것.
 - **쓰기량·시간:** tmpfs·SSD 측정 없음(빌드·시험만, 각 실행 1분 이내).
+
+<a id="ev-140"></a>
+### EV-140 — TASK-048 S3 spike ③: 전송 스위치 명령 CAS·제어 영역(MS-013 §5.6)
+
+- **대상:** 로컬 spike 브랜치 `spike/task-048-s2-observer` `d0fd480`(S2 `8b4d7f3` 위, **병합·push 안 함**). 제품 코드 변경 없음. `crates/dot-logger/tests/spike_048_switch.rs` — §5.6 명령 프로토콜의 독립 모델. 들어 있는 것:
+  - 명령마다 상태 셀 하나(`u64` = 태그 + epoch). 모든 결과는 `Pending`(또는 `Committed`)에서 나가는 CAS 한 번으로 정해진다.
+  - host 처리 순서 ①~⑦: 커밋 CAS → observe 변경·표시(제어 영역 −1)·receipt 기록 → **epoch 게시를 마지막에** → `Applied`.
+  - 호출자: 기한 취소 CAS, `Committed` 유예 100 ms.
+  - 셀을 host 밖에서 종결하는 근거는 host 전용 `host_exited` 하나다. host.rs처럼 `catch_unwind` 밖에서, 반환·unwind가 모두 끝난 뒤 세운다. 대기자는 깨우기 신호를 받고, 보조로 10 ms마다 다시 확인한다.
+  - `switch_status`의 epoch 판별, 명령 자리 5개(큐 4 + 처리 중 1), 종결 이력 8개, 제어 영역 K = 4.
+  - host 각 단계(결정 전·커밋 CAS 직전·커밋 뒤·epoch 게시 전·게시 뒤)에 멈춤·panic 훅(1회용).
+  - 모든 `set()` 반환에서 「기한 + 100 ms + 일정 여유 40 ms」 이내를 단언.
+- **판정 — S3 종료 조건 6개 모두 합격(시험 12개):**
+
+| S3 조건 | 시험 | 결과 |
+|---|---|---|
+| §5.6 결과표 경로별 결과 하나 | `s3_every_path…`, `s3_deadline_paths…` | ⑤ 변경 `Ok{epoch 1, changed}`, ② 같은 상태 `Ok{changed: false}`(CAS, 효과 0), ③ 제어 영역 K개 소진 뒤 `Busy`·미적용(네트워크가 1자리 회수하면 다음 변경 성공), ① `closing`·`worker_failed` → `Closing`, ④ host가 먼저 기한 초과를 봄 → `Cancelled`(호출자는 `Timeout`), 호출자 기한 → `Timeout`·이후 host 재개해도 효과 0 |
+| CAS 직후 host 정지 → 기한 + 100 ms 반환·재개 뒤 효과 1회 | `s3_host_stalls_right_after_commit_cas…` | 기한 50 ms에서 `Err(Committed{id, 1})`(유예까지 대기, ≥ 150 ms·상한 안), 그동안 효과 0·`status = Committed`, host 재개 → `Applied{1}`·효과 정확히 1 |
+| 같은 상태 응답과 취소 경합의 결과 하나 | `s3_same_state…race`, `s3_change…race`, `s3_caller_cancel_inside_the_host_decision_window…` | 무작위 3,000회 × 2(10회 반복): 같은 상태 Ok 약 2,985·Timeout 12~17, 변경 Ok 약 2,780·Timeout 208~230. 반환값과 셀 최종 상태가 늘 일치하고 효과는 Applied일 때만 생긴다. 결정적 판(host가 판정한 뒤 자기 CAS 직전에 멈춘 사이 호출자가 취소): 셀은 `Cancelled` 그대로, 효과·epoch 0 |
+| 커밋 전 host 종료 → `WorkerFailed`·효과 0 | `s3_host_exit_before_commit…` | 기한 5 s인데 200 ms 안에 `WorkerFailed`. host가 죽은 뒤 넣은 명령도 50 ms 안에 `WorkerFailed`. 효과 0 |
+| epoch 게시 전후 host 종료 → `HostFailed`/`Applied` | `s3_host_exit_before_epoch…`, `s3_committed_returned_then_host_dies…` | 게시 전 panic → `Err(HostFailed{id, 1})`, `status = HostFailed`, epoch 0. observe는 이미 바뀜(§5.6 문서대로 부분 효과). 게시 뒤 ⑦ 전 panic → `Ok(Applied)`. `Committed`를 받은 뒤 host가 죽은 경우 `switch_status`: 커밋 뒤 → `HostFailed`, 게시 뒤 → `Applied`(두 번 조회해도 같음) |
+| IO panic(`worker_failed`만) 중 `Committed` → host가 `Applied` | `s3_io_panic_sets_only_worker_failed…` | host가 커밋 뒤 멈춘 사이 `worker_failed`를 세움 → 60 ms 뒤에도 셀은 `Committed`(호출자가 바꾸지 않음), host 재개 → `Ok(Applied)`·효과 1. 이어서 낸 새 명령 → `Closing` |
+| (보관) 미종결 5개 → `Busy`, 이력 교체 → `Unknown`·epoch 판별 | `s3_five_unterminated…`, `s3_history_eviction…` | 처리 중 1 + 큐 4에서 6번째 요청이 5 ms 안에 `Busy`, 풀리면 5개 모두 종결. 명령 9개 뒤 첫 명령은 `Unknown`, 현재 epoch ≥ 그 명령의 e → 게시 완료로 판별 |
+
+- **검출력(돌연변이 4개, 확인 뒤 되돌림):** 각각 시험 1개 이상이 실패했다 — ① host가 커밋을 CAS 대신 store로 함 ② host가 ②를 store로 함 ③ 호출자가 `worker_failed`도 종료 증거로 씀 ④ `switch_status`가 epoch 판별 없이 `HostFailed`. ①·②는 처음에 무작위 경합 시험만으로는 **살아남았다**: host가 셀을 확인한 뒤 CAS하기 전의 틈이 좁기 때문이다. 결정적 훅 시험을 추가한 뒤에 잡혔다.
+- **반복:** 12개 시험 10회 연속 Pass(각 약 1.0 s). Clippy(`-D warnings`)·fmt Pass. Rust 1.96.0, Linux RT 커널, AI 세션 작업 중 실행.
+- **단계 4로 넘기는 것:**
+  - **결정적 시험 훅 필요:** host 쪽 「판정 뒤 자기 CAS 직전」·「커밋 직후」·「epoch 게시 직전·직후」 네 곳에 시험 빌드 전용 멈춤·panic 훅을 둔다. 무작위 경합만으로는 CAS 누락을 잡지 못한다(위 ①·②).
+  - **receipt 게시 순서:** ②는 `Applied` CAS 전에, ⑤는 epoch 게시 전에 receipt를 Release로 기록해야 한다. 호출자와 `host_exited` 정산자는 `Applied`를 본 뒤에만 receipt를 읽는다.
+  - **취소된 셀:** 호출자가 취소에 이기면 큐에서 그 셀을 빼서 자리를 비운다. host는 꺼낸 셀이 이미 종결이면 건너뛴다. `Cancelled`는 이력에 넣지 않는다(조회 대상 아님).
+  - **반환 상한 시험:** 여유 40 ms를 두고 단언했다. RT·CI 환경의 여유 값은 단계 4에서 정한다.
+- **한계:** 모델은 host.rs·observer 링·표시 frame·wire와 연결하지 않았다. 제어 영역은 계수기로, 표시 소비는 `net_consume`으로 흉내 냈다. 링 일련번호 fence·구독 큐 순서·End frame은 단계 4 시험 목록(§5.6)에 그대로 남는다.
+- **쓰기량·시간:** 디스크 측정 없음, 시험 실행 각 1분 이내.

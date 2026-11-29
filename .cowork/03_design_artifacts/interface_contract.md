@@ -1471,3 +1471,83 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 **시험 빌드 전용:** 보유 턴 계측(`SharedPermit` 태어난 턴, dispatcher 턴 수)은 crate 안 `cfg(test)`에만 있다. 제품 빌드의 구조체 크기와 `Plan`에 영향이 없다.
 
 **구현(2026-11-29, TASK-049 S3·S4):** `routing/observer.rs`, `routing/mod.rs`(Router·Dispatcher), `completion/mod.rs`(`RoutePlan.observe`·`matches`·④ 종결), `control/config_update.rs`(bank별 observe, patch 검증), 시험 `tests/tc_015_observer.rs`·`routing/observer_tests.rs`.
+
+### 25.2 facade 네트워크 출력·보고·종료 (TASK-050, 단계 2)
+
+**상태:** S0 계약 초안(2026-11-29). 설계 원본은 MS-013 §5.1~5.4·§5.8~5.10·§6이고, 이 절은 그 결정을 facade 공개 표면으로 옮긴다. 이름·의미는 MS-013 승인 범위 안이고, 타입 모양(필드 묶음)은 S1~S5 구현 중 바뀔 수 있다. 바뀌면 이 절을 먼저 고친다. `#[non_exhaustive]` 이관(Q7)은 아래 「Q7」 표의 권고대로 **2026-11-29 Human 승인**.
+
+**공개 변경(0.2 breaking, facade):** 모든 네트워크 항목은 feature `remote` 아래다(`remote()`와 같음).
+
+| 단계 | 항목 | 계약 |
+|---|---|---|
+| S1 | `LoggerBuilder::network_output(self, name: &str, output: NetworkOutput) -> Self` | 네트워크 출력 1개 선언(H4). core에는 `RoutingConfig.observer`(ID 0)와 route별 `observe`로 내려간다(§25.1). 그 서버가 관리 요청(GetStatus, 레벨·샘플링 ApplyConfig)도 맡는다 |
+| S1 | `NetworkOutput` | 필드 비공개 builder. `new(server: ServerConfig)`, `limits(RemoteLimits)`(생략하면 지금 `remote()`의 결정적 규칙), `ring(records: usize, bytes: usize)`(생략하면 구독 하나의 창 = `subscription_records`·`subscription_bytes`), `copy_bytes_per_turn(bytes)`(생략하면 `bytes_per_turn`), `enabled(bool)`(시작 스위치, 기본 `true`. 실행 중 스위치는 단계 4), `loss_file(path, max_bytes)`(S5). ACK 옵션 없음(H1) |
+| S1 | `LoggerBuilder::file_output_named(self, name: &str, directory, retention) -> Self` | 이름 있는 파일 출력. `file_output`(이름 없음)과 섞어 쓸 수 있고, 둘 다 파일 index(선언 순서)를 받는다 |
+| S1 | `ChannelOptions::outputs_named(self, names: &[&str]) -> Self` | 모든 종류 출력을 이름으로 고른다. 같은 채널에 `outputs(&[usize])`와 함께 쓰면, 또는 비거나·중복·모르는 이름이면 `StartError::InvalidOutputs` |
+| S1 | `Missing::FileOutput` → `Missing::Output` | 어떤 종류의 출력도 없음(§5.1 경우표 ①) |
+| S1 | `StartError::Conflict` | `network_output` 2회, 또는 `remote()`/`remote_with()`와 함께 선언 |
+| S1 | 이름 규칙 | 빈 이름·출력 사이 이름 중복은 `StartError::Duplicate`(채널·writer 이름과는 따로 센다) |
+| S2 | `Health.network: Option<NetworkHealth>` | 네트워크 출력이 없으면 `None`(legacy tap 구성 포함) |
+| S2 | `Health.durability: Durability` | `Durability::File { sync_every: Duration }` 또는 `Durability::None`(파일 출력 없음, §5.8) |
+| S2 | `Degradation::OutputLosing` | 네트워크 출력 스레드 실패(그 출력만 Failed, 이후 복사는 L1 `output_failed`), `loss_file` 쓰기 오류. 전역 `worker_failed`·`Failure::IoPoisoned`는 켜지 않는다(IoPoisoned는 파일 한정) |
+| S2 | `NetworkHealth` | `failed: bool`, `stale: bool`, `saturated: bool`, `observed: ObserverCounts`(L1, core 타입 재사용), `ring: RingCounts`(L2), `subscriptions: SubscriptionCounts`(L3, 끝난 구독 포함 누적), `recent: Vec<SubscriptionReport>`(활성 + 최근 끝난 8개), `retired: u64`(상세가 빠진 끝난 구독 수), `loss_file_coarsened: Option<u64>`, `loss_file_dropped: Option<u64>`(`loss_file`이 없으면 `None`) |
+| S2 | `RingCounts` | `copied = dispatched + no_subscriber + abandoned + ring_pending`(각 `Volume`). `is_conserved()` |
+| S2 | `SubscriptionCounts` | L3 누적: `targeted = filtered + offered + not_offered + offer_pending`, `offered = gap + too_large + adapter_failed + enqueued`, `enqueued = cut + sent + in_queue`, `sent = acked + unacked + ack_pending`(각 `Volume`, 구독 사본 단위). `is_conserved()` |
+| S2 | `SubscriptionReport` | `id: u64`(재연결은 새 ID), `ended: bool`, `counts: SubscriptionCounts` |
+| S3 | `Plan.sync_every` | 파일 출력이 없으면 `Duration::ZERO`(「주기 sync 없음」) |
+| S3 | `PlanWarning::Unused(Missing)` | 쓰이지 않는 값을 받았다. 0.2에서는 파일 출력 없이 `sync_every`를 준 경우(`Unused(Missing::SyncEvery)`)뿐 |
+| S4 | `FacadeReport.network: Option<NetworkReport>` | 네트워크 출력이 없으면 `None` |
+| S4 | `FacadeReport.files_closed_at: Option<Instant>` | 모든 IO 발행 셀이 `Published`일 때 그중 최대 `at`(마지막 `finish` 반환 직후의 단조 시각). 그 밖, 그리고 파일 출력이 없으면 `None` |
+| S4 | `FacadeReport.files_late: Option<bool>` | `Some(at > 기한)`(모두 `Published`), `None`(`Pending` 남음 또는 `Failed`). 파일 출력이 없으면 `Some(false)` |
+| S4 | `NetworkReport` | `counts: NetworkHealth`(host가 직접 읽은 값이라 `stale`은 늘 거짓), `finalized: bool`, `reclaimed: bool` |
+| S4 | `FacadeReport::files_complete()` | `core.is_success()` && 모든 셀 `Published` && `files_late == Some(false)`. 파일 출력이 없으면 셀 항은 공허 참 |
+| S4 | `FacadeReport::files_settled()` | `!core.is_success()` \|\| 어느 셀 `Failed` \|\| `io_failed` \|\| 모든 셀 확정. 참이 된 뒤 `files_complete()`는 바뀌지 않는다(단조) |
+| S4 | `FacadeReport::network_loss() -> Option<Volume>` | 사고성 손실 합(L1 `ring_full + copy_budget_dropped + output_failed`, L2 `no_subscriber + abandoned`, L3 `gap + too_large + adapter_failed + not_offered + cut`, 그리고 `unacked`). `switched_off`·`filtered`는 정책 생략이라 넣지 않는다. 네트워크 출력이 없으면 `None`. L1·L2는 원본, L3는 사본 단위라 합은 「사건 수」이고 고유 기록 수가 아니다(rustdoc 명시) |
+| S4 | `FacadeReport::is_lossless()` | `files_complete()` && (네트워크 출력 없음 \|\| (`finalized` && `network_loss()` 0)). 네트워크 전용도 참이 될 수 있다 |
+| S4 | `FacadeReport::is_success()` | `files_complete()`와 같다(지금 식의 `!worker_failed`·`!io_failed`는 셀에 흡수, 필드는 진단용으로 유지). 네트워크는 `is_lossless()`(H1) |
+| S5 | `NetworkOutput::loss_file(path, max_bytes)` | 선택 로컬 손실 요약 파일(디스크 쓰기 명시 옵션) — 1초 버퍼 최대 1,024 구간(넘으면 합치고 `loss_file_coarsened`), 별도 기록 스레드·4초분 비차단 큐(차면 `loss_file_dropped`), `max_bytes` 회전, 오류는 `Degraded(OutputLosing)` |
+
+**선언과 기본 경로(S1, H5·C5):**
+
+- 출력 미지정 채널과 `tracing` 채널은 파일 출력이 있으면 모든 파일 출력, 없으면 모든 출력(= 네트워크)으로 간다. 파일과 네트워크가 함께 있으면 네트워크로 보낼 채널은 `outputs_named`로 지정한다. 그래서 기존 구성에 `network_output`만 더하면 파일 트래픽은 그대로다.
+- `outputs(&[usize])`는 파일 index만 가리킨다(기존 의미). `outputs_named`가 네트워크를 고르면 그 채널 route는 `observe = Some(0)`이 된다. 네트워크만 고른 채널은 §25.1 경우표 ④(observer-only)다.
+- `remote()`만 쓴 구성은 지금과 완전히 같다(첫 파일 출력 tap). 네트워크 출력이 있으면 tap은 만들지 않는다.
+- 같은 세션의 `QueryBudget::new(plan)` 하나를 observer와 hub가 복제해 나눠 쓴다(§25.1).
+
+**네트워크 출력 스레드와 hub 회계(S2, §5.4):**
+
+- 스레드 하나가 `ObserverReader`를 비우고 구독 큐로 나눈다. 대기는 **이벤트 깨우기**다: host는 그 턴에 링에 게시했을 때만 `unpark`를 1회 하고, 시간 대기는 보조다(K11, EV-143).
+- L2·L3 계수 전이는 모두 hub 잠금 안이다(항목 시작·구독별 offer·항목 끝, remote 스레드의 송신·ACK, 감독 정산). 구독 큐 기록 상태 `queued` → `partial` → `sent` → `acked`, 구독이 끝나면 `in_queue` → `cut`, `ack_pending` → `unacked`.
+- `Health` 읽기는 묶음별 seqlock, 최대 3회 시도. 실패하면 마지막 정상 스냅샷과 `stale: true`. 정상 스냅샷에서 단계 안 등식(순간값 포함)이 성립하고, 단계 사이(L1→L2→L3)는 순간 차이가 있을 수 있다. 계수는 `u64` 포화 덧셈이고 넘치면 `saturated: true`.
+- 최종 보고에서 `finalized`가 참이면 모든 누적식이 성립하고 순간값(`ring_pending`·`offer_pending`·`in_queue`·`ack_pending`)이 0이다.
+
+**네트워크 전용(S3, §5.8·§5.10):** 파일 IO 0(디렉터리 생성 없음), `directories()` 빈 목록, `Health.durability = Durability::None`, `Plan.sync_every = ZERO`, `drop_deadline`은 여전히 필요, `mark_event`·`release_event`는 `EventError::NotConfigured`, 파일 target 0이라 facade는 주기 sync를 생략한다. 시작 예약 합계(§5.10 목록)가 `Budget::memory_bytes`를 넘으면 `StartError::Budget`. 네트워크 예약은 `Plan.required_bytes`·`Plan.memory`의 external 구획에 들어간다. 항목별 값을 `Plan` 필드로 보일지는 S3에서 정한다(새 이름 항목 없이 필드만 — 표면 예산).
+
+**종료(S4, §5.9):** `Logger::shutdown(deadline)`의 반환 타입·수신 상한(기한 + `REPORT_GRACE`)·`Incomplete` 최대 1회·`PendingShutdown::wait` 의미는 그대로다. 바뀌는 것은 「`Closed` = 구성된 자원만 기다림」과 위 보고 값이다.
+
+| 구성 | `Closed`가 기다리는 것 | 보고 값 |
+|---|---|---|
+| 파일만 | core Closed, 모든 IO 셀 종결, IO 스레드 join | `network = None`, `is_lossless() = files_complete()` |
+| 파일 + legacy tap | 위 + tap 리스너 스레드 join | 위와 같음(tap 사본은 회계 밖) |
+| 파일 + 네트워크 | 파일 쪽 + `finalized` && `reclaimed` | 둘 다 채움 |
+| 네트워크만 | core Closed + `finalized` && `reclaimed` | `files_closed_at = None`, `files_late = Some(false)`, `files_complete() = core.is_success()`, `files_settled()` 참 |
+
+- host 루프는 비차단이다: 스레드 핸들은 매 턴 `is_finished()`를 보고 join하고, 발행 셀은 이벤트 없이 직접 읽고, 봉인 잠금은 `try_lock`만 쓴다. 봉인을 못 잡은 턴은 다음 턴에 다시 한다(RV-270). 그래서 `finish`·hub 정리를 기다리는 동안에도 기한 보고를 1회 보낼 수 있다.
+- 네트워크 스레드가 `NetworkFinalized` 없이 끝나면 host가 감독 정산(생산 닫기 → 봉인 → 위치 정산 → 게시, 멱등)을 하고 join한다. 실행 중 실패도 같은 경로이고 그 출력만 Failed다.
+- `Shutdown::Incomplete`는 「core 또는 구성된 파일 IO·네트워크 출력·legacy tap의 종료 조건 미충족」이다. 파일 성공은 `report.files_complete()`로, 미확정이면 `files_settled()`가 거짓이다.
+- `Detached`(pending을 버림) 뒤 네트워크 스레드·runtime은 그 logger 예산을 놓을 때까지 남는다. 같은 프로세스에서 새 logger를 시작하면 프로세스 전체로는 일시적으로 합쳐질 수 있다(rustdoc 명시).
+
+**Q7 `#[non_exhaustive]` 이관 비용(S0 실측, 2026-11-29):** 아래 후보 20개 타입에 임시로 붙이고 `cargo check --workspace --all-targets --all-features`로 저장소 안 사용처(tests·examples·CLI·viewer·client)를 셌다. 작업 트리는 되돌렸다. dot-probe는 아직 dot-logger를 쓰지 않는다(TASK-026 전). crate 안(`src/`) 코드는 속성의 영향을 받지 않는다.
+
+| 묶음 | 타입 | 저장소 안 깨진 곳 | 0.2에서 어차피 깨지나 | 권고 |
+|---|---|---|---|---|
+| facade 보고·오류 | `Health`·`OutputHealth`·`HealthState`·`Degradation`·`Failure`·`FacadeReport`·`Plan`·`PlanWarning`·`Missing`·`StartError`·`ShutdownError`·`EventError`·`ConfigError`·`LookupError`·`LogError` | **0** | `Health`·`FacadeReport`·`Degradation`·`Missing`·`StartError`·`PlanWarning`은 예(§6) | **0.2에서 붙인다**(TASK-050 S1). 추가 breaking 0회, 이후 필드·변형 추가(keepalive·실패 원인 구분·DB 출력 안건)가 breaking이 아니게 된다. 대가: 외부 사용자는 이 struct를 리터럴로 만들 수 없고(시험용 가짜 값 포함), enum match에 `_` 팔이 필요하다 |
+| core 새 보고 | `ObserverCounts`(TASK-049) | 0 | 미출시 | **붙인다** — 「새 보고 타입은 처음부터」인데 단계 1에서 빠졌다. `Volume { records, bytes }`는 닫힌 쌍이고 외부 시험이 리터럴로 만든다(`tc_015_observer`) → 제외 |
+| 닫힌 결과 | `Shutdown`(`Closed`/`Incomplete`) | 1(perf 예제) | 아니오 — MS-013이 「보고는 두 가지뿐」으로 고정 | **제외** |
+| RT 결과 | `Logged`(`Accepted`/`Skipped`) | 7(tests 4·예제 3) | 아니오 | **제외** — RT 경로 관용 match를 깨고 얻는 것이 없다 |
+| client | `RemoteEvent`·`ClientError` | 5 + 1(CLI·viewer·client 시험·`tail` 예제) | `RemoteEvent`는 예(단계 4 `Epoch`·`End`) | **단계 4(TASK-052)에서 붙인다** — 변형을 더하는 같은 breaking에서 `_` 팔 6곳. `ClientError`는 원인 구분 안건(EV-124) 대비 |
+| 제외 | `Level`(닫힌 순서), `WriterQuota`·`RemoteLimits`·`ServerConfig`(사용자가 리터럴로 만드는 설정 값) | — | — | 그대로 |
+
+**결정(2026-11-29 Human 「권고안」):** 위 표 「권고」 열 그대로. facade 15개 + `ObserverCounts`는 TASK-050 S1, `RemoteEvent`·`ClientError`는 TASK-052. core의 다른 공개 보고 타입(`ShutdownReport` 등)은 Q7 범위(facade 기존 보고 타입) 밖이다. 필요하면 별도 안건으로 다룬다.
+
+**공개 표면 예상(gate ≤ 60, 현재 35):** TASK-050 +7(`NetworkOutput`·`Durability`·`NetworkHealth`·`NetworkReport`·`RingCounts`·`SubscriptionCounts`·`SubscriptionReport`) → **42**. 변형·필드·메서드는 세지 않는다. `ObserverCounts`·`Volume`은 core 경로라 facade 항목이 아니다. 이후 예상: TASK-051 +6~8(`LoggerConfig`와 하위 설정 타입·`PlanSources`·`ConfigFileError`·`ConfigFileErrorKind`), TASK-052 +5(`SwitchReceipt`·`SwitchError`·`CommandId`·`SwitchStatus`·`OutputState`) → **53~55**. 여유가 5~7개뿐이라 TASK-051에서 하위 설정 타입 수를 먼저 센다.

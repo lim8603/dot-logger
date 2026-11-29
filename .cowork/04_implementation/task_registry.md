@@ -63,7 +63,7 @@
 | TASK-046 | InfluxDB 3 Core 호환 확인 | MS-012 | INT-001 | US-002·003 | AI | Done | 2026-11-27 | Done(EV-134: v3 쓰기 동일·Flux 404, CI `45976241015` 19/19) | TASK-045 | [상세](tasks/TASK-046.md) | 0.5~1.5 |
 | TASK-047 | 장시간 DB 단절 시험 | MS-012 | INT-001 | US-002·003 | AI | Done | 2026-11-27 | Done(EV-135: f6a/b/c 각 10분 장애 모두 Pass) | REV-073 RV-202~204·TASK-045 | [상세](tasks/TASK-047.md) | 1.5~2.5+실행 |
 | TASK-048 | MS-013 단계 0: 레거시 고정·spike·H6 1차 판정 | MS-013 | INT-001 | US-001·003·004 | AI | Done | 2026-11-29 | 완료(2026-11-29): S1~S6(EV-137~143), REV-084 Closed(10건). G0 승인(2026-11-29) | TASK-041 | [상세](tasks/TASK-048.md) | 3~4 |
-| TASK-049 | MS-013 단계 1: core 복사 observer와 내부 출력 모델 | MS-013 | INT-001 | US-001·003 | AI | In Progress | 2026-11-29 | S1 계약·Red(API §25.1) → S2 내부 모델 → S3 observer → S4 격리 → S5 리뷰 | TASK-048 | [상세](tasks/TASK-049.md) | 3.5~4 |
+| TASK-049 | MS-013 단계 1: core 복사 observer와 내부 출력 모델 | MS-013 | INT-001 | US-001·003 | AI | In Progress | 2026-11-29 | S1~S4 Done([EV-144](../05_verification/verification_evidence.md#ev-144)) → S5 CI·REV-085 단독 리뷰 | TASK-048 | [상세](tasks/TASK-049.md) | 3.5~4 |
 | TASK-050 | MS-013 단계 2: 네트워크 출력·파일 없는 시작·손실 회계·종료 | MS-013 | INT-001 | US-001·003·004 | AI | Planned | 2026-11-28 | S0 — TASK-049 뒤. FR-019a·021·022·NFR-010 | TASK-049 | [상세](tasks/TASK-050.md) | 6~7 |
 | TASK-051 | MS-013 단계 3: 설정 타입과 옵션 파일 | MS-013 | INT-001 | US-001·004 | AI | Planned | 2026-11-28 | S0 — TASK-050 뒤. FR-020, `toml` 의존성 확인 | TASK-050 | [상세](tasks/TASK-051.md) | 3~3.5 |
 | TASK-052 | MS-013 단계 4: 전송 스위치·표시·heartbeat·End frame | MS-013 | INT-001 | US-003·004 | AI | Planned | 2026-11-28 | S1 — TASK-051 뒤. FR-023, wire 호환 행렬, 끝나면 0.2.0-alpha 여부 Human 결정 | TASK-050·TASK-051 | [상세](tasks/TASK-052.md) | 4.5~5.5 |

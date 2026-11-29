@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-11-29 |
-| 다음 액션 | S5 — CI·dot-probe 영향 목록·단계 1 단독 독립 리뷰 |
+| 다음 액션 | S5 — CI(`8dbe850`) 확인, 단독 독립 리뷰 [REV-085](../../05_verification/reviews/REV-085_REQUEST.md) 반입. dot-probe 빌드 영향 없음(dot-logger 의존성 없음, 2026-11-29 확인) |
 | 의존 | TASK-048(H6 go) |
 | 예상 소요 | 3.5~4 인일(TASK-048 S6 재산정 2026-11-29: F1 골든 바이트 1회 갱신·리뷰 근거, observe를 설정 revision bank에, 보유 턴 계측 `cfg(test)` — EV-139) |
 

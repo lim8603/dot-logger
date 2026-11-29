@@ -2308,3 +2308,43 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - 링 64 MiB는 메모리 예산 밖이다(spike).
   - `powersave`·RT 커널 한 대의 측정이다.
 - **S5 남은 항목(이번 실행 밖):** legacy tap 처리량 기준선(gRPC 구독자 필요), Windows·macOS 새 스레드 대기 방식의 깨우기 측정(CI 필요).
+
+<a id="ev-143"></a>
+### EV-143 — TASK-048 S5 잔여(legacy tap 기준선·K11 깨우기)와 S6 마감 회귀
+
+- **G0 기록:** 2026-11-29 Human 「S6까지 진행하면 … 독립리뷰요청」 — H6 1차 합격(EV-142) 보고 뒤의 진행 지시를 **G0 go**(단계 1 착수 가능)로 기록한다.
+- **legacy tap 기준선(§8.2 공통 관측점, 로컬 spike `bfa5fa1`):**
+  - 하네스: `crates/dot-logger-client/examples/tap_baseline.rs`. H6와 같은 프로필·tmpfs(쓰기 직전 같은 프로세스에서 단언)에 `remote()` 기본 한도를 켠다.
+  - 구독자: 루프백 gRPC 구독 1개. `ReceiverConfig.records` 64가 기본 `subscription_bytes` 4 MiB가 64 KiB 프레임에 허용하는 최대다. 128 이상은 서버가 `InvalidInput`으로 거절한다.
+  - 수신 방식: 단일 스레드 tokio runtime에서 `next` → `handoff`(ACK)를 기록마다 한다.
+  - ①~④: 생성 = RT 수락, 구독자 고유 기록(payload seq 비트셋)·바이트·중복·Gap, writer 종료 뒤 마지막 수신까지 시간.
+
+| 실행 | 결과 |
+|---|---|
+| 10 s 탐색 | k 0.1·0.5·0.7·0.9 무손실, k 1은 5 s 안에 Gap 5 |
+| **60 s k 0.9** | **무손실**: 270,540건 모두 수신, 중복·Gap 0, 1.74 MB/s, 배출 10 ms |
+| 60 s k 0.8 | 무손실, 1.55 MB/s, 배출 5 ms |
+| 60 s 포화 | 파일 쪽 176.2 MB/s(성공)에 구독자 **11.8 MB/s·44,053 건/s**, Gap 18,179,410건(11,544,204 frame), 중복 0 |
+
+  - **해석:** 이 프로필에서 legacy tap의 무손실 상한(k 0.9 ≈ 4,500 건/s)은 파일 P(k 58)의 약 1/65다. 포화 수신도 파일의 약 1/15다. 기록마다 frame·ACK 창 64가 돈다. 소형 기록이 많은 혼합에서 네트워크 경로의 기록당 비용이 지배적이다(EV-105의 대용량 784 MB/s와 대조).
+  - 병목 위치(서버 구독 송신·hub 잠금·client 기록당 `block_on`·ACK RPC)는 **분해하지 않았다** → 위험 K14(MS-013 §9.1)로 등록하고 단계 2·5로 넘긴다.
+- **K11 깨우기(macOS·Windows CI):**
+  - 임시 브랜치 `tmp/task048-wake`(`9d7738a`)는 ci.yml을 macOS·Windows 작업 하나씩으로 바꿨다. run `46230900034` 2/2 Pass(2026-11-29 05:51 UTC). 확인 뒤 원격·로컬 브랜치를 삭제했다. spike 커밋이 그 브랜치의 조상으로 잠시 원격에 있었다.
+  - 시험: `crates/dot-logger/tests/spike_048_wake.rs`(release, 직렬). 각 400회, 단위 µs, p50/p99/max.
+
+| 방식 | Linux(로컬 RT) | Windows 2025 x86_64 | macOS 15 arm64 |
+|---|---|---|---|
+| `park_timeout` + `unpark` | 71 / 140 / 159 | **18 / 24 / 31** | **44 / 189 / 4,316** |
+| `Condvar` notify | 68 / 137 / 179 | **11 / 22 / 31** | **50 / 221 / 1,927** |
+| `sleep(50 µs)` 폴링(게시→관측) | 66 / 122 / 158 | 532 / 550 / 564 | 568 / 746 / 791 |
+| `sleep(50 µs)` 실제 | 112 / 196 / 203 | 530 / 551 / 1,021 | 707 / 799 / 3,354 |
+| `sleep(200 µs)` 실제 | 263 / 317 / 378 | 529 / 556 / 580 | 2,733 / 2,858 / 3,080 |
+| `sleep(1 ms)` 실제 | 1,064 / 1,188 / 1,204 | 1,533 / 1,572 / 1,678 | 11,038 / 13,629 / 13,714 |
+
+  - **판정:** 네트워크 출력 스레드는 **이벤트 깨우기**를 써야 한다. dispatcher가 링에 게시한 뒤 `unpark`(또는 `Condvar`)로 깨우고, 시간 상한 대기는 보조로만 둔다. sleep 폴링은 Windows에서 약 0.5 ms, macOS 러너에서 1 ms 요청이 약 11 ms라 소형 처리량을 묶는다(EV-128과 같은 원인). macOS의 max 값(수 ms)은 공유 CI 러너 잡음으로 보고 p50·p99로 판정했다.
+  - 단계 2 S2 설계 입력: 턴마다 게시가 있을 때만 1회 `unpark`해서 기록당 비용을 만들지 않는다.
+- **S6 마감 회귀(main `f199166`, 제품 코드는 `2017ae3` 이후 변경 없음):**
+  - 두 Rust(1.96.0·1.85.0) workspace all-features 각 **757 Pass·실패 0·5 ignored**.
+  - Clippy(1.96.0, workspace all-targets all-features, `-D warnings`) Pass.
+  - 마지막 코드 CI는 `2017ae3` run `46153930518` 19/19(EV-138). spike 코드는 main에 없다.
+- **쓰기량·시간:** tap 측정은 tmpfs만 썼다(SSD 0), 약 5분. CI 약 3분.

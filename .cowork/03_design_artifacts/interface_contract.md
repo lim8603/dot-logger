@@ -1466,3 +1466,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 **링 형식:** 단일 생산자(dispatcher)·단일 소비자 비차단 링 두 개다. 항목 링(`CapturedRecord`)과 payload 바이트 링이다. 생산자는 payload를 먼저 게시한 뒤 항목을 게시한다. 소비자는 항목을 본 뒤에만 payload를 읽는다. 항목 순서가 링 일련번호다(단계 4 표시가 같은 순서를 공유).
 
 **RT 경로:** `Writer`·`Producer` 호출 경로는 바뀌지 않는다.
+
+**시험 빌드 전용:** 보유 턴 계측(`SharedPermit` 태어난 턴, dispatcher 턴 수)은 crate 안 `cfg(test)`에만 있다. 제품 빌드의 구조체 크기와 `Plan`에 영향이 없다.
+
+**구현(2026-11-29, TASK-049 S3·S4):** `routing/observer.rs`, `routing/mod.rs`(Router·Dispatcher), `completion/mod.rs`(`RoutePlan.observe`·`matches`·④ 종결), `control/config_update.rs`(bank별 observe, patch 검증), 시험 `tests/tc_015_observer.rs`·`routing/observer_tests.rs`.

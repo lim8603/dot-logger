@@ -107,6 +107,7 @@ fn accepted_old_route_and_active_delivery_keep_old_plan_alive() {
         let old = accepted(a.try_record_small(meta(), &[1]).unwrap());
         let change = ConfigPatch {
             routes: vec![dot_logger::routing::Route {
+                observe: None,
                 channel_id: 7,
                 targets: vec![20],
             }],
@@ -373,6 +374,7 @@ fn configuration_state_and_sampling_survive_new_borrow_scopes() {
             sample_every: 2,
         }],
         routes: vec![dot_logger::routing::Route {
+            observe: None,
             channel_id: 7,
             targets: vec![],
         }],
@@ -445,6 +447,7 @@ fn rejected_patches_and_insufficient_control_reservation_leave_owner_usable() {
             },
             ConfigPatch {
                 routes: vec![dot_logger::routing::Route {
+                    observe: None,
                     channel_id: 7,
                     targets: vec![999],
                 }],
@@ -452,6 +455,7 @@ fn rejected_patches_and_insufficient_control_reservation_leave_owner_usable() {
             },
             ConfigPatch {
                 routes: vec![dot_logger::routing::Route {
+                    observe: None,
                     channel_id: 7,
                     targets: vec![10, 10],
                 }],
@@ -644,6 +648,7 @@ fn concurrent_publication_preserves_whole_revision_routes_and_completion() {
                             sample_every: 1,
                         }],
                         routes: vec![dot_logger::routing::Route {
+                            observe: None,
                             channel_id: 7,
                             targets: vec![if revision % 2 == 0 { 20 } else { 10 }],
                         }],

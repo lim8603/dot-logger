@@ -55,6 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(plan.reserved_bytes(), 9 * MIB);
     assert_eq!(plan.raw_pool_bytes(), 0);
     let routing = RoutingConfig {
+        observer: None,
         targets: vec![TargetConfig {
             id: 1,
             required: true,
@@ -65,6 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             max_age: Duration::from_secs(1),
         }],
         routes: vec![Route {
+            observe: None,
             channel_id: 7,
             targets: vec![1],
         }],

@@ -54,6 +54,8 @@ struct RoutePlan {
     channel_id: u32,
     channel_index: usize,
     indices: Box<[usize]>,
+    /// Initial-revision observe (MS-013 §5.1); later revisions use the bank.
+    observe: bool,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Limits {
@@ -147,7 +149,11 @@ impl Registry {
             || config.feedback_events == 0
             || config.updates_per_turn == 0
             || config.reconcile_per_turn == 0
-            || config.targets.is_empty()
+            // Zero tracked targets only with an observer (MS-013 §5.1 ④).
+            || (config.targets.is_empty() && routing.observer.is_none())
+            || routing.routes.iter().any(|r| {
+                r.observe.is_some() && r.observe != routing.observer.as_ref().map(|o| o.id)
+            })
             // An abandon marker names its target in 16 bits.
             || config.targets.len() > usize::from(u16::MAX)
             || config.targets.len() != routing.targets.len()
@@ -215,6 +221,7 @@ impl Registry {
             .routes
             .iter()
             .map(|r| RoutePlan {
+                observe: r.observe.is_some(),
                 channel_id: r.channel_id,
                 channel_index: channels
                     .iter()
@@ -359,6 +366,7 @@ impl Registry {
             && routing.routes.iter().all(|r| {
                 self.routes.iter().any(|p| {
                     p.channel_id == r.channel_id
+                        && p.observe == r.observe.is_some()
                         && p.indices.len() == r.targets.len()
                         && p.indices
                             .iter()
@@ -944,7 +952,11 @@ impl Reservation<'_> {
         self.slot
             .channel_index
             .store(self.route.channel_index, Ordering::Relaxed);
-        if selected == 0 {
+        // An observer-only record ends with no loss cause (MS-013 §5.1 ④).
+        let observed = self.updates.map_or(self.route.observe, |u| {
+            u.observed(self.revision, self.route.channel_id)
+        });
+        if selected == 0 && !observed {
             if let Some(bank) = self.registry.loss.as_deref() {
                 bank.ingress(
                     self.producer_id,

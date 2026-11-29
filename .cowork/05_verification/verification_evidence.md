@@ -2369,3 +2369,56 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **원문:** Human 원문은 「S6까지 진행하면 현재 TASK에 대한 독립리뷰요청을 작성하고, 리뷰 세션에게 직접 연락하여 리뷰를 요청하고, 리뷰 결과도 직접 리뷰 세션에게 받아서 결과 처리하자」이다.
   - **직접 지시 범위:** S5 잔여·S6·리뷰 요청·결과 처리다.
   - **개발 세션의 해석:** 위 첫 줄의 「G0 go(단계 1 착수 가능)」는 개발 세션의 해석이었다. 그래서 **G0는 「H6 1차 합격(기술 판정) — 단계 1 착수 승인은 Human 확인 대기」로 고친다.** TASK-049 착수 전에 Human에게 확인한다. → **2026-11-29 Human 「승인」**(TASK-048 Done 보고 뒤): G0 go, 단계 1 착수.
+
+<a id="ev-144"></a>
+### EV-144 — TASK-049 S1~S4: core 복사 observer(MS-013 단계 1)와 F1 `Plan` 골든 1회 갱신
+
+- **대상:** main 작업 트리(이 EV를 넣은 커밋). S1 계약 API §25.1, S2 `65ba8a1`(내부 출력 모델, 골든·회귀 수정 없이 Pass — 두 Rust 각 757). S3·S4는 이 커밋.
+- **구현(S3):**
+  - `Route.observe`, `RoutingConfig.observer: Option<ObserverConfig>`, `Router::take_observer()`, `ObserverReader`(`Send + 'static`), `Dispatcher::set_observer_enabled`·`observer_counts`, `Resource::External`, `QueryBudget: Clone`.
+  - 링은 항목 링(`CapturedRecord`, `ring_records` + 제어 자리 5)과 payload 바이트 링 두 개다. payload를 먼저 게시하고 항목을 게시한다.
+  - 예약(payload + 항목 영역 + 링 머리·계수기 + `Box<Observer>`)은 external 장부에서 Router 수명 동안 잡는다.
+  - observe는 설정 갱신 bank(revision·채널별)에 있고, patch는 configured observer ID만 허용한다. observe만 바꿔도 route 변경으로 세고, Some → None은 정보 손실이다.
+  - completion `RoutePlan.observe`·`Registry::matches` 대조, ④ 기록은 손실 cause 없이 종결한다.
+  - 파일 0 구성은 observer가 있을 때만 시작한다(Router·Registry).
+  - spike(EV-139)와 다른 점: observer 설정이 별도 생성자가 아니라 `RoutingConfig` 안에 있다(bank·Registry 검증을 위해). revision별 observe를 구현했다. 링 쓰기는 `write_chunk` + `copy_from_slice`다.
+- **시험:**
+  - `tests/tc_015_observer.rs` 10개(S1 Red: 새 API 없이 컴파일 오류 19개 → S3 Green):
+    - ① 출력 0·미구성 observer·다른 ID 거절
+    - 링·턴 예산 < 최대 기록 거절
+    - external 예약 초과 → `BudgetExceeded{External}`, Router drop 뒤 `used_bytes()` 0
+    - ④ 파일 0: 시작·이벤트 0·raw 2 슬롯 10회 회수·loss 0·`totals.records` 20/`assigned` 0/`pending` 0·`request_sync(&[])` = `Err(InvalidConfig)`(직접 단언)·`sync_files: true` 종료 `is_success()`(직접 단언)
+    - ②④⑤ 한 구성: ② 채널이 observer 없는 구성과 같음·④ `NoRoute` 0·⑤ 파일 셀만·링 순서 = 분배 순서
+    - 턴 예산 드롭·payload 부족·항목 부족 `ring_full`·스위치 끔·L1 보존식·reader와 dispatcher 계수 일치
+    - 짧은 버퍼는 항목을 소비하지 않음·reader 스레드 이동
+    - revision별 observe(1 관측 → 2 미관측 → 3 observer-only에서 `NoRoute` 0)·잘못된 patch ID `InvalidPatch`·observe-only 변경의 `changed_routes`·`information_loss`
+    - Registry·Router observe 불일치 → `InputsMismatch`
+    - **격리(S4):** raw 2 슬롯·Important/Normal·파일 포화. reader 실행 대 정지에서 **입구 호출 결과**(RT `Capacity` 포함, 도달 단언)·턴별 결과·drop·파일 기록 순서가 동일하고, 링 쪽 결과는 실제로 다름(공허하지 않음 단언)
+  - `routing/observer_tests.rs`(crate 안 `cfg(test)`): 파일 출력이 멈춘 채 다른 기록을 쥐고 reader도 멈춘 상태에서 observer-only `SharedPayload` 최대 보유 턴 = **0**.
+- **F1 `Plan` 골든 1회 갱신(2026-11-29 Human 승인 조건, TASK-048 Human 확인 사항):**
+  - **타입 크기(Linux x86_64, 변경 전 → 후, 임시 probe로 측정 뒤 제거):**
+    - `Route` 32 → 40 B(+8, route마다)
+    - `Router` 240 → 304 B(+64: `Option<Box<Observer>>` + `Option<ObserverReader>`)
+    - 설정 갱신 `State` 256 → 296 B(+40: bank 두 개의 observe 슬라이스 머리 + observer ID)
+    - 채널당 bank observe 플래그 2 B(+2n)
+    - `Dispatcher` 208 B·completion `RoutePlan` 32 B·`Registry` 224 B는 그대로
+  - **산식:** Δ`required` = 64 + 40 + 10n(n = 채널·route 수), Δ`control` = 40 + 2n이다. 자동 총예산은 Δ`total` = Δneed + ⌈10% 여유⌉ 차이이고 그 차이는 `output`으로 간다. 고정 총예산은 `total` 불변, `output`이 control 증가만큼 줄어든다.
+  - **Linux(이 PC, 두 Rust 같음):**
+
+| 구성 | n | Δrequired | Δcontrol | Δoutput | Δtotal |
+|---|---|---|---|---|---|
+| l1_control_1khz | 1 | +114 | +42 | +84 | +126 |
+| explicit_three_outputs(고정 총예산) | 3 | +134 | +46 | −46 | 0 |
+| partial_budget_io_threads | 1 | +114 | +42 | +83 | +125 |
+| events_telemetry | 1 | +114 | +42 | +83 | +125 |
+| l1_remote | 1 | +114 | +42 | +83 | +125 |
+| l1_tracing | 2 | +124 | +44 | +93 | +137 |
+
+  - **macOS arm64:** 임시 브랜치 `tmp/task049-golden-macos`(`aef3674`, 확인 뒤 원격·로컬 삭제)에서 ci.yml을 macOS 골든 작업만으로 바꿨다. run `46242386563`(골든 불일치로 의도된 실패)에서 1.85.0·1.96.0 실측값이 같았고, 차이도 같은 산식이었다(required +114·+124·+134, control +42·+44·+46).
+  - **갱신 방식:** 6개 구성 모두 **바이트가 아닌 필드(input·raw·external·worker·sync·drop·batch·quota·filled·warnings)가 같음**을 스크립트로 단언한 뒤, 기대값을 실측 고정값으로 바꿨다(Linux·Apple 각 6). 제품 `size_of` 산식을 기대값에 쓰지 않았다. 비교 방식·다른 골든·기존 회귀는 그대로다.
+- **회귀:**
+  - 두 Rust(1.96.0·1.85.0) workspace all-features 각 **768 Pass·실패 0·5 ignored**(757 + 통합 10 + 단위 1). `-p dot-logger --no-default-features` Pass.
+  - Clippy(workspace all-targets all-features, `dot-logger` no-default-features, `-D warnings`) Pass.
+  - `check-external-consumer.py`(1.96.0) Pass, `check-integration-surface.py` Pass(facade 표면 불변).
+  - 리터럴 갱신: 컴파일러 오류 위치에만 `observe: None`·`observer: None`을 넣었다(23개 파일). 공유 파일이 경로를 바꿔 중복 보고되어 생긴 중복 삽입은 제거했다.
+- **남은 것(S5):** CI(3 OS × 2 Rust·exchange·audit·Miri), dot-probe 빌드 영향 목록, 단계 1 단독 독립 리뷰.

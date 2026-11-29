@@ -267,6 +267,7 @@ fn config() -> Result<ValidatedConfig, Error> {
 }
 fn routes() -> RoutingConfig {
     RoutingConfig {
+        observer: None,
         targets: [FILE, DATABASE, RECEIVER]
             .into_iter()
             .map(|id| TargetConfig {
@@ -281,14 +282,17 @@ fn routes() -> RoutingConfig {
             .collect(),
         routes: vec![
             Route {
+                observe: None,
                 channel_id: 7,
                 targets: vec![FILE, DATABASE, RECEIVER],
             },
             Route {
+                observe: None,
                 channel_id: 8,
                 targets: vec![FILE, DATABASE, RECEIVER],
             },
             Route {
+                observe: None,
                 channel_id: 9,
                 targets: vec![FILE, RECEIVER],
             },
@@ -359,10 +363,12 @@ fn patch() -> ConfigPatch {
         ],
         routes: vec![
             Route {
+                observe: None,
                 channel_id: 7,
                 targets: vec![FILE, RECEIVER],
             },
             Route {
+                observe: None,
                 channel_id: 8,
                 targets: vec![FILE, RECEIVER],
             },

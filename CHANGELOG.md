@@ -7,6 +7,23 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- Core copy observer for the advanced routing API (MS-013 stage 1): a
+  channel route can name an observer with `Route::observe`, and the
+  dispatcher copies those records into a bounded single-producer ring
+  (`RoutingConfig::observer`, `Router::take_observer`, `ObserverReader`)
+  within the same dispatch, outside completion tracking. A configuration
+  with no tracked target now starts when an observer is configured. The
+  facade `Logger` does not use it yet.
+
+### Changed (breaking for direct users of the core routing types)
+
+- `Route` has a new `observe` field and `RoutingConfig` a new `observer`
+  field; struct literals need `observe: None` and `observer: None`.
+- `config::Resource` has a new `External` variant (observer ring
+  reservations); exhaustive matches need an arm for it.
+
 ### Fixed
 
 - Remote subscribers of the default `Logger` (`remote()`) missed records

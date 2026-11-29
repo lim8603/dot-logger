@@ -12,7 +12,7 @@ use crate::{
 };
 use std::sync::{
     Mutex, MutexGuard,
-    atomic::{AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 /// One channel's explicitly requested level filter and deterministic sampling.
@@ -88,6 +88,8 @@ struct Bank {
     revision: AtomicU64,
     policies: Box<[Policy]>,
     routes: Box<[AtomicUsize]>,
+    /// Per channel: records of this revision go to the copy observer.
+    observe: Box<[AtomicBool]>,
     guards: AtomicUsize,
 }
 struct Progress {
@@ -106,6 +108,8 @@ pub(crate) struct State {
     progress: Box<[Progress]>,
     channels: Box<[u32]>,
     targets: Box<[u32]>,
+    /// The configured observer ID; a patch may observe only this one.
+    observer: Option<u32>,
     memory: MemoryBudget,
     management: Mutex<Management>,
     reserved: usize,
@@ -160,6 +164,17 @@ impl State {
                 }
                 routes.into_boxed_slice()
             },
+            observe: channels
+                .iter()
+                .map(|c| {
+                    AtomicBool::new(
+                        routing
+                            .routes
+                            .iter()
+                            .any(|r| r.channel_id == c.channel_id && r.observe.is_some()),
+                    )
+                })
+                .collect(),
             guards: AtomicUsize::new(0),
         };
         Ok(Self {
@@ -174,6 +189,7 @@ impl State {
                 .collect(),
             channels: channels.iter().map(|c| c.channel_id).collect(),
             targets: routing.targets.iter().map(|t| t.id).collect(),
+            observer: routing.observer.as_ref().map(|o| o.id),
             memory: memory.clone(),
             management: crate::sync::warm_mutex(Management {
                 slot: 0,
@@ -190,7 +206,10 @@ impl State {
     pub(crate) fn required(channels: usize, producers: usize, targets: usize) -> Option<usize> {
         let mut bytes = size_of::<Self>().checked_add(crate::sync::MUTEX_BYTES)?;
         for (n, size) in [
-            (channels, 2 * size_of::<Policy>() + size_of::<u32>()),
+            (
+                channels,
+                2 * size_of::<Policy>() + 2 * size_of::<AtomicBool>() + size_of::<u32>(),
+            ),
             (channels.checked_mul(targets)?, 2 * size_of::<AtomicUsize>()),
             (targets, size_of::<u32>()),
             (producers, size_of::<Progress>()),
@@ -245,6 +264,14 @@ impl State {
         };
         self.bank(revision)
             .is_some_and(|b| b.routes[c * self.targets.len() + t].load(Ordering::Relaxed) != 0)
+    }
+    /// Records of this revision and channel go to the copy observer.
+    pub(crate) fn observed(&self, revision: u64, channel: u32) -> bool {
+        let Some(c) = self.channels.iter().position(|id| *id == channel) else {
+            return false;
+        };
+        self.bank(revision)
+            .is_some_and(|b| b.observe[c].load(Ordering::Relaxed))
     }
     pub(crate) fn contains(&self, revision: u64) -> bool {
         self.bank(revision).is_some()
@@ -441,10 +468,14 @@ impl ConfigUpdates<'_> {
                     .iter()
                     .enumerate()
                     .any(|(j, t)| !self.state.targets.contains(t) || r.targets[..j].contains(t))
+                || (r.observe.is_some() && r.observe != self.state.observer)
             {
                 return Err(ConfigUpdateError::InvalidPatch);
             }
-            let mut changed = false;
+            let old_observe = self.state.observed(m.revision, r.channel_id);
+            let new_observe = r.observe.is_some();
+            let mut changed = old_observe != new_observe;
+            result.information_loss |= old_observe && !new_observe;
             for t in &self.state.targets {
                 let old = self.state.selected(m.revision, r.channel_id, *t);
                 let new = r.targets.contains(t);
@@ -496,6 +527,9 @@ impl ConfigUpdates<'_> {
         for (old, new) in source.routes.iter().zip(&destination.routes) {
             new.store(old.load(Ordering::Relaxed), Ordering::Relaxed);
         }
+        for (old, new) in source.observe.iter().zip(&destination.observe) {
+            new.store(old.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
         for c in &patch.channels {
             if let Some(index) = self
                 .state
@@ -522,6 +556,7 @@ impl ConfigUpdates<'_> {
                     destination.routes[c * self.state.targets.len() + t]
                         .store(usize::from(r.targets.contains(id)), Ordering::Relaxed);
                 }
+                destination.observe[c].store(r.observe.is_some(), Ordering::Relaxed);
             }
         }
         destination.revision.store(revision, Ordering::Release);

@@ -643,12 +643,12 @@ fn recover_one(
     )
     .map_err(|_| Failure::Input)?;
     let report = owner.scope(|scope| -> Result<RecoveryReport, Failure> {
-        let router = Router::new(&plan, scope.map(|(_, reader)| reader).collect(), RoutingConfig {
+        let router = Router::new(&plan, scope.map(|(_, reader)| reader).collect(), RoutingConfig { observer: None,
             targets: vec![TargetConfig {
                 id: 1, required: true, queue_slots: 1, pending_slots: 0,
                 retained_bytes: 1, max_attempts: 1, max_age: Duration::from_secs(1),
             }],
-            routes: channels.iter().map(|channel| dot_logger::routing::Route {
+            routes: channels.iter().map(|channel| dot_logger::routing::Route { observe: None,
                 channel_id: channel.channel.channel_id, targets: vec![1],
             }).collect(),
             shared_records: 1, small_copy_bytes: 1,

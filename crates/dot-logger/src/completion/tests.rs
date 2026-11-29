@@ -47,6 +47,7 @@ fn setup_with(
     .validate(&PlatformCapabilities::default())
     .unwrap();
     let routing = RoutingConfig {
+        observer: None,
         targets: vec![TargetConfig {
             id: 10,
             required: true,
@@ -57,6 +58,7 @@ fn setup_with(
             max_age: Duration::from_secs(1),
         }],
         routes: vec![Route {
+            observe: None,
             channel_id: 7,
             targets: vec![10],
         }],

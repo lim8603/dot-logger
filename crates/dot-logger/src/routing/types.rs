@@ -12,6 +12,9 @@ pub struct Route {
     pub channel_id: u32,
     /// Unique identifiers from the configured target set.
     pub targets: Vec<u32>,
+    /// Copy observer for this channel (MS-013 §5.1, API §25.1): `None`, or the
+    /// `RoutingConfig::observer` ID. Outside completion tracking.
+    pub observe: Option<u32>,
 }
 
 /// Finite retention and retry limits for one independent output.
@@ -64,7 +67,94 @@ pub struct RoutingConfig {
     pub small_copy_bytes: usize,
     /// Work and fairness limits.
     pub schedule: Schedule,
+    /// At most one copy observer (API §25.1). `None` keeps routing as before.
+    pub observer: Option<ObserverConfig>,
 }
+
+/// Copy observer: a bounded single-producer/single-consumer ring that the
+/// dispatcher fills within the dispatch that consumed the record. It never
+/// holds a payload guard and never takes part in completion.
+#[derive(Clone, Debug)]
+pub struct ObserverConfig {
+    /// ID that `Route::observe` names.
+    pub id: u32,
+    /// Record entries the ring holds; at least one.
+    pub ring_records: usize,
+    /// Payload bytes the ring holds; must fit the largest configured record.
+    pub ring_bytes: usize,
+    /// Payload bytes copied per dispatcher turn; must fit the largest record.
+    pub copy_bytes_per_turn: usize,
+    /// Initial switch state.
+    pub enabled: bool,
+    /// External-partition ledger the ring reservation is charged to.
+    pub budget: crate::query::QueryBudget,
+}
+
+/// Record and payload-byte counts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Volume {
+    /// Records.
+    pub records: u64,
+    /// Payload bytes.
+    pub bytes: u64,
+}
+
+/// Observer stage L1 (MS-013 §5.4), counted by the dispatcher per original.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ObserverCounts {
+    /// Records on an observed route.
+    pub observed: Volume,
+    /// Copied into the ring.
+    pub copied: Volume,
+    /// The ring had no entry or payload room; the oldest entry is kept.
+    pub ring_full: Volume,
+    /// The per-turn copy budget was spent; only the network share is dropped.
+    pub copy_budget_dropped: Volume,
+    /// The switch was off (policy omission).
+    pub switched_off: Volume,
+    /// The observing output had failed (network output, TASK-050).
+    pub output_failed: Volume,
+}
+impl ObserverCounts {
+    /// `observed = copied + ring_full + copy_budget_dropped + switched_off + output_failed`,
+    /// for records and bytes alike.
+    pub fn is_conserved(&self) -> bool {
+        let parts = [
+            self.copied,
+            self.ring_full,
+            self.copy_budget_dropped,
+            self.switched_off,
+            self.output_failed,
+        ];
+        let sum = |f: fn(&Volume) -> u64| parts.iter().map(f).fold(0u64, u64::saturating_add);
+        self.observed.records == sum(|v| v.records) && self.observed.bytes == sum(|v| v.bytes)
+    }
+}
+
+/// One record read from the observer ring.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedRecord {
+    /// Ingress identity, metadata and revision, as captured.
+    pub record: crate::capture::CapturedRecord,
+    /// Payload bytes written to the caller's buffer.
+    pub len: usize,
+}
+
+/// Observer ring read failure; the entry stays in the ring.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObserverReadError {
+    /// The caller's buffer is shorter than this payload.
+    BufferTooSmall {
+        /// Payload length of the next entry.
+        needed: usize,
+    },
+}
+impl fmt::Display for ObserverReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "observer read error: {self:?}")
+    }
+}
+impl std::error::Error for ObserverReadError {}
 
 /// Startup or invariant failure. A failed head is left in ingress for diagnosis.
 #[derive(Clone, Debug, Eq, PartialEq)]

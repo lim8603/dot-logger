@@ -169,6 +169,7 @@ fn metadata() -> RecordMetadata {
 
 fn routing() -> RoutingConfig {
     RoutingConfig {
+        observer: None,
         targets: vec![TargetConfig {
             id: 10,
             required: true,
@@ -179,6 +180,7 @@ fn routing() -> RoutingConfig {
             max_age: Duration::from_secs(1),
         }],
         routes: vec![Route {
+            observe: None,
             channel_id: 7,
             targets: vec![10],
         }],

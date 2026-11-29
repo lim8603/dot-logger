@@ -388,7 +388,7 @@ fn routing_general_path_allocations_stay_bounded_and_return_after_repeated_satur
         let now = Instant::now();
         let mut events = [None; 8];
         let (remaining, peak) = allocator::observe_memory(|| {
-        let config = RoutingConfig {
+        let config = RoutingConfig { observer: None,
             targets: (0..2)
                 .map(|id| TargetConfig {
                     id,
@@ -400,7 +400,7 @@ fn routing_general_path_allocations_stay_bounded_and_return_after_repeated_satur
                     max_age: Duration::from_secs(1),
                 })
                 .collect(),
-            routes: vec![Route {
+            routes: vec![Route { observe: None,
                 channel_id: 7,
                 targets: vec![0, 1],
             }],
@@ -745,8 +745,8 @@ fn storage_encoder_indexes_and_finish_remain_within_shared_output_reservations()
         let payload = vec![81; max];
         owner.scope(|scope| {
             use dot_logger::routing::{RoutingConfig,TargetConfig,Route,Schedule};
-            let route=RoutingConfig{targets:vec![TargetConfig{id:10,required:true,queue_slots:2,pending_slots:0,retained_bytes:512,max_attempts:1,max_age:std::time::Duration::from_secs(1)}],
-                routes:registrations.iter().map(|c|Route{channel_id:c.channel_id,targets:vec![10]}).collect(),shared_records:2,small_copy_bytes:512,
+            let route=RoutingConfig{ observer: None,targets:vec![TargetConfig{id:10,required:true,queue_slots:2,pending_slots:0,retained_bytes:512,max_attempts:1,max_age:std::time::Duration::from_secs(1)}],
+                routes:registrations.iter().map(|c|Route{ observe: None,channel_id:c.channel_id,targets:vec![10]}).collect(),shared_records:2,small_copy_bytes:512,
                 schedule:Schedule{record_quantum:1,byte_quantum:256,records_per_turn:1,bytes_per_turn:256,retries_per_target:1,reclaim_slots_per_producer:1}};
             let router=Router::new(&plan,scope.map(|(_,r)|r).collect(),route).unwrap();
             let budget=router.writer_budget(10).unwrap();let mut concrete=0;let mut returned=None;
@@ -824,8 +824,8 @@ fn rotating_catalog_events_and_pins_stay_inside_shared_memory_reservations() {
         std::fs::create_dir(&root).unwrap();
         let payload = vec![42; max];
         owner.scope(|scope| {
-            let route=RoutingConfig{targets:vec![TargetConfig{id:10,required:true,queue_slots:2,pending_slots:0,retained_bytes:512,max_attempts:1,max_age:Duration::from_secs(1)}],
-                routes:vec![Route{channel_id:7,targets:vec![10]}],shared_records:2,small_copy_bytes:512,
+            let route=RoutingConfig{ observer: None,targets:vec![TargetConfig{id:10,required:true,queue_slots:2,pending_slots:0,retained_bytes:512,max_attempts:1,max_age:Duration::from_secs(1)}],
+                routes:vec![Route{ observe: None,channel_id:7,targets:vec![10]}],shared_records:2,small_copy_bytes:512,
                 schedule:Schedule{record_quantum:1,byte_quantum:256,records_per_turn:1,bytes_per_turn:256,retries_per_target:1,reclaim_slots_per_producer:1}};
             let router=Router::new(&plan,scope.map(|(_,r)|r).collect(),route).unwrap();let budget=router.writer_budget(10).unwrap();
             let mut concrete=0;
@@ -909,8 +909,8 @@ fn recovery_scratch_and_rebuilt_indexes_stay_inside_shared_output_reservations()
         let output_path = root.join("recovered.mcap");
         let payload = vec![128; max];
         owner.scope(|scope| {
-            let route=RoutingConfig{targets:vec![TargetConfig{id:10,required:true,queue_slots:2,pending_slots:0,retained_bytes:512,max_attempts:1,max_age:Duration::from_secs(1)}],
-                routes:vec![Route{channel_id:7,targets:vec![10]}],shared_records:2,small_copy_bytes:512,
+            let route=RoutingConfig{ observer: None,targets:vec![TargetConfig{id:10,required:true,queue_slots:2,pending_slots:0,retained_bytes:512,max_attempts:1,max_age:Duration::from_secs(1)}],
+                routes:vec![Route{ observe: None,channel_id:7,targets:vec![10]}],shared_records:2,small_copy_bytes:512,
                 schedule:Schedule{record_quantum:1,byte_quantum:256,records_per_turn:1,bytes_per_turn:256,retries_per_target:1,reclaim_slots_per_producer:1}};
             let router=Router::new(&plan,scope.map(|(_,r)|r).collect(),route).unwrap();let budget=router.writer_budget(10).unwrap();
             let config=WriterConfig{max_loss_reports: 0,max_payload_bytes:max,write_buffer_bytes:4096,chunk_target_bytes:65536,max_records:2,max_chunks:2,max_metadata_bytes:1024};
@@ -983,7 +983,7 @@ fn query_and_replay_pages_and_large_blobs_stay_inside_external_reservation() {
             std::env::temp_dir().join(format!("dot-query-memory-{}-{max}", std::process::id()));
         let payload = vec![128; max];
         owner.scope(|scope| {
-            let routing = RoutingConfig {
+            let routing = RoutingConfig { observer: None,
                 targets: vec![TargetConfig {
                     id: 10,
                     required: true,
@@ -993,7 +993,7 @@ fn query_and_replay_pages_and_large_blobs_stay_inside_external_reservation() {
                     max_attempts: 1,
                     max_age: Duration::from_secs(1),
                 }],
-                routes: vec![Route {
+                routes: vec![Route { observe: None,
                     channel_id: 7,
                     targets: vec![10],
                 }],

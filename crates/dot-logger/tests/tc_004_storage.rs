@@ -1150,6 +1150,7 @@ fn an_unrouted_record_before_the_file_never_needs_a_proof() {
     let plan = support::plan();
     let mut route = support::routing();
     route.routes.push(Route {
+        observe: None,
         channel_id: 8,
         targets: vec![20],
     });

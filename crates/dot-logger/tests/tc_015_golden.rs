@@ -211,33 +211,33 @@ fn flatten(plan: &Plan) -> String {
 const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     (
         "l1_control_1khz",
-        "total=15162177 input=520992 raw=0 output=10227016 external=0 control=182177 worker=4231992 required=13783797 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
-        "total=15162547 input=520992 raw=0 output=10227122 external=0 control=182249 worker=4232184 required=13784133 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=15162303 input=520992 raw=0 output=10227100 external=0 control=182219 worker=4231992 required=13783911 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=15162672 input=520992 raw=0 output=10227205 external=0 control=182291 worker=4232184 required=13784247 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
     ),
     (
         "explicit_three_outputs",
-        "total=67108864 input=22976 raw=131072 output=62699425 external=0 control=33407 worker=4221984 required=40694267 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
-        "total=67108864 input=22976 raw=131072 output=62699161 external=0 control=33479 worker=4222176 required=40694747 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
+        "total=67108864 input=22976 raw=131072 output=62699379 external=0 control=33453 worker=4221984 required=40694401 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
+        "total=67108864 input=22976 raw=131072 output=62699115 external=0 control=33525 worker=4222176 required=40694881 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
     ),
     (
         "partial_budget_io_threads",
-        "total=25716344 input=104992 raw=1024000 output=18177130 external=0 control=96438 worker=6313784 required=23378494 sync_every=1s drop_deadline=3s batch=32 quota=Some((250, 256, 250, 4096, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
-        "total=25716793 input=104992 raw=1024000 output=18177315 external=0 control=96510 worker=6313976 required=23378902 sync_every=1s drop_deadline=3s batch=32 quota=Some((250, 256, 250, 4096, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=25716469 input=104992 raw=1024000 output=18177213 external=0 control=96480 worker=6313784 required=23378608 sync_every=1s drop_deadline=3s batch=32 quota=Some((250, 256, 250, 4096, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=25716918 input=104992 raw=1024000 output=18177398 external=0 control=96552 worker=6313976 required=23379016 sync_every=1s drop_deadline=3s batch=32 quota=Some((250, 256, 250, 4096, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
     ),
     (
         "events_telemetry",
-        "total=13370515 input=52992 raw=0 output=8984266 external=0 control=116689 worker=4216568 required=12155013 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
-        "total=13370964 input=52992 raw=0 output=8984379 external=0 control=116833 worker=4216760 required=12155421 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
+        "total=13370640 input=52992 raw=0 output=8984349 external=0 control=116731 worker=4216568 required=12155127 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
+        "total=13371089 input=52992 raw=0 output=8984462 external=0 control=116875 worker=4216760 required=12155535 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
     ),
     (
         "l1_remote",
-        "total=27771099 input=520992 raw=0 output=11373282 external=9365504 control=182177 worker=6329144 required=25246453 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
-        "total=27771820 input=520992 raw=0 output=11373419 external=9365824 control=182249 worker=6329336 required=25247109 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=27771224 input=520992 raw=0 output=11373365 external=9365504 control=182219 worker=6329144 required=25246567 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=27771946 input=520992 raw=0 output=11373503 external=9365824 control=182291 worker=6329336 required=25247223 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
     ),
     (
         "l1_tracing",
-        "total=17780718 input=548608 raw=0 output=12635481 external=0 control=363813 worker=4232816 required=16164289 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
-        "total=17781088 input=548608 raw=0 output=12635587 external=0 control=363885 worker=4233008 required=16164625 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=17780855 input=548608 raw=0 output=12635574 external=0 control=363857 worker=4232816 required=16164413 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=17781224 input=548608 raw=0 output=12635679 external=0 control=363929 worker=4233008 required=16164749 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
     ),
 ];
 

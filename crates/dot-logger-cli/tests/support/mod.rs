@@ -48,6 +48,7 @@ pub fn plan() -> ValidatedConfig {
 }
 pub fn routing() -> RoutingConfig {
     RoutingConfig {
+        observer: None,
         targets: vec![10, 20]
             .into_iter()
             .map(|id| TargetConfig {
@@ -61,6 +62,7 @@ pub fn routing() -> RoutingConfig {
             })
             .collect(),
         routes: vec![Route {
+            observe: None,
             channel_id: 7,
             targets: vec![10, 20],
         }],

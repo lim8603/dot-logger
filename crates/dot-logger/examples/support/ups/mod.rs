@@ -311,6 +311,7 @@ fn setup(block: usize) -> Result<(ValidatedConfig, RoutingConfig, CompletionConf
     })
     .validate(&PlatformCapabilities::default())?;
     let routing = RoutingConfig {
+        observer: None,
         targets: [10, 20, 30]
             .into_iter()
             .map(|id| TargetConfig {
@@ -325,10 +326,12 @@ fn setup(block: usize) -> Result<(ValidatedConfig, RoutingConfig, CompletionConf
             .collect(),
         routes: vec![
             Route {
+                observe: None,
                 channel_id: 7,
                 targets: vec![10, 30],
             },
             Route {
+                observe: None,
                 channel_id: 8,
                 targets: vec![20, 30],
             },

@@ -290,6 +290,7 @@ pub(crate) fn parse_patch(bytes: &[u8]) -> Result<ConfigPatch, RemoteError> {
                 .map(|t| t.as_u64().and_then(|t| u32::try_from(t).ok()).ok_or(bad))
                 .collect::<Result<_, _>>()?;
             Ok(Route {
+                observe: None,
                 channel_id: u32_field(r, "channel")?,
                 targets,
             })

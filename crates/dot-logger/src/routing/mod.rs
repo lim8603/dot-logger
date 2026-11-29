@@ -24,6 +24,10 @@ use std::time::Instant;
 
 mod types;
 pub use types::*;
+mod observer;
+pub use observer::ObserverReader;
+#[cfg(test)]
+mod observer_tests;
 
 #[derive(Default)]
 pub(crate) struct SharedLedger {
@@ -32,6 +36,12 @@ pub(crate) struct SharedLedger {
     raw: AtomicUsize,
     pub(crate) storage_limit: usize,
     pub(crate) storage_used: AtomicUsize,
+    /// Test builds only: dispatcher turns, and the longest life in turns of
+    /// an observer-only `SharedPayload` (MS-013 §5.1 isolation, TASK-049 S4).
+    #[cfg(test)]
+    turn: std::sync::atomic::AtomicU64,
+    #[cfg(test)]
+    max_observer_only_hold: std::sync::atomic::AtomicU64,
 }
 #[derive(Default)]
 pub(crate) struct TargetLedger {
@@ -67,6 +77,10 @@ struct SharedPermit {
     ledger: Arc<SharedLedger>,
     small: usize,
     raw: usize,
+    #[cfg(test)]
+    born: u64,
+    #[cfg(test)]
+    observer_only: bool,
 }
 #[cfg(test)]
 thread_local! {
@@ -82,6 +96,13 @@ impl Drop for SharedPermit {
     fn drop(&mut self) {
         #[cfg(test)]
         note_release("shared");
+        #[cfg(test)]
+        if self.observer_only {
+            let held = self.ledger.turn.load(Ordering::Relaxed) - self.born;
+            self.ledger
+                .max_observer_only_hold
+                .fetch_max(held, Ordering::Relaxed);
+        }
         self.ledger.small.fetch_sub(self.small, Ordering::Release);
         self.ledger.raw.fetch_sub(self.raw, Ordering::Release);
         self.ledger.records.fetch_sub(1, Ordering::Release);
@@ -373,6 +394,8 @@ pub struct Router<'owner> {
     updates: Option<&'owner crate::control::config_update::State>,
     completion: Option<Completion<'owner>>,
     feedback: Feedback,
+    observer: Option<Box<observer::Observer>>,
+    observer_reader: Option<ObserverReader>,
 }
 #[derive(Clone, Copy)]
 struct Limits {
@@ -481,7 +504,7 @@ impl<'owner> Router<'owner> {
     pub fn new(
         plan: &ValidatedConfig,
         inputs: Vec<CaptureConsumer<'owner>>,
-        config: RoutingConfig,
+        mut config: RoutingConfig,
     ) -> Result<Self, RoutingError> {
         if inputs.len() != plan.config().producers.len() || inputs.is_empty() {
             return Err(RoutingError::InputsMismatch);
@@ -533,8 +556,21 @@ impl<'owner> Router<'owner> {
             .map(|p| p.small.slot_bytes)
             .max()
             .unwrap_or(1);
+        // MS-013 §5.1: zero tracked targets start only with an observer (④);
+        // a route may observe only the configured observer.
+        let observer_id = config.observer.as_ref().map(|o| o.id);
+        if config
+            .routes
+            .iter()
+            .any(|r| r.observe.is_some() && r.observe != observer_id)
+            || config.observer.as_ref().is_some_and(|o| {
+                o.ring_records == 0 || o.ring_bytes < largest || o.copy_bytes_per_turn < largest
+            })
+        {
+            return Err(RoutingError::InvalidConfig);
+        }
         if config.shared_records == 0
-            || config.targets.is_empty()
+            || (config.targets.is_empty() && config.observer.is_none())
             || config.small_copy_bytes < largest_small
             || schedule.record_quantum == 0
             || schedule.byte_quantum == 0
@@ -591,6 +627,24 @@ impl<'owner> Router<'owner> {
                 available: plan.config().memory.output_bytes,
             }));
         }
+        // The ring is charged to the external partition for the router's life.
+        let (observer, observer_reader) = match config.observer.take() {
+            None => (None, None),
+            Some(observer_config) => {
+                let bytes = observer::reservation_bytes(&observer_config)
+                    .ok_or(RoutingError::Config(ConfigError::ArithmeticOverflow))?;
+                let budget = &observer_config.budget;
+                let reservation = budget.reserve(bytes).map_err(|_| {
+                    RoutingError::Config(ConfigError::BudgetExceeded {
+                        resource: Resource::External,
+                        required: bytes,
+                        available: budget.limit_bytes().saturating_sub(budget.used_bytes()),
+                    })
+                })?;
+                let (observer, reader) = observer::Observer::new(&observer_config, reservation);
+                (Some(Box::new(observer)), Some(reader))
+            }
+        };
         let inputs = inputs
             .into_iter()
             .zip(&plan.config().producers)
@@ -661,7 +715,14 @@ impl<'owner> Router<'owner> {
             updates: first.updates,
             completion,
             feedback: Feedback::new(feedback_capacity),
+            observer,
+            observer_reader,
         })
+    }
+    /// The observer ring's reading side, once (API §25.1). `None` without an
+    /// observer or after the first call.
+    pub fn take_observer(&mut self) -> Option<ObserverReader> {
+        self.observer_reader.take()
     }
 
     /// Share the output bytes remaining after concrete routing reservations.
@@ -744,6 +805,7 @@ impl<'owner> Router<'owner> {
                 updates: self.updates,
                 completion: self.completion,
                 feedback: &mut self.feedback,
+                observer: self.observer.as_deref_mut(),
             },
             readers,
         )
@@ -765,8 +827,25 @@ pub struct Dispatcher<'scope, 'owner> {
     updates: Option<&'owner crate::control::config_update::State>,
     completion: Option<Completion<'owner>>,
     feedback: &'scope mut Feedback,
+    observer: Option<&'scope mut observer::Observer>,
 }
 impl Dispatcher<'_, '_> {
+    /// Switch the copy observer on or off; read once per observed record.
+    /// The dispatcher's owner is the only writer (API §25.1).
+    pub fn set_observer_enabled(&mut self, enabled: bool) {
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer.set_enabled(enabled);
+        }
+    }
+    /// Test builds only: longest observer-only payload life, in turns.
+    #[cfg(test)]
+    pub(crate) fn observer_only_max_hold(&self) -> u64 {
+        self.ledger.max_observer_only_hold.load(Ordering::Acquire)
+    }
+    /// Observer L1 counters; `None` without an observer.
+    pub fn observer_counts(&self) -> Option<ObserverCounts> {
+        self.observer.as_deref().map(observer::Observer::counts)
+    }
     /// Sample distinct physical payload usage separately from per-target references.
     pub fn snapshot(&self) -> RoutingSnapshot {
         RoutingSnapshot {
@@ -1018,6 +1097,9 @@ impl Dispatcher<'_, '_> {
         }
         self.cursor.last_now = Some(now);
         let mut report = TurnReport::default();
+        let mut copied_bytes = 0usize;
+        #[cfg(test)]
+        self.ledger.turn.fetch_add(1, Ordering::Relaxed);
         if let Err(error) = self.flush_feedback() {
             report.fault = Some(RoutingError::Completion(error));
             return Ok(report);
@@ -1117,11 +1199,29 @@ impl Dispatcher<'_, '_> {
                             })
                     })
                     .count();
-                if events.len() - report.events < selected_count.max(1) {
+                // Observed by this record's revision (MS-013 §5.1). An
+                // observer-only record reserves and emits no event.
+                let observed = self.observer.as_deref().is_some_and(|o| {
+                    self.updates.map_or(route.observe == Some(o.id), |u| {
+                        u.observed(head.revision, head.metadata.channel_id)
+                    })
+                });
+                let needed = if observed {
+                    selected_count
+                } else {
+                    selected_count.max(1)
+                };
+                if events.len() - report.events < needed {
                     report.backpressured = true;
                     break 'visit;
                 }
-                let shared = match take_shared(input, head, self.config, self.ledger) {
+                let shared = match take_shared(
+                    input,
+                    head,
+                    self.config,
+                    self.ledger,
+                    observed && selected_count == 0,
+                ) {
                     Ok(Some(shared)) => shared,
                     Ok(None) => {
                         report.backpressured = true;
@@ -1135,7 +1235,7 @@ impl Dispatcher<'_, '_> {
                 input.deficit -= cost;
                 report.records += 1;
                 report.bytes += head.payload_len;
-                if selected_count == 0 {
+                if selected_count == 0 && !observed {
                     emit(
                         events,
                         &mut report,
@@ -1162,6 +1262,12 @@ impl Dispatcher<'_, '_> {
                         {
                             target.submit(&shared, now, events, &mut report);
                         }
+                    }
+                }
+                // Copy within the same dispatch; the observer keeps no guard.
+                if observed {
+                    if let Some(observer) = self.observer.as_deref_mut() {
+                        observer.observe(&shared.record, shared.bytes(), &mut copied_bytes);
                     }
                 }
             }
@@ -1225,6 +1331,7 @@ fn take_shared<'owner>(
     head: CapturedRecord,
     limits: Limits,
     ledger: &Arc<SharedLedger>,
+    #[cfg_attr(not(test), allow(unused_variables))] observer_only: bool,
 ) -> Result<Option<Arc<SharedPayload<'owner>>>, RoutingError> {
     if ledger.records.load(Ordering::Acquire) >= limits.shared_records {
         return Ok(None);
@@ -1261,6 +1368,10 @@ fn take_shared<'owner>(
             ledger: Arc::clone(ledger),
             small,
             raw,
+            #[cfg(test)]
+            born: ledger.turn.load(Ordering::Relaxed),
+            #[cfg(test)]
+            observer_only,
         },
     })))
 }
@@ -1448,6 +1559,8 @@ mod release_order {
                 ledger: Arc::clone(&shared_ledger),
                 small: 1,
                 raw: 0,
+                born: 0,
+                observer_only: false,
             },
             _plan: None,
         });

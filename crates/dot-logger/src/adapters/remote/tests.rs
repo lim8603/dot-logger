@@ -885,6 +885,7 @@ mod sockets {
         for acknowledge in [false, true] {
             let p = plan();
             let routing = RoutingConfig {
+                observer: None,
                 targets: vec![10, 20]
                     .into_iter()
                     .map(|id| TargetConfig {
@@ -898,6 +899,7 @@ mod sockets {
                     })
                     .collect(),
                 routes: vec![Route {
+                    observe: None,
                     channel_id: 7,
                     targets: vec![10, 20],
                 }],

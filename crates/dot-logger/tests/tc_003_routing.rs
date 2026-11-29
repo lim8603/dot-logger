@@ -53,8 +53,10 @@ fn plan() -> ValidatedConfig {
 }
 fn config() -> RoutingConfig {
     RoutingConfig {
+        observer: None,
         targets: vec![target(10, true), target(20, false)],
         routes: vec![Route {
+            observe: None,
             channel_id: 7,
             targets: vec![10, 20],
         }],

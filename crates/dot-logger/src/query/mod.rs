@@ -102,6 +102,8 @@ impl std::fmt::Display for QueryError {
 }
 impl std::error::Error for QueryError {}
 /// Shared reservation authority for the session's query/external partition.
+/// Clones share the same ledger (API §25.1).
+#[derive(Clone)]
 pub struct QueryBudget {
     state: Arc<Ledger>,
 }
@@ -129,6 +131,14 @@ impl Drop for Reservation {
         self.state.used.fetch_sub(self.bytes, Ordering::Release);
     }
 }
+impl std::fmt::Debug for QueryBudget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QueryBudget")
+            .field("used", &self.state.used.load(Ordering::Acquire))
+            .field("limit", &self.state.limit)
+            .finish()
+    }
+}
 impl QueryBudget {
     /// Create once per session and share this authority with query/remote adapters.
     /// All their reservations are charged to the same external partition.
@@ -139,6 +149,10 @@ impl QueryBudget {
                 limit: plan.config().memory.external_bytes,
             }),
         }
+    }
+    /// Partition size this ledger enforces.
+    pub(crate) fn limit_bytes(&self) -> usize {
+        self.state.limit
     }
     /// Currently reserved query bytes, including snapshots whose owner was dropped.
     pub fn used_bytes(&self) -> usize {

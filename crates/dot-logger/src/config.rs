@@ -141,6 +141,8 @@ pub enum Resource {
     Completion,
     /// Background worker reservations.
     Workers,
+    /// Query, remote and observer-ring reservations (API §25.1).
+    External,
 }
 
 /// Structured failure returned before any runtime resources are started.

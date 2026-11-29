@@ -656,6 +656,7 @@ pub(crate) fn derive(
     let max_raw = quotas.iter().map(|q| q.raw_slots).max().unwrap_or(0).max(1);
     let targets: Vec<u32> = (1..=retention.len() as u32).collect();
     let routing = RoutingConfig {
+        observer: None,
         targets: targets
             .iter()
             .map(|&id| TargetConfig {
@@ -672,6 +673,7 @@ pub(crate) fn derive(
             .iter()
             .zip(routes)
             .map(|(c, targets)| Route {
+                observe: None,
                 channel_id: c.channel.channel_id,
                 targets: targets.clone(),
             })

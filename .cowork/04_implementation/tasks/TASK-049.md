@@ -23,13 +23,13 @@ core에 복사 observer(`Route.observe`, observer 링)를 넣고 내부 출력 �
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S1 | 계약·Red | [API](../../03_design_artifacts/interface_contract.md) §25.1(core observer·링·경우표)을 쓰고, observer 내부 시험과 경우표 ①~⑤ 시험이 Red | Planned |
-| S2 | 내부 출력 모델 | 출력 = 이름 + 종류 내부 모델로 정리(공개 변경 없음). 골든 + 기존 facade·tc_013·레시피 **수정 없이** Pass | Planned |
+| S2 | 내부 출력 모델 | 출력 = 이름 + 종류 내부 모델로 정리(공개 변경 없음). 골든 + 기존 facade·tc_013·레시피 **수정 없이** Pass. 예외: `Plan` 골든의 예약 바이트 1회 갱신([TASK-048](TASK-048.md) F1 결정 조건, EV-139) | Planned |
 | S3 | observer 복사 | `Route.observe`, SPSC 링(payload 영역 + 제어 영역 자리), dispatcher 같은 분배 안 복사, 복사 예산 드롭·시작 검증(`copy_bytes_per_turn ≥ 최대 기록`), 스위치 원자 읽기(내부 플래그, API는 단계 4), observer-only 셀 0·core 이벤트 0. 경우표 시험 Green | Planned |
 | S4 | 격리 시험 | 시험 빌드 계측으로 최대 보유 턴 0. raw 2 슬롯·Important·파일 포화에서 「구독 정상」과 「정지」의 파일 완료·RT `Capacity`·raw 반환 턴 수 동일 | Planned |
 | S5 | 마감·단독 리뷰 | 외부 소비자 검증(`check-external-consumer.py`)·dot-probe 빌드 영향, facade 공개 표면 불변, 두 Rust 회귀·Clippy·feature·Miri·CI Pass, EV. **단계 1 단독 독립 리뷰** 요청·반입 | Planned |
 
 ## 완료 기준
 
-- [ ] 골든·기존 facade 회귀가 수정 없이 Pass.
+- [ ] 골든·기존 facade 회귀가 수정 없이 Pass(`Plan` 예약 바이트는 TASK-048 F1 조건대로 1회 갱신·리뷰 근거 기록).
 - [ ] 경우표·격리 시험 Pass, 외부 소비자 빌드 통과.
 - [ ] 독립 리뷰 Pass(지적 조치 포함), EV.

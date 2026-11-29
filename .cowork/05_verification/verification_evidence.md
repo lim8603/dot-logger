@@ -2448,3 +2448,9 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **RV-289:** 동시 시험을 신호 기반으로 바꿨다. 1단계는 reader가 기다리는 동안 `ring_full`까지 채우고, 2단계는 출발 신호 뒤 매 반복 양보한다. 종료 뒤 남은 항목도 같은 검증을 거친다. `taskset -c 0`(CPU 1개) 6/6, 일반 6/6 Pass.
   - **RV-290:** `Registry::matches`가 route마다 observe ID = observer ID를 확인한다. 같은 observer ID + 다른 route ID → `enable_config_updates` `Untracked` 단언을 추가했다. 대조를 지우는 돌연변이에서 실패한다.
   - **회귀:** 두 Rust 각 773 Pass, Clippy Pass, 골든 불변.
+  - **RV-291:** 동시 시험을 다시 보강했다.
+    - 1단계 채움 루프에 상한(1,000 턴)을 두었다.
+    - 2단계는 복사 바이트가 링을 8바퀴(8 × 67 B) 돌 때까지 진행한다. 링이 차면 reader 진행(소비 수 증가)을 제한 시간(10 s) 안에서 기다린다.
+    - reader가 링 끝에서 나뉜 기록 수를 직접 세어 ≥ 1을 단언한다.
+    - 결과: `taskset -c 0` 8/8, 일반 8/8, 1.85.0 Pass. reader가 나뉜 payload의 뒷조각을 버리는 돌연변이에서 「intact payload」 단언이 실패한다.
+

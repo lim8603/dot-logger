@@ -863,28 +863,31 @@ fn the_entry_area_keeps_its_control_slots() {
     });
 }
 
-/// RV-284·286·289: a reader on another thread drains while the dispatcher
-/// wraps a small payload area: entries arrive in order with intact contents
-/// and every concurrent snapshot is conserved. Saturation is induced by a
-/// signal (the reader starts only after `ring_full`), not by scheduling, so
-/// the test holds on one CPU too.
+/// RV-284·286·289·291: a reader on another thread drains while the
+/// dispatcher wraps a small payload area: entries arrive in order with
+/// intact contents, records split across the ring end are read whole, and
+/// every concurrent snapshot is conserved. Saturation and reader progress
+/// are driven by signals with time limits, not by scheduling, so the test
+/// holds on one CPU too.
 #[test]
 fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    const RING: usize = 67; // the largest record is 64 B
+    const LIMIT: Duration = Duration::from_secs(10);
     let plan = plan();
     let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
     let go = AtomicBool::new(false);
     let done = AtomicBool::new(false);
+    let consumed = AtomicU64::new(0);
     owner.scope(|mut scope| {
         let (mut p, a) = scope.next().unwrap();
         let (_, b) = scope.next().unwrap();
-        // 67-byte payload area (the largest record is 64 B): 1..=16-byte records wrap it
         let mut router = Router::new(
             &plan,
             vec![a, b],
             config(
                 vec![route(7, vec![10], Some(OBS))],
-                Some(observer(4, 67, 128)),
+                Some(observer(4, RING, 128)),
             ),
         )
         .unwrap();
@@ -893,6 +896,8 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
             let consumer = threads.spawn(|| {
                 let mut buf = [0u8; 16];
                 let (mut got, mut last_seq, mut snapshots) = (0u64, 0u64, 0u64);
+                // byte offset in the payload ring; FIFO bytes, so it tracks the producer's
+                let (mut offset, mut splits) = (0usize, 0u64);
                 let mut check = |e: dot_logger::routing::ObservedRecord, buf: &[u8]| {
                     let payload = &buf[..e.len];
                     let b0 = payload[0];
@@ -900,9 +905,16 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
                     assert!(payload.iter().all(|x| *x == b0), "intact payload");
                     assert!(e.record.receipt.accepted_seq > last_seq, "FIFO");
                     last_seq = e.record.receipt.accepted_seq;
+                    if offset % RING + e.len > RING {
+                        splits += 1;
+                    }
+                    offset += e.len;
                     got += 1;
+                    consumed.fetch_add(1, Ordering::Release);
                 };
+                let started = Instant::now();
                 while !go.load(Ordering::Acquire) {
+                    assert!(started.elapsed() < LIMIT, "never started");
                     std::thread::yield_now();
                 }
                 loop {
@@ -921,7 +933,7 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
                         None => std::thread::yield_now(),
                     }
                 }
-                (got, snapshots, reader.counts())
+                (got, snapshots, splits, reader.counts())
             });
             router.scope(|mut d, mut outputs| {
                 let now = Instant::now();
@@ -938,25 +950,41 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
                     }
                 };
                 // phase 1: the reader waits, so the ring fills deterministically
+                let mut steps = 0;
                 while d.observer_counts().unwrap().ring_full.records == 0 {
                     step(&mut d);
+                    steps += 1;
+                    assert!(steps < 1000, "the ring never filled");
                 }
                 go.store(true, Ordering::Release);
-                // phase 2: concurrent draining; yield so one CPU makes progress
-                for _ in 0..3000 {
+                // phase 2: until the copied bytes went round the ring several
+                // times; whenever the ring is full, wait for reader progress
+                let started = Instant::now();
+                while d.observer_counts().unwrap().copied.bytes < 8 * RING as u64 {
+                    assert!(started.elapsed() < LIMIT, "no progress");
+                    let before = (
+                        d.observer_counts().unwrap().ring_full.records,
+                        consumed.load(Ordering::Acquire),
+                    );
                     step(&mut d);
-                    std::thread::yield_now();
+                    if d.observer_counts().unwrap().ring_full.records > before.0 {
+                        while consumed.load(Ordering::Acquire) == before.1 {
+                            assert!(started.elapsed() < LIMIT, "the reader made no progress");
+                            std::thread::yield_now();
+                        }
+                    }
                 }
                 done.store(true, Ordering::Release);
                 let exact = d.observer_counts().unwrap();
-                let (got, snapshots, last) = consumer.join().unwrap();
+                let (got, snapshots, splits, last) = consumer.join().unwrap();
                 assert!(snapshots >= 1);
                 assert_eq!(
                     got, exact.copied.records,
                     "every copied record arrives once"
                 );
                 assert!(exact.ring_full.records > 0);
-                assert!(exact.copied.records > 4, "the ring wrapped: {exact:?}");
+                assert!(exact.copied.bytes >= 8 * RING as u64, "{exact:?}");
+                assert!(splits >= 1, "a record was split across the ring end");
                 assert_eq!(last, exact, "a quiet ring gives the exact counts");
             });
         });

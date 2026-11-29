@@ -2164,6 +2164,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **발견(기존 결함, 수정 안 함):** 보존 가득 참(`AdapterFailure`)이고 `appended > written`이면 `settle`이 flush 뒤 `written..appended`를 Written으로 확정해 파일에 남기지만, tap은 `refs[..error.written]`만 받는다(`logger/host.rs` `write_batch`). 실측: 파일 0~121, 구독자 0~119, 실패 70(122~191) — **구독자가 파일에 있는 기록 2건을 Gap 없이 놓친다.** 골든은 지금 동작과 고친 동작을 모두 허용하는 불변식(prefix)으로 고정했다. → 2026-11-28 Human 「지금 고쳐줘」로 수정([EV-138](#ev-138)).
 - **돌연변이 확인:** `FACADE_LOCKS`·`MUTEX_BYTES`를 잠시 바꾸면 `Plan` 골든이 구성마다 차이를 보이며 실패(되돌림 뒤 `git status`는 새 시험 2개만).
 - **회귀(로컬):** 두 Rust(1.96.0·1.85.0) workspace all-features 각 **756 Pass·실패 0·5 ignored**(이전 750 + 골든 6). 골든은 all-features·no-default-features 모두 Pass, tap 골든 3회 반복 Pass(4~10 s). Clippy(all targets/features, no-default-features, `remote`만, `-D warnings`)·fmt Pass.
+- **정정(REV-084 RV-275, 2026-11-29):** `golden_periodic_sync_covers_every_file_output`은 모든 파일 출력의 sync **도달**만 고정한다. barrier 앞 기록이 확인되기 전에 sync가 먼저 끝나거나 출력 사이 작업 순서가 바뀌어도 최종 파일·상태가 같으면 통과한다. facade에는 barrier 경계를 관측할 API가 없으므로, barrier 접두 범위·순서는 기존 `tc_003_control`(sync barrier)·`tc_004_storage`(RV-128·129)가 지킨다. 단계 1·2는 이들도 수정 없이 통과해야 한다(TASK-049 S2). MS-013 §7 단계 0 골든 문구를 이에 맞춰 정정했다.
 
 <a id="ev-138"></a>
 ### EV-138 — tap flush 꼬리 결함 수정(EV-137 발견, 2026-11-28 Human 「지금 고쳐줘」)
@@ -2192,6 +2193,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **F1 교차 검토(2026-11-29, 같은 프로젝트 GPT 세션):** A안(단계 1 observer 도입 때 `required`·`total`·`output` 기대값 1회 갱신) 권고로 의견 일치. 추가 조건 제안: 기대값은 제품 `size_of` 산식을 재사용하지 말고 고정값으로 두되 타입별 크기 차이 × 수량과 예산 파급(고정 총예산은 그대로, 자동 총예산은 필요량과 여유 올림을 각각 대조)을 독립 리뷰에 남김. `control`은 `Registry::required` 등에서 실제 차이가 입증될 때만 포함(spike의 `RoutePlan.observe`는 control에 들어가지만 이번 6개 구성에서 차이 0). 나머지 필드·비교 방식·다른 골든·기존 회귀는 그대로. 새 값은 macOS arm64 포함 CI 두 Rust로 확인. 최종 바이트는 spike 수치가 아니라 단계 1 후보에서 확정.
 - **기타 한계(단계 1로 넘김):** observe는 초기 route에서 고정(설정 갱신 revision별 observe 미구현 — 단계 1은 revision bank에 둘 것), 링 예약을 메모리 예산에 넣지 않음(단계 2 external), `Registry::matches`가 observe를 비교하지 않음, 링 쓰기가 `write_chunk`(0 채움) + 바이트 반복 복사(H6 측정 전 `copy_from_slice`로 바꿀 것), 보유 턴 계측은 단계 1에서 crate 안 `cfg(test)` 단위 시험으로 옮겨 제품 크기에 영향이 없게 할 것.
 - **쓰기량·시간:** tmpfs·SSD 측정 없음(빌드·시험만, 각 실행 1분 이내).
+- **정정(REV-084 RV-276, 2026-11-29):** 파일 0의 `request_sync(scope, &[])`는 `is_err()`만 단언했다(오류 종류 `InvalidConfig`는 코드를 읽어 적은 것). `sync_files: true` 시험은 `Closed` 변형만 단언했고, `is_success()`는 `sync_files: false` 시험에서만 확인했다. 격리 시험은 분배 뒤 결과만 비교했고 입구 호출 결과(RT `Capacity`)는 버렸다. 관찰 자체는 유효하다. 직접 단언은 TASK-049 S4(입구 결과)·TASK-050 S4(sync 생략·observer-only 보고 산식·즉시 성공)로 넘긴다.
 
 <a id="ev-140"></a>
 ### EV-140 — TASK-048 S3 spike ③: 전송 스위치 명령 CAS·제어 영역(MS-013 §5.6)
@@ -2225,6 +2227,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **반환 상한 시험:** 여유 40 ms를 두고 단언했다. RT·CI 환경의 여유 값은 단계 4에서 정한다.
 - **한계:** 모델은 host.rs·observer 링·표시 frame·wire와 연결하지 않았다. 제어 영역은 계수기로, 표시 소비는 `net_consume`으로 흉내 냈다. 링 일련번호 fence·구독 큐 순서·End frame은 단계 4 시험 목록(§5.6)에 그대로 남는다.
 - **쓰기량·시간:** 디스크 측정 없음, 시험 실행 각 1분 이내.
+- **모델 결함 정정(REV-084 RV-272, 2026-11-29):** host가 종결 셀의 처리 자리를 먼저 비우고 따로 이력에 넣어, 그 사이 `switch_status`가 `Unknown`을 낼 수 있었다. spike `6a2cdfe`에서 이력에 먼저 넣고 자리를 비우도록 바꾸고 결정적 시험 `s3_status_has_no_gap_while_a_command_moves_to_the_history`를 추가했다. 이전 순서로 되돌리면 이 시험이 실패한다. 시험 13개, 5회 반복 Pass. MS-013 §5.6 보관 문구를 「이력 먼저」로 정정했다. 단계 4 시험은 TASK-052 S1로 넘긴다.
 
 <a id="ev-141"></a>
 ### EV-141 — TASK-048 S4 spike ④: 호출자 감독 종료(MS-013 §5.9)
@@ -2273,6 +2276,8 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **모델에서 시험하지 못한 것:** host의 보조 CAS(IO 스레드가 셀 CAS 없이 끝난 경우). 모델의 IO 스레드는 모든 경로에서 CAS하므로, 단계 2에서 조기 반환을 주입해 시험한다.
 - **한계:** L1 고정·`loss_file` 스레드·`Detached`의 자원·실제 hub 봉인·위치 정산 계수는 모델에 없다. 이들은 §5.4 시험(단계 2)으로 남긴다. 시간 값은 모델용으로 줄였다(기한 100 ms, 유예 300 ms).
 - **쓰기량·시간:** 디스크 측정 없음, 시험 실행 각 1분 이내.
+- **모델 결함 정정(REV-084 RV-270, 2026-11-29):** 네트워크 스레드가 `NetworkFinalized` 없이 끝난 턴에 봉인 잠금을 못 잡으면, 회수 분기는 다시 시도하지 않고 기한 경로에서야 정산했다(회수 직후부터 기한까지 재시도 공백). spike `6a2cdfe`에서 회수와 정산을 따로 추적해 매 턴 재시도하도록 고치고, 결정적 시험 `s4_seal_miss_on_the_reclaim_turn_is_retried_before_the_deadline`(panic → join → 잠금 경합 → 기한 전 정산)을 추가했다. 이전 동작으로 되돌리면 실패한다. 시험 14개, 5회 반복 Pass. MS-013 §5.9 문구에 재시도를 명시했다.
+- **한계 정정(REV-084 RV-271):** 모델의 `is_lossless()`는 파일 성공 + `network.finalized`만 본다. 손실 계수(cut·unacked 등)와 L1 고정이 없어, 실패로 정산한 상태도 무손실로 판정할 수 있다. 위 「§5.9 식을 그대로 옮겼다」는 파일 판정(`files_late`·`files_complete()`·`files_settled()`)과 모드별 완료 조건에 한정한다. 실제 무손실 계약은 TASK-050 S4에서 정상 무손실과 손실 동반 확정 두 경우로 검증한다.
 
 <a id="ev-142"></a>
 ### EV-142 — TASK-048 S5 H6 1차 판정(MS-013 §8.2 H6 프로필, NFR-009)
@@ -2308,11 +2313,17 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - 링 64 MiB는 메모리 예산 밖이다(spike).
   - `powersave`·RT 커널 한 대의 측정이다.
 - **S5 남은 항목(이번 실행 밖):** legacy tap 처리량 기준선(gRPC 구독자 필요), Windows·macOS 새 스레드 대기 방식의 깨우기 측정(CI 필요).
+- **근거 범위 정정(REV-084 RV-273, 2026-11-29):**
+  - **입력 순서·비율:** 두 writer가 각자 시계와 번호로 부하를 만들므로, 채널을 합친 입력 순서는 두 구성에서 같다고 단언할 수 없다. 포화에서 크기 비율도 같다고 할 수 없다.
+  - **처리량 산출:** 처리량은 수락 바이트를 지정 시간으로 나눈 값이다. 완료는 종료 뒤 `complete == assigned`로만 확인했고, 60 s 동안의 파일 완료율을 직접 잰 것은 아니다.
+  - **판정 방식:** 판정은 `Incomplete`에서도 내부 보고를 꺼내 `FacadeReport::is_success()`로 봤다. `Shutdown` 변형은 기록하지 않았다(종료 4~92 ms, 기한 30 s).
+  - **P의 의미:** P = k 58은 「60 s를 통과한 가장 높은 표본」이다. k 60의 10 s 단발 거절이 그 위의 지속 가능한 속도를 배제하지는 않는다.
+  - **유지되는 것:** −5.1%와 go 권고는 **로컬 복사 비용의 1차 비교 근거**로 유지한다. 확정은 TASK-053(위 조건을 하네스에 반영)이다.
 
 <a id="ev-143"></a>
 ### EV-143 — TASK-048 S5 잔여(legacy tap 기준선·K11 깨우기)와 S6 마감 회귀
 
-- **G0 기록:** 2026-11-29 Human 「S6까지 진행하면 … 독립리뷰요청」 — H6 1차 합격(EV-142) 보고 뒤의 진행 지시를 **G0 go**(단계 1 착수 가능)로 기록한다.
+- **G0 기록:** ~~2026-11-29 Human 「S6까지 진행하면 … 독립리뷰요청」을 G0 go로 기록~~ → 아래 「G0 기록 정정」(REV-084): Human 확인 대기.
 - **legacy tap 기준선(§8.2 공통 관측점, 로컬 spike `bfa5fa1`):**
   - 하네스: `crates/dot-logger-client/examples/tap_baseline.rs`. H6와 같은 프로필·tmpfs(쓰기 직전 같은 프로세스에서 단언)에 `remote()` 기본 한도를 켠다.
   - 구독자: 루프백 gRPC 구독 1개. `ReceiverConfig.records` 64가 기본 `subscription_bytes` 4 MiB가 64 KiB 프레임에 허용하는 최대다. 128 이상은 서버가 `InvalidInput`으로 거절한다.
@@ -2348,3 +2359,13 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - Clippy(1.96.0, workspace all-targets all-features, `-D warnings`) Pass.
   - 마지막 코드 CI는 `2017ae3` run `46153930518` 19/19(EV-138). spike 코드는 main에 없다.
 - **쓰기량·시간:** tap 측정은 tmpfs만 썼다(SSD 0), 약 5분. CI 약 3분.
+- **근거 범위 정정(REV-084 RV-274·277, 2026-11-29):**
+  - **tap 수락 집계:** `generated_accepted`는 두 writer의 수락 합계이고, 생성과 따로 세지 않았다. 거절이 있어도 수락분을 모두 받으면 `tap_lossless`가 참이다.
+  - **tap 관측 종료:** 구독자는 writer 종료 뒤 2 s 유휴로 먼저 끝나고, 그 뒤 logger를 종료했다. 그래서 종료 정리에서 나온 배출은 기준선에 없다.
+  - **ACK 표현:** `handoff`는 ACK를 등록하고 RPC를 묶을 수 있다. 위 「기록마다 frame·ACK 창 64가 돈다」는 기록마다 RPC가 왕복한다는 뜻이 아니다.
+  - **k 0.9의 의미:** 이 하네스(수신 창 64, 기록마다 `block_on(next)`·`block_on(handoff)`)에서 60 s 무손실을 확인한 가장 높은 표본이다. 확정은 TASK-053이다.
+  - **K11 표본 수:** 「각 400회」는 게시 시도 수다. 실제 관측 수도 세 OS·네 방식 모두 400이었다(로그의 `n=400`, 합쳐진 알림 0). 다만 시험은 절반 넘게 관측하면 통과하도록 짜여 있다. 실제 링·큐 조건은 TASK-050 S2에서 다시 본다. macOS max 값의 원인은 이 시험으로 확인하지 못했다.
+- **G0 기록 정정(REV-084 승인 재검토 의견):**
+  - **원문:** Human 원문은 「S6까지 진행하면 현재 TASK에 대한 독립리뷰요청을 작성하고, 리뷰 세션에게 직접 연락하여 리뷰를 요청하고, 리뷰 결과도 직접 리뷰 세션에게 받아서 결과 처리하자」이다.
+  - **직접 지시 범위:** S5 잔여·S6·리뷰 요청·결과 처리다.
+  - **개발 세션의 해석:** 위 첫 줄의 「G0 go(단계 1 착수 가능)」는 개발 세션의 해석이었다. 그래서 **G0는 「H6 1차 합격(기술 판정) — 단계 1 착수 승인은 Human 확인 대기」로 고친다.** TASK-049 착수 전에 Human에게 확인한다.

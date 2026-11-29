@@ -23,9 +23,9 @@ core에 복사 observer(`Route.observe`, observer 링)를 넣고 내부 출력 �
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S1 | 계약·Red | [API](../../03_design_artifacts/interface_contract.md) §25.1(core observer·링·경우표)을 쓰고, observer 내부 시험과 경우표 ①~⑤ 시험이 Red | Planned |
-| S2 | 내부 출력 모델 | 출력 = 이름 + 종류 내부 모델로 정리(공개 변경 없음). 골든 + 기존 facade·tc_013·레시피 **수정 없이** Pass. 예외: `Plan` 골든의 예약 바이트 1회 갱신([TASK-048](TASK-048.md) F1 결정 조건, EV-139) | Planned |
-| S3 | observer 복사 | `Route.observe`, SPSC 링(payload 영역 + 제어 영역 자리), dispatcher 같은 분배 안 복사, 복사 예산 드롭·시작 검증(`copy_bytes_per_turn ≥ 최대 기록`), 스위치 원자 읽기(내부 플래그, API는 단계 4), observer-only 셀 0·core 이벤트 0. 경우표 시험 Green | Planned |
-| S4 | 격리 시험 | 시험 빌드 계측으로 최대 보유 턴 0. raw 2 슬롯·Important·파일 포화에서 「구독 정상」과 「정지」의 파일 완료·RT `Capacity`·raw 반환 턴 수 동일 | Planned |
+| S2 | 내부 출력 모델 | 출력 = 이름 + 종류 내부 모델로 정리(공개 변경 없음). 골든 + 기존 facade·tc_013·레시피·`tc_003_control`·`tc_004_storage`(barrier 순서, REV-084 RV-275) **수정 없이** Pass — 이 스텝에서는 `Plan` 골든도 그대로(구조체 크기 변경 전) | Planned |
+| S3 | observer 복사 | `Route.observe`, SPSC 링(payload 영역 + 제어 영역 자리), dispatcher 같은 분배 안 복사, 복사 예산 드롭·시작 검증(`copy_bytes_per_turn ≥ 최대 기록`), 스위치 원자 읽기(내부 플래그, API는 단계 4), observer-only 셀 0·core 이벤트 0. 경우표 시험 Green. **observe를 설정 revision bank에 둠**(revision별 `targets`·`observe`로 경우 판정, spike는 초기 route 고정이었음 — EV-139)·`Registry::matches`가 observe도 대조. **`Plan` 골든 예약 바이트 1회 갱신은 이 스텝에서**(F1 조건: 단계 1 최종 후보의 고정값, 타입별 크기 차이 × 수량·예산 파급을 리뷰 근거로, macOS arm64 포함 CI 두 Rust — EV-139, REV-084 RV-278) | Planned |
+| S4 | 격리 시험 | 시험 빌드 계측으로 최대 보유 턴 0. raw 2 슬롯·Important·파일 포화에서 「구독 정상」과 「정지」의 파일 완료·RT `Capacity`·raw 반환 턴 수 동일 — **입구 호출 결과(RT `Capacity`)도 직접 비교**(spike는 분배 뒤 결과만 비교, REV-084 RV-276). 보유 턴 계측은 crate 안 `cfg(test)`(제품 크기 불변) | Planned |
 | S5 | 마감·단독 리뷰 | 외부 소비자 검증(`check-external-consumer.py`)·dot-probe 빌드 영향, facade 공개 표면 불변, 두 Rust 회귀·Clippy·feature·Miri·CI Pass, EV. **단계 1 단독 독립 리뷰** 요청·반입 | Planned |
 
 ## 완료 기준

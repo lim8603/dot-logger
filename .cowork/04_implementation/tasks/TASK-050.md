@@ -24,9 +24,9 @@ facade에서 네트워크 출력을 선언하고, 파일 없이 시작한다. �
 |---|---|---|---|
 | S0 | 계약·이관 비용 | API §25.2(facade 네트워크 출력·보고·종료). 기존 보고 타입 `#[non_exhaustive]` 이관 비용 확인과 결정 기록(Q7). 공개 표면 예상 항목 수 | Planned |
 | S1 | 선언·구성 검증 | `network_output`·`NetworkOutput`, `Missing::Output`, `StartError::Conflict`(2개·`remote()` 동시), H5 기본 경로, `outputs_named`·`file_output_named`·혼용 거절, C5 tap 불변. 조합 3종·출력 0개 시험 Green | Planned |
-| S2 | 네트워크 스레드·hub 회계 | 네트워크 출력 스레드, hub 기록 상태(`queued`→`partial`→`sent`→`acked`)·잠금 안 계수, L1~L3·`offer_pending`, 항목 시작·offer·항목 끝 정산, Health seqlock(3회·`stale`). §5.4 시험 목록 Green | Planned |
+| S2 | 네트워크 스레드·hub 회계 | 네트워크 출력 스레드, hub 기록 상태(`queued`→`partial`→`sent`→`acked`)·잠금 안 계수, L1~L3·`offer_pending`, 항목 시작·offer·항목 끝 정산, Health seqlock(3회·`stale`). §5.4 시험 목록 Green. **네트워크 스레드는 이벤트 깨우기**(턴에 게시가 있을 때만 1회 `unpark`, 시간 대기는 보조 — K11, EV-143)와 Windows·macOS CI에서 소형 처리량 확인, **기록당 비용 계측 지점**(서버 송신·hub 잠금·client — K14) | Planned |
 | S3 | 네트워크 전용 모드 | 파일 IO 0, §5.10 예약 합계 검증, `Health.durability = None`, `Plan.sync_every = ZERO`·`PlanWarning::Unused`, `EventError::NotConfigured`, 예산 경계 ±1, 재연결 1,000회·최대 구독·포화 heap | Planned |
-| S4 | 종료·실패 격리 | 감독 정산(생산 닫기·봉인·위치 정산, 멱등), IO 스레드별 발행 셀(마지막 동작 CAS), `files_late`·`files_complete()`·`files_settled()`, `finalized`/`reclaimed`, 모드별 `Closed`, `finish` 대기 중 host 기한 감시. §5.9 두 판정표·모드 표 행별 시험 Green | Planned |
+| S4 | 종료·실패 격리 | 감독 정산(생산 닫기·봉인·위치 정산, 멱등), IO 스레드별 발행 셀(마지막 동작 CAS), `files_late`·`files_complete()`·`files_settled()`, `finalized`/`reclaimed`, 모드별 `Closed`, `finish` 대기 중 host 기한 감시. §5.9 두 판정표·모드 표 행별 시험 Green. spike에서 넘긴 시험(EV-141, REV-084): **회수 턴 봉인 잠금 실패 → 기한 전 다음 턴 정산**(RV-270), `is_lossless()`를 **정상 무손실과 손실 동반 확정 두 경우**로 검증·L1 고정 전 `finalized` 불가(RV-271), IO 스레드가 셀 CAS 없이 끝나는 조기 반환 주입 → host 보조 CAS `Failed`, 파일 0 구성의 주기 sync 생략·observer-only 기록의 보고 산식(`assigned` 0)·`sync_files: true` 즉시 성공을 직접 단언(RV-276), host·IO·네트워크 결정적 훅, 종료 시험마다 실행 시간 제한 | Planned |
 | S5 | `loss_file` 옵션 | 선택 로컬 손실 요약 파일(1초 버퍼·1,024 구간·4초 큐·`max_bytes` 회전, `Degraded(OutputLosing)`) | Planned |
 | S6 | 문서·마감 | README·rustdoc 모드별 보장표(NFR-010), L3 「네트워크 전용」 레시피, 공개 표면 gate(≤ 60, `--bless`는 diff 확인 뒤), 외부 소비자 검증, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰 | Planned |
 

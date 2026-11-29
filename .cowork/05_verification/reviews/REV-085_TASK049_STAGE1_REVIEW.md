@@ -119,3 +119,11 @@
 ### [리뷰어] RV-292 재확인 및 마감 (2026-11-29, Codex)
 
 `3bc8cdb`에서 생산 스코프가 정상 종료되거나 unwind될 때 `DoneOnDrop`이 reader에 종료를 알리는 것을 확인했다. reader의 시작 대기와 읽기 반복에도 상한이 있다. Rust 1.96.0 격리 worktree에서 all-features observer 15개와 core 골든 4개가 통과했고, 동시 시험은 일반과 CPU 1개 고정에서 각각 8/8회 통과했다. 임시 시험에 이전과 동일하게 `go` 직후 생산자 panic을 주입했을 때 약 0.003초 만에 예상된 시험 실패로 종료했다. 추가 지적 0건으로 REV-085를 Closed로 전환한다. TASK-049의 CI 확인·마감 반영은 개발 세션에 인계한다.
+
+### [리뷰어] 마감 뒤 Router 저장 방식 변경 확인 (2026-11-29, Codex)
+
+`e806590`의 Router는 두 끝을 한 `Box<Slot>`에 보관하고, external 예약은 `Slot` 전체 크기를 센다. `take_observer()`는 reader를 한 번 꺼내며, 두 끝의 공유 예약은 계속 마지막 끝까지 유지된다. dispatcher는 slot에서 기존 observer를 빌리므로 분배 경로의 소유 관계가 유지된다.
+
+단계 1 전 `1091484`와 최종 후보 `e806590`의 Linux·Apple 고정값 12개를 다시 계산했다. `required`는 16 + 40 + 10n만큼, `control`은 40 + 2n만큼 바뀐다(n은 route 수). 자동 총예산의 10% 올림 여유와 고정 총예산의 `output` 감소도 모두 일치했다. 변경은 F1에서 허용한 바이트 필드의 고정값에 한정되며, 비교 코드와 기존 storage 시험은 그대로다.
+
+Rust 1.96.0의 Linux 격리 worktree에서 all-features storage 26개, observer 15개, core 골든 4개가 통과했다. macOS arm64의 두 Rust에서 storage 26/26 통과는 [EV-146](../verification_evidence.md#ev-146)의 CI 기록을 대조했다. 새 지적 0건으로 **Closed**를 유지한다.

@@ -9,8 +9,8 @@
 
 use super::{ObservedRecord, ObserverConfig, ObserverCounts, ObserverReadError, Volume};
 use crate::capture::CapturedRecord;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering, fence};
-use std::sync::{Arc, Mutex};
 
 /// Entry slots kept free for stage 4 markers (K = 4) and the shutdown marker.
 pub(crate) const CONTROL_SLOTS: usize = 5;
@@ -88,9 +88,46 @@ impl Stats {
 /// whichever end goes last (REV-085 RV-281).
 struct Shared {
     stats: Stats,
-    /// The reader's last consistent snapshot (reader use only).
-    last: Mutex<ObserverCounts>,
+    /// The reader's last consistent snapshot. Only the reader writes it;
+    /// plain atomics, so no lock needs a first-use allocation (REV-085 RV-288).
+    last: [AtomicU64; 12],
     _reservation: crate::query::Reservation,
+}
+impl Shared {
+    fn store_last(&self, c: &ObserverCounts) {
+        for (slot, v) in self.last.iter().zip(flatten(c)) {
+            slot.store(v, Ordering::Relaxed);
+        }
+    }
+    fn load_last(&self) -> ObserverCounts {
+        let v: [u64; 12] = std::array::from_fn(|i| self.last[i].load(Ordering::Relaxed));
+        let pair = |i: usize| Volume {
+            records: v[2 * i],
+            bytes: v[2 * i + 1],
+        };
+        ObserverCounts {
+            observed: pair(0),
+            copied: pair(1),
+            ring_full: pair(2),
+            copy_budget_dropped: pair(3),
+            switched_off: pair(4),
+            output_failed: pair(5),
+        }
+    }
+}
+fn flatten(c: &ObserverCounts) -> [u64; 12] {
+    let parts = [
+        c.observed,
+        c.copied,
+        c.ring_full,
+        c.copy_budget_dropped,
+        c.switched_off,
+        c.output_failed,
+    ];
+    std::array::from_fn(|i| {
+        let v = parts[i / 2];
+        if i % 2 == 0 { v.records } else { v.bytes }
+    })
 }
 
 /// Dispatcher side, owned by the router.
@@ -136,7 +173,7 @@ impl Observer {
         let (payload, payload_read) = rtrb::RingBuffer::new(config.ring_bytes);
         let shared = Arc::new(Shared {
             stats: Stats::default(),
-            last: Mutex::new(ObserverCounts::default()),
+            last: Default::default(),
             _reservation: reservation,
         });
         (
@@ -239,15 +276,13 @@ impl ObserverReader {
     /// update, it is the previous consistent snapshot (it can lag). Exact
     /// values belong to `Dispatcher::observer_counts` or to a quiet ring.
     pub fn counts(&self) -> ObserverCounts {
-        let mut last = self
-            .shared
-            .last
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(counts) = self.shared.stats.snapshot() {
-            *last = counts;
+        match self.shared.stats.snapshot() {
+            Some(counts) => {
+                self.shared.store_last(&counts);
+                counts
+            }
+            None => self.shared.load_last(),
         }
-        *last
     }
     /// Records and payload bytes still in the ring. A sample of two rings:
     /// while the dispatcher runs, `bytes` can include the payload of an

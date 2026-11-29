@@ -1438,7 +1438,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | `QueryBudget: Clone` | 같은 external 장부를 observer와 단계 2 hub가 나눠 쓴다(복제는 같은 장부를 가리킨다) |
 | `Resource::External` | observer 링 예약이 external 구획을 넘을 때 `RoutingError::Config(ConfigError::BudgetExceeded { resource: External, .. })` |
 
-**시작 검증 — 책임 분담(REV-085 RV-280·285):** 정체성·일관성은 세 곳(`Router::new`, `CaptureOwner::new_tracked`의 `Registry`, 설정 갱신 `State`)이 모두 판정한다. `Registry`는 observer ID를 기억하고, `Registry::matches`가 Router·`enable_config_updates`의 `RoutingConfig`와 observer 유무·ID까지 대조한다(불일치는 `RoutingError::InputsMismatch`·`ConfigUpdateError::Untracked`). 크기·예산(링·턴 예산 하한, 장부, 예약)은 할당하는 `Router::new`만 판정한다(`InvalidConfig`·`BudgetExceeded{External}`).
+**시작 검증 — 책임 분담(REV-085 RV-280·285):** 정체성·일관성은 세 곳(`Router::new`, `CaptureOwner::new_tracked`의 `Registry`, 설정 갱신 `State`)이 모두 판정한다. `Registry`는 observer ID를 기억하고, `Registry::matches`가 Router·`enable_config_updates`의 `RoutingConfig`와 observer 유무·ID까지 대조한다(route마다 observe ID = observer ID도 — RV-290)(불일치는 `RoutingError::InputsMismatch`·`ConfigUpdateError::Untracked`). 크기·예산(링·턴 예산 하한, 장부, 예약)은 할당하는 `Router::new`만 판정한다(`InvalidConfig`·`BudgetExceeded{External}`).
 
 - `Route.observe`는 `None`이거나 `RoutingConfig.observer`의 `id`여야 한다. observer 없이 `Some`이면 `InvalidConfig`.
 - `targets`가 비어도 **observer가 구성돼 있으면** 시작한다(네트워크 전용, MS-013 §5.1 경우표 ④). observer도 없으면 지금처럼 거절한다(①).

@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-11-29 / Codex |
 | 대상 | [요청서](REV-085_REQUEST.md), main 문서 `4d152bc`, 제품·시험 `1091484..8dbe850`(S2 `65ba8a1`), API §25.1·EV-144 |
 | 종합 판정 | **Conditional** |
-| 상태 | **Open**(2026-11-29, 최초 지적 RV-280~287 Resolved, 재확인 지적 RV-288~290 Open) |
+| 상태 | **Resolved**(2026-11-29 — RV-280~287 조치 확인됨, RV-288~290 조치. 리뷰 세션 확인 뒤 Closed) |
 
 ## 1. 요약정리
 
@@ -54,9 +54,9 @@
 | RV-285 | P3 | [routing/mod.rs:559](../../../crates/dot-logger/src/routing/mod.rs#L559), [completion/mod.rs:141](../../../crates/dot-logger/src/completion/mod.rs#L141), API §25.1 | Router·Registry·State에 공통이라고 적힌 링 크기 검증은 Router에만 있음 | 공통 규칙을 검증하거나 단계별 검증 책임과 오류 타입을 계약에 명시 | 수용 — 검증 책임 분담 명시 | Resolved |
 | RV-286 | P3 | [tc_015_observer.rs:434](../../../crates/dot-logger/tests/tc_015_observer.rs#L434), [tc_015_observer.rs:473](../../../crates/dot-logger/tests/tc_015_observer.rs#L473) | 항목 제한·동시 소비·실제 입구 `Capacity`를 독립적으로 단언하지 않음 | 0 B 기록으로 항목 경계·별도 스레드 drain으로 wrap/FIFO를 확인하고 입구 오류를 그대로 비교 | 수용 — 0 B 항목 경계·동시 소비·실제 오류 비교 | Resolved |
 | RV-287 | P3 | [TASK-049 목표](../../04_implementation/tasks/TASK-049.md#목표), API §25.1 | Task 목표가 공개 변경을 Route 필드 하나로 적어 직접 소비자의 이관 범위를 축소 | API·CHANGELOG에 맞춰 두 필드와 enum 변형, 추가 공개 타입을 Task에 기록 | 수용 — TASK 목표·CHANGELOG | Resolved |
-| RV-288 | P2 | [routing/observer.rs:117](../../../crates/dot-logger/src/routing/observer.rs#L117), [observer.rs:139](../../../crates/dot-logger/src/routing/observer.rs#L139), [sync.rs](../../../crates/dot-logger/src/sync.rs) | Apple에서 snapshot 캐시 잠금을 처음 읽을 때 외부 예약 밖에 heap 할당이 생김 | 기존 warm mutex와 예약 계수를 사용하거나 reader 전용 캐시로 잠금을 제거 | 대기 | Open |
-| RV-289 | P2 | [tc_015_observer.rs:871](../../../crates/dot-logger/tests/tc_015_observer.rs#L871), [tc_015_observer.rs:921](../../../crates/dot-logger/tests/tc_015_observer.rs#L921) | 동시 시험의 복사 건수와 포화 단언이 스케줄링에 의존해 정상 구현에서 실패함 | 신호를 주고받아 wrap·포화·관측을 각각 만들고 마지막 항목까지 동일한 검증을 실행 | 대기 | Open |
-| RV-290 | P3 | [completion/mod.rs:361](../../../crates/dot-logger/src/completion/mod.rs#L361), [capture/mod.rs:317](../../../crates/dot-logger/src/capture/mod.rs#L317) | 같은 observer를 선언하더라도 초기 route가 다른 ID를 가리키면 설정 갱신이 이를 수락 | 초기 route의 `Some(id)`를 configured ID까지 대조 | 대기 | Open |
+| RV-288 | P2 | [routing/observer.rs:117](../../../crates/dot-logger/src/routing/observer.rs#L117), [observer.rs:139](../../../crates/dot-logger/src/routing/observer.rs#L139), [sync.rs](../../../crates/dot-logger/src/sync.rs) | Apple에서 snapshot 캐시 잠금을 처음 읽을 때 외부 예약 밖에 heap 할당이 생김 | 기존 warm mutex와 예약 계수를 사용하거나 reader 전용 캐시로 잠금을 제거 | 수용 — 원자 캐시로 교체 | Resolved |
+| RV-289 | P2 | [tc_015_observer.rs:871](../../../crates/dot-logger/tests/tc_015_observer.rs#L871), [tc_015_observer.rs:921](../../../crates/dot-logger/tests/tc_015_observer.rs#L921) | 동시 시험의 복사 건수와 포화 단언이 스케줄링에 의존해 정상 구현에서 실패함 | 신호를 주고받아 wrap·포화·관측을 각각 만들고 마지막 항목까지 동일한 검증을 실행 | 수용 — 신호 기반 포화·종료 뒤 검증, CPU 1개 Pass | Resolved |
+| RV-290 | P3 | [completion/mod.rs:361](../../../crates/dot-logger/src/completion/mod.rs#L361), [capture/mod.rs:317](../../../crates/dot-logger/src/capture/mod.rs#L317) | 같은 observer를 선언하더라도 초기 route가 다른 ID를 가리키면 설정 갱신이 이를 수락 | 초기 route의 `Some(id)`를 configured ID까지 대조 | 수용 — route별 ID 대조·단언 | Resolved |
 
 ### 상세 내역
 
@@ -90,3 +90,8 @@
 **RV-289 [리뷰어]** 스레드 시작과 진행 사이에 동기화가 없는데 `snapshots > 100`, `copied.records > 100`, `ring_full.records > 0`을 요구한다. 소비자가 늦으면 복사가 100건 이하로 끝나고, 자주 비우면 포화가 없을 수 있다. 원본 시험 바이너리는 일반 실행 12/12회 통과, 같은 프로세스를 Linux CPU 1개에 고정했을 때 5/5회 실패했다. 한 실패에서 실제 결과는 관측 3,000건, 복사·수신 24건, `ring_full` 2,976건이었고 검증이 실패한 것은 복사 건수 하한이었다. 단계별 동기화로 여러 차례 바이트 영역이 돌아갈 만큼 전송하고, 별도 정지 구간에서 포화를 유도한다. `done` 직후 재조회가 항목을 소비하는 분기에서도 공통 payload·순서 검증을 실행한다. 반복 동시 읽기와 seqlock fallback은 필요에 따라 별도 시험으로 붙일 수 있다.
 
 **RV-290 [리뷰어]** 새 `matches`는 observer 선언의 유무·ID를 검사하지만 route별 값은 여전히 `is_some()`만 비교한다. 임시 probe에서 registry의 초기 route는 `Some(1)`이고, observer 선언은 1 그대로 두고 갱신 상태에만 초기 `Some(2)`를 전달했을 때 `enable_config_updates`가 `Ok(())`를 반환했다. 올바른 설정의 Router도 이어서 시작했다. State는 bool만 저장하므로 잘못된 초기 ID가 무시된다. 제품의 silent drop 재현(RV-280)은 막혔고, 이 후속 지적은 별도 시작 검증 누락이다. `matches`에서 유효한 ID도 검사하고 두 설정의 observer 선언이 같을 때 잘못된 route ID 시험을 보강한다.
+
+### [처리담당] RV-288~290 조치 (2026-11-29, 개발 세션)
+
+3건 모두 수용했다. RV-288은 reader 캐시를 원자값으로 바꿨다. RV-289는 신호로 포화를 유도하고, 종료 뒤에도 같은 검증을 하며, CPU 1개에서 6/6 Pass다. RV-290은 `matches`가 route별 ID를 대조하고, 돌연변이로 검출을 확인했다. 근거는 [EV-145](../verification_evidence.md#ev-145) 후속 조치 항목, 회귀는 두 Rust 각 773 Pass다.
+

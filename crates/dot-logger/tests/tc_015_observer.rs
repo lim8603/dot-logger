@@ -743,6 +743,21 @@ fn observer_must_agree_across_registry_config_banks_and_router() {
             Err(RoutingError::InputsMismatch)
         ));
     });
+    // RV-290: same observer ID, but a route names another one
+    let observed = config(
+        vec![route(7, vec![10], Some(OBS))],
+        Some(observer(8, 1024, 128)),
+    );
+    let wrong_route = config(
+        vec![route(7, vec![10], Some(OBS + 1))],
+        Some(observer(8, 1024, 128)),
+    );
+    let mut owner =
+        CaptureOwner::new_tracked(&plan, 42, 1, &channels, &observed, tracked(&[10])).unwrap();
+    assert_eq!(
+        owner.enable_config_updates(&wrong_route),
+        Err(ConfigUpdateError::Untracked)
+    );
     // registry with observer, router without
     let mut owner =
         CaptureOwner::new_tracked(&plan, 42, 1, &channels, &with, tracked(&[10])).unwrap();
@@ -848,14 +863,17 @@ fn the_entry_area_keeps_its_control_slots() {
     });
 }
 
-/// RV-284·286: a reader on another thread drains while the dispatcher
-/// wraps a small payload area: entries arrive in order with intact
-/// contents, and every concurrent snapshot is conserved.
+/// RV-284·286·289: a reader on another thread drains while the dispatcher
+/// wraps a small payload area: entries arrive in order with intact contents
+/// and every concurrent snapshot is conserved. Saturation is induced by a
+/// signal (the reader starts only after `ring_full`), not by scheduling, so
+/// the test holds on one CPU too.
 #[test]
 fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let plan = plan();
     let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
+    let go = AtomicBool::new(false);
     let done = AtomicBool::new(false);
     owner.scope(|mut scope| {
         let (mut p, a) = scope.next().unwrap();
@@ -875,27 +893,32 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
             let consumer = threads.spawn(|| {
                 let mut buf = [0u8; 16];
                 let (mut got, mut last_seq, mut snapshots) = (0u64, 0u64, 0u64);
+                let mut check = |e: dot_logger::routing::ObservedRecord, buf: &[u8]| {
+                    let payload = &buf[..e.len];
+                    let b0 = payload[0];
+                    assert_eq!(e.len, usize::from(b0 % 16) + 1);
+                    assert!(payload.iter().all(|x| *x == b0), "intact payload");
+                    assert!(e.record.receipt.accepted_seq > last_seq, "FIFO");
+                    last_seq = e.record.receipt.accepted_seq;
+                    got += 1;
+                };
+                while !go.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
                 loop {
                     let c = reader.counts();
                     assert!(c.is_conserved(), "{c:?}");
                     snapshots += 1;
                     match reader.try_next(&mut buf).unwrap() {
-                        Some(e) => {
-                            let payload = &buf[..e.len];
-                            let b0 = payload[0];
-                            assert_eq!(e.len, usize::from(b0 % 16) + 1);
-                            assert!(payload.iter().all(|x| *x == b0), "intact payload");
-                            assert!(e.record.receipt.accepted_seq > last_seq, "FIFO");
-                            last_seq = e.record.receipt.accepted_seq;
-                            got += 1;
-                        }
+                        Some(e) => check(e, &buf),
                         None if done.load(Ordering::Acquire) => {
-                            if reader.try_next(&mut buf).unwrap().is_none() {
-                                break;
+                            // the last entries after `done` are checked alike
+                            while let Some(e) = reader.try_next(&mut buf).unwrap() {
+                                check(e, &buf);
                             }
-                            got += 1;
+                            break;
                         }
-                        None => std::hint::spin_loop(),
+                        None => std::thread::yield_now(),
                     }
                 }
                 (got, snapshots, reader.counts())
@@ -904,7 +927,7 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
                 let now = Instant::now();
                 let mut events = [None; 16];
                 let mut n = 0u8;
-                for _ in 0..3000 {
+                let mut step = |d: &mut dot_logger::routing::Dispatcher<'_, '_>| {
                     let len = usize::from(n % 16) + 1;
                     if p.try_record_small(meta(), &vec![n; len]).is_ok() {
                         n = n.wrapping_add(1);
@@ -913,19 +936,27 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
                     while let Some(Ok(item)) = outputs[0].try_next(now) {
                         drop(item);
                     }
+                };
+                // phase 1: the reader waits, so the ring fills deterministically
+                while d.observer_counts().unwrap().ring_full.records == 0 {
+                    step(&mut d);
+                }
+                go.store(true, Ordering::Release);
+                // phase 2: concurrent draining; yield so one CPU makes progress
+                for _ in 0..3000 {
+                    step(&mut d);
+                    std::thread::yield_now();
                 }
                 done.store(true, Ordering::Release);
                 let exact = d.observer_counts().unwrap();
                 let (got, snapshots, last) = consumer.join().unwrap();
-                assert!(snapshots > 100);
+                assert!(snapshots >= 1);
                 assert_eq!(
                     got, exact.copied.records,
                     "every copied record arrives once"
                 );
-                assert!(
-                    exact.copied.records > 100 && exact.ring_full.records > 0,
-                    "{exact:?}"
-                );
+                assert!(exact.ring_full.records > 0);
+                assert!(exact.copied.records > 4, "the ring wrapped: {exact:?}");
                 assert_eq!(last, exact, "a quiet ring gives the exact counts");
             });
         });

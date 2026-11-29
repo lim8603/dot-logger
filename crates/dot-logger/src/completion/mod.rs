@@ -360,6 +360,11 @@ impl Registry {
     }
     pub(crate) fn matches(&self, routing: &RoutingConfig) -> bool {
         self.observer == routing.observer.as_ref().map(|o| o.id)
+            // every route observes only that observer (REV-085 RV-290)
+            && routing
+                .routes
+                .iter()
+                .all(|r| r.observe.is_none() || r.observe == self.observer)
             && routing.targets.len() == self.targets.len()
             && routing.routes.len() == self.routes.len()
             && routing.targets.iter().all(|r| {

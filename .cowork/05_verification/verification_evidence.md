@@ -2443,3 +2443,8 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검출력(돌연변이 4개, 확인 뒤 되돌림):** 각각 3회 실행에서 시험 1개 이상 실패 — `matches`의 observer 대조 제거, 제어 자리 보존 제거(`<= CONTROL_SLOTS` → `== 0`), seqlock 없는 reader 계수, 장부 한도 확인 제거.
 - **골든 `Plan`:** 다시 바뀌지 않음(`Registry` 224 B·`Router` 304 B 그대로, 임시 probe로 측정). F1의 1회 갱신은 `8dbe850` 그대로다.
 - **회귀:** 두 Rust(1.96.0·1.85.0) workspace all-features 각 **773 Pass·실패 0·5 ignored**(768 + 5). `tc_015_observer` 15개 10회 연속 Pass. Clippy(all-features, `dot-logger` no-default-features, `-D warnings`) Pass.
+- **후속 조치(조치 확인에서 나온 RV-288~290, 2026-11-29):**
+  - **RV-288:** reader 캐시 `Mutex`를 공유 상태 안의 원자값 12개로 바꿨다. 첫 잠금 할당(Apple 64 B)이 예약 밖에 생기지 않는다. reader·Router 크기는 그대로다.
+  - **RV-289:** 동시 시험을 신호 기반으로 바꿨다. 1단계는 reader가 기다리는 동안 `ring_full`까지 채우고, 2단계는 출발 신호 뒤 매 반복 양보한다. 종료 뒤 남은 항목도 같은 검증을 거친다. `taskset -c 0`(CPU 1개) 6/6, 일반 6/6 Pass.
+  - **RV-290:** `Registry::matches`가 route마다 observe ID = observer ID를 확인한다. 같은 observer ID + 다른 route ID → `enable_config_updates` `Untracked` 단언을 추가했다. 대조를 지우는 돌연변이에서 실패한다.
+  - **회귀:** 두 Rust 각 773 Pass, Clippy Pass, 골든 불변.

@@ -62,8 +62,9 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 
 | Task | 제목 | 담당 | 상태 | 갱신 | 다음 액션 |
 |---|---|---|---|---|---|
-| TASK-048 | MS-013 단계 0(골든·spike·H6) | AI | Done | 2026-11-29 | S1 골든 Done(EV-137)·S2 spike ①②⑤ 합격(EV-139) ·F1 A안 승인·S3(EV-140)·S4(EV-141) 합격·S5(EV-142·143)·S6 Done, REV-084 Closed(10건) → 완료. 다음 TASK-049는 G0 착수 Human 확인 뒤 |
-| TASK-049~054 | MS-013 단계 1~6(core observer → 네트워크 출력·회계·종료 → 옵션 파일 → 스위치·wire → 처리량 공개 → DB 게이트) | AI | Planned | 2026-11-28 | TASK-048 뒤 순서대로, 스텝·일정은 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록) |
+| TASK-048 | MS-013 단계 0(골든·spike·H6) | AI | Done | 2026-11-29 | S1 골든 Done(EV-137)·S2 spike ①②⑤ 합격(EV-139) ·F1 A안 승인·S3(EV-140)·S4(EV-141) 합격·S5(EV-142·143)·S6 Done, REV-084 Closed(10건) → 완료. G0 승인(2026-11-29) |
+| TASK-049 | MS-013 단계 1(core 복사 observer) | AI | Done | 2026-11-29 | 완료: REV-085 Closed(13건), CI `e806590` 19/19, [EV-144](../05_verification/verification_evidence.md#ev-144)~[146](../05_verification/verification_evidence.md#ev-146) |
+| TASK-050~054 | MS-013 단계 2~6(네트워크 출력·회계·종료 → 옵션 파일 → 스위치·wire → 처리량 공개 → DB 게이트) | AI | Planned | 2026-11-29 | 다음 TASK-050 S0(계약·Q7). 스텝·일정은 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록) |
 | TASK-043 | RT용 미룬 서식 로그 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |
 | TASK-044 | `Record` derive 또는 prost 연동 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |
 | TASK-026 | dot-probe 실제 첫 적용과 화면 연동 | AI | Planned | 2026-11-13 | 프로젝트 마지막 단계(일정 판단 밖) |

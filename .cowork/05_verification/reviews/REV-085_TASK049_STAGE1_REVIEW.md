@@ -5,11 +5,11 @@
 | 일자 / 리뷰어 | 2026-11-29 / Codex |
 | 대상 | [요청서](REV-085_REQUEST.md), main 문서 `4d152bc`, 제품·시험 `1091484..8dbe850`(S2 `65ba8a1`), API §25.1·EV-144 |
 | 종합 판정 | **Conditional** |
-| 상태 | **Resolved**(2026-11-29 — RV-280~287 조치 확인됨, RV-288~290 조치. 리뷰 세션 확인 뒤 Closed) |
+| 상태 | **Open**(2026-11-29, RV-280~290 조치 확인, RV-291 P3 Open) |
 
 ## 1. 요약정리
 
-**최초 P1 1건, P2 4건, P3 3건.** 조치 재확인에서 P2 2건과 P3 1건(RV-288~290)을 추가했다. Registry는 같은 채널의 observe 유무만 비교한다. 그래서 Router에 observer가 없는 구성에서도 설정 bank가 observer를 활성화하는 패치를 받아, 수락한 기록을 내보낼 곳과 손실 계수가 모두 없는 상태를 만들 수 있다. 외부 예산은 다른 계획의 장부로 우회할 수 있고, reader가 링을 보유하는 동안 먼저 반환될 수도 있다.
+**최초 P1 1건, P2 4건, P3 3건.** 첫 조치 재확인에서 P2 2건과 P3 1건(RV-288~290), 두 번째에서 P3 1건(RV-291)을 추가했다. Registry는 같은 채널의 observe 유무만 비교한다. 그래서 Router에 observer가 없는 구성에서도 설정 bank가 observer를 활성화하는 패치를 받아, 수락한 기록을 내보낼 곳과 손실 계수가 모두 없는 상태를 만들 수 있다. 외부 예산은 다른 계획의 장부로 우회할 수 있고, reader가 링을 보유하는 동안 먼저 반환될 수도 있다.
 
 | 확인 | 결과 |
 |---|---|
@@ -57,6 +57,7 @@
 | RV-288 | P2 | [routing/observer.rs:117](../../../crates/dot-logger/src/routing/observer.rs#L117), [observer.rs:139](../../../crates/dot-logger/src/routing/observer.rs#L139), [sync.rs](../../../crates/dot-logger/src/sync.rs) | Apple에서 snapshot 캐시 잠금을 처음 읽을 때 외부 예약 밖에 heap 할당이 생김 | 기존 warm mutex와 예약 계수를 사용하거나 reader 전용 캐시로 잠금을 제거 | 수용 — 원자 캐시로 교체 | Resolved |
 | RV-289 | P2 | [tc_015_observer.rs:871](../../../crates/dot-logger/tests/tc_015_observer.rs#L871), [tc_015_observer.rs:921](../../../crates/dot-logger/tests/tc_015_observer.rs#L921) | 동시 시험의 복사 건수와 포화 단언이 스케줄링에 의존해 정상 구현에서 실패함 | 신호를 주고받아 wrap·포화·관측을 각각 만들고 마지막 항목까지 동일한 검증을 실행 | 수용 — 신호 기반 포화·종료 뒤 검증, CPU 1개 Pass | Resolved |
 | RV-290 | P3 | [completion/mod.rs:361](../../../crates/dot-logger/src/completion/mod.rs#L361), [capture/mod.rs:317](../../../crates/dot-logger/src/capture/mod.rs#L317) | 같은 observer를 선언하더라도 초기 route가 다른 ID를 가리키면 설정 갱신이 이를 수락 | 초기 route의 `Some(id)`를 configured ID까지 대조 | 수용 — route별 ID 대조·단언 | Resolved |
+| RV-291 | P3 | [tc_015_observer.rs:940](../../../crates/dot-logger/tests/tc_015_observer.rs#L940) | 초기 포화는 제어하지만 이후 소비 진행과 payload wrap을 보장하지 않으며, 포화 계수 회귀 시 시험이 끝나지 않을 수 있음 | 생산·소비 진행을 제한 시간과 함께 동기화하고 실제 payload wrap을 단언 | 대기 | Open |
 
 ### 상세 내역
 
@@ -95,3 +96,8 @@
 
 3건 모두 수용했다. RV-288은 reader 캐시를 원자값으로 바꿨다. RV-289는 신호로 포화를 유도하고, 종료 뒤에도 같은 검증을 하며, CPU 1개에서 6/6 Pass다. RV-290은 `matches`가 route별 ID를 대조하고, 돌연변이로 검출을 확인했다. 근거는 [EV-145](../verification_evidence.md#ev-145) 후속 조치 항목, 회귀는 두 Rust 각 773 Pass다.
 
+### [리뷰어] RV-288~290 재확인 (2026-11-29, Codex)
+
+- **RV-288·290:** `06ba9fd`에서 reader 캐시가 기존 공유 할당 안의 원자 배열로 바뀌어 첫 잠금 할당이 사라졌다. 캐시는 `!Sync`인 단일 reader만 접근한다. 설정 갱신에서 observer 선언은 같고 초기 route ID만 다른 경우도 거절한다.
+- **RV-289:** 초기 포화를 reader 대기로 유도하고, 생산 종료 뒤에도 공통 payload·순서 검증을 실행한다. Rust 1.96.0 격리 worktree에서 all-features observer 15개와 core 골든 4개가 통과했다. 동시 시험은 일반 실행 12/12회, CPU 1개 고정 12/12회 통과했다.
+- **RV-291:** `go`는 reader가 읽어도 되는 시점을 알리기만 한다. 생산자가 `yield_now()`를 호출해도 reader가 진행했다는 확인은 없다. 임시 시험에서 reader가 `done` 뒤까지 스케줄되지 않는 순서를 재현하니, 같은 제품 코드에서 복사 4건을 전부 정상 수신하고도 `copied.records > 4` 단언이 실패했다. 그 단언은 바이트 링 wrap도 증명하지 못한다. 예를 들어 첫 5개 payload의 합은 15 B이고 링 용량은 67 B다. 초기 `ring_full` 대기도 조건이 영원히 나타나지 않는 회귀에서는 끝나지 않는다. 포화는 제한된 횟수 안에 확인하고, 이후 reader가 확인한 슬롯을 신호로 받아 다음 publish를 진행한다. 알려진 payload 길이로 split write를 유도하고 확인하며, 스레드 대기와 종료는 실패 시에도 제한 시간을 두고 끝나도록 한다.

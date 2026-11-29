@@ -2225,3 +2225,51 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **반환 상한 시험:** 여유 40 ms를 두고 단언했다. RT·CI 환경의 여유 값은 단계 4에서 정한다.
 - **한계:** 모델은 host.rs·observer 링·표시 frame·wire와 연결하지 않았다. 제어 영역은 계수기로, 표시 소비는 `net_consume`으로 흉내 냈다. 링 일련번호 fence·구독 큐 순서·End frame은 단계 4 시험 목록(§5.6)에 그대로 남는다.
 - **쓰기량·시간:** 디스크 측정 없음, 시험 실행 각 1분 이내.
+
+<a id="ev-141"></a>
+### EV-141 — TASK-048 S4 spike ④: 호출자 감독 종료(MS-013 §5.9)
+
+- **대상:** 로컬 spike 브랜치 `spike/task-048-s2-observer` `86084cc`(S3 `d0fd480` 위, **병합·push 안 함**). 제품 코드 변경 없음. `crates/dot-logger/tests/spike_048_shutdown.rs` — §5.9의 독립 모델. 들어 있는 것:
+  - **호출자:** 첫 보고를 기한 + `REPORT_GRACE`까지 받는다(모델 300 ms, 제품 5 s). 결과는 `Closed`·`Incomplete{pending}`·`Unresponsive(pending)`·`WorkerFailed` 넷. `pending.wait(timeout)`이 있다.
+  - **host 루프:** 1 ms 턴. 기한을 넘긴 첫 턴에 기한 보고를 1회 보내고, 그 뒤로는 `Closed`만 보낸다. 끝난 스레드는 `is_finished`일 때만 join한다. 봉인은 `try_lock`으로만 시도하고 실패하면 다음 턴에 다시 한다. `NetworkFinalized` 없이 끝난 네트워크 스레드는 감독 정산한다. 끝난 IO 스레드의 셀이 `Pending`이면 `Failed`로 보조 CAS한다.
+  - **IO 스레드:** core Closed 뒤 `finish`, 직후 `at`을 읽고, 정리까지 `catch_unwind` 안에서 마친 다음 **셀 CAS를 마지막 동작으로** 한다. panic이면 `worker_failed`·`io_failed`, `drain_failed`를 거쳐 `Failed`.
+  - **네트워크·tap 스레드:** 정상 종료, `NetworkFinalized` 없는 panic, 계수 확정 뒤 멈춤, 취소 신호까지 정지, tap 리스너 정지 지연.
+  - **보고 판정:** §5.9의 `files_late: Option<bool>`·`files_complete()`·`files_settled()`·`is_lossless()` 식을 그대로 옮겼다.
+  - **멈춤 지점:** IO는 `drain_failed` 안·셀 CAS 직전·직후, host는 시작 전, 네트워크는 계수 확정 뒤.
+  - 모든 `shutdown()` 반환에서 「기한 + `REPORT_GRACE` + 여유 40 ms」 이내를 단언.
+- **판정 — §7 단계 0 ④ 목록 10개 모두 합격(시험 13개):**
+
+| ④ 항목 | 시험 | 결과 |
+|---|---|---|
+| 무보고 host 정지 → 기한 + `REPORT_GRACE`에 `Unresponsive` | `s4_silent_host…` | 수신 상한(≥ 400 ms)에서 `Unresponsive(pending)`. host 재개 뒤 첫 `wait` = 늦게 쓴 기한 보고(`written_at` ≥ 기한, core 기한 실패로 확정), 다음 `wait` = `Closed`. 기한 보고 1회 |
+| core Closed 뒤 `finish` 실패 → 파일 실패 | `s4_finish_failure…` | 한 IO 스레드가 맡은 두 출력 중 하나만 실패해도 셀 `Failed`·`io_failed`, `files_complete()` 거짓·`files_settled()` 참 |
+| core Closed 뒤 기한을 넘긴 `finish` 성공 → `files_late` | `s4_late_finish…` | 기한 보고: `files_late = None`·미확정 → `Closed`: `Some(true)` → 성공 아님 |
+| `finish` 대기 중에도 host 기한 보고 1회 | 위와 `s4_silent_host…` | 두 경우 모두 `deadline_reports` = 1, 이후는 `Closed`뿐 |
+| 봉인 잠금 실패 턴 → `finalized = false` | `s4_seal_lock_miss…` | 시험이 hub 잠금을 쥔 채 기한 → 기한 보고 `finalized: false`. host는 막히지 않고 턴마다 재시도한다. 잠금을 놓으면 정산, 취소된 스레드 join → `Closed`(finalized·reclaimed 참) |
+| 발행 셀 기록 전 IO 정지 → `files_late = None`·최종 성공 | `s4_io_stall_between…` | 기한 보고: 셀 `Pending`·`None`·미확정. 재개 → `Published{at ≤ 기한}` → `Closed` 성공(늦게 도착해도 지연이 아님) |
+| `NetworkFinalized` 없는 네트워크 스레드 panic → host 정산·join·`Closed` | `s4_network_panic…` | `Closed`(finalized·reclaimed 참), 파일 성공, `worker_failed` 거짓(격리). 정산은 **스레드가 끝난 그 턴**(기한 전)에 일어남 |
+| 회수 지연 → `finalized` 참·`reclaimed` 거짓 | `s4_reclaim_delay…` | 기한 보고 `finalized: true, reclaimed: false`, 파일 판정은 이미 성공 확정. `wait(50 ms)` = `Unresponsive`, 스레드가 끝나면 `Closed` |
+| `finish` 전 IO panic → 셀 `Failed`·IO 회수 뒤 `Closed` | `s4_io_panic_before_finish…` | `drain_failed` 중 기한 보고: 셀은 아직 `Pending`이지만 `io_failed`로 실패 확정(`files_settled()` 참). 재개 → 셀 `Failed` → `Closed` |
+| 모드 4종의 `Closed` 조건과 보고 값 | `s4_four_modes…` | **파일만:** `network`·tap 없음, `is_lossless() = files_complete()`. **파일 + tap:** 리스너 정지 지연 중 `Incomplete`(`tap_done: false`, 파일 판정은 성공) → `Closed`. **혼합:** 둘 다 채움. **네트워크만:** 셀 없음, `files_late = Some(false)`, `files_settled()`·`files_complete()`·`is_lossless()` 참 |
+
+- **추가 행(§5.9 시험 목록):**
+  - **RV-268:** 마지막 `finish` 뒤 정리 단계에서 panic이 나면 성공이 보고됐다가 실패로 바뀌는 일이 없다(기한 보고부터 실패 확정). IO 스레드 2개 중 하나만 늦으면 `None`.
+  - 셀 게시 뒤 회수가 늦으면 기한 보고·최종 보고 모두 성공이고, `Closed`만 늦어진다(판정은 단조).
+  - core가 끝내 닫히지 않으면 실패로 확정되고, `wait`는 `Unresponsive`.
+  - host가 panic하면 기한 전에 `WorkerFailed`.
+  - host 턴 지연으로 기한 보고가 기한 + 100 ms에 와도 수신 상한 안이면 `Incomplete` 행(도착 시각은 판정에 쓰지 않음).
+- **검출력(돌연변이 6개, 확인 뒤 되돌림):** 6개 모두 시험 1개 이상이 실패했다.
+  - M1 셀 CAS를 정리 전에 함
+  - M2 `files_late`를 보고 작성 시각으로 판정
+  - M3 기한 보고를 매 턴 보냄
+  - M4 봉인을 `lock()`으로 기다림
+  - M5 IO join을 블로킹으로 함
+  - M6 네트워크 스레드가 끝나도 정산하지 않음 — 처음에는 **살아남았다**. 기한 턴의 정산 경로가 늦게나마 같은 결과를 내기 때문이다. 「정산이 기한 전에 끝남」 단언을 추가한 뒤 잡혔다.
+- **반복:** 13개 시험 10회 연속 Pass(실행마다 60 s 제한, 각 약 0.45 s). Clippy(`-D warnings`)·fmt Pass. **관찰:** 돌연변이 확인 중 M6 상태 파일로 돈 실행 1회가 끝나지 않아 중단했다(명령 연결 오류로 돌연변이가 남은 상태였음, 파일은 백업으로 복구해 확인). 같은 상태로 3회 다시 돌렸을 때는 재현되지 않았고 원인은 확인하지 못했다. 단계 2 종료 시험은 실행마다 시간 제한을 둔다.
+- **단계 2로 넘기는 것:**
+  - **host 루프는 막히지 않아야 한다:** join은 `is_finished`, 봉인은 `try_lock`, 발행 셀은 이벤트 없이 직접 읽기. M4·M5가 이를 깨면 바로 수신 상한 실패가 났다.
+  - **결정적 훅:** IO 스레드에 `drain_failed`·셀 CAS 직전·직후, 네트워크 스레드에 계수 확정 뒤, host에 턴 지연.
+  - **시각 단언:** 「네트워크 실패는 스레드가 끝난 턴에 정산」처럼 다른 경로가 결과를 가릴 수 있는 곳에는 시각을 단언한다(M6).
+  - **모델에서 시험하지 못한 것:** host의 보조 CAS(IO 스레드가 셀 CAS 없이 끝난 경우). 모델의 IO 스레드는 모든 경로에서 CAS하므로, 단계 2에서 조기 반환을 주입해 시험한다.
+- **한계:** L1 고정·`loss_file` 스레드·`Detached`의 자원·실제 hub 봉인·위치 정산 계수는 모델에 없다. 이들은 §5.4 시험(단계 2)으로 남긴다. 시간 값은 모델용으로 줄였다(기한 100 ms, 유예 300 ms).
+- **쓰기량·시간:** 디스크 측정 없음, 시험 실행 각 1분 이내.

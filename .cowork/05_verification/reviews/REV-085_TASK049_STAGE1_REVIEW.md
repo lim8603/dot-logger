@@ -5,11 +5,11 @@
 | 일자 / 리뷰어 | 2026-11-29 / Codex |
 | 대상 | [요청서](REV-085_REQUEST.md), main 문서 `4d152bc`, 제품·시험 `1091484..8dbe850`(S2 `65ba8a1`), API §25.1·EV-144 |
 | 종합 판정 | **Conditional** |
-| 상태 | **Resolved**(2026-11-29 개발 세션 조치 — 리뷰 세션 확인 뒤 Closed) |
+| 상태 | **Open**(2026-11-29, 최초 지적 RV-280~287 Resolved, 재확인 지적 RV-288~290 Open) |
 
 ## 1. 요약정리
 
-**P1 1건, P2 4건, P3 3건.** Registry는 같은 채널의 observe 유무만 비교한다. 그래서 Router에 observer가 없는 구성에서도 설정 bank가 observer를 활성화하는 패치를 받아, 수락한 기록을 내보낼 곳과 손실 계수가 모두 없는 상태를 만들 수 있다. 외부 예산은 다른 계획의 장부로 우회할 수 있고, reader가 링을 보유하는 동안 먼저 반환될 수도 있다.
+**최초 P1 1건, P2 4건, P3 3건.** 조치 재확인에서 P2 2건과 P3 1건(RV-288~290)을 추가했다. Registry는 같은 채널의 observe 유무만 비교한다. 그래서 Router에 observer가 없는 구성에서도 설정 bank가 observer를 활성화하는 패치를 받아, 수락한 기록을 내보낼 곳과 손실 계수가 모두 없는 상태를 만들 수 있다. 외부 예산은 다른 계획의 장부로 우회할 수 있고, reader가 링을 보유하는 동안 먼저 반환될 수도 있다.
 
 | 확인 | 결과 |
 |---|---|
@@ -54,6 +54,9 @@
 | RV-285 | P3 | [routing/mod.rs:559](../../../crates/dot-logger/src/routing/mod.rs#L559), [completion/mod.rs:141](../../../crates/dot-logger/src/completion/mod.rs#L141), API §25.1 | Router·Registry·State에 공통이라고 적힌 링 크기 검증은 Router에만 있음 | 공통 규칙을 검증하거나 단계별 검증 책임과 오류 타입을 계약에 명시 | 수용 — 검증 책임 분담 명시 | Resolved |
 | RV-286 | P3 | [tc_015_observer.rs:434](../../../crates/dot-logger/tests/tc_015_observer.rs#L434), [tc_015_observer.rs:473](../../../crates/dot-logger/tests/tc_015_observer.rs#L473) | 항목 제한·동시 소비·실제 입구 `Capacity`를 독립적으로 단언하지 않음 | 0 B 기록으로 항목 경계·별도 스레드 drain으로 wrap/FIFO를 확인하고 입구 오류를 그대로 비교 | 수용 — 0 B 항목 경계·동시 소비·실제 오류 비교 | Resolved |
 | RV-287 | P3 | [TASK-049 목표](../../04_implementation/tasks/TASK-049.md#목표), API §25.1 | Task 목표가 공개 변경을 Route 필드 하나로 적어 직접 소비자의 이관 범위를 축소 | API·CHANGELOG에 맞춰 두 필드와 enum 변형, 추가 공개 타입을 Task에 기록 | 수용 — TASK 목표·CHANGELOG | Resolved |
+| RV-288 | P2 | [routing/observer.rs:117](../../../crates/dot-logger/src/routing/observer.rs#L117), [observer.rs:139](../../../crates/dot-logger/src/routing/observer.rs#L139), [sync.rs](../../../crates/dot-logger/src/sync.rs) | Apple에서 snapshot 캐시 잠금을 처음 읽을 때 외부 예약 밖에 heap 할당이 생김 | 기존 warm mutex와 예약 계수를 사용하거나 reader 전용 캐시로 잠금을 제거 | 대기 | Open |
+| RV-289 | P2 | [tc_015_observer.rs:871](../../../crates/dot-logger/tests/tc_015_observer.rs#L871), [tc_015_observer.rs:921](../../../crates/dot-logger/tests/tc_015_observer.rs#L921) | 동시 시험의 복사 건수와 포화 단언이 스케줄링에 의존해 정상 구현에서 실패함 | 신호를 주고받아 wrap·포화·관측을 각각 만들고 마지막 항목까지 동일한 검증을 실행 | 대기 | Open |
+| RV-290 | P3 | [completion/mod.rs:361](../../../crates/dot-logger/src/completion/mod.rs#L361), [capture/mod.rs:317](../../../crates/dot-logger/src/capture/mod.rs#L317) | 같은 observer를 선언하더라도 초기 route가 다른 ID를 가리키면 설정 갱신이 이를 수락 | 초기 route의 `Some(id)`를 configured ID까지 대조 | 대기 | Open |
 
 ### 상세 내역
 
@@ -76,3 +79,14 @@
 ### [처리담당] 반입·조치 (2026-11-29, 개발 세션)
 
 8건 모두 수용·조치. 상세·시험·돌연변이·회귀는 [EV-145](../verification_evidence.md#ev-145). 골든 `Plan`은 다시 바뀌지 않았다(크기 측정). 두 Rust 각 773 Pass.
+
+
+### [리뷰어] 조치 확인 (2026-11-29, Codex)
+
+`73417f4`에서 최초 8건의 조치를 대조했다. Registry의 선언 자체 불일치 차단, 마지막 링 끝까지 예약 유지, 외부 구획 크기 대조, target 0일 때만 채널 인덱스로 보는 경로를 확인했다. 단일 기록자인 dispatcher는 홀수 sequence를 먼저 게시하도록 Release fence를 두며, reader는 계수를 읽은 뒤 Acquire fence를 두고 sequence를 재확인한다. 세 번의 실패 뒤에는 이전 성공값을 반환한다. Rust 1.96.0 격리 worktree의 all-features observer 15개와 core 골든 4개는 통과했다. 신규 지적은 다음과 같다.
+
+**RV-288 [리뷰어]** snapshot의 마지막 성공값을 저장하는 `Shared.last`가 `Mutex::new`로 만들어진다. `reservation_bytes`는 `Shared`의 inline 크기와 Arc 머리를 합산하지만 이 잠금의 추가 할당은 세지 않는다. 프로젝트 `sync.rs`에 따르면 Apple에서는 첫 잠금에 64 B를 할당한다. 따라서 필요한 수치에 external 예산을 맞춘 경우에도 `ObserverReader::counts()`가 처음 실행되는 시점에 예산을 넘는다. 기존 `warm_mutex`와 `MUTEX_BYTES`를 적용하거나 공유 잠금 없이 reader의 마지막 표본을 유지한다. Apple 런타임은 이번 리뷰에서 직접 실행하지 않았다.
+
+**RV-289 [리뷰어]** 스레드 시작과 진행 사이에 동기화가 없는데 `snapshots > 100`, `copied.records > 100`, `ring_full.records > 0`을 요구한다. 소비자가 늦으면 복사가 100건 이하로 끝나고, 자주 비우면 포화가 없을 수 있다. 원본 시험 바이너리는 일반 실행 12/12회 통과, 같은 프로세스를 Linux CPU 1개에 고정했을 때 5/5회 실패했다. 한 실패에서 실제 결과는 관측 3,000건, 복사·수신 24건, `ring_full` 2,976건이었고 검증이 실패한 것은 복사 건수 하한이었다. 단계별 동기화로 여러 차례 바이트 영역이 돌아갈 만큼 전송하고, 별도 정지 구간에서 포화를 유도한다. `done` 직후 재조회가 항목을 소비하는 분기에서도 공통 payload·순서 검증을 실행한다. 반복 동시 읽기와 seqlock fallback은 필요에 따라 별도 시험으로 붙일 수 있다.
+
+**RV-290 [리뷰어]** 새 `matches`는 observer 선언의 유무·ID를 검사하지만 route별 값은 여전히 `is_some()`만 비교한다. 임시 probe에서 registry의 초기 route는 `Some(1)`이고, observer 선언은 1 그대로 두고 갱신 상태에만 초기 `Some(2)`를 전달했을 때 `enable_config_updates`가 `Ok(())`를 반환했다. 올바른 설정의 Router도 이어서 시작했다. State는 bool만 저장하므로 잘못된 초기 ID가 무시된다. 제품의 silent drop 재현(RV-280)은 막혔고, 이 후속 지적은 별도 시작 검증 누락이다. `matches`에서 유효한 ID도 검사하고 두 설정의 observer 선언이 같을 때 잘못된 route ID 시험을 보강한다.

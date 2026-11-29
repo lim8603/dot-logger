@@ -2453,4 +2453,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
     - 2단계는 복사 바이트가 링을 8바퀴(8 × 67 B) 돌 때까지 진행한다. 링이 차면 reader 진행(소비 수 증가)을 제한 시간(10 s) 안에서 기다린다.
     - reader가 링 끝에서 나뉜 기록 수를 직접 세어 ≥ 1을 단언한다.
     - 결과: `taskset -c 0` 8/8, 일반 8/8, 1.85.0 Pass. reader가 나뉜 payload의 뒷조각을 버리는 돌연변이에서 「intact payload」 단언이 실패한다.
+  - **RV-292:** `done`을 drop guard(`DoneOnDrop`)로 세운다. 정상 종료와 producer panic 모두에서 reader가 끝나고 `thread::scope`가 반환한다. reader 루프 전체에도 제한(20 s)을 두었다. `go` 직후 producer panic을 주입한 판은 매달리지 않고 1 s 안에 실패로 끝났다(주입 되돌림). 정상 판은 CPU 1개 8/8·일반 8/8 Pass.
 

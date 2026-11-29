@@ -876,6 +876,14 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
     const LIMIT: Duration = Duration::from_secs(10);
     let plan = plan();
     let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
+    /// Sets `done` when dropped, on success and on a producer panic alike,
+    /// so the reader always ends and `thread::scope` returns (RV-292).
+    struct DoneOnDrop<'a>(&'a AtomicBool);
+    impl Drop for DoneOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
     let go = AtomicBool::new(false);
     let done = AtomicBool::new(false);
     let consumed = AtomicU64::new(0);
@@ -917,7 +925,9 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
                     assert!(started.elapsed() < LIMIT, "never started");
                     std::thread::yield_now();
                 }
+                let draining = Instant::now();
                 loop {
+                    assert!(draining.elapsed() < 2 * LIMIT, "the reader never ended");
                     let c = reader.counts();
                     assert!(c.is_conserved(), "{c:?}");
                     snapshots += 1;
@@ -936,6 +946,7 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
                 (got, snapshots, splits, reader.counts())
             });
             router.scope(|mut d, mut outputs| {
+                let finish = DoneOnDrop(&done);
                 let now = Instant::now();
                 let mut events = [None; 16];
                 let mut n = 0u8;
@@ -974,7 +985,7 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
                         }
                     }
                 }
-                done.store(true, Ordering::Release);
+                drop(finish);
                 let exact = d.observer_counts().unwrap();
                 let (got, snapshots, splits, last) = consumer.join().unwrap();
                 assert!(snapshots >= 1);

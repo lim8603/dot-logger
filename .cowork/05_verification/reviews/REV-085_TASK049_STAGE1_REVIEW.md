@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-11-29 / Codex |
 | 대상 | [요청서](REV-085_REQUEST.md), main 문서 `4d152bc`, 제품·시험 `1091484..8dbe850`(S2 `65ba8a1`), API §25.1·EV-144 |
-| 종합 판정 | **Conditional** |
-| 상태 | **Resolved**(2026-11-29 — RV-280~291 조치 확인됨, RV-292 조치. 리뷰 세션 확인 뒤 Closed) |
+| 종합 판정 | 최초 **Conditional**, 최종 조치 재확인 **Pass** |
+| 상태 | **Closed**(2026-11-29, RV-280~292 조치 확인·최종 추가 지적 0건) |
 
 ## 1. 요약정리
 
@@ -46,19 +46,19 @@
 
 | ID | 중요도 | 위치 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-280 | **P1** | [completion/mod.rs:358](../../../crates/dot-logger/src/completion/mod.rs#L358), [routing/mod.rs:517](../../../crates/dot-logger/src/routing/mod.rs#L517) | 설정 bank가 Router에 없는 observer를 활성화하면 기록이 누락되고 `NoRoute`도 집계되지 않음 | Registry·State·Router에서 구성된 observer ID(존재 포함)를 맞추고 patch 회귀를 추가 | 수용 — `Registry` observer ID·`matches` 대조, 시험 | Resolved |
-| RV-281 | P2 | [routing/observer.rs:59](../../../crates/dot-logger/src/routing/observer.rs#L59), [routing/mod.rs:722](../../../crates/dot-logger/src/routing/mod.rs#L722) | Router를 내리면 살아 있는 reader의 링 메모리까지 예약에서 빠짐 | 공유 링 메모리의 청구를 마지막 읽기·쓰기 끝이 사라질 때까지 유지 | 수용 — 예약을 공유 `Arc`로, 두 순서 시험 | Resolved |
-| RV-282 | P2 | [routing/mod.rs:630](../../../crates/dot-logger/src/routing/mod.rs#L630), [query/mod.rs:142](../../../crates/dot-logger/src/query/mod.rs#L142) | 다른 계획의 큰 장부를 넣으면 Router의 검증된 external 구획을 넘겨도 시작됨 | 해당 계획의 한도를 검증하고 세션 장부를 한 번만 생성·공유하는 계약을 명시 | 수용 — 장부 한도 확인·계약 명시, 시험 | Resolved |
-| RV-283 | P2 | [completion/mod.rs:943](../../../crates/dot-logger/src/completion/mod.rs#L943), [control/config_update.rs:268](../../../crates/dot-logger/src/control/config_update.rs#L268) | 기존 파일 경로에서도 RT admission에 채널 검색과 bank 조회가 추가됨 | observe가 필요한 분기에서 기존 채널 인덱스로 읽고 RT 경로 설명과 검증을 맞춤 | 수용 — 선택 0일 때만 인덱스로 조회 | Resolved |
-| RV-284 | P2 | [routing/observer.rs:23](../../../crates/dot-logger/src/routing/observer.rs#L23), [routing/observer.rs:195](../../../crates/dot-logger/src/routing/observer.rs#L195) | reader의 동시 L1 읽기가 비보존 값을 정상적으로 반환할 수 있음 | 일관된 스냅샷을 제공하거나 동시 표본의 의미와 보존식 판정 시점을 명문화 | 수용 — seqlock 스냅샷·계약 명시, 동시 시험 | Resolved |
-| RV-285 | P3 | [routing/mod.rs:559](../../../crates/dot-logger/src/routing/mod.rs#L559), [completion/mod.rs:141](../../../crates/dot-logger/src/completion/mod.rs#L141), API §25.1 | Router·Registry·State에 공통이라고 적힌 링 크기 검증은 Router에만 있음 | 공통 규칙을 검증하거나 단계별 검증 책임과 오류 타입을 계약에 명시 | 수용 — 검증 책임 분담 명시 | Resolved |
-| RV-286 | P3 | [tc_015_observer.rs:434](../../../crates/dot-logger/tests/tc_015_observer.rs#L434), [tc_015_observer.rs:473](../../../crates/dot-logger/tests/tc_015_observer.rs#L473) | 항목 제한·동시 소비·실제 입구 `Capacity`를 독립적으로 단언하지 않음 | 0 B 기록으로 항목 경계·별도 스레드 drain으로 wrap/FIFO를 확인하고 입구 오류를 그대로 비교 | 수용 — 0 B 항목 경계·동시 소비·실제 오류 비교 | Resolved |
-| RV-287 | P3 | [TASK-049 목표](../../04_implementation/tasks/TASK-049.md#목표), API §25.1 | Task 목표가 공개 변경을 Route 필드 하나로 적어 직접 소비자의 이관 범위를 축소 | API·CHANGELOG에 맞춰 두 필드와 enum 변형, 추가 공개 타입을 Task에 기록 | 수용 — TASK 목표·CHANGELOG | Resolved |
-| RV-288 | P2 | [routing/observer.rs:117](../../../crates/dot-logger/src/routing/observer.rs#L117), [observer.rs:139](../../../crates/dot-logger/src/routing/observer.rs#L139), [sync.rs](../../../crates/dot-logger/src/sync.rs) | Apple에서 snapshot 캐시 잠금을 처음 읽을 때 외부 예약 밖에 heap 할당이 생김 | 기존 warm mutex와 예약 계수를 사용하거나 reader 전용 캐시로 잠금을 제거 | 수용 — 원자 캐시로 교체 | Resolved |
-| RV-289 | P2 | [tc_015_observer.rs:871](../../../crates/dot-logger/tests/tc_015_observer.rs#L871), [tc_015_observer.rs:921](../../../crates/dot-logger/tests/tc_015_observer.rs#L921) | 동시 시험의 복사 건수와 포화 단언이 스케줄링에 의존해 정상 구현에서 실패함 | 신호를 주고받아 wrap·포화·관측을 각각 만들고 마지막 항목까지 동일한 검증을 실행 | 수용 — 신호 기반 포화·종료 뒤 검증, CPU 1개 Pass | Resolved |
-| RV-290 | P3 | [completion/mod.rs:361](../../../crates/dot-logger/src/completion/mod.rs#L361), [capture/mod.rs:317](../../../crates/dot-logger/src/capture/mod.rs#L317) | 같은 observer를 선언하더라도 초기 route가 다른 ID를 가리키면 설정 갱신이 이를 수락 | 초기 route의 `Some(id)`를 configured ID까지 대조 | 수용 — route별 ID 대조·단언 | Resolved |
-| RV-291 | P3 | [tc_015_observer.rs:940](../../../crates/dot-logger/tests/tc_015_observer.rs#L940) | 초기 포화는 제어하지만 이후 소비 진행과 payload wrap을 보장하지 않으며, 포화 계수 회귀 시 시험이 끝나지 않을 수 있음 | 생산·소비 진행을 제한 시간과 함께 동기화하고 실제 payload wrap을 단언 | 수용 — 제한 시간 진행 신호·링 8바퀴·split 직접 단언 | Resolved |
-| RV-292 | P3 | [tc_015_observer.rs:920](../../../crates/dot-logger/tests/tc_015_observer.rs#L920), [tc_015_observer.rs:963](../../../crates/dot-logger/tests/tc_015_observer.rs#L963) | 생산자 panic 시 reader가 종료 신호를 받지 못해 scoped join이 끝나지 않음 | 실패로 스코프를 빠져나갈 때도 종료를 알리고 reader의 대기에 상한을 적용 | 수용 — drop guard·reader 제한 시간, panic 주입 확인 | Resolved |
+| RV-280 | **P1** | [completion/mod.rs:358](../../../crates/dot-logger/src/completion/mod.rs#L358), [routing/mod.rs:517](../../../crates/dot-logger/src/routing/mod.rs#L517) | 설정 bank가 Router에 없는 observer를 활성화하면 기록이 누락되고 `NoRoute`도 집계되지 않음 | Registry·State·Router에서 구성된 observer ID(존재 포함)를 맞추고 patch 회귀를 추가 | 수용 — `Registry` observer ID·`matches` 대조, 시험 | Closed |
+| RV-281 | P2 | [routing/observer.rs:59](../../../crates/dot-logger/src/routing/observer.rs#L59), [routing/mod.rs:722](../../../crates/dot-logger/src/routing/mod.rs#L722) | Router를 내리면 살아 있는 reader의 링 메모리까지 예약에서 빠짐 | 공유 링 메모리의 청구를 마지막 읽기·쓰기 끝이 사라질 때까지 유지 | 수용 — 예약을 공유 `Arc`로, 두 순서 시험 | Closed |
+| RV-282 | P2 | [routing/mod.rs:630](../../../crates/dot-logger/src/routing/mod.rs#L630), [query/mod.rs:142](../../../crates/dot-logger/src/query/mod.rs#L142) | 다른 계획의 큰 장부를 넣으면 Router의 검증된 external 구획을 넘겨도 시작됨 | 해당 계획의 한도를 검증하고 세션 장부를 한 번만 생성·공유하는 계약을 명시 | 수용 — 장부 한도 확인·계약 명시, 시험 | Closed |
+| RV-283 | P2 | [completion/mod.rs:943](../../../crates/dot-logger/src/completion/mod.rs#L943), [control/config_update.rs:268](../../../crates/dot-logger/src/control/config_update.rs#L268) | 기존 파일 경로에서도 RT admission에 채널 검색과 bank 조회가 추가됨 | observe가 필요한 분기에서 기존 채널 인덱스로 읽고 RT 경로 설명과 검증을 맞춤 | 수용 — 선택 0일 때만 인덱스로 조회 | Closed |
+| RV-284 | P2 | [routing/observer.rs:23](../../../crates/dot-logger/src/routing/observer.rs#L23), [routing/observer.rs:195](../../../crates/dot-logger/src/routing/observer.rs#L195) | reader의 동시 L1 읽기가 비보존 값을 정상적으로 반환할 수 있음 | 일관된 스냅샷을 제공하거나 동시 표본의 의미와 보존식 판정 시점을 명문화 | 수용 — seqlock 스냅샷·계약 명시, 동시 시험 | Closed |
+| RV-285 | P3 | [routing/mod.rs:559](../../../crates/dot-logger/src/routing/mod.rs#L559), [completion/mod.rs:141](../../../crates/dot-logger/src/completion/mod.rs#L141), API §25.1 | Router·Registry·State에 공통이라고 적힌 링 크기 검증은 Router에만 있음 | 공통 규칙을 검증하거나 단계별 검증 책임과 오류 타입을 계약에 명시 | 수용 — 검증 책임 분담 명시 | Closed |
+| RV-286 | P3 | [tc_015_observer.rs:434](../../../crates/dot-logger/tests/tc_015_observer.rs#L434), [tc_015_observer.rs:473](../../../crates/dot-logger/tests/tc_015_observer.rs#L473) | 항목 제한·동시 소비·실제 입구 `Capacity`를 독립적으로 단언하지 않음 | 0 B 기록으로 항목 경계·별도 스레드 drain으로 wrap/FIFO를 확인하고 입구 오류를 그대로 비교 | 수용 — 0 B 항목 경계·동시 소비·실제 오류 비교 | Closed |
+| RV-287 | P3 | [TASK-049 목표](../../04_implementation/tasks/TASK-049.md#목표), API §25.1 | Task 목표가 공개 변경을 Route 필드 하나로 적어 직접 소비자의 이관 범위를 축소 | API·CHANGELOG에 맞춰 두 필드와 enum 변형, 추가 공개 타입을 Task에 기록 | 수용 — TASK 목표·CHANGELOG | Closed |
+| RV-288 | P2 | [routing/observer.rs:117](../../../crates/dot-logger/src/routing/observer.rs#L117), [observer.rs:139](../../../crates/dot-logger/src/routing/observer.rs#L139), [sync.rs](../../../crates/dot-logger/src/sync.rs) | Apple에서 snapshot 캐시 잠금을 처음 읽을 때 외부 예약 밖에 heap 할당이 생김 | 기존 warm mutex와 예약 계수를 사용하거나 reader 전용 캐시로 잠금을 제거 | 수용 — 원자 캐시로 교체 | Closed |
+| RV-289 | P2 | [tc_015_observer.rs:871](../../../crates/dot-logger/tests/tc_015_observer.rs#L871), [tc_015_observer.rs:921](../../../crates/dot-logger/tests/tc_015_observer.rs#L921) | 동시 시험의 복사 건수와 포화 단언이 스케줄링에 의존해 정상 구현에서 실패함 | 신호를 주고받아 wrap·포화·관측을 각각 만들고 마지막 항목까지 동일한 검증을 실행 | 수용 — 신호 기반 포화·종료 뒤 검증, CPU 1개 Pass | Closed |
+| RV-290 | P3 | [completion/mod.rs:361](../../../crates/dot-logger/src/completion/mod.rs#L361), [capture/mod.rs:317](../../../crates/dot-logger/src/capture/mod.rs#L317) | 같은 observer를 선언하더라도 초기 route가 다른 ID를 가리키면 설정 갱신이 이를 수락 | 초기 route의 `Some(id)`를 configured ID까지 대조 | 수용 — route별 ID 대조·단언 | Closed |
+| RV-291 | P3 | [tc_015_observer.rs:940](../../../crates/dot-logger/tests/tc_015_observer.rs#L940) | 초기 포화는 제어하지만 이후 소비 진행과 payload wrap을 보장하지 않으며, 포화 계수 회귀 시 시험이 끝나지 않을 수 있음 | 생산·소비 진행을 제한 시간과 함께 동기화하고 실제 payload wrap을 단언 | 수용 — 제한 시간 진행 신호·링 8바퀴·split 직접 단언 | Closed |
+| RV-292 | P3 | [tc_015_observer.rs:920](../../../crates/dot-logger/tests/tc_015_observer.rs#L920), [tc_015_observer.rs:963](../../../crates/dot-logger/tests/tc_015_observer.rs#L963) | 생산자 panic 시 reader가 종료 신호를 받지 못해 scoped join이 끝나지 않음 | 실패로 스코프를 빠져나갈 때도 종료를 알리고 reader의 대기에 상한을 적용 | 수용 — drop guard·reader 제한 시간, panic 주입 확인 | Closed |
 
 ### 상세 내역
 
@@ -116,3 +116,6 @@
 
 수용했다. `done`을 drop guard로 세워 producer panic에서도 reader가 끝나게 했고, reader 루프 전체에 제한 시간을 두었다. `go` 직후 panic을 주입하면 1 s 안에 실패로 끝나고 매달리지 않는다. 정상 판은 CPU 1개·일반 각 8/8 Pass다(EV-145 후속 조치).
 
+### [리뷰어] RV-292 재확인 및 마감 (2026-11-29, Codex)
+
+`3bc8cdb`에서 생산 스코프가 정상 종료되거나 unwind될 때 `DoneOnDrop`이 reader에 종료를 알리는 것을 확인했다. reader의 시작 대기와 읽기 반복에도 상한이 있다. Rust 1.96.0 격리 worktree에서 all-features observer 15개와 core 골든 4개가 통과했고, 동시 시험은 일반과 CPU 1개 고정에서 각각 8/8회 통과했다. 임시 시험에 이전과 동일하게 `go` 직후 생산자 panic을 주입했을 때 약 0.003초 만에 예상된 시험 실패로 종료했다. 추가 지적 0건으로 REV-085를 Closed로 전환한다. TASK-049의 CI 확인·마감 반영은 개발 세션에 인계한다.

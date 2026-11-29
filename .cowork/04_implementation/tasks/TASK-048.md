@@ -8,9 +8,9 @@
 | 설계 | MS-013 §5.1(경우표)·§5.6(명령 결과표)·§5.9(종료 판정표)·§7 단계 0·§8.2 H6 프로필 |
 | ADR | [ADR-017](../../03_design_artifacts/adrs/ADR-017_output_model_copy_observer.md)·[ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md) |
 | 담당 | AI |
-| 상태 | Review |
+| 상태 | Done |
 | 마지막 갱신일 | 2026-11-29 |
-| 다음 액션 | 독립 리뷰 REV-084 반입·조치 → Done |
+| 다음 액션 | 완료(2026-11-29). 독립 리뷰 [REV-084](../../05_verification/reviews/REV-084_TASK048_STAGE0_REVIEW.md) Closed(RV-270~279 10건 조치·확인). 다음은 TASK-049 — **G0 단계 1 착수 승인 Human 확인 뒤** |
 | 의존 | TASK-041(Q1) |
 | 예상 소요 | 3~4 인일 |
 

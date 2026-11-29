@@ -14,8 +14,15 @@ version.
   dispatcher copies those records into a bounded single-producer ring
   (`RoutingConfig::observer`, `Router::take_observer`, `ObserverReader`)
   within the same dispatch, outside completion tracking. A configuration
-  with no tracked target now starts when an observer is configured. The
-  facade `Logger` does not use it yet.
+  with no tracked target now starts when an observer is configured.
+- Facade network output declaration (MS-013 stage 2, in progress):
+  `LoggerBuilder::network_output(name, NetworkOutput)` with ring, copy
+  budget, limits and initial switch, `LoggerBuilder::file_output_named` and
+  `ChannelOptions::outputs_named`. Channels without a selection keep going
+  to every file output (to every output when no file output exists). The
+  copy ring is charged to the external memory partition on the same ledger
+  as the server buffers. The network thread that sends the copies to
+  subscribers is not in this build yet.
 
 ### Changed (breaking for direct users of the core routing types)
 
@@ -25,6 +32,19 @@ version.
   reservations); exhaustive matches need an arm for it.
 - `query::QueryBudget` now implements `Clone` (clones share one ledger)
   and `Debug`.
+
+### Changed (breaking for facade users)
+
+- `logger::Missing::FileOutput` is now `Missing::Output` (no output of any
+  kind), and `StartError` has a new `Conflict` variant (a second
+  `network_output`, or one next to `remote()`).
+- `#[non_exhaustive]` on the facade report and error types `Health`,
+  `OutputHealth`, `HealthState`, `Degradation`, `Failure`, `FacadeReport`,
+  `Plan`, `PlanWarning`, `Missing`, `StartError`, `ShutdownError`,
+  `EventError`, `ConfigError`, `LookupError` and `LogError`, and on the core
+  `routing::ObserverCounts`: matches need a wildcard arm and the structs
+  cannot be built with a literal outside the crate. Later additions to them
+  are then not breaking. `Shutdown`, `Logged` and `Level` stay exhaustive.
 
 ### Fixed
 

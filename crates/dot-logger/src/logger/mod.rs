@@ -65,6 +65,8 @@ pub use crate::capture::Level;
 pub use budget::{Budget, EventWindow, Retention, WriterQuota};
 pub use event::{EventError, EventMark};
 pub use health::{Degradation, Failure, Health, HealthState, OutputHealth};
+#[cfg(feature = "remote")]
+pub use output::NetworkOutput;
 pub use preset::{Preset, Sizing};
 #[cfg(feature = "tracing-adapter")]
 pub use sink::TracingSink;
@@ -88,6 +90,7 @@ use writer::Owned;
 
 /// A loss value or declaration that `start()` requires but did not receive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Missing {
     /// No `budget(...)` (or preset) was supplied.
     Budget,
@@ -99,8 +102,9 @@ pub enum Missing {
     DropDeadline,
     /// A writer has no quota and the budget has no default `writer_quota`.
     WriterQuota,
-    /// No `file_output`.
-    FileOutput,
+    /// No output of any kind (`file_output`, `file_output_named` or
+    /// `network_output`).
+    Output,
     /// No `channel`.
     Channel,
     /// No `writer`.
@@ -113,17 +117,24 @@ pub enum Missing {
 
 /// Why `start()` failed. Nothing is left running and no namespace remains.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum StartError {
     /// Required values or declarations are absent; all of them are listed.
     Missing(Vec<Missing>),
-    /// A topic or writer name was declared twice, or a name is empty.
+    /// A topic, writer or output name was declared twice, or a name is
+    /// empty. Output names are unique among outputs only.
     Duplicate,
+    /// Declarations that cannot be combined: a second `network_output`, or a
+    /// `network_output` together with `remote`/`remote_with` (0.2 serves one
+    /// remote listener).
+    Conflict,
     /// A value is zero or inconsistent (for example raw slots without bytes,
     /// an Important reserve not below the small slots, or an event window
     /// on a continuous output or with zero limits).
     InvalidBudget,
-    /// A channel's output selection is empty, repeats an output or names an
-    /// output index that was not declared.
+    /// A channel's output selection is empty, repeats an output, names an
+    /// output index or name that was not declared, or mixes
+    /// [`ChannelOptions::outputs`] with [`ChannelOptions::outputs_named`].
     InvalidOutputs,
     /// The memory budget is short: `resource` needs `required` bytes.
     Budget {
@@ -252,6 +263,7 @@ impl From<RetentionError> for StartError {
 
 /// Channel or writer lookup failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum LookupError {
     /// No such topic or writer name.
     Unknown,
@@ -271,6 +283,7 @@ impl std::error::Error for LookupError {}
 /// Fixed codes, no dynamic diagnostics. Busy, Invalid and Closing do not post
 /// this request; Failed can leave an unconfirmed posted revision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ConfigError {
     /// The previous change has not settled within the bounded wait
     /// (`Budget::drop_deadline`): a writer taken with
@@ -299,6 +312,7 @@ impl std::error::Error for ConfigError {}
 
 /// Shutdown could not report a result.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ShutdownError {
     /// The default worker stopped (panic or fatal error) before closing.
     WorkerFailed,
@@ -318,6 +332,7 @@ impl std::error::Error for ShutdownError {}
 /// Shutdown result. Inspect `is_success()`: Closed alone does not mean every
 /// record was synchronized.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct FacadeReport {
     /// Core drain/sync/cleanup report.
     pub core: ShutdownReport,
@@ -409,8 +424,11 @@ const REPORT_GRACE: Duration = Duration::from_secs(5);
 struct ChannelSpec {
     topic: String,
     schema: Schema,
-    /// Selected output indices; `None` routes to every output.
+    /// Selected file output indices.
     outputs: Option<Vec<usize>>,
+    /// Selected output names (any kind). With neither selection the channel
+    /// follows the default path (H5).
+    names: Option<Vec<String>>,
     /// Lowest level classified Important; `None` keeps every level Normal.
     important_from: Option<Level>,
     /// Lowest admitted level; `None` admits every level (Trace).
@@ -441,13 +459,14 @@ impl ChannelSpec {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ChannelOptions {
     outputs: Option<Vec<usize>>,
+    names: Option<Vec<String>>,
     important_from: Option<Level>,
     minimum: Option<Level>,
 }
 
 impl ChannelOptions {
-    /// Defaults: routed to every file output, every level Normal, every
-    /// level admitted.
+    /// Defaults: routed to every file output (to every output when no file
+    /// output is declared), every level Normal, every level admitted.
     pub fn new() -> Self {
         Self::default()
     }
@@ -474,11 +493,24 @@ impl ChannelOptions {
         self.minimum = Some(level);
         self
     }
-    /// Route only to these file outputs, by `file_output` declaration order
-    /// starting at 0. An empty, repeated or undeclared index rejects
+    /// Route only to these file outputs, by file output declaration order
+    /// (`file_output` and `file_output_named` alike) starting at 0. Indices
+    /// never select the network output; use
+    /// [`outputs_named`](Self::outputs_named). An empty, repeated or undeclared index rejects
     /// `start()` and `plan()` with [`StartError::InvalidOutputs`].
     pub fn outputs(mut self, outputs: &[usize]) -> Self {
         self.outputs = Some(outputs.to_vec());
+        self
+    }
+    /// Route only to these outputs, by the name given to
+    /// [`file_output_named`](LoggerBuilder::file_output_named) or
+    /// `network_output`. Use it to send a channel to the network output when
+    /// file outputs exist: without a selection a channel goes to every file
+    /// output only. An empty, repeated or undeclared name, or a channel that
+    /// also uses [`outputs`](Self::outputs), rejects `start()` and `plan()`
+    /// with [`StartError::InvalidOutputs`].
+    pub fn outputs_named(mut self, names: &[&str]) -> Self {
+        self.names = Some(names.iter().map(|n| (*n).to_owned()).collect());
         self
     }
 }
@@ -501,6 +533,7 @@ struct Resolved {
 
 /// Budget a builder resolves to, from [`LoggerBuilder::plan`].
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Plan {
     /// Exact memory partitions `start()` reserves (total includes any margin).
     pub memory: MemoryBudget,
@@ -527,6 +560,7 @@ pub struct Plan {
 /// These are warnings, not start errors: the profile is a snapshot, and a
 /// reserve of 0 is the default (D3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum PlanWarning {
     /// The memory budget is larger than the memory available when measured.
     Memory {
@@ -591,7 +625,37 @@ impl LoggerBuilder {
     /// namespace is created inside it. May be called more than once.
     pub fn file_output(mut self, directory: impl AsRef<Path>, retention: Retention) -> Self {
         self.outputs
-            .push_file(directory.as_ref().to_path_buf(), retention);
+            .push_file(None, directory.as_ref().to_path_buf(), retention);
+        self
+    }
+    /// Like [`file_output`](Self::file_output), with a name that
+    /// [`ChannelOptions::outputs_named`] can select. It is still a file
+    /// output for [`ChannelOptions::outputs`] indices. Names are non-empty and
+    /// unique among outputs ([`StartError::Duplicate`]).
+    pub fn file_output_named(
+        mut self,
+        name: &str,
+        directory: impl AsRef<Path>,
+        retention: Retention,
+    ) -> Self {
+        self.outputs.push_file(
+            Some(name.to_owned()),
+            directory.as_ref().to_path_buf(),
+            retention,
+        );
+        self
+    }
+    /// Add the network output `name` (API §25.2): subscribers receive copies
+    /// of the records routed to it, counted by the logger. It is not a
+    /// completion target, so file recording never waits for or fails on the
+    /// network. At most one, and not together with [`remote`](Self::remote)
+    /// ([`StartError::Conflict`]). Channels without a selection still go to
+    /// the file outputs only; select it with
+    /// [`ChannelOptions::outputs_named`]. Without file outputs every channel
+    /// goes to it.
+    #[cfg(feature = "remote")]
+    pub fn network_output(mut self, name: &str, output: NetworkOutput) -> Self {
+        self.outputs.push_network(name.to_owned(), output);
         self
     }
     /// Register a channel for records of type `T`, routed to every file output.
@@ -614,6 +678,7 @@ impl LoggerBuilder {
             topic: topic.into(),
             schema: T::SCHEMA,
             outputs: options.outputs,
+            names: options.names,
             important_from: options.important_from,
             minimum: options.minimum,
         });
@@ -657,7 +722,8 @@ impl LoggerBuilder {
     /// changes RestartRequired; other data requests are Unsupported. Compare
     /// has no registered snapshots and cannot produce a comparison.
     /// Limits are derived from the writer quotas (see API §18.11) and their
-    /// buffers are charged to `Budget::memory_bytes`.
+    /// buffers are charged to `Budget::memory_bytes`. Not together with
+    /// [`network_output`](Self::network_output) ([`StartError::Conflict`]).
     #[cfg(feature = "remote")]
     pub fn remote(mut self, server: crate::adapters::remote::ServerConfig) -> Self {
         self.remote = Some((server, None));
@@ -688,6 +754,7 @@ impl LoggerBuilder {
                 topic: topic.clone(),
                 schema: sink::SCHEMA,
                 outputs: None,
+                names: None,
                 important_from: None,
                 minimum: None,
             });
@@ -710,7 +777,7 @@ impl LoggerBuilder {
             }
         }
         for (absent, item) in [
-            (self.outputs.is_empty(), Missing::FileOutput),
+            (self.outputs.is_empty(), Missing::Output),
             (channels.is_empty(), Missing::Channel),
             (writers.is_empty(), Missing::Writer),
         ] {
@@ -729,14 +796,25 @@ impl LoggerBuilder {
         };
         if duplicate(channels.iter().map(|c| c.topic.as_str()).collect())
             || duplicate(writers.iter().map(|(n, _)| n.as_str()).collect())
+            || !self.outputs.names_valid()
         {
             return Err(StartError::Duplicate);
         }
+        #[cfg(feature = "remote")]
+        if self.outputs.networks().count() > 1
+            || (self.outputs.has_network() && self.remote.is_some())
+        {
+            return Err(StartError::Conflict);
+        }
         let budget = budget.ok_or(StartError::InvalidBudget)?;
-        // Output targets per channel, 1-based like the core target IDs.
+        // Output targets per channel, 1-based like the core target IDs, and
+        // whether the network output observes the channel.
         let routes = channels
             .iter()
-            .map(|spec| route_targets(spec.outputs.as_deref(), self.outputs.file_count()))
+            .map(|spec| {
+                self.outputs
+                    .select(spec.outputs.as_deref(), spec.names.as_deref())
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let storage: Vec<StorageChannel> = channels
             .iter()
@@ -759,12 +837,21 @@ impl LoggerBuilder {
             })
             .collect::<Result<_, StartError>>()?;
         let retention: Vec<Retention> = self.outputs.files().map(|(_, r)| r).collect();
+        // One listener: the legacy tap's or the network output's.
         #[cfg(feature = "remote")]
-        let remote = match &self.remote {
+        let network = self.outputs.networks().next();
+        #[cfg(feature = "remote")]
+        let listener = match (&self.remote, network) {
+            (Some((_, limits)), _) => Some(limits.as_ref()),
+            (None, Some(network)) => Some(network.limits.as_ref()),
+            (None, None) => None,
+        };
+        #[cfg(feature = "remote")]
+        let remote = match listener {
             None => None,
-            Some((_, limits)) => {
+            Some(limits) => {
                 let limits = match limits {
-                    Some(limits) => limits.clone(),
+                    Some(limits) => (*limits).clone(),
                     None => remote::default_limits(
                         &budget::resolve(&budget, &quotas).ok_or(StartError::InvalidBudget)?,
                     ),
@@ -779,9 +866,15 @@ impl LoggerBuilder {
             ..budget::Extra::default()
         };
         #[cfg(feature = "remote")]
-        if let Some((_, reserve)) = &remote {
+        if let Some((limits, reserve)) = &remote {
             extra.external_bytes = *reserve;
             extra.threads = 1;
+            extra.observer = network.map(|n| budget::RingSpec {
+                records: n.ring.map_or(limits.subscription_records, |r| r.0),
+                bytes: n.ring.map_or(limits.subscription_bytes, |r| r.1),
+                copy_bytes_per_turn: n.copy_bytes_per_turn,
+                enabled: n.enabled,
+            });
         }
         let derived = budget::derive(&budget, &quotas, &storage, &routes, &retention, extra)?;
         let plan = SessionBuilder::new(derived.session.clone()).validate(&derived.platform)?;
@@ -841,7 +934,7 @@ impl LoggerBuilder {
             channels,
             writers: names,
             storage,
-            derived,
+            mut derived,
             plan,
             #[cfg(feature = "tracing-adapter")]
             tracing,
@@ -849,14 +942,32 @@ impl LoggerBuilder {
             remote,
             ..
         } = self.resolve()?;
+        // One external ledger per session, shared by the copy ring and the
+        // server buffers (REV-085 RV-282).
+        #[cfg(feature = "remote")]
+        let ledger = crate::query::QueryBudget::new(&plan);
+        #[cfg(feature = "remote")]
+        if let Some(observer) = derived.routing.observer.as_mut() {
+            observer.budget = ledger.clone();
+        }
         for (directory, _) in self.outputs.files() {
             if !directory.is_dir() {
                 return Err(StartError::Io(std::io::ErrorKind::NotFound.into()));
             }
         }
         #[cfg(feature = "remote")]
-        let remote = match (self.remote.take(), remote) {
-            (Some((server, _)), Some((limits, reserve))) => Some((server, limits, reserve)),
+        let network = self.outputs.take_network();
+        #[cfg(feature = "remote")]
+        let observed = network.is_some();
+        #[cfg(feature = "remote")]
+        let server = match (self.remote.take(), network) {
+            (Some((server, _)), _) => Some(server),
+            (None, Some(network)) => Some(network.server),
+            (None, None) => None,
+        };
+        #[cfg(feature = "remote")]
+        let remote = match (server, remote) {
+            (Some(server), Some((limits, reserve))) => Some((server, limits, reserve)),
             _ => None,
         };
         let session = new_session_id();
@@ -869,9 +980,10 @@ impl LoggerBuilder {
             None => (None, None),
             Some((server, limits, _)) => {
                 let (runtime, placed) =
-                    remote::Runtime::start(&plan, server, limits, session, derived.cpus.clone())?;
+                    remote::Runtime::start(&ledger, server, limits, session, derived.cpus.clone())?;
                 let address = runtime.address;
                 running.runtime = Some(runtime);
+                running.observed = observed;
                 (Some(address), placed)
             }
         };
@@ -1005,26 +1117,6 @@ impl LoggerBuilder {
             remote_addr,
         })
     }
-}
-
-/// Core target IDs (1-based) for a channel's output selection.
-fn route_targets(selected: Option<&[usize]>, outputs: usize) -> Result<Vec<u32>, StartError> {
-    let all = 1..=u32::try_from(outputs).map_err(|_| StartError::InvalidOutputs)?;
-    let Some(selected) = selected else {
-        return Ok(all.collect());
-    };
-    if selected.is_empty()
-        || selected
-            .iter()
-            .enumerate()
-            .any(|(i, o)| *o >= outputs || selected[..i].contains(o))
-    {
-        return Err(StartError::InvalidOutputs);
-    }
-    selected
-        .iter()
-        .map(|&o| u32::try_from(o + 1).map_err(|_| StartError::InvalidOutputs))
-        .collect()
 }
 
 fn new_session_id() -> u128 {

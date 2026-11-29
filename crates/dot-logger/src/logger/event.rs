@@ -57,6 +57,7 @@ impl EventMark {
 /// [`Logger::release_event`](super::Logger::release_event) did not succeed.
 /// After any error of `mark_event` no output keeps the window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum EventError {
     /// No file output was declared with
     /// [`Retention::events`](super::Retention::events).

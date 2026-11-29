@@ -101,6 +101,7 @@ pub struct Volume {
 
 /// Observer stage L1 (MS-013 §5.4), counted by the dispatcher per original.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct ObserverCounts {
     /// Records on an observed route.
     pub observed: Volume,

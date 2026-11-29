@@ -65,7 +65,7 @@ struct logger::WriterQuota
   impl Eq for WriterQuota
   impl StructuralPartialEq for WriterQuota
   impl PartialEq for WriterQuota
-enum logger::EventError
+#[non_exhaustive] enum logger::EventError
   variant NotConfigured
   variant Quota
   variant Closing
@@ -89,7 +89,7 @@ struct logger::EventMark
   impl Eq for EventMark
   impl StructuralPartialEq for EventMark
   impl PartialEq for EventMark
-enum logger::Degradation
+#[non_exhaustive] enum logger::Degradation
   variant RecordsFailed
   variant SyncOverdue
   impl Clone for Degradation
@@ -98,7 +98,7 @@ enum logger::Degradation
   impl Eq for Degradation
   impl StructuralPartialEq for Degradation
   impl PartialEq for Degradation
-enum logger::Failure
+#[non_exhaustive] enum logger::Failure
   variant WorkerFailed
   variant IoPoisoned
   impl Clone for Failure
@@ -107,7 +107,7 @@ enum logger::Failure
   impl Eq for Failure
   impl StructuralPartialEq for Failure
   impl PartialEq for Failure
-struct logger::Health
+#[non_exhaustive] struct logger::Health
   field state: HealthState
   field outputs: Vec<OutputHealth>
   field affinity: Option<bool>
@@ -118,7 +118,7 @@ struct logger::Health
   impl Eq for Health
   impl StructuralPartialEq for Health
   impl PartialEq for Health
-enum logger::HealthState
+#[non_exhaustive] enum logger::HealthState
   variant Running
   variant Degraded(Degradation)
   variant Failed(Failure)
@@ -128,7 +128,7 @@ enum logger::HealthState
   impl Eq for HealthState
   impl StructuralPartialEq for HealthState
   impl PartialEq for HealthState
-struct logger::OutputHealth
+#[non_exhaustive] struct logger::OutputHealth
   field since_sync: Option<std::time::Duration>
   field failed_records: u64
   field failed: bool
@@ -138,6 +138,14 @@ struct logger::OutputHealth
   impl Eq for OutputHealth
   impl StructuralPartialEq for OutputHealth
   impl PartialEq for OutputHealth
+struct logger::NetworkOutput
+  field .. (private)
+  fn new(server: crate::adapters::remote::ServerConfig) -> Self
+  fn limits(self, limits: crate::adapters::remote::RemoteLimits) -> Self
+  fn ring(self, records: usize, bytes: usize) -> Self
+  fn copy_bytes_per_turn(self, bytes: usize) -> Self
+  fn enabled(self, on: bool) -> Self
+  impl Debug for NetworkOutput
 enum logger::Preset
   fn control(hz: u32) -> Sizing
   fn sensor(hz: u32, bytes: usize) -> Sizing
@@ -182,7 +190,7 @@ struct logger::EncodeError
   impl PartialEq for EncodeError
   impl Display for EncodeError
   impl Error for EncodeError
-enum logger::LogError
+#[non_exhaustive] enum logger::LogError
   variant Closing
   variant Capacity
   variant TooLarge
@@ -231,13 +239,13 @@ struct logger::Writer
   fn try_log<T: Record + ?Sized>(&mut Self, channel: Channel<T>, message: &T) -> Result<Logged, LogError>
   fn try_log_at<T: Record + ?Sized>(&mut Self, channel: Channel<T>, message: &T, mono_ns: u64, real_ns: i64) -> Result<Logged, LogError>
   impl Drop for Writer
-enum logger::Missing
+#[non_exhaustive] enum logger::Missing
   variant Budget
   variant Memory
   variant SyncEvery
   variant DropDeadline
   variant WriterQuota
-  variant FileOutput
+  variant Output
   variant Channel
   variant Writer
   variant EventHold
@@ -248,9 +256,10 @@ enum logger::Missing
   impl Eq for Missing
   impl StructuralPartialEq for Missing
   impl PartialEq for Missing
-enum logger::StartError
+#[non_exhaustive] enum logger::StartError
   variant Missing(Vec<Missing>)
   variant Duplicate
+  variant Conflict
   variant InvalidBudget
   variant InvalidOutputs
   variant Budget { resource: crate::config::Resource, required: usize, available: usize }
@@ -272,7 +281,7 @@ enum logger::StartError
   impl From<ControlError> for StartError
   impl From<CompletionError> for StartError
   impl From<RetentionError> for StartError
-enum logger::LookupError
+#[non_exhaustive] enum logger::LookupError
   variant Unknown
   variant AlreadyTaken
   variant SchemaMismatch
@@ -284,7 +293,7 @@ enum logger::LookupError
   impl PartialEq for LookupError
   impl Display for LookupError
   impl Error for LookupError
-enum logger::ConfigError
+#[non_exhaustive] enum logger::ConfigError
   variant Busy
   variant Invalid
   variant Closing
@@ -297,13 +306,13 @@ enum logger::ConfigError
   impl PartialEq for ConfigError
   impl Display for ConfigError
   impl Error for ConfigError
-enum logger::ShutdownError
+#[non_exhaustive] enum logger::ShutdownError
   variant WorkerFailed
   variant Unresponsive(PendingShutdown)
   impl Debug for ShutdownError
   impl Display for ShutdownError
   impl Error for ShutdownError
-struct logger::FacadeReport
+#[non_exhaustive] struct logger::FacadeReport
   field core: crate::control::ShutdownReport
   field writers_outstanding: usize
   field worker_failed: bool
@@ -327,13 +336,14 @@ struct logger::ChannelOptions
   fn important_from(self, level: Level) -> Self
   fn minimum(self, level: Level) -> Self
   fn outputs(self, outputs: &[usize]) -> Self
+  fn outputs_named(self, names: &[&str]) -> Self
   impl Clone for ChannelOptions
   impl Debug for ChannelOptions
   impl Default for ChannelOptions
   impl Eq for ChannelOptions
   impl StructuralPartialEq for ChannelOptions
   impl PartialEq for ChannelOptions
-struct logger::Plan
+#[non_exhaustive] struct logger::Plan
   field memory: crate::config::MemoryBudget
   field required_bytes: usize
   field sync_every: std::time::Duration
@@ -347,7 +357,7 @@ struct logger::Plan
   impl Eq for Plan
   impl StructuralPartialEq for Plan
   impl PartialEq for Plan
-enum logger::PlanWarning
+#[non_exhaustive] enum logger::PlanWarning
   variant Memory { budget_bytes: usize, available_bytes: u64 }
   variant Load { offered_bytes_per_second: u64, limit_bytes_per_second: u64 }
   variant NoImportantReserve
@@ -362,6 +372,8 @@ struct logger::LoggerBuilder
   fn budget(self, budget: Budget) -> Self
   fn preset(self, sizing: Sizing) -> Self
   fn file_output(self, directory: impl AsRef<Path>, retention: Retention) -> Self
+  fn file_output_named(self, name: &str, directory: impl AsRef<Path>, retention: Retention) -> Self
+  fn network_output(self, name: &str, output: NetworkOutput) -> Self
   fn channel<T: Record + ?Sized>(self, topic: &str) -> Self
   fn channel_with<T: Record + ?Sized>(self, topic: &str, options: ChannelOptions) -> Self
   fn writer(self, name: &str) -> Self

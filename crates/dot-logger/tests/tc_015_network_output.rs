@@ -1,0 +1,326 @@
+//! TC-015 stage 2 (TASK-050 S1, API §25.2): declaring the network output.
+//!
+//! Output names, the one-listener rule (H4), channel selection by name and
+//! index, the copy ring's sizing and the start of a file + network
+//! configuration. The network thread and its accounting are S2; starting
+//! without any file output is S3.
+#![cfg(all(feature = "remote", any(unix, windows)))]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use dot_logger::adapters::remote::{RemoteLimits, ServerConfig};
+use dot_logger::logger::{
+    Budget, ChannelOptions, EncodeError, Logger, LoggerBuilder, Missing, NetworkOutput, Record,
+    Retention, Schema, Shutdown, StartError, WriterQuota,
+};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const MIB: usize = 1024 * 1024;
+
+struct Pose;
+impl Record for Pose {
+    const SCHEMA: Schema = Schema::new(0x504f_5345, 1, "le-i32x2");
+    fn encode(&self, out: &mut [u8]) -> Result<usize, EncodeError> {
+        out.get_mut(..8).ok_or(EncodeError)?.fill(0);
+        Ok(8)
+    }
+}
+
+/// Owned unique directory, removed on drop even after a failed assertion.
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "dot-logger-tc015n-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+    fn sub(&self, name: &str) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::create_dir(&path).unwrap();
+        path
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn budget() -> Budget {
+    Budget::new()
+        .memory_bytes(64 * MIB)
+        .sync_every(Duration::from_millis(20))
+        .drop_deadline(Duration::from_secs(3))
+        .writer_quota(WriterQuota::small(64, 64))
+}
+
+fn server() -> ServerConfig {
+    ServerConfig {
+        enabled: true,
+        ..Default::default()
+    }
+}
+
+fn limits() -> RemoteLimits {
+    RemoteLimits {
+        connections: 2,
+        subscriptions: 2,
+        commands: 2,
+        message_bytes: 32 * 1024,
+        record_bytes: 64,
+        subscription_records: 64,
+        subscription_bytes: 64 * 64,
+        max_age: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(5),
+    }
+}
+
+fn network() -> NetworkOutput {
+    NetworkOutput::new(server()).limits(limits())
+}
+
+/// Budget, one channel and one writer; outputs come from the caller.
+fn base() -> LoggerBuilder {
+    Logger::builder()
+        .budget(budget())
+        .channel::<Pose>("pose")
+        .writer("w")
+}
+
+fn plan_error(builder: &LoggerBuilder) -> StartError {
+    builder.plan().expect_err("plan must be rejected")
+}
+
+/// Case ①: no output of any kind is `Missing::Output` (renamed from
+/// `FileOutput`), from `plan()` and `start()` alike.
+#[test]
+fn no_output_of_any_kind_is_missing_output() {
+    for error in [plan_error(&base()), base().start().expect_err("start")] {
+        match error {
+            StartError::Missing(missing) => assert_eq!(missing, vec![Missing::Output]),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// H4: one network output, and not next to the legacy `remote()` listener.
+#[test]
+fn second_listener_is_a_conflict() {
+    let dir = Temp::new();
+    let ring = Retention::ring(256 * MIB as u64);
+    let twice = base()
+        .file_output(&dir.0, ring)
+        .network_output("n", network())
+        .network_output("m", network());
+    let with_remote = base()
+        .file_output(&dir.0, ring)
+        .network_output("n", network())
+        .remote_with(server(), limits());
+    for builder in [twice, with_remote] {
+        assert!(matches!(plan_error(&builder), StartError::Conflict));
+        assert!(matches!(builder.start(), Err(StartError::Conflict)));
+    }
+}
+
+/// Output names are non-empty and unique among outputs; a channel may share
+/// a name with an output.
+#[test]
+fn output_names_are_unique_and_non_empty() {
+    let dir = Temp::new();
+    let ring = Retention::ring(256 * MIB as u64);
+    let same = base()
+        .file_output_named("a", &dir.0, ring)
+        .network_output("a", network());
+    let empty = base().file_output_named("", &dir.0, ring);
+    for builder in [same, empty] {
+        assert!(matches!(plan_error(&builder), StartError::Duplicate));
+    }
+    let shared_with_topic = base()
+        .file_output_named("pose", &dir.0, ring)
+        .network_output("n", network());
+    shared_with_topic.plan().unwrap();
+}
+
+/// A selection is non-empty, without repeats, names declared outputs, and
+/// uses indices or names but not both on one channel.
+#[test]
+fn channel_selection_errors_are_invalid_outputs() {
+    let dir = Temp::new();
+    let ring = Retention::ring(256 * MIB as u64);
+    let with = |options: ChannelOptions| {
+        Logger::builder()
+            .budget(budget())
+            .file_output_named("f", &dir.0, ring)
+            .network_output("n", network())
+            .channel_with::<Pose>("pose", options)
+            .writer("w")
+    };
+    for options in [
+        ChannelOptions::new().outputs_named(&[]),
+        ChannelOptions::new().outputs_named(&["x"]),
+        ChannelOptions::new().outputs_named(&["n", "n"]),
+        ChannelOptions::new().outputs(&[0]).outputs_named(&["n"]),
+        // Indices name file outputs only: the network output has none.
+        ChannelOptions::new().outputs(&[1]),
+    ] {
+        assert!(
+            matches!(
+                plan_error(&with(options.clone())),
+                StartError::InvalidOutputs
+            ),
+            "{options:?}"
+        );
+    }
+    for options in [
+        ChannelOptions::new().outputs_named(&["n"]),
+        ChannelOptions::new().outputs_named(&["f", "n"]),
+        ChannelOptions::new().outputs(&[0]),
+    ] {
+        with(options).plan().unwrap();
+    }
+}
+
+/// A named file output is still a file output for indices: selecting it by
+/// name or by index gives the same plan, and an unnamed `file_output` keeps
+/// its index between named ones.
+#[test]
+fn file_selected_by_name_or_index_plans_alike() {
+    let dir = Temp::new();
+    let ring = Retention::ring(256 * MIB as u64);
+    let with = |options: ChannelOptions| {
+        Logger::builder()
+            .budget(budget())
+            .file_output_named("a", &dir.0, ring)
+            .file_output(&dir.0, ring)
+            .file_output_named("c", &dir.0, ring)
+            .channel_with::<Pose>("pose", options)
+            .writer("w")
+            .plan()
+            .unwrap()
+    };
+    assert_eq!(
+        with(ChannelOptions::new().outputs_named(&["c"])),
+        with(ChannelOptions::new().outputs(&[2]))
+    );
+    assert_eq!(
+        with(ChannelOptions::new().outputs_named(&["a", "c"])),
+        with(ChannelOptions::new().outputs(&[0, 2]))
+    );
+}
+
+/// The copy ring is charged to the external partition next to the server
+/// buffers: with the same limits, a network output reserves more external
+/// memory than the legacy listener, by at least its payload area.
+#[test]
+fn network_output_ring_is_reserved_in_external() {
+    let dir = Temp::new();
+    let ring = Retention::ring(256 * MIB as u64);
+    let legacy = base()
+        .file_output(&dir.0, ring)
+        .remote_with(server(), limits())
+        .plan()
+        .unwrap();
+    let small = base()
+        .file_output(&dir.0, ring)
+        .network_output("n", network().ring(4, 4096))
+        .plan()
+        .unwrap();
+    let large = base()
+        .file_output(&dir.0, ring)
+        .network_output("n", network().ring(4, 4096 + 64 * 1024))
+        .plan()
+        .unwrap();
+    assert!(small.memory.external_bytes >= legacy.memory.external_bytes + 4096);
+    assert_eq!(
+        large.memory.external_bytes - small.memory.external_bytes,
+        64 * 1024
+    );
+    assert_eq!(
+        large.required_bytes - small.required_bytes,
+        64 * 1024,
+        "the ring adds exactly its bytes to the requirement"
+    );
+}
+
+/// The ring holds at least one record of the largest slot and the per-turn
+/// copy budget fits one; otherwise the budget is invalid (MS-013 §5.1).
+#[test]
+fn ring_and_copy_budget_must_fit_the_largest_record() {
+    let dir = Temp::new();
+    let ring = Retention::ring(256 * MIB as u64);
+    for output in [
+        network().ring(0, 4096),
+        network().ring(4, 63),
+        network().copy_bytes_per_turn(63),
+    ] {
+        let builder = base().file_output(&dir.0, ring).network_output("n", output);
+        assert!(matches!(plan_error(&builder), StartError::InvalidBudget));
+    }
+    base()
+        .file_output(&dir.0, ring)
+        .network_output("n", network().ring(1, 64).copy_bytes_per_turn(64))
+        .plan()
+        .unwrap();
+}
+
+/// Without a file output every channel goes to the network output, so the
+/// configuration plans (starting it is S3).
+#[test]
+fn network_only_configuration_plans() {
+    let plan = base().network_output("n", network()).plan().unwrap();
+    assert!(plan.memory.external_bytes > 0);
+}
+
+/// A file + network configuration starts, serves a listener, records to the
+/// file exactly as before and closes successfully.
+#[test]
+fn file_and_network_output_start_and_close() {
+    let temp = Temp::new();
+    let dir = temp.sub("f");
+    let logger = Logger::builder()
+        .budget(budget())
+        .file_output_named("f", &dir, Retention::ring(256 * MIB as u64))
+        .network_output("n", network())
+        .channel::<Pose>("files")
+        .channel_with::<Pose>("both", ChannelOptions::new().outputs_named(&["f", "n"]))
+        .channel_with::<Pose>("net", ChannelOptions::new().outputs_named(&["n"]))
+        .writer("w")
+        .start()
+        .unwrap();
+    assert!(logger.remote_addr().is_some());
+    let mut writer = logger.take_writer("w").unwrap();
+    for topic in ["files", "both", "net"] {
+        let channel = logger.channel::<Pose>(topic).unwrap();
+        for _ in 0..32 {
+            while let Err(error) = writer.try_log(channel, &Pose) {
+                assert!(error.is_capacity(), "{error:?}");
+                std::thread::yield_now();
+            }
+        }
+    }
+    drop(writer);
+    match logger.shutdown(Duration::from_secs(5)).unwrap() {
+        Shutdown::Closed(report) => {
+            assert!(report.is_success(), "{report:?}");
+            // Observer-only records end at once with no target (case ④):
+            // 96 records, 64 file assignments, all complete.
+            let totals = report.core.totals;
+            assert_eq!(
+                (totals.records, totals.assigned, totals.complete),
+                (96, 64, 64),
+                "{report:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}

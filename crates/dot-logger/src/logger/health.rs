@@ -9,6 +9,7 @@ use crate::telemetry::{Observation, Sample, Unavailable};
 
 /// Overall state, most severe first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum HealthState {
     /// Every output is writing and synchronizing on schedule.
     Running,
@@ -20,6 +21,7 @@ pub enum HealthState {
 
 /// Why a running logger is degraded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Degradation {
     /// An output rejected records without an IO fault (for example a full
     /// continuous retention). `OutputHealth::failed_records` counts them.
@@ -31,6 +33,7 @@ pub enum Degradation {
 
 /// Why required recording stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Failure {
     /// A worker thread panicked or stopped; admission is closed (`Closing`).
     WorkerFailed,
@@ -41,6 +44,7 @@ pub enum Failure {
 
 /// One file output, in `file_output` declaration order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct OutputHealth {
     /// Time since this output's last successful periodic or final sync;
     /// `None` until the first one succeeds.
@@ -53,6 +57,7 @@ pub struct OutputHealth {
 
 /// Point-in-time status from [`Logger::health`](super::Logger::health).
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Health {
     /// Overall state.
     pub state: HealthState,

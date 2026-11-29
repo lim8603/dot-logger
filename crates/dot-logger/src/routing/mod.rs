@@ -26,6 +26,7 @@ mod types;
 pub use types::*;
 mod observer;
 pub use observer::ObserverReader;
+pub(crate) use observer::reservation_bytes as observer_reservation_bytes;
 #[cfg(test)]
 mod observer_tests;
 

@@ -20,15 +20,21 @@ use crate::control::config_update::State as UpdateState;
 #[cfg(not(target_os = "linux"))]
 use crate::platform::CapabilityStatus;
 use crate::platform::{PlatformCapabilities, Requirement};
+use crate::query::QueryBudget;
+use crate::routing::observer_reservation_bytes as observer_reservation;
 use crate::routing::{Delivery, DispatchEvent, Router};
-use crate::routing::{Route, RoutingConfig, Schedule, TargetConfig};
+use crate::routing::{ObserverConfig, Route, RoutingConfig, Schedule, TargetConfig};
 use crate::storage::{RetentionConfig, RetentionMode, StorageChannel, WriterConfig};
 use crate::storage::{log_required, smallest_rotated_segment};
 use crate::telemetry::Bank;
 
 use super::event::EventSpec;
+use super::output::Selection;
 use super::writer::Owned;
 use super::{Missing, StartError};
+
+/// Observer ID of the network output (0.2 has at most one, H4).
+pub(crate) const NETWORK_OBSERVER: u32 = 0;
 
 /// Stack reserved for every facade thread, counted in the worker partition.
 pub(crate) const STACK_BYTES: usize = 2 * 1024 * 1024;
@@ -537,6 +543,19 @@ pub(crate) struct Extra {
     pub(crate) threads: usize,
     /// Telemetry counters reserved in the control partition.
     pub(crate) telemetry: bool,
+    /// The network output's copy ring (API §25.2), charged to external.
+    pub(crate) observer: Option<RingSpec>,
+}
+
+/// Copy ring of the network output before the defaults that depend on the
+/// derived schedule are applied.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RingSpec {
+    pub(crate) records: usize,
+    pub(crate) bytes: usize,
+    /// `None`: the routing turn's byte budget.
+    pub(crate) copy_bytes_per_turn: Option<usize>,
+    pub(crate) enabled: bool,
 }
 
 /// Quotas with the budget default applied; `None` when one is missing.
@@ -550,7 +569,7 @@ pub(crate) fn derive(
     budget: &Budget,
     quotas: &[Option<WriterQuota>],
     channels: &[StorageChannel],
-    routes: &[Vec<u32>],
+    routes: &[Selection],
     retention: &[Retention],
     extra: Extra,
 ) -> Result<Derived, StartError> {
@@ -625,11 +644,6 @@ pub(crate) fn derive(
             )?)
         })
         .ok_or_else(overflow)?;
-    let fixed = raw
-        .checked_add(input)
-        .and_then(|n| n.checked_add(worker))
-        .and_then(|n| n.checked_add(extra.external_bytes))
-        .ok_or_else(overflow)?;
     // Routing: the shared record budget saturates before any target queue, so
     // overload backpressures into ingress and appears as RT Capacity rejection,
     // never as a silent required-target drop.
@@ -655,8 +669,41 @@ pub(crate) fn derive(
         .ok_or(StartError::InvalidBudget)?;
     let max_raw = quotas.iter().map(|q| q.raw_slots).max().unwrap_or(0).max(1);
     let targets: Vec<u32> = (1..=retention.len() as u32).collect();
+    // The network output's ring must hold and copy the largest record in one
+    // turn (MS-013 §5.1); it is reserved in the external partition next to
+    // the server buffers, all on one ledger.
+    let turn_bytes = bytes.max(max_payload);
+    let mut external = extra.external_bytes;
+    let observer = match extra.observer {
+        None => None,
+        Some(ring) => {
+            let copy = ring.copy_bytes_per_turn.unwrap_or(turn_bytes);
+            if ring.records == 0 || ring.bytes < max_payload || copy < max_payload {
+                return Err(StartError::InvalidBudget);
+            }
+            let mut config = ObserverConfig {
+                id: NETWORK_OBSERVER,
+                ring_records: ring.records,
+                ring_bytes: ring.bytes,
+                copy_bytes_per_turn: copy,
+                enabled: ring.enabled,
+                budget: QueryBudget::with_limit(0),
+            };
+            external = external
+                .checked_add(observer_reservation(&config).ok_or_else(overflow)?)
+                .ok_or_else(overflow)?;
+            // `start()` replaces this with the session's shared ledger.
+            config.budget = QueryBudget::with_limit(external);
+            Some(config)
+        }
+    };
+    let fixed = raw
+        .checked_add(input)
+        .and_then(|n| n.checked_add(worker))
+        .and_then(|n| n.checked_add(external))
+        .ok_or_else(overflow)?;
     let routing = RoutingConfig {
-        observer: None,
+        observer,
         targets: targets
             .iter()
             .map(|&id| TargetConfig {
@@ -672,19 +719,19 @@ pub(crate) fn derive(
         routes: channels
             .iter()
             .zip(routes)
-            .map(|(c, targets)| Route {
-                observe: None,
+            .map(|(c, selection)| Route {
+                observe: selection.observe.then_some(NETWORK_OBSERVER),
                 channel_id: c.channel.channel_id,
-                targets: targets.clone(),
+                targets: selection.targets.clone(),
             })
             .collect(),
         shared_records: records,
         small_copy_bytes: small_copy,
         schedule: Schedule {
             record_quantum: per_writer,
-            byte_quantum: bytes.max(max_payload),
+            byte_quantum: turn_bytes,
             records_per_turn: records,
-            bytes_per_turn: bytes.max(max_payload),
+            bytes_per_turn: turn_bytes,
             retries_per_target: 1,
             reclaim_slots_per_producer: max_raw,
         },
@@ -887,7 +934,7 @@ pub(crate) fn derive(
         input_bytes: input,
         raw_bytes: raw,
         output_bytes: total - fixed - control_need,
-        external_bytes: extra.external_bytes,
+        external_bytes: external,
         control_bytes: control_need,
         worker_bytes: worker,
     };

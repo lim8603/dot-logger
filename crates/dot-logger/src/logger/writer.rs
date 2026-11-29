@@ -202,6 +202,7 @@ pub enum Logged {
 
 /// Fixed RT rejection code; no dynamic diagnostics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum LogError {
     /// Shutdown started or the default worker failed.
     Closing,

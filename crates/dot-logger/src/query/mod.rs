@@ -150,6 +150,16 @@ impl QueryBudget {
             }),
         }
     }
+    /// A ledger of `limit` bytes for sizing before a plan exists; the
+    /// session replaces it with [`new`](Self::new).
+    pub(crate) fn with_limit(limit: usize) -> Self {
+        Self {
+            state: Arc::new(Ledger {
+                used: AtomicUsize::new(0),
+                limit,
+            }),
+        }
+    }
     /// Partition size this ledger enforces.
     pub(crate) fn limit_bytes(&self) -> usize {
         self.state.limit

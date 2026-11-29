@@ -1,58 +1,280 @@
-//! Internal output model (MS-013 §5.2, TASK-049 S2): every declared output
-//! is a name plus a kind. Only file outputs exist today; the network output
-//! kind arrives with TASK-050. Nothing here is public.
+//! Output model (MS-013 §5.2, TASK-049 S2, TASK-050 S1): every declared
+//! output is an optional name plus a kind. File outputs are tracked core
+//! targets; the network output is the route copy observer (API §25.2).
 
-use super::Retention;
+use super::{Retention, StartError};
 use std::path::PathBuf;
 
 /// What an output is and what it needs at start.
-#[derive(Clone, Debug)]
 pub(crate) enum OutputKind {
     /// A tracked core target writing segments below `directory`.
     File {
         directory: PathBuf,
         retention: Retention,
     },
+    /// The copy observer and its server (at most one, H4).
+    #[cfg(feature = "remote")]
+    Network(Box<NetworkOutput>),
 }
 
 /// One declared output, in declaration order.
-#[derive(Clone, Debug)]
 pub(crate) struct OutputSpec {
-    /// Explicit name; `None` until named declarations arrive (TASK-050).
-    #[allow(dead_code)]
+    /// Explicit name from `file_output_named`/`network_output`.
     pub(crate) name: Option<String>,
     pub(crate) kind: OutputKind,
 }
 
 /// Declared outputs. File outputs keep their own declaration order: their
 /// index is the `ChannelOptions::outputs` index and the core target ID − 1.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Outputs(Vec<OutputSpec>);
 
+/// Where one channel's records go: core file target IDs (1-based) and
+/// whether the network output observes them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Selection {
+    pub(crate) targets: Vec<u32>,
+    pub(crate) observe: bool,
+}
+
+impl Selection {
+    /// File targets only, no observation.
+    #[cfg(test)]
+    pub(crate) fn files(targets: Vec<u32>) -> Self {
+        Self {
+            targets,
+            observe: false,
+        }
+    }
+}
+
 impl Outputs {
-    pub(crate) fn push_file(&mut self, directory: PathBuf, retention: Retention) {
+    pub(crate) fn push_file(
+        &mut self,
+        name: Option<String>,
+        directory: PathBuf,
+        retention: Retention,
+    ) {
         self.0.push(OutputSpec {
-            name: None,
+            name,
             kind: OutputKind::File {
                 directory,
                 retention,
             },
         });
     }
+    #[cfg(feature = "remote")]
+    pub(crate) fn push_network(&mut self, name: String, output: NetworkOutput) {
+        self.0.push(OutputSpec {
+            name: Some(name),
+            kind: OutputKind::Network(Box::new(output)),
+        });
+    }
     /// File outputs in their declaration order.
+    #[cfg_attr(not(feature = "remote"), allow(clippy::unnecessary_filter_map))]
     pub(crate) fn files(&self) -> impl Iterator<Item = (&PathBuf, Retention)> + '_ {
-        self.0.iter().map(|o| match &o.kind {
+        self.0.iter().filter_map(|o| match &o.kind {
             OutputKind::File {
                 directory,
                 retention,
-            } => (directory, *retention),
+            } => Some((directory, *retention)),
+            #[cfg(feature = "remote")]
+            OutputKind::Network(_) => None,
         })
     }
     pub(crate) fn file_count(&self) -> usize {
         self.files().count()
     }
+    /// Network outputs in declaration order (0.2 accepts at most one).
+    #[cfg(feature = "remote")]
+    pub(crate) fn networks(&self) -> impl Iterator<Item = &NetworkOutput> + '_ {
+        self.0.iter().filter_map(|o| match &o.kind {
+            OutputKind::Network(n) => Some(&**n),
+            OutputKind::File { .. } => None,
+        })
+    }
+    #[cfg(feature = "remote")]
+    pub(crate) fn take_network(&mut self) -> Option<NetworkOutput> {
+        let at = self
+            .0
+            .iter()
+            .position(|o| matches!(o.kind, OutputKind::Network(_)))?;
+        match self.0.remove(at).kind {
+            OutputKind::Network(n) => Some(*n),
+            OutputKind::File { .. } => None,
+        }
+    }
+    pub(crate) fn has_network(&self) -> bool {
+        #[cfg(feature = "remote")]
+        {
+            self.networks().next().is_some()
+        }
+        #[cfg(not(feature = "remote"))]
+        {
+            false
+        }
+    }
     /// No output of any kind was declared.
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+    /// Names are optional, but a given name is non-empty and unique among
+    /// outputs (`StartError::Duplicate`).
+    pub(crate) fn names_valid(&self) -> bool {
+        let names: Vec<&str> = self.0.iter().filter_map(|o| o.name.as_deref()).collect();
+        !names
+            .iter()
+            .enumerate()
+            .any(|(i, n)| n.is_empty() || names[..i].contains(n))
+    }
+
+    /// Route of one channel (API §25.2, H5). Without a selection a channel
+    /// goes to every file output, or to every output when there is none.
+    /// Indices name file outputs only; names name any kind. A channel uses
+    /// one of the two, and the selection is non-empty without repeats.
+    pub(crate) fn select(
+        &self,
+        indices: Option<&[usize]>,
+        names: Option<&[String]>,
+    ) -> Result<Selection, StartError> {
+        let files = u32::try_from(self.file_count()).map_err(|_| StartError::InvalidOutputs)?;
+        match (indices, names) {
+            (None, None) if files > 0 => Ok(Selection {
+                targets: (1..=files).collect(),
+                observe: false,
+            }),
+            (None, None) => Ok(Selection {
+                targets: Vec::new(),
+                observe: self.has_network(),
+            }),
+            (Some(indices), None) => {
+                if indices.is_empty()
+                    || indices
+                        .iter()
+                        .enumerate()
+                        .any(|(i, o)| *o >= files as usize || indices[..i].contains(o))
+                {
+                    return Err(StartError::InvalidOutputs);
+                }
+                let targets = indices
+                    .iter()
+                    .map(|&o| u32::try_from(o + 1).map_err(|_| StartError::InvalidOutputs))
+                    .collect::<Result<_, _>>()?;
+                Ok(Selection {
+                    targets,
+                    observe: false,
+                })
+            }
+            (None, Some(names)) => {
+                if names.is_empty()
+                    || names
+                        .iter()
+                        .enumerate()
+                        .any(|(i, n)| names[..i].contains(n))
+                {
+                    return Err(StartError::InvalidOutputs);
+                }
+                let mut selection = Selection::default();
+                for name in names {
+                    let mut file = 0u32;
+                    let mut found = false;
+                    for output in &self.0 {
+                        let is_file = matches!(output.kind, OutputKind::File { .. });
+                        if is_file {
+                            file += 1;
+                        }
+                        if output.name.as_deref() != Some(name.as_str()) {
+                            continue;
+                        }
+                        found = true;
+                        if is_file {
+                            selection.targets.push(file);
+                        } else {
+                            selection.observe = true;
+                        }
+                        break;
+                    }
+                    if !found {
+                        return Err(StartError::InvalidOutputs);
+                    }
+                }
+                Ok(selection)
+            }
+            (Some(_), Some(_)) => Err(StartError::InvalidOutputs),
+        }
+    }
+}
+
+/// A network output (API §25.2): subscribers of its server receive copies of
+/// the records routed to it. It is a copy observer of the routes, never a
+/// completion target, so it cannot delay or fail file recording. The server
+/// also answers management requests, as [`LoggerBuilder::remote`] does.
+///
+/// [`LoggerBuilder::remote`]: super::LoggerBuilder::remote
+#[cfg(feature = "remote")]
+pub struct NetworkOutput {
+    pub(crate) server: crate::adapters::remote::ServerConfig,
+    pub(crate) limits: Option<crate::adapters::remote::RemoteLimits>,
+    pub(crate) ring: Option<(usize, usize)>,
+    pub(crate) copy_bytes_per_turn: Option<usize>,
+    pub(crate) enabled: bool,
+}
+
+#[cfg(feature = "remote")]
+impl NetworkOutput {
+    /// Serve `server` (`enabled` must be true; loopback-only unless TLS and
+    /// tokens are set, as `ServerConfig::validate` requires). Limits, ring and
+    /// copy budget default as described on each method.
+    pub fn new(server: crate::adapters::remote::ServerConfig) -> Self {
+        Self {
+            server,
+            limits: None,
+            ring: None,
+            copy_bytes_per_turn: None,
+            enabled: true,
+        }
+    }
+    /// Explicit connection and subscription limits. Default: the limits
+    /// [`LoggerBuilder::remote`](super::LoggerBuilder::remote) derives from
+    /// the writer quotas (API §18.11).
+    pub fn limits(mut self, limits: crate::adapters::remote::RemoteLimits) -> Self {
+        self.limits = Some(limits);
+        self
+    }
+    /// Size of the copy ring between the dispatcher and the network thread:
+    /// `records` entries and `bytes` payload bytes. A full ring drops the
+    /// network copy (`ring_full`), never the file record. Default: one
+    /// subscription's window (`subscription_records`, `subscription_bytes`).
+    /// `records` ≥ 1 and `bytes` ≥ the largest writer slot, or
+    /// [`StartError::InvalidBudget`].
+    pub fn ring(mut self, records: usize, bytes: usize) -> Self {
+        self.ring = Some((records, bytes));
+        self
+    }
+    /// Payload bytes copied per dispatcher turn; beyond it only the network
+    /// copy of a record is dropped (`copy_budget_dropped`). Default: the
+    /// routing turn's byte budget. At least the largest writer slot, or
+    /// [`StartError::InvalidBudget`].
+    pub fn copy_bytes_per_turn(mut self, bytes: usize) -> Self {
+        self.copy_bytes_per_turn = Some(bytes);
+        self
+    }
+    /// Initial state of the transmit switch. Default: on.
+    pub fn enabled(mut self, on: bool) -> Self {
+        self.enabled = on;
+        self
+    }
+}
+
+#[cfg(feature = "remote")]
+impl std::fmt::Debug for NetworkOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The server configuration holds credentials; leave it out.
+        f.debug_struct("NetworkOutput")
+            .field("limits", &self.limits)
+            .field("ring", &self.ring)
+            .field("copy_bytes_per_turn", &self.copy_bytes_per_turn)
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
     }
 }

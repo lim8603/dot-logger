@@ -18,6 +18,10 @@ pub(crate) use imp::{Runtime, default_limits};
 pub(crate) struct Remote {
     #[cfg(feature = "remote")]
     pub(crate) runtime: Option<Runtime>,
+    /// The listener serves the network output: its subscribers receive the
+    /// copy observer's records, never the legacy file tap (MS-013 C5).
+    #[cfg(feature = "remote")]
+    pub(crate) observed: bool,
 }
 
 /// Copies written records to active subscriptions; held by one IO target.
@@ -33,6 +37,9 @@ impl Remote {
     pub(crate) fn tap(&self) -> Option<Tap> {
         #[cfg(feature = "remote")]
         {
+            if self.observed {
+                return None;
+            }
             self.runtime.as_ref().map(|r| Tap {
                 hub: r.hub.clone(),
                 ids: vec![0; r.subscriptions],
@@ -107,7 +114,6 @@ mod imp {
         CommandInbox, ManagementReply, ManagementRequest, RemoteError, RemoteHub, RemoteLimits,
         RemoteServer, ServerConfig,
     };
-    use crate::config::ValidatedConfig;
     use crate::control::config_update::ConfigUpdates;
     use crate::platform::Requirement;
     use crate::query::QueryBudget;
@@ -169,18 +175,17 @@ mod imp {
     }
 
     impl Runtime {
-        /// Reserve the hub in the plan's external partition, then bind and
+        /// Reserve the hub on the session's external ledger, then bind and
         /// serve on a `dot-logger-remote` thread. Nothing runs on error.
         pub(crate) fn start(
-            plan: &ValidatedConfig,
+            ledger: &QueryBudget,
             server: ServerConfig,
             limits: RemoteLimits,
             session: u128,
             cpus: Option<(Vec<usize>, Requirement)>,
         ) -> Result<(Self, Option<bool>), StartError> {
             let subscriptions = limits.subscriptions;
-            let (hub, inbox) =
-                RemoteHub::new(&QueryBudget::new(plan), limits).map_err(StartError::Remote)?;
+            let (hub, inbox) = RemoteHub::new(ledger, limits).map_err(StartError::Remote)?;
             let (ready, started) = mpsc::sync_channel(1);
             let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
             let serving = hub.clone();

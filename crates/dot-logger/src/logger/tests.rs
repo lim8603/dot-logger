@@ -250,7 +250,7 @@ fn a_dispatcher_turn_reconciles_one_writer_window_not_the_whole_table() {
         &budget,
         &[None; 32],
         &channels,
-        &[vec![1]],
+        &[crate::logger::output::Selection::files(vec![1])],
         &[Retention::ring(256 * MIB as u64)],
         super::budget::Extra::default(),
     )
@@ -559,4 +559,85 @@ fn a_waiting_configuration_is_retained_and_additional_requests_are_busy() {
     assert_eq!(logger.set_channel(blob, Level::Error, 1), Ok(3));
     drop(writer);
     logger.shutdown(Duration::from_secs(5)).unwrap();
+}
+
+/// H5 default path and the routes `resolve` derives (API §25.2, TASK-050
+/// S1): without a selection a channel goes to every file output, or to the
+/// network output when there is no file output; `outputs_named` can add the
+/// network output, `outputs` cannot; the tracing channel follows the default.
+#[cfg(feature = "remote")]
+#[test]
+fn routes_follow_the_default_path_and_named_selection() {
+    use super::{ChannelOptions, NetworkOutput};
+    use crate::adapters::remote::ServerConfig;
+    use crate::routing::Route;
+
+    struct Pose;
+    impl super::Record for Pose {
+        const SCHEMA: super::Schema = super::Schema::new(1, 1, "opaque");
+        fn encode(&self, _: &mut [u8]) -> Result<usize, super::EncodeError> {
+            Ok(0)
+        }
+    }
+    let network = || {
+        NetworkOutput::new(ServerConfig {
+            enabled: true,
+            ..Default::default()
+        })
+    };
+    let budget = || {
+        Budget::new()
+            .memory_bytes(64 * MIB)
+            .sync_every(Duration::from_millis(20))
+            .drop_deadline(Duration::from_secs(3))
+            .writer_quota(WriterQuota::small(64, 64))
+    };
+    let routes = |builder: super::LoggerBuilder| -> Vec<(Vec<u32>, Option<u32>)> {
+        let resolved = builder.resolve().unwrap();
+        let routing = &resolved.derived.routing;
+        assert_eq!(
+            routing.observer.as_ref().map(|o| o.id),
+            Some(super::budget::NETWORK_OBSERVER)
+        );
+        routing
+            .routes
+            .iter()
+            .map(
+                |Route {
+                     targets, observe, ..
+                 }| (targets.clone(), *observe),
+            )
+            .collect()
+    };
+    let ring = Retention::ring(256 * MIB as u64);
+    let dir = std::env::temp_dir();
+    let mixed = Logger::builder()
+        .budget(budget())
+        .file_output_named("a", &dir, ring)
+        .network_output("n", network())
+        .file_output(&dir, ring)
+        .channel::<Pose>("default")
+        .channel_with::<Pose>("net", ChannelOptions::new().outputs_named(&["n"]))
+        .channel_with::<Pose>("b+n", ChannelOptions::new().outputs_named(&["n", "a"]))
+        .channel_with::<Pose>("index", ChannelOptions::new().outputs(&[1]))
+        .writer("w");
+    #[cfg(feature = "tracing-adapter")]
+    let mixed = mixed.tracing("trace", ::tracing::Level::INFO, WriterQuota::small(8, 64));
+    let mut expected = vec![
+        (vec![1, 2], None),
+        (vec![], Some(0)),
+        (vec![1], Some(0)),
+        (vec![2], None),
+    ];
+    if cfg!(feature = "tracing-adapter") {
+        expected.push((vec![1, 2], None));
+    }
+    assert_eq!(routes(mixed), expected);
+
+    let only = Logger::builder()
+        .budget(budget())
+        .network_output("n", network())
+        .channel::<Pose>("default")
+        .writer("w");
+    assert_eq!(routes(only), vec![(vec![], Some(0))]);
 }

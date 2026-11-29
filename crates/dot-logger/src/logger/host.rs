@@ -438,6 +438,9 @@ fn run(
         .collect();
     let control = ControlOwner::new(config.plan, core.control(), config.control, config.origin)?;
     let mut router = Router::new(config.plan, consumers, routing)?;
+    // The network output's ring reader. Until its thread exists (TASK-050
+    // S2) nothing drains it, so copies count as `ring_full` once it fills.
+    let _network = router.take_observer();
     let (mut logs, directories) = open_logs(&router, config)?;
     let completion = core.completion().ok_or(StartError::InvalidBudget)?;
     let producers = core.producers();
@@ -1219,7 +1222,7 @@ mod tests {
             &budget,
             &[None],
             &channels,
-            &[vec![1]],
+            &[crate::logger::output::Selection::files(vec![1])],
             &[Retention::ring(32 << 20).events(
                 EventWindow::new(Duration::ZERO, Duration::ZERO)
                     .hold(Duration::from_nanos(100))
@@ -1310,7 +1313,7 @@ mod tests {
             &budget,
             &[None],
             &channels,
-            &[vec![1]],
+            &[crate::logger::output::Selection::files(vec![1])],
             &[Retention::ring(32 << 20)],
             budget::Extra::default(),
         )

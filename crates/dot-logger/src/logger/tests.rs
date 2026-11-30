@@ -716,9 +716,179 @@ fn a_failed_network_thread_degrades_only_that_output() {
         h.network.as_ref().unwrap().observed.output_failed.records == 3
     });
     assert!(later.outputs.iter().all(|o| !o.failed), "{later:?}");
+    drop(writer);
     let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
         panic!("files close")
     };
+    // RV-263: failed while running, settled by the host, joined at once.
     assert!(report.is_success(), "{report:?}");
+    let network = report.network.as_ref().unwrap();
+    assert!(network.finalized && network.reclaimed, "{network:?}");
+    assert!(network.counts.ring.is_conserved());
+    let loss = report.network_loss().unwrap();
+    assert!(
+        loss.records >= 1 + 1 + 3,
+        "no_subscriber, abandoned, output_failed: {loss:?}"
+    );
+    assert!(!report.is_lossless());
+}
+
+// ---- TASK-050 S4 (MS-013 §5.9): shutdown verdicts from the publication
+// cells, the deadline report, and the Closed condition per mode. Holds are
+// per-logger test flags (deterministic hooks); every wait is bounded.
+
+/// Log a few records, then shut down with `deadline` while `hold` is set;
+/// release it once the first report arrived and wait for `Closed`.
+fn shutdown_held(
+    logger: Logger,
+    hold: impl Fn(&super::health::Shared) -> &std::sync::atomic::AtomicBool,
+    deadline: Duration,
+) -> (super::FacadeReport, super::FacadeReport) {
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("control").unwrap();
+    for _ in 0..8 {
+        while writer.try_log(blob, &[7u8; 8][..]).is_err() {
+            std::thread::yield_now();
+        }
+    }
     drop(writer);
+    let shared = std::sync::Arc::clone(&logger.shared);
+    hold(&shared).store(true, Ordering::Release);
+    let begun = Instant::now();
+    let first = logger.shutdown(deadline);
+    hold(&shared).store(false, Ordering::Release);
+    let Ok(super::Shutdown::Incomplete { report, pending }) = first else {
+        panic!("a held shutdown reports Incomplete first: {first:?}");
+    };
+    assert!(
+        begun.elapsed() >= deadline,
+        "the deadline report comes at the deadline"
+    );
+    let Ok(super::Shutdown::Closed(last)) = pending.wait(Duration::from_secs(10)) else {
+        panic!("released, the shutdown closes");
+    };
+    (report, last)
+}
+
+/// RV-262: `finish` returned and its time was read, but the IO thread has
+/// not written its cell at the deadline: the file verdict is unknown
+/// (`files_late = None`, not settled), never a guessed failure. Released,
+/// the publication time is before the deadline, so the final report
+/// succeeds.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_cell_not_yet_written_at_the_deadline_leaves_the_verdict_open() {
+    let temp = Temp::new();
+    let (deadline_report, last) = shutdown_held(
+        start(&temp),
+        |s| &s.hold_io_cell,
+        Duration::from_millis(300),
+    );
+    assert_eq!(deadline_report.files_late, None, "{deadline_report:?}");
+    assert!(!deadline_report.files_settled());
+    assert!(!deadline_report.files_complete());
+    assert_eq!(last.files_late, Some(false), "{last:?}");
+    assert!(last.files_settled() && last.is_success(), "{last:?}");
+    assert!(last.files_closed_at.is_some());
+}
+
+/// RV-265: the cell is published before the deadline but the IO thread has
+/// not ended: the deadline report already settles success (reclaiming is
+/// separate), and `Closed` waits only for the join.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_published_cell_settles_success_before_the_thread_is_joined() {
+    let temp = Temp::new();
+    let (deadline_report, last) = shutdown_held(
+        start(&temp),
+        |s| &s.hold_io_exit,
+        Duration::from_millis(300),
+    );
+    assert!(deadline_report.files_settled(), "{deadline_report:?}");
+    assert!(deadline_report.files_complete(), "{deadline_report:?}");
+    assert_eq!(deadline_report.files_late, Some(false));
+    assert!(last.is_success(), "{last:?}");
+}
+
+/// RV-258/262: the core closed before the deadline but the last `finish`
+/// returned after it: the final `Closed` is not a success (`files_late =
+/// Some(true)`), and the deadline report left it open.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_publication_after_the_deadline_is_late_even_when_closed() {
+    let temp = Temp::new();
+    let (deadline_report, last) = shutdown_held(
+        start(&temp),
+        |s| &s.hold_io_finish,
+        Duration::from_millis(300),
+    );
+    assert_eq!(deadline_report.files_late, None);
+    assert!(!deadline_report.files_settled());
+    assert_eq!(last.files_late, Some(true), "{last:?}");
+    assert!(last.files_settled());
+    assert!(!last.is_success() && !last.files_complete());
+    assert!(last.core.is_success(), "the core itself closed in time");
+}
+
+/// The host stalls after the core closed (its turn is late): the deadline
+/// report arrives late but within the receive bound, and judges by the
+/// cell's publication time, not by when it arrived.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_late_host_turn_does_not_change_the_verdict() {
+    let temp = Temp::new();
+    let logger = start(&temp);
+    let shared = std::sync::Arc::clone(&logger.shared);
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        shared.hold_host.store(false, Ordering::Release);
+    });
+    logger.shared.hold_host.store(true, Ordering::Release);
+    let first = logger.shutdown(Duration::from_millis(300));
+    releaser.join().unwrap();
+    // The cells were published long before the late turn: Closed at once.
+    let Ok(super::Shutdown::Closed(report)) = first else {
+        panic!("{first:?}");
+    };
+    assert!(report.is_success(), "{report:?}");
+    assert_eq!(report.files_late, Some(false));
+}
+
+/// RV-265: an IO panic before `finish` fails its cell; the shutdown still
+/// closes after the IO thread is joined, with the failure settled.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn an_io_panic_before_finish_settles_failure_and_still_closes() {
+    let temp = Temp::new();
+    let logger = start(&temp);
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("control").unwrap();
+    logger.shared.inject.store(2, Ordering::Release);
+    until_closing(&mut writer, blob, Duration::from_secs(5));
+    drop(writer);
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(5)).unwrap() else {
+        panic!("closes after the IO thread is joined");
+    };
+    assert!(report.io_failed && report.files_settled(), "{report:?}");
+    assert_eq!(report.files_late, None);
+    assert!(!report.files_complete() && !report.is_success());
+}
+
+/// RV-266 file-only mode: no network report, lossless = files complete.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_file_only_report_has_no_network_side() {
+    let temp = Temp::new();
+    let Shutdown::Closed(report) = start(&temp).shutdown(Duration::from_secs(5)).unwrap() else {
+        panic!("closes");
+    };
+    assert!(report.is_success() && report.files_settled());
+    assert_eq!(report.files_late, Some(false));
+    assert!(report.files_closed_at.is_some());
+    assert_eq!(report.is_lossless(), report.files_complete());
+    #[cfg(feature = "remote")]
+    {
+        assert!(report.network.is_none());
+        assert!(report.network_loss().is_none());
+    }
 }

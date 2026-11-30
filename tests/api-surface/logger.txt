@@ -395,9 +395,26 @@ struct logger::Writer
   field worker_failed: bool
   field io_failed: bool
   field unconfirmed: Vec<crate::completion::ProducerRange>
+  field files_closed_at: Option<std::time::Instant>
+  field files_late: Option<bool>
+  field network: Option<NetworkReport>
+  field .. (private)
+  fn files_complete(&Self) -> bool
+  fn files_settled(&Self) -> bool
   fn is_success(&Self) -> bool
+  fn network_loss(&Self) -> Option<crate::routing::Volume>
+  fn is_lossless(&Self) -> bool
   impl Clone for FacadeReport
   impl Debug for FacadeReport
+#[non_exhaustive] struct logger::NetworkReport
+  field counts: NetworkHealth
+  field finalized: bool
+  field reclaimed: bool
+  impl Clone for NetworkReport
+  impl Debug for NetworkReport
+  impl Eq for NetworkReport
+  impl StructuralPartialEq for NetworkReport
+  impl PartialEq for NetworkReport
 enum logger::Shutdown
   variant Closed(FacadeReport)
   variant Incomplete { report: FacadeReport, pending: PendingShutdown }

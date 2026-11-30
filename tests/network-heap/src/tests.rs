@@ -285,7 +285,10 @@ fn reconnects_and_saturated_subscriptions_keep_the_heap_bounded() {
         peak - before,
         plan.memory.total_bytes
     );
+    // Dropping the clients' runtime closes their sockets; the server then
+    // ends the streams instead of waiting for ACKs until the deadline.
     drop(held);
+    drop(rt);
     drop(writer);
     let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
         panic!("shutdown must close");

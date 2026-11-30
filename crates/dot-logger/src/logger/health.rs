@@ -139,6 +139,10 @@ impl OutputStatus {
     pub(crate) fn fail(&self) {
         self.failed.store(true, Ordering::Release);
     }
+    /// This output had an IO fault (its IO thread's cell then fails).
+    pub(crate) fn is_failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
 }
 
 /// State shared by the host, IO threads and the `Logger` handle.
@@ -164,6 +168,17 @@ pub(crate) struct Shared {
     /// Test-only fault injection: 1 panics the host, 2 panics an IO thread.
     #[cfg(test)]
     pub(crate) inject: AtomicU8,
+    /// Test-only holds (MS-013 §5.9 deterministic hooks): an IO thread
+    /// before writing its cell, an IO thread after it, the host after core
+    /// Closed.
+    #[cfg(test)]
+    pub(crate) hold_io_finish: AtomicBool,
+    #[cfg(test)]
+    pub(crate) hold_io_cell: AtomicBool,
+    #[cfg(test)]
+    pub(crate) hold_io_exit: AtomicBool,
+    #[cfg(test)]
+    pub(crate) hold_host: AtomicBool,
     /// Test-only: the network thread panics at its next ring item.
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_fault: std::sync::Arc<AtomicBool>,
@@ -187,6 +202,14 @@ impl Shared {
             sync_every,
             #[cfg(test)]
             inject: AtomicU8::new(0),
+            #[cfg(test)]
+            hold_io_finish: AtomicBool::new(false),
+            #[cfg(test)]
+            hold_io_cell: AtomicBool::new(false),
+            #[cfg(test)]
+            hold_io_exit: AtomicBool::new(false),
+            #[cfg(test)]
+            hold_host: AtomicBool::new(false),
             #[cfg(all(test, feature = "remote"))]
             network_fault: std::sync::Arc::new(AtomicBool::new(false)),
         }
@@ -285,7 +308,7 @@ impl Shared {
 
     /// L2/L3 first, then L1, so the ring's `copied` covers what L2 counted.
     #[cfg(feature = "remote")]
-    fn network_health(&self) -> Option<super::NetworkHealth> {
+    pub(crate) fn network_health(&self) -> Option<super::NetworkHealth> {
         let source = self.network.get()?;
         let hub = source.hub.counts();
         let observed = source.stats.snapshot();

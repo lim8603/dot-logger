@@ -1539,6 +1539,18 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 **네트워크 전용(S3, §5.8·§5.10) — 구현(2026-11-30):** `Budget::sync_every`는 파일 출력이 있을 때만 필수(출력이 하나도 없으면 기존처럼 `Missing` 목록에 포함). IO 스레드 0(worker 구획에 IO 스택 없음 — §5.10 host·listener·네트워크 스레드), host의 주기 sync 생략. 계약 원문: 파일 IO 0(디렉터리 생성 없음), `directories()` 빈 목록, `Health.durability = Durability::None`, `Plan.sync_every = ZERO`, `drop_deadline`은 여전히 필요, `mark_event`·`release_event`는 `EventError::NotConfigured`, 파일 target 0이라 facade는 주기 sync를 생략한다. 시작 예약 합계(§5.10 목록)가 `Budget::memory_bytes`를 넘으면 `StartError::Budget`. 네트워크 예약은 `Plan.required_bytes`·`Plan.memory`의 external 구획에 들어간다. 항목별 값을 `Plan` 필드로 보일지는 S3에서 정한다(새 이름 항목 없이 필드만 — 표면 예산).
 
+**S4 구현에서 정한 것(2026-11-30, 승인 결정 범위 안):**
+
+| 항목 | 구현 |
+|---|---|
+| host 종료 단계 | core Closed 뒤에도 host 루프가 이어진다: 매 턴 IO 스레드 핸들 `is_finished` → join(끝났는데 셀이 `Pending`이면 host가 `Failed`로 CAS), 네트워크 스레드 `poll`(끝났으면 join·봉인), 네트워크가 끝나면 listener 정지 요청 → 그 스레드 종료 확인. 기한을 넘긴 첫 턴에 네트워크 취소·봉인 시도·기한 보고 1회. 기다리며 막히지 않는다 |
+| 발행 셀 | IO 스레드마다 `AtomicU64`(0 `Pending`·1 `Failed`·2 + ns `Published{at}`). `at`은 마지막 `finish` 직후의 단조 시각, 셀 CAS는 marks 해제까지 끝낸 뒤의 마지막 동작. 실패 판정은 그 스레드가 맡은 출력의 `OutputStatus.failed` 또는 `io_main`이 `at`을 못 돌려줌(panic·정지) |
+| `NetworkFinalized` | 별도 이벤트 대신 「네트워크 스레드가 끝남(링을 비우고 ACK를 기다린 뒤)」 → host가 join하고 봉인(`try_seal`, 위치 정산 포함)한 순간을 확정으로 본다. 정상·panic·취소 모두 같은 경로. 봉인을 못 잡은 턴은 다음 턴에 다시 |
+| ACK 대기 | 정지 요청을 받은 네트워크 스레드는 링이 빈 뒤 hub 합계 `in_queue = ack_pending = 0`(또는 봉인)까지 1 ms 주기로 기다리고, 취소(기한)면 바로 끝낸다. 조용한 단절 client는 lease 만료나 기한까지 기다린다 |
+| 종료 표시 | 링 제어 영역의 종료 표시 대신 정지 요청 플래그를 쓴다. host는 마지막 분배 뒤에 플래그를 세우고, 스레드는 플래그를 먼저 읽고 링이 비었는지 본다 — 순서 보장은 같다(제어 영역 표시는 단계 4 스위치 표시와 함께) |
+| 보고 | `FacadeReport::new`(crate 안) + `files_closed_at`·`files_late`·`network`. `files_complete()` = core 성공 && `!worker_failed` && `!io_failed` && 모든 셀 확정 && `files_late == Some(false)`. `files_settled()` = core 실패 \|\| `io_failed` \|\| 모든 셀 확정. `NetworkReport.finalized`는 core Closed 뒤(복사 종료)의 봉인에서만 참, 그 전 기한 보고에서는 거짓 |
+| 결정적 훅(시험 전용) | `hold_io_finish`·`hold_io_cell`·`hold_io_exit`·`hold_host`(`health::Shared`, `cfg(test)`) |
+
 **종료(S4, §5.9):** `Logger::shutdown(deadline)`의 반환 타입·수신 상한(기한 + `REPORT_GRACE`)·`Incomplete` 최대 1회·`PendingShutdown::wait` 의미는 그대로다. 바뀌는 것은 「`Closed` = 구성된 자원만 기다림」과 위 보고 값이다.
 
 | 구성 | `Closed`가 기다리는 것 | 보고 값 |

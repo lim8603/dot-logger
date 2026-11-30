@@ -5,7 +5,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -480,31 +480,60 @@ fn run(
         // A network-only logger has no file target and no IO thread.
         let threads = config.tuning.io_threads.min(count);
         let per_thread = count.div_ceil(threads.max(1)).max(1);
-        std::thread::scope(|scope| -> Result<Closed, StartError> {
+        // One publication cell per IO thread (MS-013 §5.9 2): its last act.
+        let cells: Vec<AtomicU64> = (0..targets.chunks(per_thread).count())
+            .map(|_| AtomicU64::new(CELL_PENDING))
+            .collect();
+        std::thread::scope(|scope| -> Result<(), StartError> {
             let stop = StopOnExit(config.flags);
             let mut senders = Vec::with_capacity(threads);
+            let mut handles = Vec::with_capacity(threads);
             let (pinned, placed) = mpsc::sync_channel(threads);
-            for chunk in targets.chunks_mut(per_thread) {
+            for (chunk, cell) in targets.chunks_mut(per_thread).zip(&cells) {
                 let (send, receive) = mpsc::channel::<SyncWork<'_, '_>>();
                 senders.push(send);
                 let pinned = pinned.clone();
-                std::thread::Builder::new()
+                let handle = std::thread::Builder::new()
                     .name("dot-logger-io".into())
                     .stack_size(STACK_BYTES)
                     .spawn_scoped(scope, move || {
                         let placed = pin(config);
                         let ok = placed.is_ok();
                         let _ = pinned.send(placed);
-                        if ok {
-                            io_main(chunk, &receive, config);
-                        }
+                        let at = if ok {
+                            io_main(chunk, &receive, config)
+                        } else {
+                            None
+                        };
                         // Event requests to an ended IO thread fail at once
                         // (`EventError::Closing`) instead of waiting.
                         for target in chunk.iter_mut() {
                             target.marks = None;
                         }
+                        // The cell is written last: after it this thread can
+                        // no longer change the file verdict (RV-265·268).
+                        let failed = chunk.iter().any(|t| t.status.is_failed());
+                        #[cfg(test)]
+                        while config.flags.hold_io_cell.load(Ordering::Acquire) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        let value = match at {
+                            Some(at) if !failed => published(config.origin, at),
+                            _ => CELL_FAILED,
+                        };
+                        let _ = cell.compare_exchange(
+                            CELL_PENDING,
+                            value,
+                            Ordering::AcqRel,
+                            Ordering::Acquire,
+                        );
+                        #[cfg(test)]
+                        while config.flags.hold_io_exit.load(Ordering::Acquire) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
                     })
                     .map_err(StartError::Io)?;
+                handles.push(Some(handle));
             }
             drop(pinned);
             for _ in 0..senders.len() {
@@ -624,6 +653,7 @@ fn run(
                             token: None,
                             pending: Vec::new(),
                             incomplete_sent: false,
+                            deadline,
                         });
                     }
                 }
@@ -661,15 +691,23 @@ fn run(
                         Some(ShutdownPoll::Incomplete(report)) => {
                             if !state.incomplete_sent {
                                 state.incomplete_sent = true;
-                                let report =
-                                    facade_report(report, &control, producers, mailboxes, config);
+                                let files = files(&cells, state.deadline, config.origin);
+                                let net = network.report(config.flags, false);
+                                let report = facade_report(
+                                    report, &control, producers, mailboxes, config, files, net,
+                                );
                                 if let Some(reply) = &state.reply {
                                     let _ = reply.send(Progress::Incomplete(report));
                                 }
                             }
                         }
                         Some(ShutdownPoll::Closed(report)) => {
-                            break (report, state.reply.take());
+                            break (
+                                report,
+                                state.reply.take(),
+                                state.incomplete_sent,
+                                state.deadline,
+                            );
                         }
                     }
                 }
@@ -677,30 +715,99 @@ fn run(
                     std::thread::sleep(config.tuning.idle_wait);
                 }
             };
+            let (core_report, reply, mut incomplete_sent, deadline) = closed;
             // Only returned writers and a successful fully drained shutdown
             // prove that no producer/encoder can still change loss counters.
-            if closed.0.is_success()
+            if core_report.is_success()
                 && writers_outstanding(mailboxes) == 0
                 && completion.active_calls() == 0
             {
                 core.prove_loss_quiescent();
             }
-            // Closed: let IO threads publish their last segments, then report.
+            // Core Closed: let IO threads publish their last segments and the
+            // network thread finish its streams. The host keeps watching the
+            // deadline meanwhile and never blocks on them (MS-013 §5.9).
             config.flags.finish.store(true, Ordering::Release);
+            config.flags.stop.store(true, Ordering::Release);
+            network.request_stop();
+            // Copying ended with the last dispatch: L1 is fixed.
+            let copied = dispatcher
+                .observer_counts()
+                .map(|c| c.copied)
+                .unwrap_or_default();
+            let mut listener_stopping = false;
+            loop {
+                let now = Instant::now();
+                #[cfg(test)]
+                while config.flags.hold_host.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                // IO threads: join the finished ones; a thread that ended
+                // without writing its cell failed (host's backup CAS).
+                for (handle, cell) in handles.iter_mut().zip(&cells) {
+                    if handle.as_ref().is_some_and(|h| h.is_finished()) {
+                        if let Some(handle) = handle.take() {
+                            let _ = handle.join();
+                        }
+                        let _ = cell.compare_exchange(
+                            CELL_PENDING,
+                            CELL_FAILED,
+                            Ordering::AcqRel,
+                            Ordering::Acquire,
+                        );
+                    }
+                }
+                let files_reclaimed = handles.iter().all(Option::is_none);
+                let past = now >= deadline;
+                if past {
+                    // The deadline path: stop waiting for ACKs and settle.
+                    network.cancel();
+                }
+                network.poll(copied, past);
+                if network.done() && !listener_stopping {
+                    remote.request_stop();
+                    listener_stopping = true;
+                }
+                let listener_done = listener_stopping && remote.poll_stopped();
+                let state = files(&cells, deadline, config.origin);
+                if state.published && files_reclaimed && network.done() && listener_done {
+                    let net = network.report(config.flags, true);
+                    let report = facade_report(
+                        core_report,
+                        &control,
+                        producers,
+                        mailboxes,
+                        config,
+                        state,
+                        net,
+                    );
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Progress::Closed(report));
+                    }
+                    break;
+                }
+                if past && !incomplete_sent {
+                    incomplete_sent = true;
+                    // Copying ended: a sealed hub's counts are final here.
+                    let net = network.report(config.flags, true);
+                    let report = facade_report(
+                        core_report,
+                        &control,
+                        producers,
+                        mailboxes,
+                        config,
+                        state,
+                        net,
+                    );
+                    if let Some(reply) = &reply {
+                        let _ = reply.send(Progress::Incomplete(report));
+                    }
+                }
+                std::thread::sleep(config.tuning.idle_wait);
+            }
             drop(stop);
             drop(senders);
-            Ok(closed)
-        })
-        .map(|(report, reply)| {
-            // IO threads are joined here; finish errors are already flagged.
-            // The network thread drains the ring after the last copy, then
-            // the listener closes before Closed is reported.
-            network.finish();
-            remote.stop();
-            let report = facade_report(report, &control, producers, mailboxes, config);
-            if let Some(reply) = reply {
-                let _ = reply.send(Progress::Closed(report));
-            }
+            Ok(())
         })
     });
     if result.is_err() && ready.is_some() {
@@ -711,16 +818,57 @@ fn run(
     result
 }
 
+/// IO thread publication cell values (MS-013 §5.9 2): pending, failed, or
+/// published at `value - CELL_AT` nanoseconds after the logger's origin.
+const CELL_PENDING: u64 = 0;
+const CELL_FAILED: u64 = 1;
+const CELL_AT: u64 = 2;
+
+fn published(origin: Instant, at: Instant) -> u64 {
+    ns(origin, at).saturating_add(CELL_AT)
+}
+
+/// The file side of a report, read straight from the cells.
+#[derive(Clone, Copy)]
+pub(crate) struct Files {
+    published: bool,
+    closed_at: Option<Instant>,
+    late: Option<bool>,
+}
+
+/// Combine the cells: any `Failed` settles failure (late unknown), any
+/// `Pending` leaves it open, all `Published` give the latest time. Without
+/// a file output nothing is to be published.
+fn files(cells: &[AtomicU64], deadline: Instant, origin: Instant) -> Files {
+    let values: Vec<u64> = cells.iter().map(|c| c.load(Ordering::Acquire)).collect();
+    let published = values.iter().all(|&v| v != CELL_PENDING);
+    if values.contains(&CELL_FAILED) || !published {
+        return Files {
+            published,
+            closed_at: None,
+            late: None,
+        };
+    }
+    let last = values
+        .iter()
+        .map(|v| origin + Duration::from_nanos(v - CELL_AT))
+        .max();
+    Files {
+        published,
+        closed_at: last,
+        late: Some(last.is_some_and(|at| at > deadline)),
+    }
+}
+
 /// Telemetry samples are retained at one-second resolution.
 const SAMPLE_PERIOD: Duration = Duration::from_secs(1);
-
-type Closed = (ShutdownReport, Option<Sender<Progress>>);
 
 struct ShutdownState {
     reply: Option<Sender<Progress>>,
     token: Option<SyncToken>,
     pending: Vec<u32>,
     incomplete_sent: bool,
+    deadline: Instant,
 }
 
 struct Host<'c, 'o> {
@@ -813,20 +961,29 @@ fn unconfirmed(control: &ControlOwner<'_>, producers: usize) -> Vec<ProducerRang
     }
 }
 
+#[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 fn facade_report(
     core: ShutdownReport,
     control: &ControlOwner<'_>,
     producers: usize,
     mailboxes: &[rtrb::Consumer<Owned>],
     config: &Config<'_>,
+    files: Files,
+    network: Option<super::remote::NetworkReportOf>,
 ) -> FacadeReport {
-    let mut report = FacadeReport {
+    let mut report = FacadeReport::new(
         core,
-        writers_outstanding: writers_outstanding(mailboxes),
-        worker_failed: config.flags.worker_failed.load(Ordering::Acquire),
-        io_failed: config.flags.io_failed.load(Ordering::Acquire),
-        unconfirmed: Vec::new(),
-    };
+        writers_outstanding(mailboxes),
+        config.flags.worker_failed.load(Ordering::Acquire),
+        config.flags.io_failed.load(Ordering::Acquire),
+        files.closed_at,
+        files.late,
+        files.published,
+    );
+    #[cfg(feature = "remote")]
+    {
+        report.network = network;
+    }
     if !report.is_success() {
         report.unconfirmed = unconfirmed(control, producers);
     }
@@ -847,23 +1004,28 @@ struct IoTarget<'s, 'o> {
     held_since: Option<Instant>,
 }
 
+/// Serve the targets until the host finishes. Returns the time right after
+/// the last segment was published, or `None` when it was not (stopped
+/// without finishing, or a panic).
 fn io_main(
     targets: &mut [IoTarget<'_, '_>],
     work: &Receiver<SyncWork<'_, '_>>,
     config: &Config<'_>,
-) {
+) -> Option<Instant> {
     let (tuning, flags, origin) = (config.tuning, config.flags, config.origin);
     let result = catch_unwind(AssertUnwindSafe(|| {
         io_loop(targets, work, tuning, flags, origin)
     }));
-    if result.is_err() {
+    let Ok(at) = result else {
         // Held guards were released by unwinding and observe Unknown. Close
         // admission through the shared flag path and keep draining as Failed
         // so the coordinator can still reach Closed.
         flags.worker_failed.store(true, Ordering::Release);
         flags.io_failed.store(true, Ordering::Release);
         drain_failed(targets, work, tuning, flags);
-    }
+        return None;
+    };
+    at
 }
 
 fn io_loop(
@@ -872,7 +1034,7 @@ fn io_loop(
     tuning: Tuning,
     flags: &Shared,
     origin: Instant,
-) {
+) -> Option<Instant> {
     // Each barrier carries whether its pre-sync checkpoint was written, so a
     // Busy retry does not write it again (REV-071 RV-174).
     let mut syncs: Vec<(SyncWork<'_, '_>, bool)> = Vec::new();
@@ -984,6 +1146,10 @@ fn io_loop(
         // stop alone, and leave the last segment active after Closed.
         let stopping = flags.stop.load(Ordering::Acquire);
         if flags.finish.load(Ordering::Acquire) {
+            #[cfg(test)]
+            while flags.hold_io_finish.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             let now = ns(origin, Instant::now());
             for target in targets.iter_mut() {
                 if !target.batch.is_empty() {
@@ -994,13 +1160,15 @@ fn io_loop(
                     target.status.fail();
                 }
             }
+            // The publication time: right after the last `finish` returned.
+            let at = Instant::now();
             for (work, _) in syncs.drain(..) {
                 work.complete(SyncResult::Failed);
             }
-            return;
+            return Some(at);
         }
         if stopping {
-            return;
+            return None;
         }
         if !busy {
             let held = targets

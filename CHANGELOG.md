@@ -41,6 +41,13 @@ version.
   and `Budget::sync_every` is not required (a given value is reported as the
   new `PlanWarning::Unused(Missing::SyncEvery)`); `drop_deadline` still is.
   Event windows are `EventError::NotConfigured`.
+- Shutdown reports per configured output (MS-013 stage 2):
+  `FacadeReport::files_closed_at`, `files_late`, `network`
+  (`NetworkReport { counts, finalized, reclaimed }`), and
+  `files_complete()`, `files_settled()`, `network_loss()`, `is_lossless()`.
+  The worker keeps watching the deadline while the last file segments are
+  published and the network output finishes (it waits for subscribers'
+  ACKs until the deadline), and `Closed` waits only for what is configured.
 - Feature `profiling` (MS-013 K14): opt-in cost measurement of the network
   output path in `dot_logger::profiling` — timed sections (network thread
   item, hub lock wait and hold, server chunk, frame encoding and ACK, client
@@ -65,6 +72,9 @@ version.
 - `Health` has new fields `durability` and (feature `remote`) `network`,
   and `Degradation` a new `OutputLosing` variant.
 - `PlanWarning` has a new `Unused` variant.
+- `FacadeReport::is_success()` now also requires every file segment to be
+  published by the deadline: a `Closed` shutdown whose last segment was
+  published after the deadline is not a success (`files_late == Some(true)`).
 - `#[non_exhaustive]` on the facade report and error types `Health`,
   `OutputHealth`, `HealthState`, `Degradation`, `Failure`, `FacadeReport`,
   `Plan`, `PlanWarning`, `Missing`, `StartError`, `ShutdownError`,

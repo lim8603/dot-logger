@@ -349,27 +349,164 @@ pub struct FacadeReport {
     /// Producer ranges frozen at close whose synchronization was not confirmed.
     /// Empty on success.
     pub unconfirmed: Vec<ProducerRange>,
+    /// When the last file segment was published: the latest IO thread's
+    /// time right after its last `finish`. `None` until every IO thread
+    /// published, after a publication failure, and without a file output.
+    pub files_closed_at: Option<Instant>,
+    /// Whether that publication came after the shutdown deadline:
+    /// `Some(false)`/`Some(true)` once every IO thread published, `None`
+    /// while one has not (or one failed — then `io_failed` is set).
+    /// `Some(false)` without a file output (nothing to publish).
+    pub files_late: Option<bool>,
+    /// The network output's final accounting; `None` without
+    /// `LoggerBuilder::network_output` (including `remote()` alone).
+    #[cfg(feature = "remote")]
+    pub network: Option<NetworkReport>,
+    /// Every IO thread's publication result is known (internal, for
+    /// [`files_settled`](Self::files_settled)).
+    files_published: bool,
 }
 
 impl FacadeReport {
-    /// On-time closure with every required record written and synchronized,
-    /// and no worker or file failure.
-    pub fn is_success(&self) -> bool {
-        self.core.is_success() && !self.worker_failed && !self.io_failed
+    pub(crate) fn new(
+        core: ShutdownReport,
+        writers_outstanding: usize,
+        worker_failed: bool,
+        io_failed: bool,
+        files_closed_at: Option<Instant>,
+        files_late: Option<bool>,
+        files_published: bool,
+    ) -> Self {
+        Self {
+            core,
+            writers_outstanding,
+            worker_failed,
+            io_failed,
+            unconfirmed: Vec::new(),
+            files_closed_at,
+            files_late,
+            #[cfg(feature = "remote")]
+            network: None,
+            files_published,
+        }
     }
+
+    /// On-time closure with every required record written and synchronized
+    /// and every file segment published by the deadline: the core succeeded,
+    /// every IO thread published, and none late (`files_late ==
+    /// Some(false)`). Without a file output: the core succeeded. The network
+    /// output is judged by [`is_lossless`](Self::is_lossless) (MS-013 H1).
+    pub fn files_complete(&self) -> bool {
+        self.core.is_success()
+            && !self.worker_failed
+            && !self.io_failed
+            && self.files_published
+            && self.files_late == Some(false)
+    }
+
+    /// The file verdict can no longer change: the core failed, a file failed,
+    /// or every IO thread's result is known. Once true,
+    /// [`files_complete`](Self::files_complete) stays as it is in every later
+    /// report. A `Closed` report is always settled.
+    pub fn files_settled(&self) -> bool {
+        !self.core.is_success() || self.io_failed || self.files_published
+    }
+
+    /// Same as [`files_complete`](Self::files_complete): the file side of
+    /// the shutdown succeeded.
+    pub fn is_success(&self) -> bool {
+        self.files_complete()
+    }
+
+    /// Accidental network losses: L1 `ring_full + copy_budget_dropped +
+    /// output_failed`, L2 `no_subscriber + abandoned`, L3 `gap + too_large +
+    /// adapter_failed + not_offered + cut` and `unacked`. Policy omissions
+    /// (`switched_off`, `filtered`) are not losses. L1 and L2 count
+    /// originals and L3 subscription copies, so the sum counts loss events,
+    /// not distinct records. `None` without a network output.
+    #[cfg(feature = "remote")]
+    pub fn network_loss(&self) -> Option<crate::routing::Volume> {
+        let n = &self.network.as_ref()?.counts;
+        let (l1, l2, l3) = (&n.observed, &n.ring, &n.subscriptions);
+        let parts = [
+            l1.ring_full,
+            l1.copy_budget_dropped,
+            l1.output_failed,
+            l2.no_subscriber,
+            l2.abandoned,
+            l3.gap,
+            l3.too_large,
+            l3.adapter_failed,
+            l3.not_offered,
+            l3.cut,
+            l3.unacked,
+        ];
+        Some(crate::routing::Volume {
+            records: parts.iter().map(|v| v.records).fold(0, u64::saturating_add),
+            bytes: parts.iter().map(|v| v.bytes).fold(0, u64::saturating_add),
+        })
+    }
+
+    /// Every configured output lost nothing: [`files_complete`] and, with a
+    /// network output, its accounting is final and
+    /// `network_loss()` is zero. A network-only logger
+    /// can be lossless.
+    ///
+    /// [`files_complete`]: Self::files_complete
+    pub fn is_lossless(&self) -> bool {
+        #[cfg(feature = "remote")]
+        if let Some(network) = &self.network {
+            let lost = self.network_loss().is_some_and(|v| v.records > 0);
+            return self.files_complete() && network.finalized && !lost;
+        }
+        self.files_complete()
+    }
+}
+
+#[cfg(feature = "remote")]
+impl NetworkReport {
+    pub(crate) fn new(counts: NetworkHealth, finalized: bool, reclaimed: bool) -> Self {
+        Self {
+            counts,
+            finalized,
+            reclaimed,
+        }
+    }
+}
+
+/// The network output at shutdown, in [`FacadeReport::network`].
+#[cfg(feature = "remote")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct NetworkReport {
+    /// Its accounting, read by the worker itself (`stale` is false).
+    pub counts: NetworkHealth,
+    /// The counts are final: copying stopped and the network thread either
+    /// finished its streams or was settled by the worker (§5.4). Only then
+    /// do the identities hold with every current value at zero.
+    pub finalized: bool,
+    /// The network thread ended and was joined (its memory is released).
+    pub reclaimed: bool,
 }
 
 /// Result of [`Logger::shutdown`].
 #[derive(Debug)]
 pub enum Shutdown {
-    /// Cleanup finished.
+    /// Cleanup finished: the core closed, every IO thread published its
+    /// segments and was joined, and the network output's counts are final
+    /// and its thread joined.
     Closed(FacadeReport),
-    /// The deadline passed first. The worker keeps draining without releasing
-    /// memory or IO in use; `pending` waits for the final report.
+    /// The deadline passed first: the core, a file IO thread, the network
+    /// output or the legacy listener had not finished. The worker keeps
+    /// draining without releasing memory or IO in use; `pending` waits for
+    /// the final report. `report.files_settled()` tells whether the file
+    /// verdict is already final.
     Incomplete {
         /// State at the deadline.
         report: FacadeReport,
-        /// Wait for the final result; dropping it detaches.
+        /// Wait for the final result; dropping it detaches. A detached
+        /// network output keeps its memory until its thread ends, so a new
+        /// logger in the same process may briefly add to it.
         pending: PendingShutdown,
     },
 }

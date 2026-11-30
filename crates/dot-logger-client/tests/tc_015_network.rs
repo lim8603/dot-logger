@@ -412,7 +412,16 @@ fn a_remote_only_logger_has_no_network_health() {
     let health = logger.health();
     assert!(health.network.is_none());
     assert!(matches!(health.durability, Durability::File { .. }));
-    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+    // RV-266 file + legacy tap: Closed after the listener is joined, with
+    // no network accounting (tap copies are outside it).
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("closes");
+    };
+    assert!(
+        report.is_success() && report.network.is_none(),
+        "{report:?}"
+    );
+    assert_eq!(report.is_lossless(), report.files_complete());
 }
 
 /// TASK-050 S2: small records flow through the network output on every CI
@@ -536,4 +545,102 @@ fn profiling_measures_every_point_of_the_network_path() {
     }
     drop(writer);
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+fn network_only() -> Logger {
+    Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .network_output("n", NetworkOutput::new(server()))
+        .channel::<[u8]>("net")
+        .writer("w")
+        .start()
+        .unwrap()
+}
+
+/// MS-013 §5.9 network-only mode: every copy is acknowledged before the
+/// thread ends, so the report is final and lossless — the files side is
+/// vacuous (`files_late = Some(false)`, no publication time).
+#[test]
+fn a_network_only_shutdown_with_every_copy_acknowledged_is_lossless() {
+    let logger = network_only();
+    let budget = client_budget();
+    let mut subscriber = Subscriber::connect(&logger, &budget, 64);
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    for i in 0..8_u8 {
+        send(&mut writer, net, &[i; 4]);
+    }
+    let mut received = 0;
+    let begun = Instant::now();
+    while received < 8 {
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        if subscriber.next().is_some() {
+            received += 1;
+        }
+    }
+    subscriber.flush();
+    drop(writer);
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(5)).unwrap() else {
+        panic!("closes");
+    };
+    assert_eq!(report.files_late, Some(false));
+    assert!(report.files_closed_at.is_none());
+    assert!(
+        report.files_settled() && report.files_complete(),
+        "{report:?}"
+    );
+    let network = report.network.as_ref().unwrap();
+    assert!(network.finalized && network.reclaimed, "{network:?}");
+    let s = network.counts.subscriptions;
+    assert_eq!(
+        (s.acked.records, s.cut.records, s.unacked.records),
+        (8, 0, 0)
+    );
+    assert_eq!(report.network_loss().unwrap().records, 0, "{report:?}");
+    assert!(report.is_lossless(), "{report:?}");
+}
+
+/// RV-263: a subscriber that holds its copies without acknowledging them
+/// keeps the network side open until the deadline. The deadline report is
+/// Incomplete; the host then cancels the ACK wait and settles, so the final
+/// report counts them as cut or unacked and is not lossless.
+#[test]
+fn a_silent_subscriber_is_settled_at_the_deadline() {
+    let logger = network_only();
+    let budget = client_budget();
+    let subscriber = Subscriber::connect(&logger, &budget, 64);
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    for i in 0..6_u8 {
+        send(&mut writer, net, &[i; 4]);
+    }
+    until(&logger, "queued", |n| n.subscriptions.enqueued.records == 6);
+    drop(writer);
+    let begun = Instant::now();
+    let first = logger.shutdown(Duration::from_millis(300)).unwrap();
+    let Shutdown::Incomplete { report, pending } = first else {
+        panic!("the ACK wait outlasts the deadline: {first:?}");
+    };
+    assert!(begun.elapsed() >= Duration::from_millis(300));
+    // The files side is vacuous and settled already.
+    assert!(report.files_settled() && report.files_complete());
+    let Ok(Shutdown::Closed(last)) = pending.wait(Duration::from_secs(10)) else {
+        panic!("settled after the deadline, the shutdown closes");
+    };
+    let network = last.network.as_ref().unwrap();
+    assert!(network.finalized && network.reclaimed, "{network:?}");
+    let s = network.counts.subscriptions;
+    assert_eq!(s.cut.records + s.unacked.records, 6, "{s:?}");
+    assert_eq!((s.in_queue.records, s.ack_pending.records), (0, 0));
+    assert!(s.is_conserved());
+    assert!(!last.is_lossless());
+    assert!(last.is_success(), "the files side still succeeded");
+    drop(subscriber);
 }

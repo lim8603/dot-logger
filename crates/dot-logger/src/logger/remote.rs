@@ -41,22 +41,73 @@ impl Network {
     /// Settle the hub for a failed thread; `true` once sealed (retry each
     /// turn while the ledger is busy, RV-270).
     #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
-    pub(crate) fn seal(&self, copied: crate::routing::Volume) -> bool {
+    pub(crate) fn seal(&mut self, copied: crate::routing::Volume) -> bool {
         #[cfg(feature = "remote")]
-        if let Some(n) = &self.imp {
-            return n.hub.try_seal(copied);
+        if let Some(n) = self.imp.as_mut() {
+            return n.seal(copied);
         }
         true
     }
-    /// Ask the thread to drain the ring and end, then join it. Call after
-    /// the last dispatch. Idempotent.
-    pub(crate) fn finish(&mut self) {
+    /// After the last dispatch: drain the ring, wait for the subscribers'
+    /// ACKs and end. Does not wait (MS-013 §5.9 2(b)).
+    pub(crate) fn request_stop(&self) {
         #[cfg(feature = "remote")]
-        if let Some(n) = self.imp.as_mut() {
-            n.finish();
+        if let Some(n) = &self.imp {
+            n.request_stop();
         }
     }
+    /// The deadline passed: stop waiting for ACKs.
+    pub(crate) fn cancel(&self) {
+        #[cfg(feature = "remote")]
+        if let Some(n) = &self.imp {
+            n.cancel();
+        }
+    }
+    /// One host turn after the core closed: join an ended thread, and seal
+    /// (settle) once it ended or, past the deadline, regardless (§5.9 3).
+    #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
+    pub(crate) fn poll(&mut self, copied: crate::routing::Volume, past: bool) {
+        #[cfg(feature = "remote")]
+        if let Some(n) = self.imp.as_mut() {
+            n.poll(copied, past);
+        }
+    }
+    /// Counts final and thread joined; true without a network output.
+    pub(crate) fn done(&self) -> bool {
+        #[cfg(feature = "remote")]
+        if let Some(n) = &self.imp {
+            return n.finalized() && n.reclaimed();
+        }
+        true
+    }
+    /// The output's report; `None` without a network output. `closing`:
+    /// production is closed (the core reported Closed), so a sealed hub's
+    /// counts are final.
+    #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
+    pub(crate) fn report(
+        &self,
+        flags: &super::health::Shared,
+        closing: bool,
+    ) -> Option<NetworkReportOf> {
+        #[cfg(feature = "remote")]
+        if let Some(n) = &self.imp {
+            let mut counts = flags.network_health()?;
+            counts.stale = false;
+            return Some(super::NetworkReport::new(
+                counts,
+                closing && n.finalized(),
+                n.reclaimed(),
+            ));
+        }
+        None
+    }
 }
+
+/// The report type of the network output (nothing without `remote`).
+#[cfg(feature = "remote")]
+pub(crate) type NetworkReportOf = super::NetworkReport;
+#[cfg(not(feature = "remote"))]
+pub(crate) type NetworkReportOf = ();
 
 /// The running remote server, or nothing.
 #[derive(Default)]
@@ -137,6 +188,25 @@ impl Remote {
             });
         }
         Ok(Network::default())
+    }
+
+    /// Close subscriptions and signal the listener to stop; does not wait.
+    pub(crate) fn request_stop(&mut self) {
+        #[cfg(feature = "remote")]
+        if let Some(runtime) = self.runtime.as_mut() {
+            runtime.request_stop();
+        }
+    }
+    /// The listener thread ended and was joined (true without a listener).
+    pub(crate) fn poll_stopped(&mut self) -> bool {
+        #[cfg(feature = "remote")]
+        if let Some(runtime) = self.runtime.as_mut() {
+            if !runtime.poll_stopped() {
+                return false;
+            }
+            self.runtime = None;
+        }
+        true
     }
 
     /// Close subscriptions, stop the listener and join its thread. Idempotent.
@@ -238,6 +308,8 @@ mod imp {
 
     /// Fallback wait of the network thread; the host's wake is the signal.
     const NETWORK_IDLE: Duration = Duration::from_secs(1);
+    /// Poll period while waiting for the subscribers' final ACKs.
+    const ACK_POLL: Duration = Duration::from_millis(1);
 
     /// Owner of the network output thread.
     pub(crate) struct NetworkThread {
@@ -245,7 +317,9 @@ mod imp {
         thread: Option<JoinHandle<()>>,
         handle: std::thread::Thread,
         stop: Arc<AtomicBool>,
+        cancel: Arc<AtomicBool>,
         failed: bool,
+        sealed: bool,
     }
 
     impl NetworkThread {
@@ -259,6 +333,7 @@ mod imp {
             status: &Shared,
         ) -> Result<Self, StartError> {
             let stop = Arc::new(AtomicBool::new(false));
+            let cancel = Arc::new(AtomicBool::new(false));
             let stats = reader.stats();
             #[cfg(test)]
             let fault = Arc::clone(&status.network_fault);
@@ -273,6 +348,7 @@ mod imp {
                 .spawn({
                     let hub = hub.clone();
                     let stop = Arc::clone(&stop);
+                    let cancel = Arc::clone(&cancel);
                     move || {
                         let placed = match &cpus {
                             None => None,
@@ -292,6 +368,7 @@ mod imp {
                             &mut reader,
                             &hub,
                             &stop,
+                            &cancel,
                             &mut payload,
                             &mut owed,
                             #[cfg(test)]
@@ -311,7 +388,9 @@ mod imp {
                         handle: thread.thread().clone(),
                         thread: Some(thread),
                         stop,
+                        cancel,
                         failed: false,
+                        sealed: false,
                     })
                 }
                 Ok(Err(error)) => {
@@ -340,8 +419,42 @@ mod imp {
             }
             self.failed
         }
+        pub(crate) fn request_stop(&self) {
+            self.stop.store(true, Ordering::Release);
+            self.handle.unpark();
+        }
+        pub(crate) fn cancel(&self) {
+            self.cancel.store(true, Ordering::Release);
+            self.handle.unpark();
+        }
+        pub(crate) fn seal(&mut self, copied: crate::routing::Volume) -> bool {
+            if !self.sealed {
+                self.sealed = self.hub.try_seal(copied);
+            }
+            self.sealed
+        }
+        pub(crate) fn poll(&mut self, copied: crate::routing::Volume, past: bool) {
+            if self.thread.as_ref().is_some_and(JoinHandle::is_finished) {
+                if let Some(thread) = self.thread.take() {
+                    let _ = thread.join();
+                }
+            }
+            // Ended (finished its streams, or failed) or out of time: the
+            // host settles; a sealed hub also ends a late thread (§5.4).
+            if self.thread.is_none() || past {
+                self.seal(copied);
+            }
+        }
+        pub(crate) fn finalized(&self) -> bool {
+            self.sealed
+        }
+        pub(crate) fn reclaimed(&self) -> bool {
+            self.thread.is_none()
+        }
+        /// Blocking end for drop paths (start errors, a failed host).
         pub(crate) fn finish(&mut self) {
             self.stop.store(true, Ordering::Release);
+            self.cancel.store(true, Ordering::Release);
             self.handle.unpark();
             if let Some(thread) = self.thread.take() {
                 let _ = thread.join();
@@ -362,6 +475,7 @@ mod imp {
         reader: &mut ObserverReader,
         hub: &RemoteHub,
         stop: &AtomicBool,
+        cancel: &AtomicBool,
         payload: &mut [u8],
         owed: &mut [u64],
         #[cfg(test)] fault: &AtomicBool,
@@ -394,7 +508,28 @@ mod imp {
                     }
                     drop(span);
                 }
-                Ok(None) if stopping => return,
+                Ok(None) if stopping => {
+                    // The ring is empty after the last copy: wait for the
+                    // subscribers to acknowledge what they hold, until the
+                    // host cancels at the deadline or seals the hub.
+                    while !cancel.load(Ordering::Acquire) {
+                        let counts = hub.counts();
+                        let t = &counts.totals;
+                        if counts.sealed
+                            || (!counts.stale
+                                && t.in_queue.records == 0
+                                && t.ack_pending.records == 0)
+                        {
+                            break;
+                        }
+                        #[cfg(test)]
+                        if fault.load(Ordering::Acquire) {
+                            panic!("injected network output fault");
+                        }
+                        std::thread::park_timeout(ACK_POLL);
+                    }
+                    return;
+                }
                 Ok(None) => {
                     span.cancel();
                     crate::profiling::add(crate::profiling::Counter::NetworkParks, 1);
@@ -585,6 +720,26 @@ mod imp {
         /// and its thread is joined before this returns.
         pub(crate) fn stop(self) {
             drop(self);
+        }
+
+        /// As `stop`, without waiting for the listener thread.
+        pub(crate) fn request_stop(&mut self) {
+            drop(self.inbox.take());
+            self.hub.close();
+            if let Some(stop) = self.stop.take() {
+                let _ = stop.send(());
+            }
+        }
+
+        /// The listener thread ended; joins it.
+        pub(crate) fn poll_stopped(&mut self) -> bool {
+            if self.thread.as_ref().is_some_and(|t| !t.is_finished()) {
+                return false;
+            }
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+            true
         }
     }
 

@@ -2481,3 +2481,33 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **고정 총예산 구성:** total 불변, output −46.
 - **기록:** Apple 값 파싱에서 1.85.0 로그의 `failures:` 줄이 기대값과 실측값 사이에 끼어 처음엔 「두 툴체인이 다름」으로 보였다. 구성 이름만 받도록 고쳐 두 툴체인 값이 같음을 확인했다.
 - **CI:** `e806590` run `46247359177` **19/19 Pass**(2026-11-29 09:25~10:21 UTC, 3 OS × 2 Rust·exchange·audit·Miri). REV-085 종료 뒤 변경 확인(리뷰 세션, 새 지적 0건).
+
+
+<a id="ev-147"></a>
+### EV-147 — TASK-050 S2: 네트워크 출력 스레드·hub 손실 회계(MS-013 §5.4)·`Health.network`
+
+- **대상:** `27b3016`(코드·API §25.2·TASK-050·CHANGELOG). 이전 `24e45d6`(S1).
+- **구현 요약:** hub `ledger` 잠금에서 L2·L3 전이 계수(잠금 순서 ledger → registry → 구독 상태), 칸 seqlock 게시, 항목 시작·offer·항목 끝, 감독 봉인 `try_seal`(멱등). `dot-logger-network` 스레드, host의 이벤트 깨우기(K11), 스레드 실패 격리. 공개 `Health.network`·`Health.durability`와 새 타입 5개. 구현 결정은 [API §25.2](../03_design_artifacts/interface_contract.md#252-facade-네트워크-출력보고종료-task-050-단계-2) 「S2 구현에서 정한 것」.
+- **시험(MS-013 §5.4·§8.1 FR-022 행):**
+
+| 시험 | 확인한 것 |
+|---|---|
+| `ledger_tests::an_item_is_targeted_filtered_offered_sent_and_acknowledged_once` | 항목 시작 직후 `targeted 2 = filtered 1 + offer_pending 1`(건수·바이트), offer 뒤 `offer_pending 0`, 같은 구독 재offer 무효, `sent`·`ack_pending` → `acked`, 구독별 계수 |
+| `…a_full_window_is_gap_and_the_client_sees_the_same_count` | 창 1에서 3건 `gap`, client Gap 범위 크기 = 서버 `gap` |
+| `…a_copy_that_can_never_fit_is_too_large_and_takes_no_transfer_number` | 창보다 큰 사본은 `too_large`, 다음 사본 전송 번호 1(구멍 없음) |
+| `…ending_a_stream_cuts_queued_and_partial_copies_and_leaves_sent_unacked` | `sent` 1 → `unacked`, `partial`(첫 chunk만)·`queued` → `cut` 2, 종료 뒤 늦은 ACK `Gone`·계수 불변 |
+| `…a_stream_ending_mid_item_stays_owed_until_the_item_ends` | 항목 도중 끝난 구독은 `offer_pending`에 남고(등식 성립), 항목 끝에서 `not_offered` |
+| `…sealing_at_every_step_counts_each_copy_exactly_once_and_freezes_the_counts` | 중단 지점 6곳(항목 시작 전·필터 직후·Gap 직후·`too_large` 직후·offer 성공 직후·항목 끝 직전)마다 봉인 → 누적식·순간값 0·`copied = dispatched + no_subscriber + abandoned`, 봉인 뒤 항목 시작·offer·항목 끝·송신·ACK·가입 모두 거절·계수 불변, 재봉인 멱등, listener 관리 요청은 유지 |
+| `…a_busy_ledger_defers_the_seal_to_the_next_turn` | ledger를 쥔 동안 `try_seal` 거짓, 놓은 뒤 참(RV-270) |
+| `…a_lapsed_lease_ends_the_stream_with_cut_and_unacked` · `…disconnect_overflow…` | lease 만료·Disconnect 정책 종료의 `cut`·`unacked`·`gap` |
+| `…ended_streams_keep_eight_details_and_the_rest_retire_into_the_totals` | 끝난 구독 상세 8개·`retired` 3, 활성 기준 가입 한도 |
+| `…a_reader_meeting_a_writer_three_times_gets_the_last_snapshot_marked_stale` | 홀수 seq 고정 시 3회 뒤 마지막 정상 스냅샷 + `stale` |
+| `…a_legacy_hub_counts_nothing_and_reserves_no_ledger` | `remote()` hub는 계수 0·ledger 예약 0(C5) |
+| `logger::tests::a_failed_network_thread_degrades_only_that_output` | 스레드 panic 주입 → `Degraded(OutputLosing)`·`failed`, 잡힌 항목 `abandoned` 1·`ring_pending` 0, 이후 3건 `output_failed`, 파일 정상·종료 성공 |
+| `dot-logger-client/tests/tc_015_network.rs` 6개 | 실제 client로: 수신 순서·내용, 모든 단계 등식(매 `Health` 스냅샷), 파일 전용 채널 미관측, `no_subscriber`→`dispatched`, 이탈 구독 `cut + unacked + acked = 6`·순간값 0, `remote()`만이면 `Health.network = None`, 소형 기록 2,048건 |
+
+- **K11 깨우기:** 1 s 보조 대기 중 300 ms 쉰 뒤 기록 1건 → 3회 모두 500 ms 안에 L2 반영. host의 `network.wake()`를 지운 돌연변이에서 1회차 700 ms로 실패.
+- **소형 처리량(Linux, 디버그 빌드, 구독 창 64·32건 묶음마다 ACK flush):** 2,048건 약 250 ms = 약 8,000건/s(3회 7,722~8,514). 성능 판정 아님 — 경로가 막히지 않음을 OS별로 보는 값. Windows·macOS 값은 아래 CI 로그.
+- **회귀:** 1.96.0 802 Pass·5 ignored, 1.85.0 802 Pass·5 ignored(이전 783). Clippy(workspace all-features 두 Rust, dot-logger no-default·remote·all-features), rustdoc `-D warnings`(all-features·core-only), fmt, 공개 표면 36 → **41/60**(새 타입 5개·`Health` 필드 2·`OutputLosing`, 제거 0 — diff 확인 뒤 bless).
+- **CI:** run `46385920050`(`27b3016`) **19/19 Pass**(2026-11-30 08:55~09:49 UTC, 3 OS × 2 Rust·exchange·audit·Miri). `tc_015_network` 6개가 Linux·macOS 15·Windows 2025 × 1.85.0·1.96.0 여섯 조합 모두 Pass — K11 깨우기(500 ms 상한)와 소형 2,048건(60 s 안·> 100건/s)이 세 OS에서 성립.
+- **기록하지 못한 값:** CI는 통과한 시험의 stdout을 남기지 않아 Windows·macOS의 처리량 수치(`records/s`)가 로그에 없다. S2 수락 조건(경로가 막히지 않음)은 위 상한으로 확인했고, OS별 수치는 TASK-053(단계 5 측정)에서 잰다.

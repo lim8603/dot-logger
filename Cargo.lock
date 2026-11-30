@@ -359,6 +359,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot-logger-network-heap"
+version = "0.1.1"
+dependencies = [
+ "dot-logger",
+ "dot-logger-client",
+ "tokio",
+]
+
+[[package]]
 name = "dot-logger-rt-allocation"
 version = "0.1.1"
 dependencies = [

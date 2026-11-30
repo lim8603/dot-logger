@@ -477,8 +477,9 @@ fn run(
             })
             .collect();
         let count = targets.len();
-        let threads = config.tuning.io_threads.clamp(1, count.max(1));
-        let per_thread = count.div_ceil(threads);
+        // A network-only logger has no file target and no IO thread.
+        let threads = config.tuning.io_threads.min(count);
+        let per_thread = count.div_ceil(threads.max(1)).max(1);
         std::thread::scope(|scope| -> Result<Closed, StartError> {
             let stop = StopOnExit(config.flags);
             let mut senders = Vec::with_capacity(threads);
@@ -778,7 +779,11 @@ impl<'c, 'o> Host<'c, 'o> {
             }
             return Ok(());
         }
-        if !running || now.saturating_duration_since(self.last_sync) < self.tuning.sync_every {
+        // No file target: nothing to synchronize (network-only, MS-013 §5.8).
+        if self.targets.is_empty()
+            || !running
+            || now.saturating_duration_since(self.last_sync) < self.tuning.sync_every
+        {
             return Ok(());
         }
         self.last_sync = now;

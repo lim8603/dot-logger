@@ -2,15 +2,17 @@
 //!
 //! Output names, the one-listener rule (H4), channel selection by name and
 //! index, the copy ring's sizing and the start of a file + network
-//! configuration. The network thread and its accounting are S2; starting
-//! without any file output is S3.
+//! configuration (S1), and the network-only logger (S3, MS-013 §5.8 and
+//! §5.10). The network thread and its accounting are tested with a real
+//! subscriber in `dot-logger-client/tests/tc_015_network.rs` (S2).
 #![cfg(all(feature = "remote", any(unix, windows)))]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use dot_logger::adapters::remote::{RemoteLimits, ServerConfig};
 use dot_logger::logger::{
-    Budget, ChannelOptions, EncodeError, Logger, LoggerBuilder, Missing, NetworkOutput, Record,
-    Retention, Schema, Shutdown, StartError, WriterQuota,
+    Budget, ChannelOptions, Durability, EncodeError, EventError, HealthState, Logger,
+    LoggerBuilder, Missing, NetworkOutput, PlanWarning, Preset, Record, Retention, Schema,
+    Shutdown, StartError, WriterQuota,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -273,12 +275,213 @@ fn ring_and_copy_budget_must_fit_the_largest_record() {
         .unwrap();
 }
 
-/// Without a file output every channel goes to the network output, so the
-/// configuration plans (starting it is S3).
+/// Network-only budget: `drop_deadline` is still needed, `sync_every` is
+/// not.
+fn network_only_budget() -> Budget {
+    Budget::new()
+        .memory_bytes(64 * MIB)
+        .drop_deadline(Duration::from_secs(3))
+        .writer_quota(WriterQuota::small(64, 64))
+}
+
+fn network_only() -> LoggerBuilder {
+    Logger::builder()
+        .budget(network_only_budget())
+        .network_output("n", network())
+        .channel::<Pose>("pose")
+        .writer("w")
+}
+
+/// MS-013 §5.8: without a file output every channel goes to the network
+/// output and nothing is synchronized — `Plan::sync_every` is ZERO and
+/// `sync_every` is not required; `drop_deadline` still is.
 #[test]
-fn network_only_configuration_plans() {
-    let plan = base().network_output("n", network()).plan().unwrap();
+fn a_network_only_plan_has_no_periodic_sync_and_needs_a_drop_deadline() {
+    let plan = network_only().plan().unwrap();
+    assert_eq!(plan.sync_every, Duration::ZERO);
     assert!(plan.memory.external_bytes > 0);
+    assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    let without_deadline = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .network_output("n", network())
+        .channel::<Pose>("pose")
+        .writer("w");
+    match plan_error(&without_deadline) {
+        StartError::Missing(missing) => assert_eq!(missing, vec![Missing::DropDeadline]),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A `sync_every` given without a file output is accepted with
+/// `PlanWarning::Unused(SyncEvery)`; a preset does not report it as filled.
+#[test]
+fn sync_every_without_a_file_output_is_unused() {
+    let given = Logger::builder()
+        .budget(network_only_budget().sync_every(Duration::from_millis(20)))
+        .network_output("n", network())
+        .channel::<Pose>("pose")
+        .writer("w");
+    let plan = given.plan().unwrap();
+    assert_eq!(plan.sync_every, Duration::ZERO);
+    assert_eq!(plan.warnings, vec![PlanWarning::Unused(Missing::SyncEvery)]);
+    let logger = given.start().unwrap();
+    let _ = logger.shutdown(Duration::from_secs(5)).unwrap();
+    let preset = Logger::builder()
+        .preset(Preset::control(100))
+        .network_output("n", NetworkOutput::new(server()))
+        .channel::<Pose>("pose")
+        .writer("w")
+        .plan()
+        .unwrap();
+    assert_eq!(preset.sync_every, Duration::ZERO);
+    assert!(
+        !preset.preset_filled.contains(&Missing::SyncEvery),
+        "{preset:?}"
+    );
+    assert!(
+        !preset
+            .warnings
+            .contains(&PlanWarning::Unused(Missing::SyncEvery))
+    );
+}
+
+/// A network-only logger starts with no file and no IO thread: no
+/// directory, `Durability::None`, no per-file health, event windows are
+/// `NotConfigured`, records are accepted, and shutdown closes with every
+/// record observer-only (no completion target, MS-013 §5.1 case ④).
+#[test]
+fn a_network_only_logger_runs_and_closes_without_files() {
+    let logger = network_only().start().unwrap();
+    assert!(logger.directories().is_empty());
+    assert!(logger.remote_addr().is_some());
+    let health = logger.health();
+    assert_eq!(health.durability, Durability::None);
+    assert!(health.outputs.is_empty());
+    assert_eq!(health.state, HealthState::Running);
+    assert!(matches!(
+        logger.mark_event(),
+        Err(EventError::NotConfigured)
+    ));
+    let pose = logger.channel::<Pose>("pose").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    for _ in 0..100 {
+        while let Err(error) = writer.try_log(pose, &Pose) {
+            assert!(error.is_capacity(), "{error:?}");
+            std::thread::yield_now();
+        }
+    }
+    // A burst larger than the 64-entry ring may count `ring_full`; every
+    // copied record is taken with no subscriber.
+    let begun = std::time::Instant::now();
+    loop {
+        let n = logger.health().network.unwrap();
+        let l1 = n.observed;
+        assert!(l1.is_conserved() && n.ring.is_conserved(), "{n:?}");
+        if l1.observed.records == 100 && n.ring.no_subscriber == l1.copied {
+            assert_eq!(l1.copied.records + l1.ring_full.records, 100, "{n:?}");
+            break;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(5), "{n:?}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(writer);
+    match logger.shutdown(Duration::from_secs(5)).unwrap() {
+        Shutdown::Closed(report) => {
+            assert!(report.is_success(), "{report:?}");
+            let totals = report.core.totals;
+            assert_eq!(
+                (totals.records, totals.assigned, totals.complete),
+                (100, 0, 0),
+                "{report:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A network-only plan has no IO thread: its worker partition lacks the IO
+/// thread stack (and that output's IO batch) of the same plan with a file
+/// output (MS-013 §5.10: host, listener and network thread).
+#[test]
+fn a_network_only_plan_reserves_no_io_thread() {
+    let dir = Temp::new();
+    let only = network_only().plan().unwrap();
+    let with_file = Logger::builder()
+        .budget(network_only_budget().sync_every(Duration::from_millis(20)))
+        .file_output(&dir.0, Retention::ring(256 * MIB as u64))
+        .network_output("n", network())
+        .channel::<Pose>("pose")
+        .writer("w")
+        .plan()
+        .unwrap();
+    let extra = with_file.memory.worker_bytes - only.memory.worker_bytes;
+    assert!(
+        (2 * MIB..2 * MIB + 64 * 1024).contains(&extra),
+        "one IO thread stack and one output's batch: {extra}"
+    );
+}
+
+/// MS-013 §5.10 budget boundary: the plan's requirement is exactly what a
+/// network-only start reserves. `memory_bytes = required` starts and
+/// `required − 1` is a budget error, for the default limits, the most
+/// writers and the smallest message size.
+#[test]
+fn a_network_only_budget_boundary_is_exact() {
+    fn many() -> LoggerBuilder {
+        (0..16).fold(
+            Logger::builder()
+                .network_output("n", network())
+                .channel::<Pose>("pose"),
+            |b, i| b.writer(&format!("w{i}")),
+        )
+    }
+    fn small_messages() -> LoggerBuilder {
+        Logger::builder()
+            .network_output(
+                "n",
+                NetworkOutput::new(server()).limits(RemoteLimits {
+                    message_bytes: 2048,
+                    ..limits()
+                }),
+            )
+            .channel::<Pose>("pose")
+            .writer("w")
+    }
+    fn default_limits() -> LoggerBuilder {
+        Logger::builder()
+            .network_output("n", NetworkOutput::new(server()))
+            .channel::<Pose>("pose")
+            .writer("w")
+    }
+    type Case = (&'static str, fn() -> LoggerBuilder);
+    let cases: [Case; 3] = [
+        ("default limits", default_limits),
+        ("16 writers", many),
+        ("2 KiB messages", small_messages),
+    ];
+    for (name, builder) in cases {
+        let required = builder()
+            .budget(network_only_budget())
+            .plan()
+            .unwrap()
+            .required_bytes;
+        let exact = builder()
+            .budget(network_only_budget().memory_bytes(required))
+            .start()
+            .unwrap_or_else(|e| panic!("{name}: exact budget: {e:?}"));
+        let _ = exact.shutdown(Duration::from_secs(5)).unwrap();
+        match builder()
+            .budget(network_only_budget().memory_bytes(required - 1))
+            .start()
+        {
+            Err(StartError::Budget { .. }) => {}
+            other => panic!("{name}: one byte short: {other:?}"),
+        }
+    }
 }
 
 /// A file + network configuration starts, serves a listener, records to the

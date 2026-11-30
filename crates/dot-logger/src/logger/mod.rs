@@ -543,7 +543,8 @@ pub struct Plan {
     pub memory: MemoryBudget,
     /// Memory the core needs for this plan, before the preset's 10 % margin.
     pub required_bytes: usize,
-    /// Ordinary sync period.
+    /// Ordinary sync period; `Duration::ZERO` without a file output (no
+    /// periodic sync).
     pub sync_every: Duration,
     /// Bounded shutdown on `Logger` drop.
     pub drop_deadline: Duration,
@@ -587,6 +588,11 @@ pub enum PlanWarning {
     /// with [`Channel::important`] are invisible to the plan and never raise
     /// this warning.
     NoImportantReserve,
+    /// A value nothing in this configuration uses was given. In 0.2 only
+    /// `Unused(Missing::SyncEvery)`: `Budget::sync_every` without a file
+    /// output (a network-only logger has no periodic sync; its
+    /// [`Plan::sync_every`] is `Duration::ZERO`).
+    Unused(Missing),
 }
 
 /// Collects declarations; allocates nothing until [`start`](Self::start).
@@ -766,14 +772,22 @@ impl LoggerBuilder {
             *min
         });
         let mut budget = self.budget.clone();
+        // `sync_every` only applies to file outputs (MS-013 §5.8). With no
+        // output at all the usual list is reported, `Missing::Output` included.
+        let files = self.outputs.file_count() > 0 || self.outputs.is_empty();
+        let sync_given = budget.as_ref().is_some_and(Budget::has_sync_every);
         let mut filled = Vec::new();
         if let Some(sizing) = &self.preset {
             filled = budget.get_or_insert_with(Budget::new).apply(sizing);
+            if !files {
+                // Nothing would use it: not reported as filled.
+                filled.retain(|m| *m != Missing::SyncEvery);
+            }
         }
         let quotas: Vec<_> = writers.iter().map(|(_, q)| *q).collect();
         let mut missing = match &budget {
             None => vec![Missing::Budget],
-            Some(budget) => budget::missing(budget, &quotas),
+            Some(budget) => budget::missing(budget, &quotas, files),
         };
         for item in self.outputs.files().flat_map(|(_, r)| r.missing()) {
             if !missing.contains(&item) {
@@ -902,6 +916,9 @@ impl LoggerBuilder {
             .any(|q| q.important_slots > 0);
         if !reserved && channels.iter().any(|c| c.important_from.is_some()) {
             warnings.push(PlanWarning::NoImportantReserve);
+        }
+        if !files && sync_given {
+            warnings.push(PlanWarning::Unused(Missing::SyncEvery));
         }
         Ok(Resolved {
             channels,

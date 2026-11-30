@@ -438,6 +438,7 @@ struct logger::ChannelOptions
   variant Memory { budget_bytes: usize, available_bytes: u64 }
   variant Load { offered_bytes_per_second: u64, limit_bytes_per_second: u64 }
   variant NoImportantReserve
+  variant Unused(Missing)
   impl Clone for PlanWarning
   impl Copy for PlanWarning
   impl Debug for PlanWarning

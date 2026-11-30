@@ -58,12 +58,14 @@ jobs:
         if: env.MAIN == 'true'
         run: python scripts/check-external-consumer.py --toolchain ${{ matrix.toolchain }}
       # The feature matrix covers dot-logger; the client, CLI and viewer
-      # crates are outside the default members (REV-071 RV-173).
+      # crates are outside the default members (REV-071 RV-173). The network
+      # heap harness counts allocations of a network-only logger (TASK-050 S3).
       - name: Client, CLI and viewer tests
         if: env.MAIN == 'true'
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p dot-logger-client --no-default-features
           cargo +${{ matrix.toolchain }} test --locked -p dot-logger-client -p dot-logger-cli -p dot-logger-viewer --all-features
+          cargo +${{ matrix.toolchain }} test --locked -p dot-logger-network-heap
       - name: Clippy
         if: env.MAIN == 'true'
         run: cargo +${{ matrix.toolchain }} clippy --workspace --all-targets --all-features --locked -- -D warnings

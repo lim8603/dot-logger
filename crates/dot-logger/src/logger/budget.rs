@@ -165,6 +165,8 @@ impl Budget {
     }
     /// Period of the ordinary file synchronization barrier. Records accepted
     /// after the last barrier can be lost on power failure.
+    /// Required with a file output; a network-only logger has no periodic
+    /// sync and reports a given value as `PlanWarning::Unused`.
     pub fn sync_every(mut self, period: Duration) -> Self {
         self.sync_every = Some(period);
         self
@@ -179,7 +181,8 @@ impl Budget {
         self.writer_quota = Some(quota);
         self
     }
-    /// File IO threads; targets are assigned round-robin. Default 1.
+    /// File IO threads; targets are assigned round-robin. Default 1. A
+    /// network-only logger starts none.
     pub fn io_threads(mut self, threads: usize) -> Self {
         self.io_threads = threads;
         self
@@ -209,6 +212,10 @@ impl Budget {
 }
 
 impl Budget {
+    /// `sync_every` was given (directly, not by a preset).
+    pub(crate) fn has_sync_every(&self) -> bool {
+        self.sync_every.is_some()
+    }
     /// Fill the loss values this budget leaves unset from `sizing`, in a
     /// fixed order, and return which ones were filled. Set values are kept.
     pub(crate) fn apply(&mut self, sizing: &super::preset::Sizing) -> Vec<Missing> {
@@ -508,13 +515,18 @@ pub(crate) struct Derived {
     pub(crate) platform: PlatformCapabilities,
 }
 
-/// Loss values absent from `budget`, in a fixed order.
-pub(crate) fn missing(budget: &Budget, quotas: &[Option<WriterQuota>]) -> Vec<Missing> {
+/// Loss values absent from `budget`, in a fixed order. `sync_every` is only
+/// needed with a file output (MS-013 §5.8).
+pub(crate) fn missing(
+    budget: &Budget,
+    quotas: &[Option<WriterQuota>],
+    files: bool,
+) -> Vec<Missing> {
     let mut missing = Vec::new();
     if budget.memory_bytes.is_none() && !budget.memory_auto {
         missing.push(Missing::Memory);
     }
-    if budget.sync_every.is_none() {
+    if files && budget.sync_every.is_none() {
         missing.push(Missing::SyncEvery);
     }
     if budget.drop_deadline.is_none() {
@@ -573,18 +585,26 @@ pub(crate) fn derive(
     retention: &[Retention],
     extra: Extra,
 ) -> Result<Derived, StartError> {
-    let (Some(sync_every), Some(drop_deadline)) = (budget.sync_every, budget.drop_deadline) else {
-        return Err(StartError::Missing(missing(budget, quotas)));
+    let files = !retention.is_empty();
+    // Without a file output nothing is synchronized: `Duration::ZERO`
+    // ("no periodic sync", MS-013 §5.8), whatever the budget says.
+    let sync_every = if files {
+        budget.sync_every
+    } else {
+        Some(Duration::ZERO)
+    };
+    let (Some(sync_every), Some(drop_deadline)) = (sync_every, budget.drop_deadline) else {
+        return Err(StartError::Missing(missing(budget, quotas, files)));
     };
     if budget.memory_bytes.is_none() && !budget.memory_auto {
-        return Err(StartError::Missing(missing(budget, quotas)));
+        return Err(StartError::Missing(missing(budget, quotas, files)));
     }
     let quotas: Vec<WriterQuota> = quotas
         .iter()
         .map(|q| q.or(budget.writer_quota))
         .collect::<Option<_>>()
         .ok_or_else(|| StartError::Missing(vec![Missing::WriterQuota]))?;
-    if sync_every.is_zero()
+    if (files && sync_every.is_zero())
         || budget.io_threads == 0
         || budget.batch_records == 0
         || quotas.iter().any(|q| {
@@ -614,8 +634,9 @@ pub(crate) fn derive(
                 .ok_or_else(overflow)?;
         }
     }
-    let threads = budget
-        .io_threads
+    // IO threads serve file outputs only; a network-only logger has none.
+    let io_threads = if files { budget.io_threads } else { 0 };
+    let threads = io_threads
         .checked_add(1 + extra.threads)
         .ok_or_else(overflow)?;
     // A batch never holds more than half of a target's record budget (every
@@ -970,7 +991,7 @@ pub(crate) fn derive(
         tuning: Tuning {
             sync_every,
             drop_deadline,
-            io_threads: budget.io_threads.min(targets.len().max(1)),
+            io_threads: io_threads.min(targets.len()),
             batch_records,
             batch_wait: budget.batch_wait,
             idle_wait: budget.idle_wait,

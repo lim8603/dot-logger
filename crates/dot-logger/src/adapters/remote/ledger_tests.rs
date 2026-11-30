@@ -536,3 +536,42 @@ fn a_legacy_hub_counts_nothing_and_reserves_no_ledger() {
     hub.offer(a.id, record(1, 7, 3), &[1; 3], false, 1).unwrap();
     assert_eq!(hub.counts(), Snapshot::default());
 }
+
+/// A busy network thread runs lock sections back to back. Each counter
+/// group has its own sequence, so readers still get fresh, conserved
+/// snapshots instead of falling back to `stale` (found by the S3 heap test:
+/// one sequence over every group was stale throughout a backlog drain).
+#[test]
+#[cfg_attr(miri, ignore)]
+fn readers_get_fresh_snapshots_while_the_writer_is_busy() {
+    let (hub, _inbox, _b) = hub(4);
+    let subs: Vec<_> = (0..4).map(|_| sub(&hub, None, 1, 1 << 20)).collect();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let (fresh, stale) = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut seq = 0;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                seq += 1;
+                item(&hub, seq, 7, &[1; 8]);
+            }
+        });
+        let reader = scope.spawn(|| {
+            let (mut fresh, mut stale) = (0, 0);
+            for _ in 0..2_000 {
+                let s = hub.counts();
+                assert!(s.totals.is_conserved(), "{s:?}");
+                for (_, _, c) in &s.subscriptions {
+                    assert!(c.is_conserved(), "{c:?}");
+                }
+                if s.stale { stale += 1 } else { fresh += 1 }
+            }
+            (fresh, stale)
+        });
+        let result = reader.join().unwrap();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        result
+    });
+    // With one sequence over every group this was stale nearly always.
+    assert!(fresh > 10 * stale, "fresh {fresh}, stale {stale}");
+    drop(subs);
+}

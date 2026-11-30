@@ -1474,7 +1474,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 ### 25.2 facade 네트워크 출력·보고·종료 (TASK-050, 단계 2)
 
-**상태:** S0 계약(2026-11-29), **S1 구현 Done**(선언·검증·route 유도·Q7 속성 — `logger/output.rs`·`budget.rs`·`mod.rs`, 시험 `tc_015_network_output.rs`), **S2 구현 Done**(2026-11-30, 네트워크 스레드·hub 회계·`Health.network`·`Durability`·`OutputLosing` — `adapters/remote/{hub,ledger}.rs`·`logger/{remote,network,health}.rs`, 시험 `ledger_tests.rs`·`logger/tests.rs`·`dot-logger-client/tests/tc_015_network.rs`). 설계 원본은 MS-013 §5.1~5.4·§5.8~5.10·§6이고, 이 절은 그 결정을 facade 공개 표면으로 옮긴다. 이름·의미는 MS-013 승인 범위 안이고, 타입 모양(필드 묶음)은 S1~S5 구현 중 바뀔 수 있다. 바뀌면 이 절을 먼저 고친다. `#[non_exhaustive]` 이관(Q7)은 아래 「Q7」 표의 권고대로 **2026-11-29 Human 승인**.
+**상태:** S0 계약(2026-11-29), **S1 구현 Done**(선언·검증·route 유도·Q7 속성 — `logger/output.rs`·`budget.rs`·`mod.rs`, 시험 `tc_015_network_output.rs`), **S2 구현 Done**(2026-11-30, 네트워크 스레드·hub 회계·`Health.network`·`Durability`·`OutputLosing` — `adapters/remote/{hub,ledger}.rs`·`logger/{remote,network,health}.rs`, 시험 `ledger_tests.rs`·`logger/tests.rs`·`dot-logger-client/tests/tc_015_network.rs`), **S3 구현 Done**(2026-11-30, 네트워크 전용 시작 — `logger/{budget,host,mod}.rs`, 시험 `tc_015_network_output.rs`·`tests/network-heap`). 설계 원본은 MS-013 §5.1~5.4·§5.8~5.10·§6이고, 이 절은 그 결정을 facade 공개 표면으로 옮긴다. 이름·의미는 MS-013 승인 범위 안이고, 타입 모양(필드 묶음)은 S1~S5 구현 중 바뀔 수 있다. 바뀌면 이 절을 먼저 고친다. `#[non_exhaustive]` 이관(Q7)은 아래 「Q7」 표의 권고대로 **2026-11-29 Human 승인**.
 
 **공개 변경(0.2 breaking, facade):** 모든 네트워크 항목은 feature `remote` 아래다(`remote()`와 같음).
 
@@ -1495,7 +1495,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | S2 | `SubscriptionCounts` | L3 누적: `targeted = filtered + offered + not_offered + offer_pending`, `offered = gap + too_large + adapter_failed + enqueued`, `enqueued = cut + sent + in_queue`, `sent = acked + unacked + ack_pending`(각 `Volume`, 구독 사본 단위). `is_conserved()` |
 | S2 | `SubscriptionReport` | `id: u64`(재연결은 새 ID), `ended: bool`, `counts: SubscriptionCounts` |
 | S3 | `Plan.sync_every` | 파일 출력이 없으면 `Duration::ZERO`(「주기 sync 없음」) |
-| S3 | `PlanWarning::Unused(Missing)` | 쓰이지 않는 값을 받았다. 0.2에서는 파일 출력 없이 `sync_every`를 준 경우(`Unused(Missing::SyncEvery)`)뿐 |
+| S3 | `PlanWarning::Unused(Missing)` | 쓰이지 않는 값을 받았다. 0.2에서는 파일 출력 없이 `sync_every`를 준 경우(`Unused(Missing::SyncEvery)`)뿐. 프리셋이 채운 `sync_every`는 경고하지 않고 `preset_filled`에도 넣지 않는다 |
 | S4 | `FacadeReport.network: Option<NetworkReport>` | 네트워크 출력이 없으면 `None` |
 | S4 | `FacadeReport.files_closed_at: Option<Instant>` | 모든 IO 발행 셀이 `Published`일 때 그중 최대 `at`(마지막 `finish` 반환 직후의 단조 시각). 그 밖, 그리고 파일 출력이 없으면 `None` |
 | S4 | `FacadeReport.files_late: Option<bool>` | `Some(at > 기한)`(모두 `Published`), `None`(`Pending` 남음 또는 `Failed`). 파일 출력이 없으면 `Some(false)` |
@@ -1526,7 +1526,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 항목 | 구현 |
 |---|---|
 | hub 잠금 | hub 안 `ledger` 뮤텍스 하나. 잠금 순서 ledger → registry → 구독 상태. 네트워크 스레드의 항목 시작·offer·항목 끝, remote 스레드의 송신(`next`)·ACK, 구독 종료(`close`·`Drop`·lease 만료·`discard_generations`), 감독 봉인이 모두 이 구간에서 계수한다. 구독 손잡이는 ledger를 잡기 전에 찾고 ledger를 놓은 뒤 버린다(`Drop`이 같은 잠금을 다시 잡지 않게). 종료를 센 구독은 `ended` 표시가 있어 `Drop`에서 잠금을 잡지 않는다 |
-| 게시 | 잠금 구간마다 머리(saturated·retired·sealed)·L2·L3 합계·구독 칸 전체를 seqlock 하나로 게시. `Health` 읽기는 3회 시도 뒤 마지막 정상 스냅샷 + `stale`. L1은 observer 자체 seqlock(읽기 측 캐시는 `Health`용 별도) |
+| 게시 | 묶음별 seqlock: 합계 묶음(머리 saturated·retired·sealed + L2 + L3 합계 38값) 1개와 구독 칸마다 1개. 잠금 구간마다 합계 묶음과 **바뀐 칸만** 다시 쓴다. 읽기는 묶음마다 3회 시도(시도마다 짧게 짝수 seq를 기다림), 실패한 묶음은 마지막 정상 값 + `stale`. 묶음 안 등식이 성립한다(합계 묶음의 L2·L3, 칸별 L3). L1은 observer 자체 seqlock(읽기 측 캐시는 `Health`용 별도). **S3 정정(2026-11-30):** S2의 「seqlock 하나로 전체 게시」는 밀린 링을 비우는 동안 `Health`가 늘 `stale`(값 0)이 되는 결함이었다 — S3 heap 시험이 발견, EV-149 |
 | `ring_pending` | 링 위치를 따로 두지 않는다. L2 스냅샷을 먼저, L1을 나중에 읽어 `ring_pending = copied − (dispatched + no_subscriber + abandoned)`. 감독 정산의 위치 정산도 같은 식으로 `abandoned`를 채운다(멱등) |
 | 계수 대상 | 네트워크 출력 hub만 계수한다(`RemoteHub::accounting`, ledger 예약 `ledger_bytes`를 external에 더함). legacy tap·고급 경로 hub(`RemoteHub::new`)는 같은 잠금 순서만 지키고 계수·칸 할당이 없다(C5) |
 | `too_large` | 사본이 그 구독 창(`bytes`)이나 hub `record_bytes`보다 크면 `too_large`. 전송 번호를 쓰지 않으므로 client에 구멍(Gap)이 생기지 않는다 — client Gap 수 = 서버 `gap` |
@@ -1537,7 +1537,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 종료(S2 범위) | Closed 뒤 host가 정지 요청 → 스레드가 링을 비우고 끝남 → join → listener 정지. 기한·ACK 대기·`NetworkFinalized`·발행 셀은 S4 |
 | K14 계측 지점 | **2026-11-30 Human 결정(D안, 「profiling, 권고대로」):** 선택 feature `profiling`과 core 모듈 `dot_logger::profiling`(facade 표면 밖 — 표면 항목 0). 구간 8개(`Section`: `NetworkItem`·`HubLockWait`·`HubLockHold`·`ServerChunk`·`ServerEncode`·`ServerAck`·`ClientFrame`·`ClientHandoff`)는 횟수·합계·최대 ns, 계수 10개(`Counter`: 깨우기·park·잠금 경합·frame·기록·ACK 요청·ACK 항목, client 쪽 포함). 값은 프로세스 전체 합, `reset()`. **SemVer 대상 아님**(rustdoc 명시). feature가 없으면 계측 호출이 빈 함수라 비용 0. `dot-logger-client`의 `profiling`이 client 구간을 전달. feature-matrix는 단독·`remote`와·전체 3조합. 처음 범위는 네트워크 경로, host 턴·파일 IO 구간은 같은 방식으로 나중에 더한다. 검토한 대안(A 스레드 분리만·B 횟수만·C 실행 중 켜기·E perf)과 선택 근거는 project_state 「현재 결정과 제약」 2026-11-30 |
 
-**네트워크 전용(S3, §5.8·§5.10):** 파일 IO 0(디렉터리 생성 없음), `directories()` 빈 목록, `Health.durability = Durability::None`, `Plan.sync_every = ZERO`, `drop_deadline`은 여전히 필요, `mark_event`·`release_event`는 `EventError::NotConfigured`, 파일 target 0이라 facade는 주기 sync를 생략한다. 시작 예약 합계(§5.10 목록)가 `Budget::memory_bytes`를 넘으면 `StartError::Budget`. 네트워크 예약은 `Plan.required_bytes`·`Plan.memory`의 external 구획에 들어간다. 항목별 값을 `Plan` 필드로 보일지는 S3에서 정한다(새 이름 항목 없이 필드만 — 표면 예산).
+**네트워크 전용(S3, §5.8·§5.10) — 구현(2026-11-30):** `Budget::sync_every`는 파일 출력이 있을 때만 필수(출력이 하나도 없으면 기존처럼 `Missing` 목록에 포함). IO 스레드 0(worker 구획에 IO 스택 없음 — §5.10 host·listener·네트워크 스레드), host의 주기 sync 생략. 계약 원문: 파일 IO 0(디렉터리 생성 없음), `directories()` 빈 목록, `Health.durability = Durability::None`, `Plan.sync_every = ZERO`, `drop_deadline`은 여전히 필요, `mark_event`·`release_event`는 `EventError::NotConfigured`, 파일 target 0이라 facade는 주기 sync를 생략한다. 시작 예약 합계(§5.10 목록)가 `Budget::memory_bytes`를 넘으면 `StartError::Budget`. 네트워크 예약은 `Plan.required_bytes`·`Plan.memory`의 external 구획에 들어간다. 항목별 값을 `Plan` 필드로 보일지는 S3에서 정한다(새 이름 항목 없이 필드만 — 표면 예산).
 
 **종료(S4, §5.9):** `Logger::shutdown(deadline)`의 반환 타입·수신 상한(기한 + `REPORT_GRACE`)·`Incomplete` 최대 1회·`PendingShutdown::wait` 의미는 그대로다. 바뀌는 것은 「`Closed` = 구성된 자원만 기다림」과 위 보고 값이다.
 

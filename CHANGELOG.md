@@ -35,6 +35,12 @@ version.
   can never fit a subscription's window is `too_large` and takes no transfer
   number, so the subscriber sees no hole for it. `ObservedRecord` has a new
   `original` field (raw original payload).
+- Network-only logger (MS-013 stage 2): `start()` succeeds with only a
+  `network_output`. No file, directory or IO thread is created;
+  `Health::durability` is `None`, `Plan::sync_every` is `Duration::ZERO`
+  and `Budget::sync_every` is not required (a given value is reported as the
+  new `PlanWarning::Unused(Missing::SyncEvery)`); `drop_deadline` still is.
+  Event windows are `EventError::NotConfigured`.
 - Feature `profiling` (MS-013 K14): opt-in cost measurement of the network
   output path in `dot_logger::profiling` — timed sections (network thread
   item, hub lock wait and hold, server chunk, frame encoding and ACK, client
@@ -58,6 +64,7 @@ version.
   `network_output`, or one next to `remote()`).
 - `Health` has new fields `durability` and (feature `remote`) `network`,
   and `Degradation` a new `OutputLosing` variant.
+- `PlanWarning` has a new `Unused` variant.
 - `#[non_exhaustive]` on the facade report and error types `Health`,
   `OutputHealth`, `HealthState`, `Degradation`, `Failure`, `FacadeReport`,
   `Plan`, `PlanWarning`, `Missing`, `StartError`, `ShutdownError`,

@@ -399,7 +399,7 @@ impl RemoteHub {
             command_permits: permits,
             _reservation: reservation,
         });
-        if let Ok(ledger) = shared.ledger.lock() {
+        if let Ok(mut ledger) = shared.ledger.lock() {
             ledger.publish(&shared.published);
         }
         Ok((Self { shared }, CommandInbox { receiver }))

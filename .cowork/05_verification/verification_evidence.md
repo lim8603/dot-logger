@@ -2539,3 +2539,31 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - 원인: Linux는 feature 조합을 한 작업에서 모두 돌고, 조합마다 dot-logger 시험 실행 파일 약 45개가 새 해시로 쌓인다. `profiling` 3조합으로 18 → 21조합이 되자 러너 디스크가 찼다. 코드 결함 아님.
   - 조치(`69cb91e`): `check-feature-matrix.py`가 조합 하나가 끝날 때마다 `cargo clean -p dot-logger`(의존성 캐시 유지). 로컬에서 같은 명령이 조합별로 쌓인 dot-logger 산출물 60.9 GiB를 지웠다(`target/debug` 109 → 50 GB).
 - **CI:** `69cb91e` run `46409458450` **19/19 Pass**(2026-11-30 11:27~12:30 UTC). `profiling`·`remote,profiling` 조합과 `profiling_measures_every_point_of_the_network_path`가 Linux·macOS 15·Windows 2025 × 1.85.0·1.96.0에서 Pass.
+
+
+<a id="ev-149"></a>
+### EV-149 — TASK-050 S3: 네트워크 전용 모드(MS-013 §5.8·§5.10)와 S2 게시 결함 정정
+
+- **대상:** 이 EV를 넣은 main 코드 커밋. 이전 `69cb91e`.
+- **Red:** 파일 출력 없이 `start()` → host가 IO 스레드 분할(`chunks_mut(0)`)에서 panic, `StartError::WorkerFailed`.
+- **구현:** `budget::derive` — 파일 출력이 없으면 `sync_every = ZERO`·필수 아님·IO 스레드 0(worker 구획에서 IO 스택 제외). `resolve` — 주어진 `sync_every`는 `PlanWarning::Unused(Missing::SyncEvery)`, 프리셋이 채운 값은 경고·`preset_filled` 모두 제외. host — IO 스레드 0개, 주기 sync 생략.
+- **시험(`tc_015_network_output.rs` 신규 5):**
+
+| 시험 | 확인한 것 |
+|---|---|
+| `a_network_only_plan_has_no_periodic_sync_and_needs_a_drop_deadline` | `Plan.sync_every = ZERO`, 경고 없음, `drop_deadline` 없으면 `Missing([DropDeadline])` |
+| `sync_every_without_a_file_output_is_unused` | 준 값 → `Unused(SyncEvery)`·시작 성공, 프리셋 → `preset_filled`·경고에 없음 |
+| `a_network_only_logger_runs_and_closes_without_files` | `directories()` 빈 목록, `Durability::None`, `outputs` 빈 목록, `Running`, `mark_event` → `NotConfigured`, 100건 수락 → L1 `copied + ring_full = 100`·`no_subscriber = copied`(64칸 링 폭주분은 `ring_full`), 종료 `Closed`·성공·`assigned 0` |
+| `a_network_only_plan_reserves_no_io_thread` | 같은 구성 + 파일 출력 대비 worker 구획이 IO 스택 2 MiB + 그 출력의 IO 묶음만큼 작음 |
+| `a_network_only_budget_boundary_is_exact` | 기본 한도·writer 16개·`message_bytes` 2 KiB 각각 `memory_bytes = required`로 시작·종료, `required − 1`은 `StartError::Budget` — 실행 중 예약이 plan 합계를 넘지 않음 |
+
+- **heap(`tests/network-heap`, 새 시험 패키지 — 계수 global allocator, `tests/rt-allocation`과 같은 방식):**
+  - 재연결 1,000회(연결·구독·기록 1건 수신·handoff·종료, 약 1.2 s): 100회 뒤 대비 1,000회 뒤 live heap 증가 **0 B**(상한 512 KiB).
+  - 최대 구독 4개가 읽지 않는 동안 1 s 포화(약 14만 건, gap 약 17.8만): 피크 live heap 시작 대비 **+0.6 MB**, 관리 예약 64 MiB + runtime 여유 16 MiB 상한 안. 같은 프로세스의 client 4개 포함.
+- **발견한 S2 결함과 정정:** 포화 직후 `Health.network`가 `stale: true`에 값 0이었다.
+  - 원인: S2는 잠금 구간마다 합계와 모든 구독 칸(약 420값)을 seqlock 하나로 다시 썼다. 네트워크 스레드가 밀린 링(약 4.6만 항목)을 비우며 구간을 연달아 돌면 읽기 3회가 모두 쓰기와 겹쳤다. 정상 스냅샷을 한 번도 못 얻은 읽기는 기본값 0을 받았다.
+  - 정정: 설계(MS-013 §5.4 「각 계수 묶음은 seqlock 게시」)대로 묶음별 seqlock — 합계 묶음 38값 + 칸마다 1개. 바뀐 칸만 다시 쓰고, 읽기 시도마다 짝수 seq를 짧게(최대 4,096 spin) 기다린다. 포화 직후 읽기 `stale: false`.
+  - 회귀 시험: `ledger_tests::readers_get_fresh_snapshots_while_the_writer_is_busy` — 쓰기 스레드가 항목을 쉬지 않고 돌리는 동안 읽기 2,000회 모두 보존식 성립, fresh > 10 × stale. 6회 반복(CPU 1개 포함) Pass.
+  - K14 부수 효과(release, EV-148과 같은 조건): hub 잠금 보유 3.2 → **2.0 µs/기록**, 네트워크 항목 3.3 → **2.3 µs**.
+- **회귀:** 1.96.0·1.85.0 각 **810 Pass**·5 ignored, Clippy(workspace all-features 두 Rust, dot-logger no-default·remote·remote+profiling), rustdoc `-D warnings`(core-only·all-features), fmt, 공개 표면 41/60(변형 `PlanWarning::Unused` 추가만 — diff 확인 뒤 bless). CI에 `dot-logger-network-heap` 시험 추가.
+- **CI:** 아래 커밋 push 뒤 기록.

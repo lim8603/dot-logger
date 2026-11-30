@@ -489,7 +489,7 @@ fn run(
             let mut senders = Vec::with_capacity(threads);
             let mut handles = Vec::with_capacity(threads);
             let (pinned, placed) = mpsc::sync_channel(threads);
-            for (chunk, cell) in targets.chunks_mut(per_thread).zip(&cells) {
+            for (index, (chunk, cell)) in targets.chunks_mut(per_thread).zip(&cells).enumerate() {
                 let (send, receive) = mpsc::channel::<SyncWork<'_, '_>>();
                 senders.push(send);
                 let pinned = pinned.clone();
@@ -514,9 +514,12 @@ fn run(
                         // no longer change the file verdict (RV-265·268).
                         let failed = chunk.iter().any(|t| t.status.is_failed());
                         #[cfg(test)]
-                        while config.flags.hold_io_cell.load(Ordering::Acquire) {
+                        while (config.flags.hold_io_cell.load(Ordering::Acquire) >> index) & 1 == 1
+                        {
                             std::thread::sleep(Duration::from_millis(1));
                         }
+                        #[cfg(not(test))]
+                        let _ = index;
                         let value = match at {
                             Some(at) if !failed => published(config.origin, at),
                             _ => CELL_FAILED,
@@ -1155,7 +1158,11 @@ fn io_loop(
                 if !target.batch.is_empty() {
                     write_batch(target, now, flags);
                 }
-                if target.log.finish(now).is_err() {
+                #[cfg(test)]
+                let injected = flags.fail_finish.load(Ordering::Acquire) == u64::from(target.id);
+                #[cfg(not(test))]
+                let injected = false;
+                if target.log.finish(now).is_err() || injected {
                     flags.io_failed.store(true, Ordering::Release);
                     target.status.fail();
                 }

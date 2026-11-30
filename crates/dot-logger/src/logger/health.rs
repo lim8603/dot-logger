@@ -173,12 +173,19 @@ pub(crate) struct Shared {
     /// Closed.
     #[cfg(test)]
     pub(crate) hold_io_finish: AtomicBool,
+    /// Bit `i` holds IO thread `i` before its cell.
     #[cfg(test)]
-    pub(crate) hold_io_cell: AtomicBool,
+    pub(crate) hold_io_cell: AtomicU64,
+    /// Target ID whose final `finish` is made to fail (0: none).
+    #[cfg(test)]
+    pub(crate) fail_finish: AtomicU64,
     #[cfg(test)]
     pub(crate) hold_io_exit: AtomicBool,
     #[cfg(test)]
     pub(crate) hold_host: AtomicBool,
+    /// Test-only: the network thread does not end after its work.
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) hold_network_exit: std::sync::Arc<AtomicBool>,
     /// Test-only: the network thread panics at its next ring item.
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_fault: std::sync::Arc<AtomicBool>,
@@ -205,11 +212,15 @@ impl Shared {
             #[cfg(test)]
             hold_io_finish: AtomicBool::new(false),
             #[cfg(test)]
-            hold_io_cell: AtomicBool::new(false),
+            hold_io_cell: AtomicU64::new(0),
+            #[cfg(test)]
+            fail_finish: AtomicU64::new(0),
             #[cfg(test)]
             hold_io_exit: AtomicBool::new(false),
             #[cfg(test)]
             hold_host: AtomicBool::new(false),
+            #[cfg(all(test, feature = "remote"))]
+            hold_network_exit: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(all(test, feature = "remote"))]
             network_fault: std::sync::Arc::new(AtomicBool::new(false)),
         }

@@ -337,6 +337,8 @@ mod imp {
             let stats = reader.stats();
             #[cfg(test)]
             let fault = Arc::clone(&status.network_fault);
+            #[cfg(test)]
+            let hold_exit = Arc::clone(&status.hold_network_exit);
             // The record buffer, planned in the external partition.
             let reservation = ledger
                 .reserve(buffer)
@@ -376,6 +378,10 @@ mod imp {
                         );
                         drop(payload);
                         drop(reservation);
+                        #[cfg(test)]
+                        while hold_exit.load(Ordering::Acquire) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
                     }
                 })
                 .map_err(StartError::Io)?;

@@ -644,3 +644,42 @@ fn a_silent_subscriber_is_settled_at_the_deadline() {
     assert!(last.is_success(), "the files side still succeeded");
     drop(subscriber);
 }
+
+/// RV-266 file + legacy tap: a client that keeps its connection open holds
+/// the listener's stop for up to its two-second grace. The deadline report
+/// is Incomplete with the files already settled; Closed follows once the
+/// listener thread is joined.
+#[test]
+fn a_lingering_tap_client_delays_closed_but_not_the_file_verdict() {
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .remote(server())
+        .channel::<[u8]>("file")
+        .writer("w")
+        .start()
+        .unwrap();
+    let budget = client_budget();
+    // Connected, never polled again: the connection stays open.
+    let subscriber = Subscriber::connect(&logger, &budget, 64);
+    let first = logger.shutdown(Duration::from_millis(300)).unwrap();
+    let Shutdown::Incomplete { report, pending } = first else {
+        panic!("the listener outlasts the deadline: {first:?}");
+    };
+    assert!(
+        report.files_settled() && report.files_complete(),
+        "{report:?}"
+    );
+    let Ok(Shutdown::Closed(last)) = pending.wait(Duration::from_secs(10)) else {
+        panic!("closes after the listener's grace");
+    };
+    assert!(last.is_success() && last.network.is_none(), "{last:?}");
+    drop(subscriber);
+}

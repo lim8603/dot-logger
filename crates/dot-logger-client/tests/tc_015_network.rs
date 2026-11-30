@@ -1,0 +1,470 @@
+//! TC-015 stage 2 (TASK-050 S2, MS-013 §5.4, API §25.2): the network
+//! output thread and its loss accounting, seen through a real subscriber.
+//!
+//! The copy ring (L1), the network thread's ring items (L2) and the
+//! subscription copies (L3) are counted in `Health::network`; every stage's
+//! identity holds in each snapshot. The thread wakes on the host's signal
+//! after a turn that copied, not on its one-second fallback wait (K11).
+#![cfg(all(feature = "remote", any(unix, windows)))]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use dot_logger::adapters::remote::{OverflowPolicy, RemoteError, ServerConfig, SubscriptionFilter};
+use dot_logger::capture::Level;
+use dot_logger::config::{
+    ImportancePolicy, MemoryBudget, PoolQuota, ProducerQuota, SessionBuilder, SessionConfig,
+    WorkerThreadingConfig,
+};
+use dot_logger::logger::{
+    Budget, Channel, ChannelOptions, Durability, Health, Logger, NetworkHealth, NetworkOutput,
+    Retention, Shutdown, Writer, WriterQuota,
+};
+use dot_logger::platform::{PlatformCapabilities, Requirement};
+use dot_logger::query::QueryBudget;
+use dot_logger_client::{
+    Cancellation, ClientError, ReceiverConfig, RemoteClient, RemoteConfig, RemoteEvent,
+    RemoteSubscription,
+};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const MIB: usize = 1024 * 1024;
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "dot-logger-tc015-net-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Client-side receive budget (the client owns its own reservation).
+fn client_budget() -> QueryBudget {
+    let plan = SessionBuilder::new(SessionConfig {
+        memory: MemoryBudget {
+            total_bytes: 36 * MIB,
+            input_bytes: MIB,
+            raw_bytes: 0,
+            output_bytes: MIB,
+            external_bytes: 32 * MIB,
+            control_bytes: MIB,
+            worker_bytes: MIB,
+        },
+        producers: vec![ProducerQuota {
+            small: PoolQuota {
+                slots: 8,
+                slot_bytes: 256,
+                important_slots: 0,
+            },
+            raw: None,
+        }],
+        importance: ImportancePolicy::TreatEqually,
+        workers: WorkerThreadingConfig {
+            count: 1,
+            stack_bytes: 4096,
+            cpu_ids: vec![],
+            affinity: Requirement::Optional,
+        },
+        capabilities: vec![],
+    })
+    .validate(&PlatformCapabilities::default())
+    .unwrap();
+    QueryBudget::new(&plan)
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// A subscription to every channel, with a short local wait per `next`.
+struct Subscriber {
+    rt: tokio::runtime::Runtime,
+    cancel: Cancellation,
+    _client: RemoteClient,
+    stream: RemoteSubscription,
+}
+
+impl Subscriber {
+    fn connect(logger: &Logger, budget: &QueryBudget, record_bytes: usize) -> Self {
+        Self::connect_with(logger, budget, record_bytes, 16)
+    }
+    fn connect_with(
+        logger: &Logger,
+        budget: &QueryBudget,
+        record_bytes: usize,
+        records: usize,
+    ) -> Self {
+        let address = logger.remote_addr().expect("remote declared");
+        let rt = runtime();
+        let cancel = Cancellation::new();
+        let mut config = RemoteConfig::new(format!("http://{address}"));
+        config.timeout = Duration::from_millis(200);
+        let mut client = rt.block_on(RemoteClient::connect(config, &cancel)).unwrap();
+        let stream = rt
+            .block_on(client.subscribe(
+                budget,
+                SubscriptionFilter {
+                    channel: None,
+                    minimum_level: Level::Trace,
+                    originals: true,
+                    overflow: OverflowPolicy::Gap,
+                },
+                ReceiverConfig {
+                    records,
+                    record_bytes,
+                    ttl: Duration::from_secs(10),
+                },
+                &cancel,
+            ))
+            .unwrap();
+        Self {
+            rt,
+            cancel,
+            _client: client,
+            stream,
+        }
+    }
+
+    /// Send the ACKs the client has batched.
+    fn flush(&mut self) {
+        self.rt.block_on(self.stream.flush(&self.cancel)).unwrap();
+    }
+
+    /// The next record as (channel, payload), `None` after a local wait.
+    /// A Gap fails the test: these tests pace the writer so none occurs.
+    fn next(&mut self) -> Option<(u32, Vec<u8>)> {
+        match self.rt.block_on(self.stream.next(&self.cancel)) {
+            Ok(Some(RemoteEvent::Record(record))) => {
+                let mut received = None;
+                self.rt
+                    .block_on(self.stream.handoff(
+                        record,
+                        |r, payload| {
+                            received = Some((r.metadata.channel_id, payload.to_vec()));
+                            true
+                        },
+                        &self.cancel,
+                    ))
+                    .unwrap();
+                received
+            }
+            Ok(Some(RemoteEvent::Gap { first, last })) => {
+                panic!("paced subscriber saw a gap {first}..={last}")
+            }
+            Err(ClientError::Remote(RemoteError::TimedOut)) => None,
+            Ok(None) => panic!("subscription ended"),
+            Err(error) => panic!("subscription failed: {error:?}"),
+        }
+    }
+}
+
+fn send(writer: &mut Writer, channel: Channel<[u8]>, payload: &[u8]) {
+    while let Err(error) = writer.try_log(channel, payload) {
+        assert!(error.is_capacity(), "{error:?}");
+        std::thread::yield_now();
+    }
+}
+
+fn server() -> ServerConfig {
+    ServerConfig {
+        enabled: true,
+        ..Default::default()
+    }
+}
+
+/// One file output `f` and the network output `n`; channel `both` goes to
+/// both, `net` only to the network (observer-only), `file` only to the file.
+fn logger(temp: &Temp) -> Logger {
+    Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output_named("f", &temp.0, Retention::ring(256 * MIB as u64))
+        .network_output("n", NetworkOutput::new(server()))
+        .channel_with::<[u8]>("both", ChannelOptions::new().outputs_named(&["f", "n"]))
+        .channel_with::<[u8]>("net", ChannelOptions::new().outputs_named(&["n"]))
+        .channel::<[u8]>("file")
+        .writer("w")
+        .start()
+        .unwrap()
+}
+
+/// Poll `Health` until `ok`, at most five seconds.
+fn until(logger: &Logger, what: &str, ok: impl Fn(&NetworkHealth) -> bool) -> Health {
+    let begun = Instant::now();
+    loop {
+        let health = logger.health();
+        let network = health.network.as_ref().expect("network output declared");
+        assert!(network.ring.is_conserved(), "{network:?}");
+        assert!(network.subscriptions.is_conserved(), "{network:?}");
+        assert!(network.observed.is_conserved(), "{network:?}");
+        if ok(network) {
+            return health;
+        }
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{what}: {network:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Records on routes to the network output reach the subscriber, are
+/// acknowledged, and each stage counts them once: L1 observed = copied,
+/// L2 dispatched, L3 targeted = enqueued = sent = acked. Records routed only
+/// to the file are not observed.
+#[test]
+fn a_subscriber_receives_the_network_routes_and_every_stage_conserves() {
+    let temp = Temp::new();
+    let logger = logger(&temp);
+    let budget = client_budget();
+    let mut subscriber = Subscriber::connect(&logger, &budget, 64);
+    let channels = ["both", "net", "file"].map(|t| logger.channel::<[u8]>(t).unwrap());
+    let mut writer = logger.take_writer("w").unwrap();
+    let mut expected = Vec::new();
+    let mut received = Vec::new();
+    let begun = Instant::now();
+    for i in 0..20_u32 {
+        for (index, channel) in channels.iter().enumerate() {
+            let payload = [&i.to_le_bytes()[..], &[index as u8]].concat();
+            send(&mut writer, *channel, &payload);
+            if index != 2 {
+                expected.push((index as u32 + 1, payload));
+            }
+        }
+        while received.len() < expected.len() {
+            assert!(begun.elapsed() < Duration::from_secs(20), "{received:?}");
+            if let Some(record) = subscriber.next() {
+                received.push(record);
+            }
+        }
+    }
+    assert_eq!(received, expected);
+    subscriber.flush();
+    let health = until(&logger, "every copy acknowledged", |n| {
+        n.subscriptions.acked.records == 40
+    });
+    assert_eq!(
+        health.durability,
+        Durability::File {
+            sync_every: Duration::from_millis(20)
+        }
+    );
+    let n = health.network.unwrap();
+    let bytes = 40 * 5;
+    assert_eq!(
+        (n.observed.observed.records, n.observed.copied.records),
+        (40, 40)
+    );
+    assert_eq!(n.observed.observed.bytes, bytes);
+    assert_eq!(n.ring.dispatched.records, 40);
+    assert_eq!(n.ring.ring_pending.records, 0);
+    let s = n.subscriptions;
+    for (name, v) in [
+        ("targeted", s.targeted),
+        ("enqueued", s.enqueued),
+        ("sent", s.sent),
+    ] {
+        assert_eq!((v.records, v.bytes), (40, bytes), "{name}");
+    }
+    assert_eq!(s.gap.records + s.cut.records + s.unacked.records, 0);
+    assert_eq!(n.recent.len(), 1);
+    assert!(!n.recent[0].ended && !n.failed && !n.stale);
+    drop(writer);
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("shutdown must close");
+    };
+    assert!(report.is_success(), "{report:?}");
+}
+
+/// Without a subscription each observed original is `no_subscriber`; the
+/// first item after a subscription joined is `dispatched` to it.
+#[test]
+fn records_without_a_subscriber_count_no_subscriber() {
+    let temp = Temp::new();
+    let logger = logger(&temp);
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    for _ in 0..5 {
+        send(&mut writer, net, &[1; 3]);
+    }
+    until(&logger, "no subscriber", |n| {
+        n.ring.no_subscriber.records == 5
+    });
+    let budget = client_budget();
+    let mut subscriber = Subscriber::connect(&logger, &budget, 64);
+    // The server admits the stream before the client sees its opening frame.
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    send(&mut writer, net, &[2; 3]);
+    let begun = Instant::now();
+    while subscriber.next().is_none() {
+        assert!(begun.elapsed() < Duration::from_secs(5));
+    }
+    let n = until(&logger, "dispatched", |n| n.ring.dispatched.records == 1)
+        .network
+        .unwrap();
+    assert_eq!(n.subscriptions.targeted.records, 1);
+    drop(writer);
+    drop(subscriber);
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+/// A subscriber that stops reading and goes away: its copies end as `cut`
+/// (queued) or `unacked` (sent, never acknowledged), the stream is listed as
+/// ended, and nothing is lost twice.
+#[test]
+fn a_subscriber_that_goes_away_ends_its_copies_as_cut_or_unacked() {
+    let temp = Temp::new();
+    let logger = logger(&temp);
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let budget = client_budget();
+    let subscriber = Subscriber::connect(&logger, &budget, 64);
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    for i in 0..6_u8 {
+        send(&mut writer, net, &[i; 4]);
+    }
+    until(&logger, "queued", |n| n.subscriptions.enqueued.records == 6);
+    drop(subscriber);
+    let n = until(&logger, "ended", |n| {
+        n.recent.first().is_some_and(|r| r.ended)
+    })
+    .network
+    .unwrap();
+    let s = n.subscriptions;
+    assert_eq!(
+        s.cut.records + s.unacked.records + s.acked.records,
+        6,
+        "{s:?}"
+    );
+    assert_eq!((s.in_queue.records, s.ack_pending.records), (0, 0));
+    assert_eq!(n.recent[0].counts, s);
+    drop(writer);
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+/// K11: the host wakes the network thread after a turn that copied. A record
+/// logged while the thread is parked is taken well before its one-second
+/// fallback wait would end.
+#[test]
+fn the_network_thread_wakes_on_a_copy_not_on_its_fallback_wait() {
+    let temp = Temp::new();
+    let logger = logger(&temp);
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    for round in 1..=3_u64 {
+        // The thread emptied the ring and parked (fallback: one second).
+        std::thread::sleep(Duration::from_millis(300));
+        let begun = Instant::now();
+        send(&mut writer, net, &[1; 2]);
+        until(&logger, "taken", |n| n.ring.no_subscriber.records == round);
+        let waited = begun.elapsed();
+        assert!(
+            waited < Duration::from_millis(500),
+            "round {round}: {waited:?}"
+        );
+    }
+    drop(writer);
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+/// MS-013 C5: a `remote()`-only logger has no network output and no
+/// network accounting.
+#[test]
+fn a_remote_only_logger_has_no_network_health() {
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .remote(server())
+        .channel::<[u8]>("file")
+        .writer("w")
+        .start()
+        .unwrap();
+    let health = logger.health();
+    assert!(health.network.is_none());
+    assert!(matches!(health.durability, Durability::File { .. }));
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+/// TASK-050 S2: small records flow through the network output on every CI
+/// platform (EV-128 saw Windows sleep resolution limit small records). The
+/// rate is printed for the EV; the bound only catches a stalled path.
+#[test]
+fn small_records_flow_through_the_network_output_on_every_platform() {
+    let temp = Temp::new();
+    let logger = logger(&temp);
+    let budget = client_budget();
+    let mut subscriber = Subscriber::connect_with(&logger, &budget, 64, 64);
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let total = 2_048_u32; // 64 bursts of 32
+    let mut received = 0_u32;
+    let begun = Instant::now();
+    let mut sent = 0_u32;
+    while sent < total {
+        // Bursts of 32 stay inside the 64-record subscription window once
+        // the previous burst's ACKs are flushed.
+        for _ in 0..32 {
+            send(&mut writer, net, &sent.to_le_bytes());
+            sent += 1;
+        }
+        while received < sent {
+            assert!(
+                begun.elapsed() < Duration::from_secs(60),
+                "{received}/{sent}"
+            );
+            if let Some((_, payload)) = subscriber.next() {
+                assert_eq!(payload, received.to_le_bytes());
+                received += 1;
+            }
+        }
+        // Return the window: the server holds sent copies until their ACK.
+        subscriber.flush();
+    }
+    let elapsed = begun.elapsed();
+    let rate = f64::from(total) / elapsed.as_secs_f64();
+    println!(
+        "network output small records: {total} in {elapsed:?} = {rate:.0} records/s ({})",
+        std::env::consts::OS
+    );
+    assert!(rate > 100.0, "{rate:.0} records/s");
+    subscriber.flush();
+    let n = until(&logger, "acknowledged", |n| {
+        n.subscriptions.acked.records == u64::from(total)
+    })
+    .network
+    .unwrap();
+    assert_eq!(n.subscriptions.gap.records, 0);
+    drop(writer);
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}

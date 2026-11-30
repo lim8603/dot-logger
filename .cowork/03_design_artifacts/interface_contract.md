@@ -1474,7 +1474,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 ### 25.2 facade 네트워크 출력·보고·종료 (TASK-050, 단계 2)
 
-**상태:** S0 계약(2026-11-29), **S1 구현 Done**(선언·검증·route 유도·Q7 속성 — `logger/output.rs`·`budget.rs`·`mod.rs`, 시험 `tc_015_network_output.rs`). 설계 원본은 MS-013 §5.1~5.4·§5.8~5.10·§6이고, 이 절은 그 결정을 facade 공개 표면으로 옮긴다. 이름·의미는 MS-013 승인 범위 안이고, 타입 모양(필드 묶음)은 S1~S5 구현 중 바뀔 수 있다. 바뀌면 이 절을 먼저 고친다. `#[non_exhaustive]` 이관(Q7)은 아래 「Q7」 표의 권고대로 **2026-11-29 Human 승인**.
+**상태:** S0 계약(2026-11-29), **S1 구현 Done**(선언·검증·route 유도·Q7 속성 — `logger/output.rs`·`budget.rs`·`mod.rs`, 시험 `tc_015_network_output.rs`), **S2 구현 Done**(2026-11-30, 네트워크 스레드·hub 회계·`Health.network`·`Durability`·`OutputLosing` — `adapters/remote/{hub,ledger}.rs`·`logger/{remote,network,health}.rs`, 시험 `ledger_tests.rs`·`logger/tests.rs`·`dot-logger-client/tests/tc_015_network.rs`). 설계 원본은 MS-013 §5.1~5.4·§5.8~5.10·§6이고, 이 절은 그 결정을 facade 공개 표면으로 옮긴다. 이름·의미는 MS-013 승인 범위 안이고, 타입 모양(필드 묶음)은 S1~S5 구현 중 바뀔 수 있다. 바뀌면 이 절을 먼저 고친다. `#[non_exhaustive]` 이관(Q7)은 아래 「Q7」 표의 권고대로 **2026-11-29 Human 승인**.
 
 **공개 변경(0.2 breaking, facade):** 모든 네트워크 항목은 feature `remote` 아래다(`remote()`와 같음).
 
@@ -1520,6 +1520,22 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 - L2·L3 계수 전이는 모두 hub 잠금 안이다(항목 시작·구독별 offer·항목 끝, remote 스레드의 송신·ACK, 감독 정산). 구독 큐 기록 상태 `queued` → `partial` → `sent` → `acked`, 구독이 끝나면 `in_queue` → `cut`, `ack_pending` → `unacked`.
 - `Health` 읽기는 묶음별 seqlock, 최대 3회 시도. 실패하면 마지막 정상 스냅샷과 `stale: true`. 정상 스냅샷에서 단계 안 등식(순간값 포함)이 성립하고, 단계 사이(L1→L2→L3)는 순간 차이가 있을 수 있다. 계수는 `u64` 포화 덧셈이고 넘치면 `saturated: true`.
 - 최종 보고에서 `finalized`가 참이면 모든 누적식이 성립하고 순간값(`ring_pending`·`offer_pending`·`in_queue`·`ack_pending`)이 0이다.
+
+**S2 구현에서 정한 것(2026-11-30, 승인 결정 범위 안):**
+
+| 항목 | 구현 |
+|---|---|
+| hub 잠금 | hub 안 `ledger` 뮤텍스 하나. 잠금 순서 ledger → registry → 구독 상태. 네트워크 스레드의 항목 시작·offer·항목 끝, remote 스레드의 송신(`next`)·ACK, 구독 종료(`close`·`Drop`·lease 만료·`discard_generations`), 감독 봉인이 모두 이 구간에서 계수한다. 구독 손잡이는 ledger를 잡기 전에 찾고 ledger를 놓은 뒤 버린다(`Drop`이 같은 잠금을 다시 잡지 않게). 종료를 센 구독은 `ended` 표시가 있어 `Drop`에서 잠금을 잡지 않는다 |
+| 게시 | 잠금 구간마다 머리(saturated·retired·sealed)·L2·L3 합계·구독 칸 전체를 seqlock 하나로 게시. `Health` 읽기는 3회 시도 뒤 마지막 정상 스냅샷 + `stale`. L1은 observer 자체 seqlock(읽기 측 캐시는 `Health`용 별도) |
+| `ring_pending` | 링 위치를 따로 두지 않는다. L2 스냅샷을 먼저, L1을 나중에 읽어 `ring_pending = copied − (dispatched + no_subscriber + abandoned)`. 감독 정산의 위치 정산도 같은 식으로 `abandoned`를 채운다(멱등) |
+| 계수 대상 | 네트워크 출력 hub만 계수한다(`RemoteHub::accounting`, ledger 예약 `ledger_bytes`를 external에 더함). legacy tap·고급 경로 hub(`RemoteHub::new`)는 같은 잠금 순서만 지키고 계수·칸 할당이 없다(C5) |
+| `too_large` | 사본이 그 구독 창(`bytes`)이나 hub `record_bytes`보다 크면 `too_large`. 전송 번호를 쓰지 않으므로 client에 구멍(Gap)이 생기지 않는다 — client Gap 수 = 서버 `gap` |
+| Disconnect 정책 | 창이 차서 구독이 끊기면 넘친 그 사본은 `gap`, 큐에 남은 사본은 종료 규칙(`cut`·`unacked`) |
+| 구독 칸 | 활성 ≤ `subscriptions` + 끝난 최근 8개. 가입 한도는 ledger의 활성 수로도 막아 칸이 넘치지 않는다 |
+| 원본 여부 | 링 항목이 raw 원본 표시를 싣는다(`ObservedRecord::original`) — 구독 필터 `originals`가 항목 시작에서 판정 |
+| 스레드 | `dot-logger-network` 하나(예산 worker 1개 추가 — listener 포함 2개). 기록 버퍼(가장 큰 기록)는 external 예약. host는 턴 전후 `copied`가 바뀐 턴에만 `unpark` 1회(K11), 보조 대기 1 s. 실패(요청 없이 끝남)는 host가 매 턴 `is_finished`로 보고 join → `set_observer_failed`(이후 L1 `output_failed`) → `try_seal`(잡지 못하면 다음 턴) → `Degraded(OutputLosing)` |
+| 종료(S2 범위) | Closed 뒤 host가 정지 요청 → 스레드가 링을 비우고 끝남 → join → listener 정지. 기한·ACK 대기·`NetworkFinalized`·발행 셀은 S4 |
+| K14 계측 지점 | 제품 코드에 구간 시간 계측을 상시로 넣지 않는다. 스레드가 비용 단위를 나눈다 — network(링 읽기·hub offer·잠금), remote(송신·인코딩·ACK), client(하네스 스레드). 단계 5(TASK-053)에서 스레드별 CPU 시간으로 분해하고, 구간 분해가 더 필요하면 그때 spike로 잰다 |
 
 **네트워크 전용(S3, §5.8·§5.10):** 파일 IO 0(디렉터리 생성 없음), `directories()` 빈 목록, `Health.durability = Durability::None`, `Plan.sync_every = ZERO`, `drop_deadline`은 여전히 필요, `mark_event`·`release_event`는 `EventError::NotConfigured`, 파일 target 0이라 facade는 주기 sync를 생략한다. 시작 예약 합계(§5.10 목록)가 `Budget::memory_bytes`를 넘으면 `StartError::Budget`. 네트워크 예약은 `Plan.required_bytes`·`Plan.memory`의 external 구획에 들어간다. 항목별 값을 `Plan` 필드로 보일지는 S3에서 정한다(새 이름 항목 없이 필드만 — 표면 예산).
 

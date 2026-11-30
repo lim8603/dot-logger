@@ -21,8 +21,20 @@ version.
   `ChannelOptions::outputs_named`. Channels without a selection keep going
   to every file output (to every output when no file output exists). The
   copy ring is charged to the external memory partition on the same ledger
-  as the server buffers. The network thread that sends the copies to
-  subscribers is not in this build yet.
+  as the server buffers.
+- Network output thread and loss accounting (MS-013 stage 2): a
+  `dot-logger-network` thread drains the copy ring into the subscriptions,
+  woken by the routing host after a turn that copied. Every copy is counted
+  once in `Health::network` (`NetworkHealth`): the copy ring (L1,
+  `ObserverCounts`), the ring items (L2, `RingCounts`) and the subscription
+  copies (L3, `SubscriptionCounts`, per subscription in
+  `SubscriptionReport`); each stage's identity holds in every snapshot.
+  `Health::durability` (`Durability::File { sync_every }` or `None`). A
+  failed network thread degrades only that output
+  (`Degradation::OutputLosing`); file outputs keep recording. A copy that
+  can never fit a subscription's window is `too_large` and takes no transfer
+  number, so the subscriber sees no hole for it. `ObservedRecord` has a new
+  `original` field (raw original payload).
 
 ### Changed (breaking for direct users of the core routing types)
 
@@ -38,6 +50,8 @@ version.
 - `logger::Missing::FileOutput` is now `Missing::Output` (no output of any
   kind), and `StartError` has a new `Conflict` variant (a second
   `network_output`, or one next to `remote()`).
+- `Health` has new fields `durability` and (feature `remote`) `network`,
+  and `Degradation` a new `OutputLosing` variant.
 - `#[non_exhaustive]` on the facade report and error types `Health`,
   `OutputHealth`, `HealthState`, `Degradation`, `Failure`, `FacadeReport`,
   `Plan`, `PlanWarning`, `Missing`, `StartError`, `ShutdownError`,

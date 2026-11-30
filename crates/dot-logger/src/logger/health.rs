@@ -29,6 +29,24 @@ pub enum Degradation {
     /// An output has not completed a periodic sync for longer than
     /// `4 × sync_every + 1 s`. Records since its last sync are not durable yet.
     SyncOverdue,
+    /// The network output lost records on its own: its thread failed (only
+    /// that output stopped) or its loss file could not be written.
+    /// `Health::network` has the counts. File outputs are unaffected.
+    OutputLosing,
+}
+
+/// What a record a [`Writer`](super::Writer) accepted can survive.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Durability {
+    /// File outputs synchronize every `sync_every`; a record is durable after
+    /// the next sync.
+    File {
+        /// The periodic sync interval.
+        sync_every: Duration,
+    },
+    /// No file output: records live only in memory and on the network.
+    None,
 }
 
 /// Why required recording stopped.
@@ -72,6 +90,19 @@ pub struct Health {
     /// Tracing/`log` events dropped by the tracing connection; `None` unless
     /// declared with `LoggerBuilder::tracing`.
     pub tracing_dropped: Option<u64>,
+    /// File outputs' durability, or `None` for a network-only logger.
+    pub durability: Durability,
+    /// The network output's loss accounting; `None` without
+    /// `LoggerBuilder::network_output` (including `remote()` alone).
+    #[cfg(feature = "remote")]
+    pub network: Option<super::NetworkHealth>,
+}
+
+/// Where `Health.network` reads its counters (no lock of the writers).
+#[cfg(feature = "remote")]
+pub(crate) struct NetworkSource {
+    pub(crate) stats: crate::routing::ObserverStats,
+    pub(crate) hub: crate::adapters::remote::RemoteHub,
 }
 
 /// Affinity result codes in [`Shared::affinity`].
@@ -120,13 +151,26 @@ pub(crate) struct Shared {
     pub(crate) affinity: AtomicU8,
     /// Latest telemetry sample; present only when telemetry is enabled.
     pub(crate) telemetry: Option<Mutex<Option<Sample>>>,
+    /// The network output's counter sources, set when its thread starts.
+    #[cfg(feature = "remote")]
+    pub(crate) network: std::sync::OnceLock<NetworkSource>,
+    /// The network output thread failed; only that output stopped.
+    pub(crate) network_failed: AtomicBool,
+    /// Last consistent L1 snapshot a `Health` reader saw.
+    #[cfg(feature = "remote")]
+    network_last: Mutex<crate::routing::ObserverCounts>,
+    /// File outputs' sync interval.
+    sync_every: Duration,
     /// Test-only fault injection: 1 panics the host, 2 panics an IO thread.
     #[cfg(test)]
     pub(crate) inject: AtomicU8,
+    /// Test-only: the network thread panics at its next ring item.
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) network_fault: std::sync::Arc<AtomicBool>,
 }
 
 impl Shared {
-    pub(crate) fn new(outputs: usize, telemetry: bool) -> Self {
+    pub(crate) fn new(outputs: usize, telemetry: bool, sync_every: Duration) -> Self {
         Self {
             worker_failed: AtomicBool::new(false),
             io_failed: AtomicBool::new(false),
@@ -135,8 +179,16 @@ impl Shared {
             outputs: (0..outputs).map(|_| OutputStatus::new()).collect(),
             affinity: AtomicU8::new(AFFINITY_NONE),
             telemetry: telemetry.then(|| crate::sync::warm_mutex(None)),
+            #[cfg(feature = "remote")]
+            network: std::sync::OnceLock::new(),
+            network_failed: AtomicBool::new(false),
+            #[cfg(feature = "remote")]
+            network_last: crate::sync::warm_mutex(Default::default()),
+            sync_every,
             #[cfg(test)]
             inject: AtomicU8::new(0),
+            #[cfg(all(test, feature = "remote"))]
+            network_fault: std::sync::Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -155,6 +207,16 @@ impl Shared {
             Some(false) => self.affinity.store(AFFINITY_FAILED, Ordering::Release),
             None => {}
         }
+    }
+
+    /// Keep the network output's L1 counters and hub for `Health`.
+    #[cfg(feature = "remote")]
+    pub(crate) fn network(
+        &self,
+        stats: crate::routing::ObserverStats,
+        hub: crate::adapters::remote::RemoteHub,
+    ) {
+        let _ = self.network.set(NetworkSource { stats, hub });
     }
 
     /// Evaluate at session-monotonic `now_ns`; `overdue` is the sync lateness bound.
@@ -182,6 +244,8 @@ impl Shared {
             HealthState::Failed(Failure::IoPoisoned)
         } else if outputs.iter().any(|o| o.failed_records > 0) {
             HealthState::Degraded(Degradation::RecordsFailed)
+        } else if self.network_failed.load(Ordering::Acquire) {
+            HealthState::Degraded(Degradation::OutputLosing)
         } else if late {
             HealthState::Degraded(Degradation::SyncOverdue)
         } else {
@@ -207,6 +271,37 @@ impl Shared {
             },
             telemetry,
             tracing_dropped: None,
+            durability: if self.outputs.is_empty() {
+                Durability::None
+            } else {
+                Durability::File {
+                    sync_every: self.sync_every,
+                }
+            },
+            #[cfg(feature = "remote")]
+            network: self.network_health(),
         }
+    }
+
+    /// L2/L3 first, then L1, so the ring's `copied` covers what L2 counted.
+    #[cfg(feature = "remote")]
+    fn network_health(&self) -> Option<super::NetworkHealth> {
+        let source = self.network.get()?;
+        let hub = source.hub.counts();
+        let observed = source.stats.snapshot();
+        let last = match (&observed, self.network_last.lock()) {
+            (Some(now), Ok(mut last)) => {
+                *last = *now;
+                *now
+            }
+            (None, Ok(last)) => *last,
+            (_, Err(_)) => Default::default(),
+        };
+        Some(super::network::health(
+            hub,
+            observed,
+            last,
+            self.network_failed.load(Ordering::Acquire),
+        ))
     }
 }

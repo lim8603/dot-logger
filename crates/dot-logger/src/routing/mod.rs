@@ -26,6 +26,8 @@ mod types;
 pub use types::*;
 mod observer;
 pub use observer::ObserverReader;
+#[cfg(feature = "remote")]
+pub(crate) use observer::ObserverStats;
 pub(crate) use observer::reservation_bytes as observer_reservation_bytes;
 #[cfg(test)]
 mod observer_tests;
@@ -846,6 +848,20 @@ impl Dispatcher<'_, '_> {
             observer.set_enabled(enabled);
         }
     }
+    /// The observing output failed: stop copying; later observed records
+    /// count `output_failed` (MS-013 §5.4).
+    pub(crate) fn set_observer_failed(&mut self) {
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer.set_failed();
+        }
+    }
+    /// Records the observer copied so far (exact on this thread); the host
+    /// wakes the reader only after a turn that copied (K11).
+    pub(crate) fn observer_copied(&self) -> Option<u64> {
+        self.observer
+            .as_deref()
+            .map(observer::Observer::copied_records)
+    }
     /// Test builds only: longest observer-only payload life, in turns.
     #[cfg(test)]
     pub(crate) fn observer_only_max_hold(&self) -> u64 {
@@ -1276,7 +1292,13 @@ impl Dispatcher<'_, '_> {
                 // Copy within the same dispatch; the observer keeps no guard.
                 if observed {
                     if let Some(observer) = self.observer.as_deref_mut() {
-                        observer.observe(&shared.record, shared.bytes(), &mut copied_bytes);
+                        let original = matches!(shared.payload, Payload::Raw(_));
+                        observer.observe(
+                            &shared.record,
+                            shared.bytes(),
+                            original,
+                            &mut copied_bytes,
+                        );
                     }
                 }
             }

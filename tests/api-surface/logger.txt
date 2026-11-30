@@ -92,12 +92,22 @@ struct logger::EventMark
 #[non_exhaustive] enum logger::Degradation
   variant RecordsFailed
   variant SyncOverdue
+  variant OutputLosing
   impl Clone for Degradation
   impl Copy for Degradation
   impl Debug for Degradation
   impl Eq for Degradation
   impl StructuralPartialEq for Degradation
   impl PartialEq for Degradation
+#[non_exhaustive] enum logger::Durability
+  variant File { sync_every: std::time::Duration }
+  variant None
+  impl Clone for Durability
+  impl Copy for Durability
+  impl Debug for Durability
+  impl Eq for Durability
+  impl StructuralPartialEq for Durability
+  impl PartialEq for Durability
 #[non_exhaustive] enum logger::Failure
   variant WorkerFailed
   variant IoPoisoned
@@ -113,6 +123,8 @@ struct logger::EventMark
   field affinity: Option<bool>
   field telemetry: Option<crate::telemetry::Observation<crate::telemetry::Sample>>
   field tracing_dropped: Option<u64>
+  field durability: Durability
+  field network: Option<super::NetworkHealth>
   impl Clone for Health
   impl Debug for Health
   impl Eq for Health
@@ -138,6 +150,71 @@ struct logger::EventMark
   impl Eq for OutputHealth
   impl StructuralPartialEq for OutputHealth
   impl PartialEq for OutputHealth
+#[non_exhaustive] struct logger::NetworkHealth
+  field failed: bool
+  field stale: bool
+  field saturated: bool
+  field observed: crate::routing::ObserverCounts
+  field ring: RingCounts
+  field subscriptions: SubscriptionCounts
+  field recent: Vec<SubscriptionReport>
+  field retired: u64
+  field loss_file_coarsened: Option<u64>
+  field loss_file_dropped: Option<u64>
+  impl Clone for NetworkHealth
+  impl Debug for NetworkHealth
+  impl Default for NetworkHealth
+  impl Eq for NetworkHealth
+  impl StructuralPartialEq for NetworkHealth
+  impl PartialEq for NetworkHealth
+#[non_exhaustive] struct logger::RingCounts
+  field copied: crate::routing::Volume
+  field dispatched: crate::routing::Volume
+  field no_subscriber: crate::routing::Volume
+  field abandoned: crate::routing::Volume
+  field ring_pending: crate::routing::Volume
+  fn is_conserved(&Self) -> bool
+  impl Clone for RingCounts
+  impl Copy for RingCounts
+  impl Debug for RingCounts
+  impl Default for RingCounts
+  impl Eq for RingCounts
+  impl StructuralPartialEq for RingCounts
+  impl PartialEq for RingCounts
+#[non_exhaustive] struct logger::SubscriptionCounts
+  field targeted: crate::routing::Volume
+  field filtered: crate::routing::Volume
+  field offered: crate::routing::Volume
+  field not_offered: crate::routing::Volume
+  field offer_pending: crate::routing::Volume
+  field gap: crate::routing::Volume
+  field too_large: crate::routing::Volume
+  field adapter_failed: crate::routing::Volume
+  field enqueued: crate::routing::Volume
+  field cut: crate::routing::Volume
+  field sent: crate::routing::Volume
+  field in_queue: crate::routing::Volume
+  field acked: crate::routing::Volume
+  field unacked: crate::routing::Volume
+  field ack_pending: crate::routing::Volume
+  fn is_conserved(&Self) -> bool
+  impl Clone for SubscriptionCounts
+  impl Copy for SubscriptionCounts
+  impl Debug for SubscriptionCounts
+  impl Default for SubscriptionCounts
+  impl Eq for SubscriptionCounts
+  impl StructuralPartialEq for SubscriptionCounts
+  impl PartialEq for SubscriptionCounts
+#[non_exhaustive] struct logger::SubscriptionReport
+  field id: u64
+  field ended: bool
+  field counts: SubscriptionCounts
+  impl Clone for SubscriptionReport
+  impl Copy for SubscriptionReport
+  impl Debug for SubscriptionReport
+  impl Eq for SubscriptionReport
+  impl StructuralPartialEq for SubscriptionReport
+  impl PartialEq for SubscriptionReport
 struct logger::NetworkOutput
   field .. (private)
   fn new(server: crate::adapters::remote::ServerConfig) -> Self

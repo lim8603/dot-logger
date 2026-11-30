@@ -15,6 +15,14 @@ use std::sync::atomic::{AtomicU64, Ordering, fence};
 /// Entry slots kept free for stage 4 markers (K = 4) and the shutdown marker.
 pub(crate) const CONTROL_SLOTS: usize = 5;
 
+/// One ring entry: the record and whether its payload is a raw original
+/// (subscriptions may opt out of originals).
+#[derive(Clone, Copy)]
+struct Entry {
+    record: CapturedRecord,
+    original: bool,
+}
+
 #[derive(Default)]
 struct Pair {
     records: AtomicU64,
@@ -142,7 +150,9 @@ pub(crate) struct Observer {
     pub(crate) id: u32,
     copy_bytes_per_turn: usize,
     enabled: bool,
-    entries: rtrb::Producer<CapturedRecord>,
+    /// The observing output failed: later records count `output_failed`.
+    failed: bool,
+    entries: rtrb::Producer<Entry>,
     payload: rtrb::Producer<u8>,
     shared: Arc<Shared>,
 }
@@ -150,7 +160,7 @@ pub(crate) struct Observer {
 /// Consumer side: `Send + 'static`, independent of the capture owner. It
 /// keeps the ring's external reservation alive while it exists.
 pub struct ObserverReader {
-    entries: rtrb::Consumer<CapturedRecord>,
+    entries: rtrb::Consumer<Entry>,
     payload: rtrb::Consumer<u8>,
     shared: Arc<Shared>,
 }
@@ -162,7 +172,7 @@ pub(crate) fn reservation_bytes(config: &ObserverConfig) -> Option<usize> {
     config
         .ring_records
         .checked_add(CONTROL_SLOTS)?
-        .checked_mul(size_of::<CapturedRecord>())?
+        .checked_mul(size_of::<Entry>())?
         .checked_add(config.ring_bytes)?
         .checked_add(2 * size_of::<rtrb::RingBuffer<u8>>())?
         .checked_add(size_of::<Shared>() + 2 * size_of::<usize>())?
@@ -188,6 +198,7 @@ impl Observer {
                 id: config.id,
                 copy_bytes_per_turn: config.copy_bytes_per_turn,
                 enabled: config.enabled,
+                failed: false,
                 entries,
                 payload,
                 shared: Arc::clone(&shared),
@@ -202,6 +213,15 @@ impl Observer {
     pub(crate) fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
+    /// The observing output failed for good (MS-013 §5.4 감독 정산 ①):
+    /// nothing more is copied.
+    pub(crate) fn set_failed(&mut self) {
+        self.failed = true;
+    }
+    /// Records copied so far; exact on the dispatcher thread.
+    pub(crate) fn copied_records(&self) -> u64 {
+        self.shared.stats.copied.records.load(Ordering::Relaxed)
+    }
     /// Exact on the dispatcher thread, the only writer.
     pub(crate) fn counts(&self) -> ObserverCounts {
         self.shared.stats.counts()
@@ -212,10 +232,15 @@ impl Observer {
         &mut self,
         record: &CapturedRecord,
         bytes: &[u8],
+        original: bool,
         turn_bytes: &mut usize,
     ) {
         let len = bytes.len();
         let stats = &self.shared.stats;
+        if self.failed {
+            stats.record(&stats.output_failed, len);
+            return;
+        }
         if !self.enabled {
             stats.record(&stats.switched_off, len);
             return;
@@ -241,7 +266,14 @@ impl Observer {
             chunk.commit_all();
         }
         // The payload is published first; the entry makes it visible.
-        if self.entries.push(*record).is_err() {
+        if self
+            .entries
+            .push(Entry {
+                record: *record,
+                original,
+            })
+            .is_err()
+        {
             // Unreachable: free slots were checked above and only we push.
             stats.record(&stats.ring_full, len);
             return;
@@ -258,7 +290,7 @@ impl ObserverReader {
         &mut self,
         out: &mut [u8],
     ) -> Result<Option<ObservedRecord>, ObserverReadError> {
-        let Ok(&record) = self.entries.peek() else {
+        let Ok(&Entry { record, original }) = self.entries.peek() else {
             return Ok(None);
         };
         let len = record.payload_len;
@@ -276,7 +308,11 @@ impl ObserverReader {
             chunk.commit_all();
         }
         let _ = self.entries.pop();
-        Ok(Some(ObservedRecord { record, len }))
+        Ok(Some(ObservedRecord {
+            record,
+            len,
+            original,
+        }))
     }
     /// A consistent L1 snapshot taken while the dispatcher may be running:
     /// it always satisfies `is_conserved()`. When three attempts meet an
@@ -291,6 +327,13 @@ impl ObserverReader {
             None => self.shared.load_last(),
         }
     }
+    /// A handle on the L1 counters for other readers (facade `Health`).
+    #[cfg(feature = "remote")]
+    pub(crate) fn stats(&self) -> ObserverStats {
+        ObserverStats {
+            shared: Arc::clone(&self.shared),
+        }
+    }
     /// Records and payload bytes still in the ring. A sample of two rings:
     /// while the dispatcher runs, `bytes` can include the payload of an
     /// entry not yet published; `records` counts published entries only.
@@ -299,5 +342,21 @@ impl ObserverReader {
             records: self.entries.slots() as u64,
             bytes: self.payload.slots() as u64,
         }
+    }
+}
+
+#[cfg(feature = "remote")]
+/// L1 counters for readers other than the ring reader. It keeps the ring's
+/// external reservation until dropped, which only delays its return.
+#[derive(Clone)]
+pub(crate) struct ObserverStats {
+    shared: Arc<Shared>,
+}
+#[cfg(feature = "remote")]
+impl ObserverStats {
+    /// A consistent snapshot, or `None` when three attempts met an update.
+    /// It does not touch the reader's own last-snapshot cache.
+    pub(crate) fn snapshot(&self) -> Option<ObserverCounts> {
+        self.shared.stats.snapshot()
     }
 }

@@ -438,9 +438,22 @@ fn run(
         .collect();
     let control = ControlOwner::new(config.plan, core.control(), config.control, config.origin)?;
     let mut router = Router::new(config.plan, consumers, routing)?;
-    // The network output's ring reader. Until its thread exists (TASK-050
-    // S2) nothing drains it, so copies count as `ring_full` once it fills.
-    let _network = router.take_observer();
+    // The network output's thread drains the copy ring into the hub.
+    let largest = config
+        .plan
+        .config()
+        .producers
+        .iter()
+        .map(|p| {
+            p.small
+                .slot_bytes
+                .max(p.raw.as_ref().map_or(0, |r| r.slot_bytes))
+        })
+        .max()
+        .unwrap_or(0);
+    let mut network = remote.network(router.take_observer(), largest, config.flags)?;
+    // A failed network output is sealed once its ledger is free (RV-270).
+    let mut sealing = false;
     let (mut logs, directories) = open_logs(&router, config)?;
     let completion = core.completion().ok_or(StartError::InvalidBudget)?;
     let producers = core.producers();
@@ -548,9 +561,24 @@ fn run(
                     &mut || acknowledge(core, held, mailboxes),
                     ns(config.origin, now),
                 );
+                let copied = dispatcher.observer_copied();
                 let turn = dispatcher.turn(now, &mut events)?;
                 if let Some(fault) = turn.fault {
                     return Err(StartError::Routing(fault));
+                }
+                // Wake the network thread once, only after a turn that copied (K11).
+                if dispatcher.observer_copied() != copied {
+                    network.wake();
+                }
+                if !sealing && network.failed() {
+                    // Only that output stops: later copies are output_failed.
+                    dispatcher.set_observer_failed();
+                    config.flags.network_failed.store(true, Ordering::Release);
+                    sealing = true;
+                }
+                if sealing {
+                    let copied = dispatcher.observer_counts().map(|c| c.copied);
+                    sealing = !network.seal(copied.unwrap_or_default());
                 }
                 control.poll(now)?;
                 if config.flags.worker_failed.load(Ordering::Acquire) {
@@ -664,7 +692,9 @@ fn run(
         })
         .map(|(report, reply)| {
             // IO threads are joined here; finish errors are already flagged.
-            // The listener closes before Closed is reported.
+            // The network thread drains the ring after the last copy, then
+            // the listener closes before Closed is reported.
+            network.finish();
             remote.stop();
             let report = facade_report(report, &control, producers, mailboxes, config);
             if let Some(reply) = reply {
@@ -1246,7 +1276,7 @@ mod tests {
             let store = FileStore::new(&temp.0, &budget, probe).unwrap();
             let mut log =
                 SegmentLog::new(budget, d.writer, channels, d.retention[0], store, 0).unwrap();
-            let flags = Shared::new(1, false);
+            let flags = Shared::new(1, false, Duration::from_secs(1));
             router.scope(|mut dispatch, mut outputs| {
                 let now = Instant::now();
                 let metadata = RecordMetadata {

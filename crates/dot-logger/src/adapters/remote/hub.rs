@@ -1,3 +1,4 @@
+use super::ledger::{self, Ledger, Published, Snapshot, Step};
 use super::types::*;
 use crate::{
     completion::{Boundary, CompletionError, Update},
@@ -28,6 +29,10 @@ pub(crate) struct Shared {
     subs: Mutex<Registry>,
     pub commands: mpsc::Sender<Command>,
     pub command_permits: Arc<Semaphore>,
+    /// L2/L3 accounting; taken before the registry and any subscription
+    /// state (lock order ledger → registry → state).
+    ledger: Mutex<Ledger>,
+    published: Published,
     _reservation: Reservation,
 }
 struct Registry {
@@ -148,6 +153,11 @@ pub(crate) struct Subscription {
     records: usize,
     bytes: usize,
     age: std::time::Duration,
+    /// Ledger slot (accounting hubs).
+    slot: usize,
+    /// Set once, under the ledger lock, when the end was counted. A dropped
+    /// handle whose end is already counted takes no lock.
+    ended: AtomicBool,
     state: Mutex<SubState>,
 }
 struct SubState {
@@ -159,6 +169,20 @@ struct SubState {
     waker: Option<Waker>,
     last_mono: Option<u64>,
 }
+/// One copy to queue on a subscription.
+struct Queued<'a> {
+    record: crate::capture::CapturedRecord,
+    payload: &'a [u8],
+    original: bool,
+    generation: u64,
+}
+/// Result of offering one ring item's copy to a subscription.
+enum Offered {
+    Queued(PendingAck),
+    Overflow(PendingAck),
+    TooLarge,
+    Closed,
+}
 pub(crate) enum Event {
     Chunk(Chunk),
     Gap {
@@ -169,47 +193,69 @@ pub(crate) enum Event {
 }
 impl Subscription {
     pub fn close(&self) {
+        if self.ended.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut ledger) = self.shared.ledger.lock() else {
+            return;
+        };
         if let Ok(mut s) = self.state.lock() {
-            s.closed = true;
-            for t in s.records.drain(..) {
-                let _ = t
-                    .status
-                    .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+            self.end(&mut s, &mut ledger);
+        }
+        ledger.publish(&self.shared.published);
+    }
+    /// End this stream: queued and partly sent copies are `cut`, sent ones
+    /// awaiting ACK are `unacked`. Once only, under the ledger lock.
+    fn end(&self, s: &mut SubState, ledger: &mut Ledger) {
+        s.closed = true;
+        for t in s.records.drain(..) {
+            let _ = t
+                .status
+                .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+            if !self.ended.load(Ordering::Relaxed) {
+                let step = if t.sent { Step::Unacked } else { Step::Cut };
+                ledger.step(self.slot, step, t.chunk.data.len());
             }
-            s.used = 0;
-            if let Some(w) = s.waker.take() {
-                w.wake();
-            }
+        }
+        s.used = 0;
+        if !self.ended.swap(true, Ordering::AcqRel) {
+            ledger.end(self.slot);
+        }
+        if let Some(w) = s.waker.take() {
+            w.wake();
         }
     }
-    fn expire(s: &mut SubState, now: Instant) {
+    fn expire(&self, s: &mut SubState, ledger: &mut Ledger, now: Instant) {
         if s.records.iter().any(|t| now >= t.expires) {
-            s.closed = true;
-            for t in &s.records {
-                let _ = t
-                    .status
-                    .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
-            }
-            // Wake the waiting stream so it ends now with Gone, as `close`
+            // A lapsed lease ends the stream now with Gone, as `close`
             // does, not at a later record's timer (REV-071 RV-178).
-            if let Some(w) = s.waker.take() {
-                w.wake();
-            }
+            self.end(s, ledger);
+            return;
         }
+        // Copies dropped by `discard_generations` leave the queue here.
+        let slot = self.slot;
+        let counting = !self.ended.load(Ordering::Relaxed);
         s.records.retain(|t| {
-            if now >= t.expires {
-                let _ = t
-                    .status
-                    .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+            let keep = t.status.load(Ordering::Acquire) == 0;
+            if !keep && counting {
+                let step = if t.sent { Step::Unacked } else { Step::Cut };
+                ledger.step(slot, step, t.chunk.data.len());
             }
-            t.status.load(Ordering::Acquire) == 0
+            keep
         });
         s.used = s.records.iter().map(|t| t.chunk.data.len()).sum();
     }
     pub fn next(&self, waker: &Waker) -> Result<Option<Event>, RemoteError> {
+        let mut ledger = self
+            .shared
+            .ledger
+            .lock()
+            .map_err(|_| RemoteError::Transport)?;
         let mut s = self.state.lock().map_err(|_| RemoteError::Transport)?;
-        Self::expire(&mut s, Instant::now());
+        self.expire(&mut s, &mut ledger, Instant::now());
         if s.closed || self.shared.closed.load(Ordering::Acquire) {
+            drop(s);
+            ledger.publish(&self.shared.published);
             return Err(RemoteError::Gone);
         }
         if let Some(i) = s.records.iter().position(|t| !t.sent) {
@@ -233,6 +279,11 @@ impl Subscription {
             };
             t.offset = end;
             t.sent = end == t.chunk.data.len();
+            if t.sent {
+                // `queued`/`partial` → `sent`: the last chunk is handed over.
+                ledger.step(self.slot, Step::Sent, t.chunk.data.len());
+                ledger.publish(&self.shared.published);
+            }
             return Ok(Some(Event::Chunk(chunk)));
         }
         if let Some((first, last)) = s.gap.take() {
@@ -249,8 +300,33 @@ impl Subscription {
         if peer != self.peer {
             return Err(RemoteError::PermissionDenied);
         }
+        let mut ledger = self
+            .shared
+            .ledger
+            .lock()
+            .map_err(|_| RemoteError::Transport)?;
         let mut s = self.state.lock().map_err(|_| RemoteError::Transport)?;
-        Self::expire(&mut s, Instant::now());
+        self.expire(&mut s, &mut ledger, Instant::now());
+        let result = Self::settle_ack(&mut s, ack);
+        let result = match result {
+            Ok((bytes, true)) => {
+                ledger.step(self.slot, Step::Acked, bytes);
+                Ok(())
+            }
+            // Its observer already called it Unknown (lease) while we removed it.
+            Ok((bytes, false)) => {
+                ledger.step(self.slot, Step::Unacked, bytes);
+                Err(RemoteError::Gone)
+            }
+            Err(error) => Err(error),
+        };
+        drop(s);
+        ledger.publish(&self.shared.published);
+        result
+    }
+    /// Remove an acknowledged sent copy: its payload length and whether the
+    /// ACK won against an expiry observed through its `PendingAck`.
+    fn settle_ack(s: &mut SubState, ack: Ack) -> Result<(usize, bool), RemoteError> {
         if s.closed {
             return Err(RemoteError::Gone);
         }
@@ -266,10 +342,11 @@ impl Subscription {
         }
         let t = s.records.remove(i).ok_or(RemoteError::Gone)?;
         s.used -= t.chunk.data.len();
-        t.status
+        let won = t
+            .status
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| RemoteError::Gone)?;
-        Ok(())
+            .is_ok();
+        Ok((t.chunk.data.len(), won))
     }
 }
 impl Drop for Subscription {
@@ -283,12 +360,38 @@ impl RemoteHub {
         budget: &QueryBudget,
         limits: RemoteLimits,
     ) -> Result<(Self, CommandInbox), RemoteError> {
-        let bytes = limits.reservation()?;
+        Self::build(budget, limits, false)
+    }
+    /// A hub that counts every network output transition (MS-013 §5.4). It
+    /// also reserves the ledger (`ledger_bytes`).
+    pub(crate) fn accounting(
+        budget: &QueryBudget,
+        limits: RemoteLimits,
+    ) -> Result<(Self, CommandInbox), RemoteError> {
+        Self::build(budget, limits, true)
+    }
+    /// External bytes `accounting` reserves beyond `limits.reservation()`.
+    pub(crate) fn ledger_bytes(limits: &RemoteLimits) -> Result<usize, RemoteError> {
+        ledger::ledger_bytes(limits.subscriptions).ok_or(RemoteError::Limit)
+    }
+    fn build(
+        budget: &QueryBudget,
+        limits: RemoteLimits,
+        accounting: bool,
+    ) -> Result<(Self, CommandInbox), RemoteError> {
+        let mut bytes = limits.reservation()?;
+        if accounting {
+            bytes = bytes
+                .checked_add(Self::ledger_bytes(&limits)?)
+                .ok_or(RemoteError::Limit)?;
+        }
         let reservation = budget.reserve(bytes).map_err(|_| RemoteError::Limit)?;
         let (commands, receiver) = mpsc::channel(limits.commands);
         let permits = Arc::new(Semaphore::new(limits.commands));
         let slots = Vec::with_capacity(limits.subscriptions);
         let shared = Arc::new(Shared {
+            ledger: crate::sync::warm_mutex(Ledger::new(limits.subscriptions, accounting)),
+            published: Published::new(limits.subscriptions, accounting),
             limits,
             closed: AtomicBool::new(false),
             subs: crate::sync::warm_mutex(Registry { next: 1, slots }),
@@ -296,6 +399,9 @@ impl RemoteHub {
             command_permits: permits,
             _reservation: reservation,
         });
+        if let Ok(ledger) = shared.ledger.lock() {
+            ledger.publish(&shared.published);
+        }
         Ok((Self { shared }, CommandInbox { receiver }))
     }
     /// Copy active subscription identities into bounded host storage.
@@ -334,17 +440,29 @@ impl RemoteHub {
         {
             return Err(RemoteError::InvalidInput);
         }
+        // The join fence: a ring item started after this point targets it.
+        let mut ledger = self
+            .shared
+            .ledger
+            .lock()
+            .map_err(|_| RemoteError::Transport)?;
+        if ledger.sealed || self.shared.closed.load(Ordering::Acquire) {
+            return Err(RemoteError::Gone);
+        }
         let mut r = self
             .shared
             .subs
             .lock()
             .map_err(|_| RemoteError::Transport)?;
         r.slots.retain(|s| s.strong_count() > 0);
-        if r.slots.len() >= l.subscriptions {
+        // An accounting hub admits by its own active count, so a handle being
+        // dropped still holds its slot until its end is counted.
+        if r.slots.len() >= l.subscriptions || ledger.active() >= l.subscriptions {
             return Err(RemoteError::Limit);
         }
         let id = r.next;
         r.next = r.next.checked_add(1).ok_or(RemoteError::Limit)?;
+        let slot = ledger.join(id, filter).ok_or(RemoteError::Limit)?;
         let sub = Arc::new(Subscription {
             id,
             peer,
@@ -353,6 +471,8 @@ impl RemoteHub {
             records,
             bytes,
             age,
+            slot,
+            ended: AtomicBool::new(false),
             state: crate::sync::warm_mutex(SubState {
                 next: 1,
                 records: VecDeque::with_capacity(records),
@@ -364,8 +484,12 @@ impl RemoteHub {
             }),
         });
         r.slots.push(Arc::downgrade(&sub));
+        drop(r);
+        ledger.publish(&self.shared.published);
         Ok(sub)
     }
+    /// Registry lookup only. Call it before taking the ledger, so the handle
+    /// is dropped after the ledger guard.
     fn find(&self, id: u64) -> Result<Arc<Subscription>, RemoteError> {
         self.shared
             .subs
@@ -376,6 +500,76 @@ impl RemoteHub {
             .filter_map(Weak::upgrade)
             .find(|s| s.id == id)
             .ok_or(RemoteError::Gone)
+    }
+    /// Queue one copy, or apply the overflow policy. The caller holds the
+    /// ledger and has checked filters and the record limit.
+    fn enqueue(
+        &self,
+        sub: &Subscription,
+        s: &mut SubState,
+        ledger: &mut Ledger,
+        copy: Queued<'_>,
+    ) -> Result<Offered, RemoteError> {
+        let Queued {
+            record,
+            payload,
+            original,
+            generation,
+        } = copy;
+        let now = Instant::now();
+        let expires = now.checked_add(sub.age).ok_or(RemoteError::Limit)?;
+        sub.expire(s, ledger, now);
+        if s.closed || self.shared.closed.load(Ordering::Acquire) {
+            return Ok(Offered::Closed);
+        }
+        if ledger.accounting() && payload.len() > sub.bytes {
+            // Can never fit this stream: not a window overflow.
+            return Ok(Offered::TooLarge);
+        }
+        let status = Arc::new(AtomicU8::new(0));
+        let pending = PendingAck {
+            state: status.clone(),
+            expires,
+            _shared: self.shared.clone(),
+        };
+        let transfer = s.next;
+        s.next = s.next.checked_add(1).ok_or(RemoteError::Limit)?;
+        let overflow = s.gap.is_some()
+            || s.records.len() >= sub.records
+            || payload.len() > sub.bytes.saturating_sub(s.used);
+        if overflow {
+            match sub.filter.overflow {
+                OverflowPolicy::Gap => {
+                    status.store(3, Ordering::Release);
+                    s.gap = Some(
+                        s.gap
+                            .map_or((transfer, transfer), |(first, _)| (first, transfer)),
+                    );
+                }
+                OverflowPolicy::Disconnect => {
+                    status.store(2, Ordering::Release);
+                    sub.end(s, ledger);
+                }
+            }
+        } else {
+            let chunk = Chunk::single(sub.id, transfer, generation, record, payload, original);
+            s.records.push_back(Transfer {
+                chunk,
+                offset: 0,
+                sent: false,
+                expires,
+                status,
+            });
+            s.used += payload.len();
+        }
+        if let Some(w) = s.waker.take() {
+            w.wake();
+        }
+        Ok(if overflow {
+            Offered::Overflow(pending)
+        } else {
+            Offered::Queued(pending)
+        })
     }
     /// Offer one copy on the general path. Raw opt-out/filter mismatch returns
     /// Unsupported without consuming capacity. Overflow affects this stream only.
@@ -394,75 +588,160 @@ impl RemoteHub {
             return Err(RemoteError::InvalidInput);
         }
         let sub = self.find(subscription)?;
-        if (original && !sub.filter.originals)
-            || sub
-                .filter
-                .channel
-                .is_some_and(|c| c != record.metadata.channel_id)
-            || record.metadata.level < sub.filter.minimum_level
-        {
+        if !ledger::passes(&sub.filter, &record, original) {
             return Err(RemoteError::Unsupported);
         }
-        let now = Instant::now();
-        let expires = now.checked_add(sub.age).ok_or(RemoteError::Limit)?;
-        let status = Arc::new(AtomicU8::new(0));
-        let pending = PendingAck {
-            state: status.clone(),
-            expires,
-            _shared: self.shared.clone(),
-        };
+        let mut ledger = self
+            .shared
+            .ledger
+            .lock()
+            .map_err(|_| RemoteError::Transport)?;
         let mut s = sub.state.lock().map_err(|_| RemoteError::Transport)?;
-        Subscription::expire(&mut s, now);
-        if s.closed || self.shared.closed.load(Ordering::Acquire) {
+        let copy = Queued {
+            record,
+            payload,
+            original,
+            generation,
+        };
+        let result = self.enqueue(&sub, &mut s, &mut ledger, copy);
+        drop(s);
+        ledger.publish(&self.shared.published);
+        drop(ledger);
+        match result? {
+            Offered::Queued(p) | Offered::Overflow(p) => Ok(p),
+            Offered::TooLarge | Offered::Closed => Err(RemoteError::Gone),
+        }
+    }
+    /// Item start (MS-013 §5.4 ①): every active subscription is targeted,
+    /// filtered ones settle now, and the ids still owed an offer are written
+    /// to `owed`. `Err(Gone)` once sealed: nothing is counted.
+    pub(crate) fn begin_item(
+        &self,
+        record: &crate::capture::CapturedRecord,
+        original: bool,
+        owed: &mut [u64],
+    ) -> Result<usize, RemoteError> {
+        let mut ledger = self
+            .shared
+            .ledger
+            .lock()
+            .map_err(|_| RemoteError::Transport)?;
+        if ledger.sealed {
             return Err(RemoteError::Gone);
         }
-        let transfer = s.next;
-        s.next = s.next.checked_add(1).ok_or(RemoteError::Limit)?;
-        if s.gap.is_some()
-            || s.records.len() >= sub.records
-            || payload.len() > sub.bytes.saturating_sub(s.used)
-        {
-            match sub.filter.overflow {
-                OverflowPolicy::Gap => {
-                    status.store(3, Ordering::Release);
-                    s.gap = Some(
-                        s.gap
-                            .map_or((transfer, transfer), |(first, _)| (first, transfer)),
-                    );
-                }
-                OverflowPolicy::Disconnect => {
-                    s.closed = true;
-                    status.store(2, Ordering::Release);
-                    for t in s.records.drain(..) {
-                        let _ =
-                            t.status
-                                .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+        let count = ledger.begin(record, original, record.payload_len, owed);
+        ledger.publish(&self.shared.published);
+        Ok(count)
+    }
+    /// Offer the current item to one owed subscription (§5.4 ②). Whatever
+    /// the outcome, it is counted and the entry settles in one lock section;
+    /// a stream that already ended stays owed until the item ends.
+    pub(crate) fn offer_item(
+        &self,
+        subscription: u64,
+        record: crate::capture::CapturedRecord,
+        payload: &[u8],
+        original: bool,
+    ) -> Result<(), RemoteError> {
+        // A missing handle is an ended stream: its entry becomes not_offered.
+        let Ok(sub) = self.find(subscription) else {
+            return Ok(());
+        };
+        let mut ledger = self
+            .shared
+            .ledger
+            .lock()
+            .map_err(|_| RemoteError::Transport)?;
+        if ledger.sealed {
+            return Err(RemoteError::Gone);
+        }
+        let Some((slot, bytes)) = ledger.owed(subscription) else {
+            return Ok(());
+        };
+        let step = if payload.len() > self.shared.limits.record_bytes {
+            Some(Step::TooLarge)
+        } else {
+            match sub.state.lock() {
+                Err(_) => Some(Step::AdapterFailed),
+                Ok(mut s) => {
+                    match self.enqueue(
+                        &sub,
+                        &mut s,
+                        &mut ledger,
+                        Queued {
+                            record,
+                            payload,
+                            original,
+                            generation: 1,
+                        },
+                    ) {
+                        Ok(Offered::Queued(_)) => Some(Step::Enqueued),
+                        Ok(Offered::Overflow(_)) => Some(Step::Gap),
+                        Ok(Offered::TooLarge) => Some(Step::TooLarge),
+                        Ok(Offered::Closed) => None,
+                        Err(_) => Some(Step::AdapterFailed),
                     }
-                    s.used = 0;
                 }
             }
-        } else {
-            let chunk = Chunk::single(
-                subscription,
-                transfer,
-                generation,
-                record,
-                payload,
-                original,
-            );
-            s.records.push_back(Transfer {
-                chunk,
-                offset: 0,
-                sent: false,
-                expires,
-                status,
-            });
-            s.used += payload.len();
+        };
+        if let Some(step) = step {
+            ledger.step(slot, step, bytes);
+            ledger.settle(subscription);
         }
-        if let Some(w) = s.waker.take() {
-            w.wake();
+        ledger.publish(&self.shared.published);
+        Ok(())
+    }
+    /// Item end (§5.4 ③): copies still owed become `not_offered`.
+    pub(crate) fn end_item(&self) -> Result<(), RemoteError> {
+        let mut ledger = self
+            .shared
+            .ledger
+            .lock()
+            .map_err(|_| RemoteError::Transport)?;
+        if ledger.sealed {
+            return Err(RemoteError::Gone);
         }
-        Ok(pending)
+        ledger.finish();
+        ledger.publish(&self.shared.published);
+        Ok(())
+    }
+    /// Supervisor's seal (§5.4 감독 정산 ②~④), one ledger section taken with
+    /// `try_lock`: end every stream, settle the open item's owed copies as
+    /// `not_offered`, count originals no item start took as `abandoned` up to
+    /// the fixed L1 `copied`, and publish. Later network or remote thread
+    /// transitions change nothing. `false` when the ledger was busy (retry
+    /// next turn); repeating it changes nothing.
+    pub(crate) fn try_seal(&self, copied: crate::routing::Volume) -> bool {
+        let mut ledger = match self.shared.ledger.try_lock() {
+            Ok(ledger) => ledger,
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        };
+        // Streams end and no new one joins (`sealed`); management requests
+        // on the same listener keep working while the logger runs.
+        ledger.sealed = true;
+        self.end_all(&mut ledger);
+        ledger.finish();
+        ledger.abandon(copied);
+        ledger.publish(&self.shared.published);
+        true
+    }
+    /// End every registered stream under the held ledger. Each handle's end
+    /// is counted before the temporary handle drops, so its `Drop` takes no lock.
+    fn end_all(&self, ledger: &mut Ledger) {
+        if let Ok(r) = self.shared.subs.lock() {
+            for sub in r.slots.iter().filter_map(Weak::upgrade) {
+                if let Ok(mut s) = sub.state.lock() {
+                    sub.end(&mut s, ledger);
+                } else {
+                    sub.ended.store(true, Ordering::Release);
+                }
+            }
+        }
+    }
+    /// The published L2/L3 counters, without the ledger lock (§5.4 Health).
+    pub(crate) fn counts(&self) -> Snapshot {
+        self.shared.published.snapshot()
     }
     /// Keep a real routing guard until receiver ACK/Unknown can be published.
     /// Failure returns the unchanged delivery for explicit host handling.
@@ -495,6 +774,11 @@ impl RemoteHub {
         generation: u64,
     ) -> Result<(), RemoteError> {
         let sub = self.find(subscription)?;
+        let mut ledger = self
+            .shared
+            .ledger
+            .lock()
+            .map_err(|_| RemoteError::Transport)?;
         let mut s = sub.state.lock().map_err(|_| RemoteError::Transport)?;
         for t in &s.records {
             if t.chunk.generation != generation {
@@ -503,7 +787,9 @@ impl RemoteHub {
                     .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
             }
         }
-        Subscription::expire(&mut s, Instant::now());
+        sub.expire(&mut s, &mut ledger, Instant::now());
+        drop(s);
+        ledger.publish(&self.shared.published);
         Ok(())
     }
     #[cfg(test)]
@@ -561,10 +847,19 @@ impl RemoteHub {
     /// commands/actual IO still retain their permits until the host drops them.
     pub fn close(&self) {
         self.shared.closed.store(true, Ordering::Release);
-        if let Ok(r) = self.shared.subs.lock() {
-            for s in r.slots.iter().filter_map(Weak::upgrade) {
-                s.close();
-            }
+        if let Ok(mut ledger) = self.shared.ledger.lock() {
+            self.end_all(&mut ledger);
+            ledger.publish(&self.shared.published);
         }
+    }
+}
+#[cfg(test)]
+impl Shared {
+    #[allow(clippy::unwrap_used)]
+    pub(crate) fn ledger_for_test(&self) -> std::sync::MutexGuard<'_, Ledger> {
+        self.ledger.lock().unwrap()
+    }
+    pub(crate) fn published_for_test(&self) -> &Published {
+        &self.published
     }
 }

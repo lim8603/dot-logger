@@ -139,6 +139,8 @@ pub struct ObservedRecord {
     pub record: crate::capture::CapturedRecord,
     /// Payload bytes written to the caller's buffer.
     pub len: usize,
+    /// The payload is a raw original (writer raw pool), not a small record.
+    pub original: bool,
 }
 
 /// Observer ring read failure; the entry stays in the ring.

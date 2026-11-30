@@ -13,6 +13,51 @@ use crate::telemetry::Telemetry;
 #[cfg(feature = "remote")]
 pub(crate) use imp::{Runtime, default_limits};
 
+/// The network output thread (MS-013 §4, TASK-050 S2), or nothing.
+#[derive(Default)]
+pub(crate) struct Network {
+    #[cfg(feature = "remote")]
+    imp: Option<imp::NetworkThread>,
+}
+
+impl Network {
+    /// Wake the thread after a turn that copied records (K11).
+    pub(crate) fn wake(&self) {
+        #[cfg(feature = "remote")]
+        if let Some(n) = &self.imp {
+            n.wake();
+        }
+    }
+    /// One host turn of supervision: `true` once the thread ended without
+    /// being asked to (panic or a fault). The host then stops copying and
+    /// seals the hub (MS-013 §5.4 감독 정산).
+    pub(crate) fn failed(&mut self) -> bool {
+        #[cfg(feature = "remote")]
+        if let Some(n) = self.imp.as_mut() {
+            return n.failed();
+        }
+        false
+    }
+    /// Settle the hub for a failed thread; `true` once sealed (retry each
+    /// turn while the ledger is busy, RV-270).
+    #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
+    pub(crate) fn seal(&self, copied: crate::routing::Volume) -> bool {
+        #[cfg(feature = "remote")]
+        if let Some(n) = &self.imp {
+            return n.hub.try_seal(copied);
+        }
+        true
+    }
+    /// Ask the thread to drain the ring and end, then join it. Call after
+    /// the last dispatch. Idempotent.
+    pub(crate) fn finish(&mut self) {
+        #[cfg(feature = "remote")]
+        if let Some(n) = self.imp.as_mut() {
+            n.finish();
+        }
+    }
+}
+
 /// The running remote server, or nothing.
 #[derive(Default)]
 pub(crate) struct Remote {
@@ -68,6 +113,32 @@ impl Remote {
         }
     }
 
+    /// Start the network output thread on the reader of the copy ring.
+    /// `buffer` fits the largest record.
+    #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
+    pub(crate) fn network(
+        &self,
+        reader: Option<crate::routing::ObserverReader>,
+        buffer: usize,
+        status: &super::health::Shared,
+    ) -> Result<Network, super::StartError> {
+        #[cfg(feature = "remote")]
+        if let (Some(reader), Some(runtime)) = (reader, self.runtime.as_ref()) {
+            return Ok(Network {
+                imp: Some(imp::NetworkThread::start(
+                    reader,
+                    &runtime.ledger,
+                    runtime.hub.clone(),
+                    runtime.subscriptions,
+                    buffer,
+                    runtime.cpus.clone(),
+                    status,
+                )?),
+            });
+        }
+        Ok(Network::default())
+    }
+
     /// Close subscriptions, stop the listener and join its thread. Idempotent.
     pub(crate) fn stop(&mut self) {
         #[cfg(feature = "remote")]
@@ -110,6 +181,12 @@ mod imp {
     use std::thread::JoinHandle;
     use std::time::Duration;
 
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::routing::ObserverReader;
+
+    use super::super::health::Shared;
     use crate::adapters::remote::{
         CommandInbox, ManagementReply, ManagementRequest, RemoteError, RemoteHub, RemoteLimits,
         RemoteServer, ServerConfig,
@@ -159,6 +236,169 @@ mod imp {
         }
     }
 
+    /// Fallback wait of the network thread; the host's wake is the signal.
+    const NETWORK_IDLE: Duration = Duration::from_secs(1);
+
+    /// Owner of the network output thread.
+    pub(crate) struct NetworkThread {
+        pub(crate) hub: RemoteHub,
+        thread: Option<JoinHandle<()>>,
+        handle: std::thread::Thread,
+        stop: Arc<AtomicBool>,
+        failed: bool,
+    }
+
+    impl NetworkThread {
+        pub(crate) fn start(
+            mut reader: ObserverReader,
+            ledger: &QueryBudget,
+            hub: RemoteHub,
+            subscriptions: usize,
+            buffer: usize,
+            cpus: Option<(Vec<usize>, Requirement)>,
+            status: &Shared,
+        ) -> Result<Self, StartError> {
+            let stop = Arc::new(AtomicBool::new(false));
+            let stats = reader.stats();
+            #[cfg(test)]
+            let fault = Arc::clone(&status.network_fault);
+            // The record buffer, planned in the external partition.
+            let reservation = ledger
+                .reserve(buffer)
+                .map_err(|_| StartError::InvalidBudget)?;
+            let (ready, started) = mpsc::sync_channel(1);
+            let thread = std::thread::Builder::new()
+                .name("dot-logger-network".into())
+                .stack_size(STACK_BYTES)
+                .spawn({
+                    let hub = hub.clone();
+                    let stop = Arc::clone(&stop);
+                    move || {
+                        let placed = match &cpus {
+                            None => None,
+                            Some((cpus, requirement)) => match pin_current(cpus) {
+                                Ok(()) => Some(true),
+                                Err(error) if *requirement == Requirement::Required => {
+                                    let _ = ready.send(Err(StartError::Io(error)));
+                                    return;
+                                }
+                                Err(_) => Some(false),
+                            },
+                        };
+                        let mut payload = vec![0u8; buffer];
+                        let mut owed = vec![0u64; subscriptions];
+                        let _ = ready.send(Ok(placed));
+                        drain(
+                            &mut reader,
+                            &hub,
+                            &stop,
+                            &mut payload,
+                            &mut owed,
+                            #[cfg(test)]
+                            &fault,
+                        );
+                        drop(payload);
+                        drop(reservation);
+                    }
+                })
+                .map_err(StartError::Io)?;
+            match started.recv() {
+                Ok(Ok(placed)) => {
+                    status.placed(placed);
+                    status.network(stats, hub.clone());
+                    Ok(Self {
+                        hub,
+                        handle: thread.thread().clone(),
+                        thread: Some(thread),
+                        stop,
+                        failed: false,
+                    })
+                }
+                Ok(Err(error)) => {
+                    let _ = thread.join();
+                    Err(error)
+                }
+                Err(_) => {
+                    let _ = thread.join();
+                    Err(StartError::WorkerFailed)
+                }
+            }
+        }
+        pub(crate) fn wake(&self) {
+            self.handle.unpark();
+        }
+        pub(crate) fn failed(&mut self) -> bool {
+            if !self.failed
+                && !self.stop.load(Ordering::Acquire)
+                && self.thread.as_ref().is_some_and(JoinHandle::is_finished)
+            {
+                if let Some(thread) = self.thread.take() {
+                    let _ = thread.join();
+                }
+                self.failed = true;
+            }
+            self.failed
+        }
+        pub(crate) fn finish(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            self.handle.unpark();
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    impl Drop for NetworkThread {
+        fn drop(&mut self) {
+            self.finish();
+        }
+    }
+
+    /// The thread body: take each ring item and account it through the hub
+    /// (item start, one offer per owed subscription, item end). It ends when
+    /// asked to after the ring is empty, or when the hub is sealed.
+    fn drain(
+        reader: &mut ObserverReader,
+        hub: &RemoteHub,
+        stop: &AtomicBool,
+        payload: &mut [u8],
+        owed: &mut [u64],
+        #[cfg(test)] fault: &AtomicBool,
+    ) {
+        loop {
+            // Read the stop request first: the host sets it after its last
+            // copy, so an empty ring seen afterwards stays empty.
+            let stopping = stop.load(Ordering::Acquire);
+            match reader.try_next(payload) {
+                Ok(Some(item)) => {
+                    #[cfg(test)]
+                    if fault.load(Ordering::Acquire) {
+                        panic!("injected network output fault");
+                    }
+                    let bytes = &payload[..item.len];
+                    let Ok(count) = hub.begin_item(&item.record, item.original, owed) else {
+                        return;
+                    };
+                    for &id in &owed[..count] {
+                        if hub
+                            .offer_item(id, item.record, bytes, item.original)
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    if hub.end_item().is_err() {
+                        return;
+                    }
+                }
+                Ok(None) if stopping => return,
+                Ok(None) => std::thread::park_timeout(NETWORK_IDLE),
+                // The buffer fits the largest record (`budget::derive`).
+                Err(_) => return,
+            }
+        }
+    }
+
     /// Longest wait for clients to close after the stop signal.
     const STOP_GRACE: Duration = Duration::from_secs(2);
 
@@ -167,6 +407,8 @@ mod imp {
         pub(crate) hub: RemoteHub,
         pub(crate) subscriptions: usize,
         pub(crate) address: SocketAddr,
+        pub(crate) cpus: Option<(Vec<usize>, Requirement)>,
+        pub(crate) ledger: QueryBudget,
         inbox: Option<CommandInbox>,
         operations: OperationsHost,
         session: u128,
@@ -183,9 +425,16 @@ mod imp {
             limits: RemoteLimits,
             session: u128,
             cpus: Option<(Vec<usize>, Requirement)>,
+            accounting: bool,
         ) -> Result<(Self, Option<bool>), StartError> {
             let subscriptions = limits.subscriptions;
-            let (hub, inbox) = RemoteHub::new(ledger, limits).map_err(StartError::Remote)?;
+            let (hub, inbox) = if accounting {
+                RemoteHub::accounting(ledger, limits)
+            } else {
+                RemoteHub::new(ledger, limits)
+            }
+            .map_err(StartError::Remote)?;
+            let kept = cpus.clone();
             let (ready, started) = mpsc::sync_channel(1);
             let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
             let serving = hub.clone();
@@ -246,6 +495,8 @@ mod imp {
                         hub,
                         subscriptions,
                         address,
+                        cpus: kept,
+                        ledger: ledger.clone(),
                         inbox: Some(inbox),
                         operations: OperationsHost::new(1).map_err(StartError::Remote)?,
                         session,

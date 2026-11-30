@@ -42,6 +42,8 @@ mod budget;
 mod event;
 mod health;
 mod host;
+#[cfg(feature = "remote")]
+mod network;
 mod output;
 mod preset;
 mod remote;
@@ -64,7 +66,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use crate::capture::Level;
 pub use budget::{Budget, EventWindow, Retention, WriterQuota};
 pub use event::{EventError, EventMark};
-pub use health::{Degradation, Failure, Health, HealthState, OutputHealth};
+pub use health::{Degradation, Durability, Failure, Health, HealthState, OutputHealth};
+#[cfg(feature = "remote")]
+pub use network::{NetworkHealth, RingCounts, SubscriptionCounts, SubscriptionReport};
 #[cfg(feature = "remote")]
 pub use output::NetworkOutput;
 pub use preset::{Preset, Sizing};
@@ -856,7 +860,14 @@ impl LoggerBuilder {
                         &budget::resolve(&budget, &quotas).ok_or(StartError::InvalidBudget)?,
                     ),
                 };
-                let reserve = limits.reservation().map_err(StartError::Remote)?;
+                let mut reserve = limits.reservation().map_err(StartError::Remote)?;
+                // The network output's hub also keeps the accounting ledger.
+                if network.is_some() {
+                    reserve = crate::adapters::remote::RemoteHub::ledger_bytes(&limits)
+                        .ok()
+                        .and_then(|ledger| reserve.checked_add(ledger))
+                        .ok_or(StartError::InvalidBudget)?;
+                }
                 Some((limits, reserve))
             }
         };
@@ -868,7 +879,8 @@ impl LoggerBuilder {
         #[cfg(feature = "remote")]
         if let Some((limits, reserve)) = &remote {
             extra.external_bytes = *reserve;
-            extra.threads = 1;
+            // The listener, and the network output's own thread.
+            extra.threads = if network.is_some() { 2 } else { 1 };
             extra.observer = network.map(|n| budget::RingSpec {
                 records: n.ring.map_or(limits.subscription_records, |r| r.0),
                 bytes: n.ring.map_or(limits.subscription_bytes, |r| r.1),
@@ -979,8 +991,14 @@ impl LoggerBuilder {
         let (remote_addr, remote_placed) = match remote {
             None => (None, None),
             Some((server, limits, _)) => {
-                let (runtime, placed) =
-                    remote::Runtime::start(&ledger, server, limits, session, derived.cpus.clone())?;
+                let (runtime, placed) = remote::Runtime::start(
+                    &ledger,
+                    server,
+                    limits,
+                    session,
+                    derived.cpus.clone(),
+                    observed,
+                )?;
                 let address = runtime.address;
                 running.runtime = Some(runtime);
                 running.observed = observed;
@@ -1051,7 +1069,11 @@ impl LoggerBuilder {
             #[cfg(feature = "tracing-adapter")]
             sink,
         };
-        let shared = Arc::new(Shared::new(self.outputs.file_count(), self.telemetry));
+        let shared = Arc::new(Shared::new(
+            self.outputs.file_count(),
+            self.telemetry,
+            derived.tuning.sync_every,
+        ));
         #[cfg(feature = "remote")]
         shared.placed(remote_placed);
         // One request channel per event output, served by its IO thread.

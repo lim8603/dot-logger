@@ -271,7 +271,7 @@ fn health_reports_overdue_sync_telemetry_age_and_remote_placement() {
     use crate::telemetry::{Observation, Sample, Unavailable};
     const S: u64 = 1_000_000_000;
     let overdue = Duration::from_secs(1);
-    let shared = Shared::new(1, true);
+    let shared = Shared::new(1, true, Duration::from_secs(1));
     let health = shared.health(S / 2, overdue);
     assert_eq!(health.state, HealthState::Running);
     assert_eq!(
@@ -640,4 +640,85 @@ fn routes_follow_the_default_path_and_named_selection() {
         .channel::<Pose>("default")
         .writer("w");
     assert_eq!(routes(only), vec![(vec![], Some(0))]);
+}
+
+/// TASK-050 S2 (MS-013 §5.4): a network output thread that dies is that
+/// output's failure only. The host stops copying (later records count
+/// `output_failed`), seals the hub so the item the thread took is
+/// `abandoned`, reports `Degraded(OutputLosing)`, and files keep recording.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_failed_network_thread_degrades_only_that_output() {
+    use super::{ChannelOptions, Degradation, NetworkOutput};
+    use crate::adapters::remote::ServerConfig;
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(16, 64)),
+        )
+        .file_output_named("f", &temp.0, Retention::ring(256 * MIB as u64))
+        .network_output(
+            "n",
+            NetworkOutput::new(ServerConfig {
+                enabled: true,
+                ..Default::default()
+            }),
+        )
+        .channel_with::<[u8]>("both", ChannelOptions::new().outputs_named(&["f", "n"]))
+        .writer("w")
+        .start()
+        .unwrap();
+    let both = logger.channel::<[u8]>("both").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let mut send = |n: usize| {
+        for _ in 0..n {
+            while writer.try_log(both, &[7u8; 4][..]).is_err() {
+                std::thread::yield_now();
+            }
+        }
+    };
+    let until = |what: &str, ok: &dyn Fn(&super::Health) -> bool| {
+        let begun = Instant::now();
+        loop {
+            let health = logger.health();
+            if ok(&health) {
+                return health;
+            }
+            assert!(
+                begun.elapsed() < Duration::from_secs(5),
+                "{what}: {health:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    send(1);
+    until("first item taken", &|h| {
+        h.network.as_ref().unwrap().ring.no_subscriber.records == 1
+    });
+    logger.shared.network_fault.store(true, Ordering::Release);
+    send(1);
+    let failed = until("output losing", &|h| {
+        h.state == HealthState::Degraded(Degradation::OutputLosing)
+            && h.network
+                .as_ref()
+                .is_some_and(|n| n.failed && n.ring.abandoned.records == 1)
+    });
+    let network = failed.network.unwrap();
+    assert!(network.ring.is_conserved(), "{network:?}");
+    assert_eq!(network.ring.ring_pending.records, 0);
+    send(3);
+    let later = until("output failed", &|h| {
+        h.network.as_ref().unwrap().observed.output_failed.records == 3
+    });
+    assert!(later.outputs.iter().all(|o| !o.failed), "{later:?}");
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("files close")
+    };
+    assert!(report.is_success(), "{report:?}");
+    drop(writer);
 }

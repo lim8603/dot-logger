@@ -2566,4 +2566,4 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - 회귀 시험: `ledger_tests::readers_get_fresh_snapshots_while_the_writer_is_busy` — 쓰기 스레드가 항목을 쉬지 않고 돌리는 동안 읽기 2,000회 모두 보존식 성립, fresh > 10 × stale. 6회 반복(CPU 1개 포함) Pass.
   - K14 부수 효과(release, EV-148과 같은 조건): hub 잠금 보유 3.2 → **2.0 µs/기록**, 네트워크 항목 3.3 → **2.3 µs**.
 - **회귀:** 1.96.0·1.85.0 각 **810 Pass**·5 ignored, Clippy(workspace all-features 두 Rust, dot-logger no-default·remote·remote+profiling), rustdoc `-D warnings`(core-only·all-features), fmt, 공개 표면 41/60(변형 `PlanWarning::Unused` 추가만 — diff 확인 뒤 bless). CI에 `dot-logger-network-heap` 시험 추가.
-- **CI:** 아래 커밋 push 뒤 기록.
+- **CI:** `f949b6c` run `46421455580` — 2026-11-30 #001 마감 때 진행 중(다음 세션에서 기록).

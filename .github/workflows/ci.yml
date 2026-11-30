@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       # Windows waits are coarse, so the ring and event tests take about 6
-      # minutes per feature combination there (8 min with the build, 18
+      # minutes per feature combination there (8 min with the build, 21
       # combinations): Windows splits the combinations across 3 parallel
       # shards. Every combination still runs on every OS and toolchain; the
       # other steps run once per OS and toolchain (shard 1 on Windows, which

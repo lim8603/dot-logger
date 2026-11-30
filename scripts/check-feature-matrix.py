@@ -42,6 +42,11 @@ def main():
         if features:
             command += ["--features", ",".join(features)]
         subprocess.run(command, check=True)
+        # Each combination builds the package's ~45 test executables under a
+        # new hash; keeping them all filled the Linux runner's disk once the
+        # combinations reached 21 (CI run 46398932358). Drop this package's
+        # artifacts and keep the dependency cache.
+        subprocess.run(cargo + ["clean", "--locked", "-p", "dot-logger"], check=True)
     if shard != shards - 1:
         print(f"TC-001: shard {args.shard}: {len(combinations[shard::shards])} of "
               f"{len(combinations)} combinations passed", flush=True)
@@ -67,7 +72,8 @@ def main():
     subprocess.run(cargo + ["run", "--locked", "-p", "dot-logger-api-consumer", "--features", "remote"], check=True)
     subprocess.run(cargo + ["test", "--locked", "-p", "dot-logger-rt-allocation", "--features", "remote"], check=True)
     print(f"TC-001: shard {args.shard}: {len(combinations[shard::shards])} of {len(combinations)} "
-          "combinations (16 feature combinations, calibrate alone and with all) and the "
+          "combinations (16 feature combinations, calibrate alone and with all, profiling "
+          "alone, with remote and with all) and the "
           "independent core consumer passed", flush=True)
 
 

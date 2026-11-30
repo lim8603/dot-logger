@@ -65,11 +65,25 @@ impl Network {
     }
     /// One host turn after the core closed: join an ended thread, and seal
     /// (settle) once it ended or, past the deadline, regardless (§5.9 3).
+    /// Once sealed, the loss file takes its last sample and its writer ends.
     #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
-    pub(crate) fn poll(&mut self, copied: crate::routing::Volume, past: bool) {
+    pub(crate) fn poll(&mut self, l1: crate::routing::ObserverCounts, past: bool) {
         #[cfg(feature = "remote")]
         if let Some(n) = self.imp.as_mut() {
-            n.poll(copied, past);
+            n.poll(l1, past);
+        }
+    }
+    /// One host turn while running: sample the loss counters for the loss
+    /// file when due (every 10 ms). `l1` is read only then.
+    #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
+    pub(crate) fn sample_loss(
+        &mut self,
+        now: std::time::Instant,
+        l1: impl FnOnce() -> Option<crate::routing::ObserverCounts>,
+    ) {
+        #[cfg(feature = "remote")]
+        if let Some(n) = self.imp.as_mut() {
+            n.sample_loss(now, l1);
         }
     }
     /// Counts final and thread joined; true without a network output.
@@ -118,6 +132,9 @@ pub(crate) struct Remote {
     /// copy observer's records, never the legacy file tap (MS-013 C5).
     #[cfg(feature = "remote")]
     pub(crate) observed: bool,
+    /// The network output's loss file (`NetworkOutput::loss_file`).
+    #[cfg(feature = "remote")]
+    pub(crate) loss_file: Option<(std::path::PathBuf, u64)>,
 }
 
 /// Copies written records to active subscriptions; held by one IO target.
@@ -172,9 +189,22 @@ impl Remote {
         reader: Option<crate::routing::ObserverReader>,
         buffer: usize,
         status: &super::health::Shared,
+        origin: std::time::Instant,
     ) -> Result<Network, super::StartError> {
         #[cfg(feature = "remote")]
         if let (Some(reader), Some(runtime)) = (reader, self.runtime.as_ref()) {
+            let loss = match &self.loss_file {
+                None => None,
+                Some((path, max)) => Some(imp::LossFile::start(
+                    path.clone(),
+                    *max,
+                    origin,
+                    runtime.session,
+                    runtime.subscriptions,
+                    runtime.cpus.clone(),
+                    status,
+                )?),
+            };
             return Ok(Network {
                 imp: Some(imp::NetworkThread::start(
                     reader,
@@ -184,6 +214,7 @@ impl Remote {
                     buffer,
                     runtime.cpus.clone(),
                     status,
+                    loss,
                 )?),
             });
         }
@@ -320,9 +351,121 @@ mod imp {
         cancel: Arc<AtomicBool>,
         failed: bool,
         sealed: bool,
+        loss: Option<LossFile>,
+    }
+
+    /// The loss file's host-side sampler and its writer thread.
+    pub(crate) struct LossFile {
+        sampler: crate::logger::loss_file::Sampler,
+        thread: Option<JoinHandle<()>>,
+        handle: std::thread::Thread,
+        stop: Arc<AtomicBool>,
+        /// The final sample was taken and the writer asked to stop.
+        finished: bool,
+    }
+
+    impl LossFile {
+        pub(crate) fn start(
+            path: std::path::PathBuf,
+            max_bytes: u64,
+            origin: std::time::Instant,
+            session: u128,
+            subscriptions: usize,
+            cpus: Option<(Vec<usize>, Requirement)>,
+            status: &Shared,
+        ) -> Result<Self, StartError> {
+            use crate::logger::loss_file::{self, Stats, Writer};
+            let writer = Writer::open(path, max_bytes, origin, session).map_err(StartError::Io)?;
+            let (tx, rx) = rtrb::RingBuffer::new(loss_file::PER_SECOND * loss_file::QUEUE_SECONDS);
+            let stats = Arc::new(Stats::default());
+            let stop = Arc::new(AtomicBool::new(false));
+            #[cfg(test)]
+            let hooks = Arc::clone(&status.loss_hooks);
+            let thread = std::thread::Builder::new()
+                .name("dot-logger-loss".into())
+                .stack_size(STACK_BYTES)
+                .spawn({
+                    let stats = Arc::clone(&stats);
+                    let stop = Arc::clone(&stop);
+                    move || {
+                        if let Some((cpus, _)) = &cpus {
+                            // Best effort: the summary is not RT-critical.
+                            let _ = pin_current(cpus);
+                        }
+                        loss_file::run(
+                            writer,
+                            rx,
+                            &stop,
+                            &stats,
+                            #[cfg(test)]
+                            &hooks,
+                        );
+                    }
+                })
+                .map_err(StartError::Io)?;
+            status.loss_file(Arc::clone(&stats));
+            Ok(Self {
+                sampler: loss_file::Sampler::new(origin, subscriptions, tx, stats),
+                handle: thread.thread().clone(),
+                thread: Some(thread),
+                stop,
+                finished: false,
+            })
+        }
+        fn sample(
+            &mut self,
+            now: std::time::Instant,
+            l1: &crate::routing::ObserverCounts,
+            hub: &RemoteHub,
+            last: bool,
+        ) {
+            let counts = hub.counts();
+            if counts.stale && !last {
+                return;
+            }
+            self.sampler.sample(
+                now,
+                crate::logger::loss_file::Sample::new(l1, &counts),
+                last,
+            );
+            self.handle.unpark();
+        }
+        fn finish(
+            &mut self,
+            now: std::time::Instant,
+            l1: &crate::routing::ObserverCounts,
+            hub: &RemoteHub,
+        ) {
+            if !self.finished {
+                self.sample(now, l1, hub, true);
+                self.stop.store(true, Ordering::Release);
+                self.handle.unpark();
+                self.finished = true;
+            }
+        }
+        fn poll(&mut self) {
+            if self.thread.as_ref().is_some_and(JoinHandle::is_finished) {
+                if let Some(thread) = self.thread.take() {
+                    let _ = thread.join();
+                }
+            }
+        }
+    }
+
+    impl Drop for LossFile {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            self.handle.unpark();
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
     }
 
     impl NetworkThread {
+        // One call site; every input is distinct (reader, ledger, hub, sizes,
+        // placement, status, the optional loss file).
+        #[allow(clippy::too_many_arguments)]
         pub(crate) fn start(
             mut reader: ObserverReader,
             ledger: &QueryBudget,
@@ -331,6 +474,7 @@ mod imp {
             buffer: usize,
             cpus: Option<(Vec<usize>, Requirement)>,
             status: &Shared,
+            loss: Option<LossFile>,
         ) -> Result<Self, StartError> {
             let stop = Arc::new(AtomicBool::new(false));
             let cancel = Arc::new(AtomicBool::new(false));
@@ -397,6 +541,7 @@ mod imp {
                         cancel,
                         failed: false,
                         sealed: false,
+                        loss,
                     })
                 }
                 Ok(Err(error)) => {
@@ -439,7 +584,7 @@ mod imp {
             }
             self.sealed
         }
-        pub(crate) fn poll(&mut self, copied: crate::routing::Volume, past: bool) {
+        pub(crate) fn poll(&mut self, l1: crate::routing::ObserverCounts, past: bool) {
             if self.thread.as_ref().is_some_and(JoinHandle::is_finished) {
                 if let Some(thread) = self.thread.take() {
                     let _ = thread.join();
@@ -448,14 +593,34 @@ mod imp {
             // Ended (finished its streams, or failed) or out of time: the
             // host settles; a sealed hub also ends a late thread (§5.4).
             if self.thread.is_none() || past {
-                self.seal(copied);
+                self.seal(l1.copied);
+            }
+            if self.sealed {
+                if let Some(loss) = self.loss.as_mut() {
+                    loss.finish(std::time::Instant::now(), &l1, &self.hub);
+                    loss.poll();
+                }
+            }
+        }
+        pub(crate) fn sample_loss(
+            &mut self,
+            now: std::time::Instant,
+            l1: impl FnOnce() -> Option<crate::routing::ObserverCounts>,
+        ) {
+            if let Some(loss) = self.loss.as_mut() {
+                if !loss.finished && loss.sampler.due(now) {
+                    if let Some(l1) = l1() {
+                        loss.sample(now, &l1, &self.hub, false);
+                    }
+                }
             }
         }
         pub(crate) fn finalized(&self) -> bool {
             self.sealed
         }
+        /// The network thread and the loss file writer were joined.
         pub(crate) fn reclaimed(&self) -> bool {
-            self.thread.is_none()
+            self.thread.is_none() && self.loss.as_ref().is_none_or(|l| l.thread.is_none())
         }
         /// Blocking end for drop paths (start errors, a failed host).
         pub(crate) fn finish(&mut self) {
@@ -559,7 +724,7 @@ mod imp {
         pub(crate) ledger: QueryBudget,
         inbox: Option<CommandInbox>,
         operations: OperationsHost,
-        session: u128,
+        pub(crate) session: u128,
         stop: Option<tokio::sync::oneshot::Sender<()>>,
         thread: Option<JoinHandle<()>>,
     }

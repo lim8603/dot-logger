@@ -160,6 +160,9 @@ pub(crate) struct Shared {
     pub(crate) network: std::sync::OnceLock<NetworkSource>,
     /// The network output thread failed; only that output stopped.
     pub(crate) network_failed: AtomicBool,
+    /// The loss file's counters, set when its writer starts.
+    #[cfg(feature = "remote")]
+    pub(crate) loss: std::sync::OnceLock<std::sync::Arc<super::loss_file::Stats>>,
     /// Last consistent L1 snapshot a `Health` reader saw.
     #[cfg(feature = "remote")]
     network_last: Mutex<crate::routing::ObserverCounts>,
@@ -186,6 +189,9 @@ pub(crate) struct Shared {
     /// Test-only: the network thread does not end after its work.
     #[cfg(all(test, feature = "remote"))]
     pub(crate) hold_network_exit: std::sync::Arc<AtomicBool>,
+    /// Test-only holds of the loss file writer.
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) loss_hooks: std::sync::Arc<super::loss_file::TestHooks>,
     /// Test-only: the network thread panics at its next ring item.
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_fault: std::sync::Arc<AtomicBool>,
@@ -205,6 +211,8 @@ impl Shared {
             network: std::sync::OnceLock::new(),
             network_failed: AtomicBool::new(false),
             #[cfg(feature = "remote")]
+            loss: std::sync::OnceLock::new(),
+            #[cfg(feature = "remote")]
             network_last: crate::sync::warm_mutex(Default::default()),
             sync_every,
             #[cfg(test)]
@@ -221,6 +229,8 @@ impl Shared {
             hold_host: AtomicBool::new(false),
             #[cfg(all(test, feature = "remote"))]
             hold_network_exit: std::sync::Arc::new(AtomicBool::new(false)),
+            #[cfg(all(test, feature = "remote"))]
+            loss_hooks: std::sync::Arc::default(),
             #[cfg(all(test, feature = "remote"))]
             network_fault: std::sync::Arc::new(AtomicBool::new(false)),
         }
@@ -241,6 +251,25 @@ impl Shared {
             Some(false) => self.affinity.store(AFFINITY_FAILED, Ordering::Release),
             None => {}
         }
+    }
+
+    /// Keep the loss file's counters for `Health`.
+    #[cfg(feature = "remote")]
+    pub(crate) fn loss_file(&self, stats: std::sync::Arc<super::loss_file::Stats>) {
+        let _ = self.loss.set(stats);
+    }
+
+    /// The output itself or its loss file is losing (`OutputLosing`).
+    fn output_losing(&self) -> bool {
+        #[cfg(feature = "remote")]
+        if self
+            .loss
+            .get()
+            .is_some_and(|l| l.failed.load(Ordering::Acquire))
+        {
+            return true;
+        }
+        self.network_failed.load(Ordering::Acquire)
     }
 
     /// Keep the network output's L1 counters and hub for `Health`.
@@ -278,7 +307,7 @@ impl Shared {
             HealthState::Failed(Failure::IoPoisoned)
         } else if outputs.iter().any(|o| o.failed_records > 0) {
             HealthState::Degraded(Degradation::RecordsFailed)
-        } else if self.network_failed.load(Ordering::Acquire) {
+        } else if self.output_losing() {
             HealthState::Degraded(Degradation::OutputLosing)
         } else if late {
             HealthState::Degraded(Degradation::SyncOverdue)
@@ -331,11 +360,16 @@ impl Shared {
             (None, Ok(last)) => *last,
             (_, Err(_)) => Default::default(),
         };
-        Some(super::network::health(
+        let mut health = super::network::health(
             hub,
             observed,
             last,
             self.network_failed.load(Ordering::Acquire),
-        ))
+        );
+        if let Some(loss) = self.loss.get() {
+            health.loss_file_coarsened = Some(loss.coarsened.load(Ordering::Relaxed));
+            health.loss_file_dropped = Some(loss.dropped.load(Ordering::Relaxed));
+        }
+        Some(health)
     }
 }

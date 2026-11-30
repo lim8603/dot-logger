@@ -222,6 +222,7 @@ struct logger::NetworkOutput
   fn ring(self, records: usize, bytes: usize) -> Self
   fn copy_bytes_per_turn(self, bytes: usize) -> Self
   fn enabled(self, on: bool) -> Self
+  fn loss_file(self, path: impl Into<std::path::PathBuf>, max_bytes: u64) -> Self
   impl Debug for NetworkOutput
 enum logger::Preset
   fn control(hz: u32) -> Sizing

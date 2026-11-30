@@ -43,6 +43,8 @@ mod event;
 mod health;
 mod host;
 #[cfg(feature = "remote")]
+mod loss_file;
+#[cfg(feature = "remote")]
 mod network;
 mod output;
 mod preset;
@@ -1030,8 +1032,17 @@ impl LoggerBuilder {
         #[cfg(feature = "remote")]
         if let Some((limits, reserve)) = &remote {
             extra.external_bytes = *reserve;
-            // The listener, and the network output's own thread.
-            extra.threads = if network.is_some() { 2 } else { 1 };
+            // The listener, the network output's thread, and its loss file
+            // writer (MS-013 §5.10).
+            let loss = network.and_then(|n| n.loss_file.as_ref());
+            if loss.is_some_and(|(_, max)| *max < loss_file::MIN_BYTES) {
+                return Err(StartError::InvalidBudget);
+            }
+            extra.threads = 1 + usize::from(network.is_some()) + usize::from(loss.is_some());
+            if loss.is_some() {
+                extra.control_bytes = loss_file::control_bytes(limits.subscriptions)
+                    .ok_or(StartError::InvalidBudget)?;
+            }
             extra.observer = network.map(|n| budget::RingSpec {
                 records: n.ring.map_or(limits.subscription_records, |r| r.0),
                 bytes: n.ring.map_or(limits.subscription_bytes, |r| r.1),
@@ -1122,7 +1133,9 @@ impl LoggerBuilder {
             }
         }
         #[cfg(feature = "remote")]
-        let network = self.outputs.take_network();
+        let mut network = self.outputs.take_network();
+        #[cfg(feature = "remote")]
+        let loss_file = network.as_mut().and_then(|n| n.loss_file.take());
         #[cfg(feature = "remote")]
         let observed = network.is_some();
         #[cfg(feature = "remote")]
@@ -1156,6 +1169,7 @@ impl LoggerBuilder {
                 let address = runtime.address;
                 running.runtime = Some(runtime);
                 running.observed = observed;
+                running.loss_file = loss_file;
                 (Some(address), placed)
             }
         };

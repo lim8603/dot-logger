@@ -1063,3 +1063,207 @@ fn a_failed_publication_of_one_output_fails_the_files_side() {
     assert!(report.files_closed_at.is_none());
     assert!(!report.is_success() && !report.is_lossless());
 }
+
+// ---- TASK-050 S5: the loss file (MS-013 C1, Human option A).
+
+#[cfg(feature = "remote")]
+fn with_loss_file(path: &std::path::Path, max_bytes: u64) -> super::LoggerBuilder {
+    use super::NetworkOutput;
+    use crate::adapters::remote::ServerConfig;
+    Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .network_output(
+            "n",
+            NetworkOutput::new(ServerConfig {
+                enabled: true,
+                ..Default::default()
+            })
+            .loss_file(path, max_bytes),
+        )
+        .channel::<[u8]>("blob")
+        .writer("control")
+}
+
+#[cfg(feature = "remote")]
+fn log_spread(logger: &Logger, records: usize, every: Duration) {
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("control").unwrap();
+    for _ in 0..records {
+        while writer.try_log(blob, &[1u8; 8][..]).is_err() {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(every);
+    }
+}
+
+#[cfg(feature = "remote")]
+fn lines(path: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(feature = "remote")]
+fn field(line: &str, name: &str) -> u64 {
+    let key = format!("\"{name}\":");
+    let at = line.find(&key).unwrap() + key.len();
+    line[at..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// The loss file holds the header and time intervals whose records add up
+/// to the report's loss of that cause (here `no_subscriber`: no one
+/// subscribed); nothing was merged or dropped.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn the_loss_file_sums_to_the_reported_loss() {
+    let temp = Temp::new();
+    let path = temp.0.join("loss.jsonl");
+    let logger = with_loss_file(&path, 1 << 20).start().unwrap();
+    assert!(
+        logger.directories().is_empty(),
+        "the loss file is not an output"
+    );
+    log_spread(&logger, 40, Duration::from_millis(5));
+    let health = logger.health().network.unwrap();
+    assert_eq!(health.loss_file_coarsened, Some(0));
+    assert_eq!(health.loss_file_dropped, Some(0));
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(5)).unwrap() else {
+        panic!("closes");
+    };
+    let network = report.network.as_ref().unwrap();
+    assert!(network.finalized && network.reclaimed);
+    let lost = network.counts.ring.no_subscriber.records;
+    assert_eq!(lost, 40);
+    let lines = lines(&path);
+    assert!(
+        lines[0].contains("\"format\":\"dot-logger.loss.v1\""),
+        "{lines:?}"
+    );
+    let intervals = &lines[1..];
+    assert!(!intervals.is_empty());
+    assert!(
+        intervals
+            .iter()
+            .all(|l| l.contains("\"cause\":\"no_subscriber\""))
+    );
+    let sum: u64 = intervals.iter().map(|l| field(l, "records")).sum();
+    assert_eq!(sum, lost, "{intervals:?}");
+    for l in intervals {
+        assert!(field(l, "end_unix_ns") >= field(l, "start_unix_ns"));
+    }
+}
+
+/// A write error stops the summary and degrades only that output: Health
+/// reports `OutputLosing` and the intervals as dropped; the logger runs on.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_loss_file_write_error_degrades_the_output() {
+    use super::Degradation;
+    let temp = Temp::new();
+    let logger = with_loss_file(&temp.0.join("loss.jsonl"), 1 << 20)
+        .start()
+        .unwrap();
+    logger.shared.loss_hooks.fail.store(true, Ordering::Release);
+    log_spread(&logger, 20, Duration::from_millis(5));
+    let begun = Instant::now();
+    loop {
+        let h = logger.health();
+        if h.state == HealthState::Degraded(Degradation::OutputLosing) {
+            assert!(h.network.unwrap().loss_file_dropped.unwrap() > 0);
+            break;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(5), "{h:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(5)).unwrap() else {
+        panic!("closes");
+    };
+    assert!(report.is_success(), "no file output to fail: {report:?}");
+}
+
+/// A writer stuck on its disk keeps the network side unreclaimed: the
+/// deadline report is Incomplete (`finalized`, not `reclaimed`), and the
+/// shutdown closes once the writer runs (MS-013 §5.9 `loss_file` 막힘).
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_stuck_loss_file_writer_delays_only_reclaiming() {
+    let temp = Temp::new();
+    let logger = with_loss_file(&temp.0.join("loss.jsonl"), 1 << 20)
+        .start()
+        .unwrap();
+    log_spread(&logger, 5, Duration::from_millis(5));
+    let shared = std::sync::Arc::clone(&logger.shared);
+    shared.loss_hooks.hold.store(true, Ordering::Release);
+    let first = logger.shutdown(Duration::from_millis(300));
+    let Ok(Shutdown::Incomplete { report, pending }) = first else {
+        panic!("{first:?}");
+    };
+    let network = report.network.as_ref().unwrap();
+    assert!(network.finalized && !network.reclaimed, "{network:?}");
+    shared.loss_hooks.hold.store(false, Ordering::Release);
+    let Ok(Shutdown::Closed(last)) = pending.wait(Duration::from_secs(10)) else {
+        panic!("closes once the writer ends");
+    };
+    assert!(last.network.as_ref().unwrap().reclaimed);
+}
+
+/// MS-013 §5.10: the loss file adds its buffers to the control partition
+/// and its writer's stack to the worker partition; a `max_bytes` below the
+/// minimum is an invalid budget and an uncreatable file fails `start()`.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn the_loss_file_is_planned_and_validated() {
+    use super::{NetworkOutput, StartError};
+    use crate::adapters::remote::ServerConfig;
+    let temp = Temp::new();
+    let path = temp.0.join("loss.jsonl");
+    let with = with_loss_file(&path, 1 << 20).plan().unwrap();
+    let without = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .network_output(
+            "n",
+            NetworkOutput::new(ServerConfig {
+                enabled: true,
+                ..Default::default()
+            }),
+        )
+        .channel::<[u8]>("blob")
+        .writer("control")
+        .plan()
+        .unwrap();
+    assert_eq!(
+        with.memory.worker_bytes - without.memory.worker_bytes,
+        super::budget::STACK_BYTES
+    );
+    assert!(with.memory.control_bytes > without.memory.control_bytes);
+    assert!(matches!(
+        with_loss_file(&path, 1023).plan(),
+        Err(StartError::InvalidBudget)
+    ));
+    assert!(matches!(
+        with_loss_file(&temp.0.join("missing").join("loss.jsonl"), 1 << 20).start(),
+        Err(StartError::Io(_))
+    ));
+    assert!(!path.exists(), "plan() writes nothing");
+}

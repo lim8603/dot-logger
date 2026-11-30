@@ -1505,7 +1505,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | S4 | `FacadeReport::network_loss() -> Option<Volume>` | 사고성 손실 합(L1 `ring_full + copy_budget_dropped + output_failed`, L2 `no_subscriber + abandoned`, L3 `gap + too_large + adapter_failed + not_offered + cut`, 그리고 `unacked`). `switched_off`·`filtered`는 정책 생략이라 넣지 않는다. 네트워크 출력이 없으면 `None`. L1·L2는 원본, L3는 사본 단위라 합은 「사건 수」이고 고유 기록 수가 아니다(rustdoc 명시) |
 | S4 | `FacadeReport::is_lossless()` | `files_complete()` && (네트워크 출력 없음 \|\| (`finalized` && `network_loss()` 0)). 네트워크 전용도 참이 될 수 있다 |
 | S4 | `FacadeReport::is_success()` | `files_complete()`와 같다(지금 식의 `!worker_failed`·`!io_failed`는 셀에 흡수, 필드는 진단용으로 유지). 네트워크는 `is_lossless()`(H1) |
-| S5 | `NetworkOutput::loss_file(path, max_bytes)` | 선택 로컬 손실 요약 파일(디스크 쓰기 명시 옵션) — 1초 버퍼 최대 1,024 구간(넘으면 합치고 `loss_file_coarsened`), 별도 기록 스레드·4초분 비차단 큐(차면 `loss_file_dropped`), `max_bytes` 회전, 오류는 `Degraded(OutputLosing)` |
+| S5 **Done** | `NetworkOutput::loss_file(path, max_bytes)` | 선택 로컬 손실 요약 파일(디스크 쓰기 명시 옵션) — 1초 버퍼 최대 1,024 구간(넘으면 합치고 `loss_file_coarsened`), 별도 기록 스레드·4초분 비차단 큐(차면 `loss_file_dropped`), `max_bytes` 회전, 오류는 `Degraded(OutputLosing)` |
 
 **선언과 기본 경로(S1, H5·C5):**
 
@@ -1550,6 +1550,17 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 종료 표시 | 링 제어 영역의 종료 표시 대신 정지 요청 플래그를 쓴다. host는 마지막 분배 뒤에 플래그를 세우고, 스레드는 플래그를 먼저 읽고 링이 비었는지 본다 — 순서 보장은 같다(제어 영역 표시는 단계 4 스위치 표시와 함께) |
 | 보고 | `FacadeReport::new`(crate 안) + `files_closed_at`·`files_late`·`network`. `files_complete()` = core 성공 && `!worker_failed` && `!io_failed` && 모든 셀 확정 && `files_late == Some(false)`. `files_settled()` = core 실패 \|\| `io_failed` \|\| 모든 셀 확정. `NetworkReport.finalized`는 core Closed 뒤(복사 종료)의 봉인에서만 참, 그 전 기한 보고에서는 거짓 |
 | 결정적 훅(시험 전용) | `hold_io_finish`·`hold_io_cell`·`hold_io_exit`·`hold_host`(`health::Shared`, `cfg(test)`) |
+
+**S5 `loss_file` 구현(2026-11-30, Human 결정 A안 「권고대로」 — 시간 구간):**
+
+| 항목 | 구현 |
+|---|---|
+| 구간 | 「언제·무엇 때문에·몇 건」: 한 원인(L1 `ring_full`·`copy_budget_dropped`·`output_failed`, L2 `no_subscriber`·`abandoned`, L3 `gap`·`too_large`·`adapter_failed`·`not_offered`·`cut`·`unacked`)과 구독 ID(L1·L2와 퇴역 구독은 0)의 시간 구간. 정책 생략(`switched_off`·`filtered`)은 넣지 않는다 |
+| 표본 | host가 10 ms마다 L1(자기 스레드 정확값)과 hub 게시값(L2·L3)을 읽어 늘어난 원인은 구간을 열거나 늘리고, 멈춘 원인은 닫는다. 1초마다 열린 구간을 끊어 보낸다. RT·분배·hub 경로 추가 비용 0. hub 스냅샷이 `stale`이면 그 표본은 건너뛴다(마지막 표본 제외) |
+| 버퍼·큐 | 1초에 최대 1,024 구간. 넘치면 같은 (원인, 구독) → 같은 원인(구독 0으로) 순으로 합치고 `loss_file_coarsened` +1(건수·바이트는 보존). 고정 큐 4 × 1,024 구간에 1초분을 통째로 넣고, 자리가 없으면 그 1초분 전체를 `loss_file_dropped` |
+| 파일 | JSON Lines. 머리 `{format: "dot-logger.loss.v1", session, origin_unix_ns}`, 구간 `{start_unix_ns, end_unix_ns, cause, subscription, records, bytes}`. 시작 때 기존 파일은 `<path>.1`로(대체), `max_bytes` 넘기 전에 `<path>.1`로 회전하고 새 파일에 머리를 다시 쓴다. `max_bytes` ≥ 1,024(아니면 `InvalidBudget`), 만들 수 없는 경로는 `StartError::Io` |
+| 스레드·예산 | `dot-logger-loss` 기록 스레드 1개(worker +1 스택), 버퍼·큐·열린 구간·표본 2개는 control 구획(`loss_file::control_bytes(S)`). 쓰기 오류는 그 뒤 쓰기 중단 + `failed` → `Degraded(OutputLosing)`, 이후 구간은 `dropped` |
+| 종료 | 봉인(계수 확정) 뒤 마지막 표본을 넣고 기록 스레드에 정지 요청. `reclaimed`는 네트워크 스레드와 기록 스레드가 모두 join된 뒤. 기록 스레드가 막히면 `finalized` 참·`reclaimed` 거짓으로 `Incomplete`, 풀리면 `Closed` |
 
 **종료(S4, §5.9):** `Logger::shutdown(deadline)`의 반환 타입·수신 상한(기한 + `REPORT_GRACE`)·`Incomplete` 최대 1회·`PendingShutdown::wait` 의미는 그대로다. 바뀌는 것은 「`Closed` = 구성된 자원만 기다림」과 위 보고 값이다.
 

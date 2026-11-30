@@ -451,7 +451,8 @@ fn run(
         })
         .max()
         .unwrap_or(0);
-    let mut network = remote.network(router.take_observer(), largest, config.flags)?;
+    let mut network =
+        remote.network(router.take_observer(), largest, config.flags, config.origin)?;
     // A failed network output is sealed once its ledger is free (RV-270).
     let mut sealing = false;
     let (mut logs, directories) = open_logs(&router, config)?;
@@ -603,6 +604,7 @@ fn run(
                 if dispatcher.observer_copied() != copied {
                     network.wake();
                 }
+                network.sample_loss(now, || dispatcher.observer_counts());
                 if !sealing && network.failed() {
                     // Only that output stops: later copies are output_failed.
                     dispatcher.set_observer_failed();
@@ -734,10 +736,7 @@ fn run(
             config.flags.stop.store(true, Ordering::Release);
             network.request_stop();
             // Copying ended with the last dispatch: L1 is fixed.
-            let copied = dispatcher
-                .observer_counts()
-                .map(|c| c.copied)
-                .unwrap_or_default();
+            let l1 = dispatcher.observer_counts().unwrap_or_default();
             let mut listener_stopping = false;
             loop {
                 let now = Instant::now();
@@ -766,7 +765,7 @@ fn run(
                     // The deadline path: stop waiting for ACKs and settle.
                     network.cancel();
                 }
-                network.poll(copied, past);
+                network.poll(l1, past);
                 if network.done() && !listener_stopping {
                     remote.request_stop();
                     listener_stopping = true;

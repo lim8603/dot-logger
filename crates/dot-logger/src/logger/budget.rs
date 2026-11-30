@@ -555,6 +555,8 @@ pub(crate) struct Extra {
     pub(crate) threads: usize,
     /// Telemetry counters reserved in the control partition.
     pub(crate) telemetry: bool,
+    /// Adapter state charged to the control partition (the loss file).
+    pub(crate) control_bytes: usize,
     /// The network output's copy ring (API §25.2), charged to external.
     pub(crate) observer: Option<RingSpec>,
 }
@@ -928,6 +930,7 @@ pub(crate) fn derive(
         },
         // Runtime channel policy banks; `start()` always enables them (§22.2).
         UpdateState::required(channels.len(), producer_count, target_count).ok_or_else(overflow)?,
+        extra.control_bytes,
     ];
     for part in parts {
         control_need = control_need.checked_add(part).ok_or_else(overflow)?;

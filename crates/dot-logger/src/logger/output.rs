@@ -218,6 +218,7 @@ pub struct NetworkOutput {
     pub(crate) ring: Option<(usize, usize)>,
     pub(crate) copy_bytes_per_turn: Option<usize>,
     pub(crate) enabled: bool,
+    pub(crate) loss_file: Option<(std::path::PathBuf, u64)>,
 }
 
 #[cfg(feature = "remote")]
@@ -232,6 +233,7 @@ impl NetworkOutput {
             ring: None,
             copy_bytes_per_turn: None,
             enabled: true,
+            loss_file: None,
         }
     }
     /// Explicit connection and subscription limits. Default: the limits
@@ -264,6 +266,24 @@ impl NetworkOutput {
         self.enabled = on;
         self
     }
+    /// Also keep a local summary of network losses at `path` (an explicit
+    /// disk write; off by default). Each line is one time interval of one
+    /// loss cause — `{start_unix_ns, end_unix_ns, cause, subscription,
+    /// records, bytes}`, JSON Lines after a header line — sampled every
+    /// 10 ms from the same counters as [`Health`](super::Health). At most
+    /// 1,024 intervals per second (more are merged, counted
+    /// `loss_file_coarsened`) wait in a four-second queue for a dedicated
+    /// writer thread (a full queue drops them, `loss_file_dropped`). Past
+    /// `max_bytes` the file is renamed to `<path>.1` (replacing it) and a
+    /// new one starts; an existing file is renamed the same way at start. A
+    /// write error stops the summary and reports
+    /// `Degradation::OutputLosing`. `max_bytes` ≥ 1,024, or
+    /// [`StartError::InvalidBudget`](super::StartError::InvalidBudget); a
+    /// file that cannot be created fails `start()` with `StartError::Io`.
+    pub fn loss_file(mut self, path: impl Into<std::path::PathBuf>, max_bytes: u64) -> Self {
+        self.loss_file = Some((path.into(), max_bytes));
+        self
+    }
 }
 
 #[cfg(feature = "remote")]
@@ -275,6 +295,7 @@ impl std::fmt::Debug for NetworkOutput {
             .field("ring", &self.ring)
             .field("copy_bytes_per_turn", &self.copy_bytes_per_turn)
             .field("enabled", &self.enabled)
+            .field("loss_file", &self.loss_file)
             .finish_non_exhaustive()
     }
 }

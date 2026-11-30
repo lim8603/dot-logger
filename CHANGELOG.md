@@ -48,6 +48,14 @@ version.
   The worker keeps watching the deadline while the last file segments are
   published and the network output finishes (it waits for subscribers'
   ACKs until the deadline), and `Closed` waits only for what is configured.
+- `NetworkOutput::loss_file(path, max_bytes)` (MS-013 C1): an optional
+  local summary of network losses as JSON Lines — one line per time
+  interval of one loss cause (`start_unix_ns`, `end_unix_ns`, `cause`,
+  `subscription`, `records`, `bytes`), sampled every 10 ms from the
+  accounting counters, at most 1,024 intervals per second (more are merged,
+  `NetworkHealth::loss_file_coarsened`), written by a dedicated thread from
+  a four-second queue (overflow: `loss_file_dropped`), rotated to
+  `<path>.1` at `max_bytes`. A write error is `Degradation::OutputLosing`.
 - Feature `profiling` (MS-013 K14): opt-in cost measurement of the network
   output path in `dot_logger::profiling` — timed sections (network thread
   item, hub lock wait and hold, server chunk, frame encoding and ACK, client

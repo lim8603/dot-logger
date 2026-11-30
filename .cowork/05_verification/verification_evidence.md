@@ -2511,3 +2511,31 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **회귀:** 1.96.0 802 Pass·5 ignored, 1.85.0 802 Pass·5 ignored(이전 783). Clippy(workspace all-features 두 Rust, dot-logger no-default·remote·all-features), rustdoc `-D warnings`(all-features·core-only), fmt, 공개 표면 36 → **41/60**(새 타입 5개·`Health` 필드 2·`OutputLosing`, 제거 0 — diff 확인 뒤 bless).
 - **CI:** run `46385920050`(`27b3016`) **19/19 Pass**(2026-11-30 08:55~09:49 UTC, 3 OS × 2 Rust·exchange·audit·Miri). `tc_015_network` 6개가 Linux·macOS 15·Windows 2025 × 1.85.0·1.96.0 여섯 조합 모두 Pass — K11 깨우기(500 ms 상한)와 소형 2,048건(60 s 안·> 100건/s)이 세 OS에서 성립.
 - **기록하지 못한 값:** CI는 통과한 시험의 stdout을 남기지 않아 Windows·macOS의 처리량 수치(`records/s`)가 로그에 없다. S2 수락 조건(경로가 막히지 않음)은 위 상한으로 확인했고, OS별 수치는 TASK-053(단계 5 측정)에서 잰다.
+
+
+<a id="ev-148"></a>
+### EV-148 — TASK-050 S2 후속: K14 계측 feature `profiling`(2026-11-30 Human 결정 D안)
+
+- **대상:** 이 EV를 넣은 main 코드 커밋. 이전 `e44c0e3`.
+- **구현:** feature `profiling`(dot-logger, dot-logger-client가 전달), core 모듈 `dot_logger::profiling` — 구간 8개(`Section`)·계수 10개(`Counter`), 프로세스 전체 합, `reset()`, SemVer 대상 아님. feature가 없으면 `span`·`add`가 빈 함수(ZST)라 계측 비용 0. hub 잠금은 `Held` 감싸개로 대기·보유 시간과 경합(먼저 `try_lock`, 실패 시 계수 뒤 `lock`)을 잰다. 계약은 [API §25.2](../03_design_artifacts/interface_contract.md#252-facade-네트워크-출력보고종료-task-050-단계-2) K14 행.
+- **시험:** `profiling::tests::sections_and_counters_accumulate_and_reset`, `tc_015_network::profiling_measures_every_point_of_the_network_path`(기록 256건에서 구간마다 기록 수 이상 실행·계수 하한). feature-matrix에 `profiling`·`remote,profiling`·전체 3조합 추가 — 로컬 `profiling` 533 Pass, `remote,profiling` 581 Pass.
+- **첫 관측(참고값, 판정 아님 — release, 디버그 정보, 이 PC, 구독 1·창 64·16 B 기록 256건·32건마다 ACK flush, AI 세션 작업 중):**
+
+| 구간·계수 | 기록당 |
+|---|---|
+| `NetworkItem` | 3.3 µs |
+| `HubLockHold` / `HubLockWait` | 3.2 µs / 1.4 µs(잠금 구간 기록당 약 5.4회) |
+| `ServerChunk` / `ServerEncode` / `ServerAck` | 1.2 µs / 0.05 µs / 0.56 µs(요청당 약 15건) |
+| `ClientFrame` / `ClientHandoff` | 0.32 µs / 0.16 µs |
+| `HubLockContended` | 1.7회 |
+| frame / 기록, ACK 항목 / 요청 | 1.0 / 약 15 |
+
+  - 잠금 보유가 기록당 가장 큰 항목이고 경합이 기록당 1회를 넘는다. 잠금 구간마다 모든 구독 칸(S + 8)을 seqlock으로 다시 쓰는 게시가 주 원인으로 추정된다(미검증). 개선 여부·방법은 TASK-053 측정 뒤(K14).
+- **회귀:** 1.96.0·1.85.0 각 804 Pass·5 ignored, Clippy(workspace all-features 두 Rust, dot-logger no-default·remote·profiling·remote+profiling·all), rustdoc `-D warnings`(core-only·all-features·workspace), fmt, 공개 표면 41/60 그대로(`profiling`은 facade 밖).
+- **대상 커밋:** `4453fce`(feature), `69cb91e`(CI 디스크 조치).
+- **CI 실패와 조치:** `4453fce` run `46398932358`에서 Linux contracts 두 작업 실패(17/19).
+  - 1.85.0: feature 조합 뒤 외부 소비자 링크에서 `No space left on device`.
+  - 1.96.0: 단계 결과 없이 도중 종료(같은 원인으로 추정, 로그 없음).
+  - 원인: Linux는 feature 조합을 한 작업에서 모두 돌고, 조합마다 dot-logger 시험 실행 파일 약 45개가 새 해시로 쌓인다. `profiling` 3조합으로 18 → 21조합이 되자 러너 디스크가 찼다. 코드 결함 아님.
+  - 조치(`69cb91e`): `check-feature-matrix.py`가 조합 하나가 끝날 때마다 `cargo clean -p dot-logger`(의존성 캐시 유지). 로컬에서 같은 명령이 조합별로 쌓인 dot-logger 산출물 60.9 GiB를 지웠다(`target/debug` 109 → 50 GB).
+- **CI:** `69cb91e` run `46409458450` **19/19 Pass**(2026-11-30 11:27~12:30 UTC). `profiling`·`remote,profiling` 조합과 `profiling_measures_every_point_of_the_network_path`가 Linux·macOS 15·Windows 2025 × 1.85.0·1.96.0에서 Pass.

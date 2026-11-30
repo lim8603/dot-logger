@@ -380,6 +380,9 @@ impl tonic::server::UnaryService<wire::AckRequest> for AckRpc {
             // remain pending until their TTL (ADR-015).
             let max = s.hub.shared.limits.subscription_records;
             let acks = request.into_inner().native(max).map_err(status)?;
+            let _ack = crate::profiling::span(crate::profiling::Section::ServerAck);
+            crate::profiling::add(crate::profiling::Counter::AckRequests, 1);
+            crate::profiling::add(crate::profiling::Counter::AcksReceived, acks.len() as u64);
             s.hub.ack_batch(acks, peer).map_err(status)?;
             Ok(Response::new(wire::Reply {
                 major: PROTOCOL_MAJOR,
@@ -464,7 +467,11 @@ impl Stream for SubscriptionStream {
                 let age = self.age;
                 self.timer.as_mut().reset(tokio::time::Instant::now() + age);
                 return Poll::Ready(Some(Ok(match event {
-                    Event::Chunk(c) => wire::Frame::chunk(c),
+                    Event::Chunk(c) => {
+                        let _encode =
+                            crate::profiling::span(crate::profiling::Section::ServerEncode);
+                        wire::Frame::chunk(c)
+                    }
                     Event::Gap {
                         subscription,
                         first,

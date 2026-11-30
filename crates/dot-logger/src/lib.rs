@@ -43,6 +43,7 @@
 //! | `tracing-adapter` | `tracing`/`log` input |
 //! | `compression-zstd` | MCAP zstd support in the dependency (the product writer is uncompressed) |
 //! | `calibrate` | explicit machine calibration and JSON profiles for presets |
+//! | `profiling` | network output cost measurement (`profiling`, not covered by SemVer) |
 
 pub mod capture;
 pub mod config;
@@ -85,6 +86,14 @@ pub mod logger;
 /// Explicit machine calibration and JSON profiles for presets.
 #[cfg(feature = "calibrate")]
 pub mod calibrate;
+
+/// Network output cost measurement (MS-013 K14); not covered by SemVer.
+#[cfg(feature = "profiling")]
+pub mod profiling;
+// Without the feature the measuring calls compile to nothing.
+#[cfg(not(feature = "profiling"))]
+#[allow(dead_code, unreachable_pub)]
+pub(crate) mod profiling;
 
 /// Facade types for the common integration path.
 pub mod prelude {

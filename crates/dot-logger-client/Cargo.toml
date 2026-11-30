@@ -9,6 +9,8 @@ publish.workspace = true
 [features]
 default = []
 remote = ["dot-logger/remote", "dep:tonic", "dep:tokio", "dep:prost", "dep:tower", "dep:hyper-util", "dep:serde_json"]
+# MS-013 K14: client sections in `dot_logger::profiling`.
+profiling = ["dot-logger/profiling"]
 
 integration-example = ["remote", "dot-logger/influxdb", "dot-logger/tracing-adapter"]
 

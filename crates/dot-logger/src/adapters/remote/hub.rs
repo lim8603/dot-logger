@@ -1,5 +1,6 @@
 use super::ledger::{self, Ledger, Published, Snapshot, Step};
 use super::types::*;
+use crate::profiling::{self, Counter, Section};
 use crate::{
     completion::{Boundary, CompletionError, Update},
     query::{QueryBudget, Reservation},
@@ -196,7 +197,7 @@ impl Subscription {
         if self.ended.load(Ordering::Acquire) {
             return;
         }
-        let Ok(mut ledger) = self.shared.ledger.lock() else {
+        let Ok(mut ledger) = self.shared.ledger() else {
             return;
         };
         if let Ok(mut s) = self.state.lock() {
@@ -246,16 +247,14 @@ impl Subscription {
         s.used = s.records.iter().map(|t| t.chunk.data.len()).sum();
     }
     pub fn next(&self, waker: &Waker) -> Result<Option<Event>, RemoteError> {
-        let mut ledger = self
-            .shared
-            .ledger
-            .lock()
-            .map_err(|_| RemoteError::Transport)?;
+        let span = profiling::span(Section::ServerChunk);
+        let mut ledger = self.shared.ledger()?;
         let mut s = self.state.lock().map_err(|_| RemoteError::Transport)?;
         self.expire(&mut s, &mut ledger, Instant::now());
         if s.closed || self.shared.closed.load(Ordering::Acquire) {
             drop(s);
             ledger.publish(&self.shared.published);
+            span.cancel();
             return Err(RemoteError::Gone);
         }
         if let Some(i) = s.records.iter().position(|t| !t.sent) {
@@ -279,13 +278,18 @@ impl Subscription {
             };
             t.offset = end;
             t.sent = end == t.chunk.data.len();
+            profiling::add(Counter::FramesSent, 1);
             if t.sent {
+                profiling::add(Counter::RecordsSent, 1);
                 // `queued`/`partial` → `sent`: the last chunk is handed over.
                 ledger.step(self.slot, Step::Sent, t.chunk.data.len());
                 ledger.publish(&self.shared.published);
             }
+            drop(span);
             return Ok(Some(Event::Chunk(chunk)));
         }
+        // Only a chunk counts as server send time.
+        span.cancel();
         if let Some((first, last)) = s.gap.take() {
             return Ok(Some(Event::Gap {
                 subscription: self.id,
@@ -300,11 +304,7 @@ impl Subscription {
         if peer != self.peer {
             return Err(RemoteError::PermissionDenied);
         }
-        let mut ledger = self
-            .shared
-            .ledger
-            .lock()
-            .map_err(|_| RemoteError::Transport)?;
+        let mut ledger = self.shared.ledger()?;
         let mut s = self.state.lock().map_err(|_| RemoteError::Transport)?;
         self.expire(&mut s, &mut ledger, Instant::now());
         let result = Self::settle_ack(&mut s, ack);
@@ -441,11 +441,7 @@ impl RemoteHub {
             return Err(RemoteError::InvalidInput);
         }
         // The join fence: a ring item started after this point targets it.
-        let mut ledger = self
-            .shared
-            .ledger
-            .lock()
-            .map_err(|_| RemoteError::Transport)?;
+        let mut ledger = self.shared.ledger()?;
         if ledger.sealed || self.shared.closed.load(Ordering::Acquire) {
             return Err(RemoteError::Gone);
         }
@@ -591,11 +587,7 @@ impl RemoteHub {
         if !ledger::passes(&sub.filter, &record, original) {
             return Err(RemoteError::Unsupported);
         }
-        let mut ledger = self
-            .shared
-            .ledger
-            .lock()
-            .map_err(|_| RemoteError::Transport)?;
+        let mut ledger = self.shared.ledger()?;
         let mut s = sub.state.lock().map_err(|_| RemoteError::Transport)?;
         let copy = Queued {
             record,
@@ -621,11 +613,7 @@ impl RemoteHub {
         original: bool,
         owed: &mut [u64],
     ) -> Result<usize, RemoteError> {
-        let mut ledger = self
-            .shared
-            .ledger
-            .lock()
-            .map_err(|_| RemoteError::Transport)?;
+        let mut ledger = self.shared.ledger()?;
         if ledger.sealed {
             return Err(RemoteError::Gone);
         }
@@ -647,11 +635,7 @@ impl RemoteHub {
         let Ok(sub) = self.find(subscription) else {
             return Ok(());
         };
-        let mut ledger = self
-            .shared
-            .ledger
-            .lock()
-            .map_err(|_| RemoteError::Transport)?;
+        let mut ledger = self.shared.ledger()?;
         if ledger.sealed {
             return Err(RemoteError::Gone);
         }
@@ -693,11 +677,7 @@ impl RemoteHub {
     }
     /// Item end (§5.4 ③): copies still owed become `not_offered`.
     pub(crate) fn end_item(&self) -> Result<(), RemoteError> {
-        let mut ledger = self
-            .shared
-            .ledger
-            .lock()
-            .map_err(|_| RemoteError::Transport)?;
+        let mut ledger = self.shared.ledger()?;
         if ledger.sealed {
             return Err(RemoteError::Gone);
         }
@@ -712,10 +692,14 @@ impl RemoteHub {
     /// transitions change nothing. `false` when the ledger was busy (retry
     /// next turn); repeating it changes nothing.
     pub(crate) fn try_seal(&self, copied: crate::routing::Volume) -> bool {
-        let mut ledger = match self.shared.ledger.try_lock() {
+        let guard = match self.shared.ledger.try_lock() {
             Ok(ledger) => ledger,
             Err(std::sync::TryLockError::WouldBlock) => return false,
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        };
+        let mut ledger = Held {
+            guard,
+            _hold: profiling::span(Section::HubLockHold),
         };
         // Streams end and no new one joins (`sealed`); management requests
         // on the same listener keep working while the logger runs.
@@ -774,11 +758,7 @@ impl RemoteHub {
         generation: u64,
     ) -> Result<(), RemoteError> {
         let sub = self.find(subscription)?;
-        let mut ledger = self
-            .shared
-            .ledger
-            .lock()
-            .map_err(|_| RemoteError::Transport)?;
+        let mut ledger = self.shared.ledger()?;
         let mut s = sub.state.lock().map_err(|_| RemoteError::Transport)?;
         for t in &s.records {
             if t.chunk.generation != generation {
@@ -847,10 +827,45 @@ impl RemoteHub {
     /// commands/actual IO still retain their permits until the host drops them.
     pub fn close(&self) {
         self.shared.closed.store(true, Ordering::Release);
-        if let Ok(mut ledger) = self.shared.ledger.lock() {
+        if let Ok(mut ledger) = self.shared.ledger() {
             self.end_all(&mut ledger);
             ledger.publish(&self.shared.published);
         }
+    }
+}
+/// The held ledger. With `profiling` it times the wait and the hold and
+/// counts contended acquisitions (MS-013 K14).
+pub(crate) struct Held<'a> {
+    guard: std::sync::MutexGuard<'a, Ledger>,
+    _hold: profiling::Span,
+}
+impl std::ops::Deref for Held<'_> {
+    type Target = Ledger;
+    fn deref(&self) -> &Ledger {
+        &self.guard
+    }
+}
+impl std::ops::DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Ledger {
+        &mut self.guard
+    }
+}
+impl Shared {
+    fn ledger(&self) -> Result<Held<'_>, RemoteError> {
+        let wait = profiling::span(Section::HubLockWait);
+        let guard = match self.ledger.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                profiling::add(Counter::HubLockContended, 1);
+                self.ledger.lock().map_err(|_| RemoteError::Transport)?
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => return Err(RemoteError::Transport),
+        };
+        drop(wait);
+        Ok(Held {
+            guard,
+            _hold: profiling::span(Section::HubLockHold),
+        })
     }
 }
 #[cfg(test)]

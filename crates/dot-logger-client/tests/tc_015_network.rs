@@ -468,3 +468,72 @@ fn small_records_flow_through_the_network_output_on_every_platform() {
     drop(writer);
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
 }
+
+/// MS-013 K14 (feature `profiling`): every measuring point of the network
+/// path runs for each record. Values are process-wide and other tests add
+/// to them, so this checks lower bounds of differences and prints the
+/// per-record breakdown of its own run.
+#[cfg(feature = "profiling")]
+#[test]
+fn profiling_measures_every_point_of_the_network_path() {
+    use dot_logger::profiling::{Counter, Section, count, timing};
+    let temp = Temp::new();
+    let logger = logger(&temp);
+    let budget = client_budget();
+    let mut subscriber = Subscriber::connect_with(&logger, &budget, 64, 64);
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let sections = Section::ALL.map(timing);
+    let counters = Counter::ALL.map(count);
+    let total = 256_u32;
+    let mut received = 0_u32;
+    let mut sent = 0_u32;
+    let begun = Instant::now();
+    while sent < total {
+        for _ in 0..32 {
+            send(&mut writer, net, &[7; 16]);
+            sent += 1;
+        }
+        while received < sent {
+            assert!(begun.elapsed() < Duration::from_secs(30));
+            if subscriber.next().is_some() {
+                received += 1;
+            }
+        }
+        subscriber.flush();
+    }
+    until(&logger, "acknowledged", |n| {
+        n.subscriptions.acked.records == u64::from(total)
+    });
+    let n = u64::from(total);
+    for (section, before) in Section::ALL.iter().zip(sections) {
+        let after = timing(*section);
+        let runs = after.count - before.count;
+        let ns = after.total_ns - before.total_ns;
+        // Every record passes each section at least once, except the ACK
+        // request, which settles a batch.
+        let floor = if *section == Section::ServerAck { 1 } else { n };
+        assert!(runs >= floor, "{section:?}: {runs} runs");
+        println!(
+            "K14 {section:?}: {runs} runs, {:.0} ns/record, max {} ns",
+            ns as f64 / n as f64,
+            after.max_ns
+        );
+    }
+    for (counter, before) in Counter::ALL.iter().zip(counters) {
+        let delta = count(*counter) - before;
+        let floor = match counter {
+            Counter::NetworkParks | Counter::HubLockContended => 0,
+            Counter::NetworkWakes | Counter::AckRequests | Counter::ClientAckRequests => 1,
+            _ => n,
+        };
+        assert!(delta >= floor, "{counter:?}: {delta}");
+        println!(
+            "K14 {counter:?}: {delta} ({:.2}/record)",
+            delta as f64 / n as f64
+        );
+    }
+    drop(writer);
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}

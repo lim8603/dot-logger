@@ -14,6 +14,8 @@ tracing-adapter = ["dep:tracing", "dep:log"]
 compression-zstd = ["mcap/zstd"]
 # TASK-028 S2 (API §19.8): explicit machine calibration and JSON profiles.
 calibrate = ["dep:serde_json"]
+# MS-013 K14: opt-in network output cost measurement; not covered by SemVer.
+profiling = []
 
 [dependencies]
 rtrb.workspace = true

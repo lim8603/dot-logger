@@ -638,6 +638,12 @@ impl RemoteSubscription {
             return Err(self.unknown());
         }
         let records = self.acks.len() as u64;
+        #[cfg(feature = "profiling")]
+        {
+            use dot_logger::profiling::{Counter, add};
+            add(Counter::ClientAckRequests, 1);
+            add(Counter::ClientAcks, records);
+        }
         let request = codec::acks(self.subscription, std::mem::take(&mut self.acks));
         self.oldest = None;
         let mut grpc = self.grpc.clone();
@@ -812,6 +818,12 @@ impl RemoteSubscription {
             }
             match frame.kind {
                 1 => {
+                    #[cfg(feature = "profiling")]
+                    let _frame = {
+                        use dot_logger::profiling::{Counter, Section, add, span};
+                        add(Counter::ClientFrames, 1);
+                        span(Section::ClientFrame)
+                    };
                     if let Some(record) = self.receiver.push(
                         &self.id,
                         codec::chunk(frame).map_err(ClientError::Remote)?,
@@ -857,6 +869,8 @@ impl RemoteSubscription {
             }
             return Err(ClientError::Disconnected);
         }
+        #[cfg(feature = "profiling")]
+        let handoff = dot_logger::profiling::span(dot_logger::profiling::Section::ClientHandoff);
         let mut called = false;
         let receipt: Acknowledgement = self
             .receiver
@@ -877,6 +891,8 @@ impl RemoteSubscription {
         }
         self.acks.push(codec::ack_item(ack));
         self.oldest.get_or_insert_with(Instant::now);
+        #[cfg(feature = "profiling")]
+        drop(handoff);
         self.reap()?;
         // Send at once while no ACK RPC is outstanding; otherwise queue until a
         // full batch, the next idle moment, or the ACK delay in `next`.

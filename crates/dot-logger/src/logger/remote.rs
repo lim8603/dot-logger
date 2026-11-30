@@ -325,6 +325,7 @@ mod imp {
             }
         }
         pub(crate) fn wake(&self) {
+            crate::profiling::add(crate::profiling::Counter::NetworkWakes, 1);
             self.handle.unpark();
         }
         pub(crate) fn failed(&mut self) -> bool {
@@ -369,6 +370,7 @@ mod imp {
             // Read the stop request first: the host sets it after its last
             // copy, so an empty ring seen afterwards stays empty.
             let stopping = stop.load(Ordering::Acquire);
+            let span = crate::profiling::span(crate::profiling::Section::NetworkItem);
             match reader.try_next(payload) {
                 Ok(Some(item)) => {
                     #[cfg(test)]
@@ -390,9 +392,14 @@ mod imp {
                     if hub.end_item().is_err() {
                         return;
                     }
+                    drop(span);
                 }
                 Ok(None) if stopping => return,
-                Ok(None) => std::thread::park_timeout(NETWORK_IDLE),
+                Ok(None) => {
+                    span.cancel();
+                    crate::profiling::add(crate::profiling::Counter::NetworkParks, 1);
+                    std::thread::park_timeout(NETWORK_IDLE);
+                }
                 // The buffer fits the largest record (`budget::derive`).
                 Err(_) => return,
             }

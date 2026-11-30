@@ -30,6 +30,10 @@ def main():
     # `calibrate` (TASK-028 S2) only adds a module and `Sizing::profile`; it is
     # independent of the others, so check it alone and with all of them.
     combinations += [["calibrate"], [*FEATURES, "calibrate"]]
+    # `profiling` (MS-013 K14) only adds timing calls that are empty without
+    # it; it instruments the network path, so check it alone, with `remote`
+    # and with everything.
+    combinations += [["profiling"], ["remote", "profiling"], [*FEATURES, "calibrate", "profiling"]]
     if shard == 0:
         subprocess.run([sys.executable, "scripts/check-remote-protocol.py"], check=True)
     for features in combinations[shard::shards]:

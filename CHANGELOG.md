@@ -35,6 +35,12 @@ version.
   can never fit a subscription's window is `too_large` and takes no transfer
   number, so the subscriber sees no hole for it. `ObservedRecord` has a new
   `original` field (raw original payload).
+- Feature `profiling` (MS-013 K14): opt-in cost measurement of the network
+  output path in `dot_logger::profiling` — timed sections (network thread
+  item, hub lock wait and hold, server chunk, frame encoding and ACK, client
+  frame and handoff) and counters (frames and ACKs per record, contended
+  locks, wakes). `dot-logger-client` forwards it for its sections. Not
+  covered by SemVer; without the feature nothing is compiled in.
 
 ### Changed (breaking for direct users of the core routing types)
 

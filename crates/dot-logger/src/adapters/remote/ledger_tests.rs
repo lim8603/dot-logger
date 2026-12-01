@@ -571,7 +571,10 @@ fn readers_get_fresh_snapshots_while_the_writer_is_busy() {
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         result
     });
-    // With one sequence over every group this was stale nearly always.
-    assert!(fresh > 10 * stale, "fresh {fresh}, stale {stale}");
+    // With one sequence over every group this was stale nearly always, so
+    // a majority of fresh snapshots tells the two apart. How large the
+    // majority is depends on scheduling: a CI Windows runner got 1,744
+    // fresh to 256 stale (about 6.8 to 1, run `46421455580`).
+    assert!(fresh > stale, "fresh {fresh}, stale {stale}");
     drop(subs);
 }

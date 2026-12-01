@@ -737,6 +737,14 @@ fn a_failed_network_thread_degrades_only_that_output() {
 // cells, the deadline report, and the Closed condition per mode. Holds are
 // per-logger test flags (deterministic hooks); every wait is bounded.
 
+/// Shutdown deadline for the tests that hold one step and need every other
+/// step (drain, last sync, `finish`) to end before it. Those steps are not
+/// held, so their time is the machine's: on CI runners, with the suite's
+/// tests in parallel, the core was still `Closing` (a sync in flight) at
+/// 300 ms, and the files of an empty logger were not published at 700 ms
+/// (runs `46424170470`·`46431221064`). A held test waits the whole deadline.
+const HELD_DEADLINE: Duration = Duration::from_secs(3);
+
 /// Log a few records, then shut down with `deadline` while `hold` is set;
 /// release it once the first report arrived and wait for `Closed`.
 fn shutdown_held(
@@ -785,7 +793,7 @@ fn a_cell_not_yet_written_at_the_deadline_leaves_the_verdict_open() {
             s.hold_io_cell
                 .store(if on { u64::MAX } else { 0 }, Ordering::Release)
         },
-        Duration::from_millis(300),
+        HELD_DEADLINE,
     );
     assert_eq!(deadline_report.files_late, None, "{deadline_report:?}");
     assert!(!deadline_report.files_settled());
@@ -805,7 +813,7 @@ fn a_published_cell_settles_success_before_the_thread_is_joined() {
     let (deadline_report, last) = shutdown_held(
         start(&temp),
         |s, on| s.hold_io_exit.store(on, Ordering::Release),
-        Duration::from_millis(300),
+        HELD_DEADLINE,
     );
     assert!(deadline_report.files_settled(), "{deadline_report:?}");
     assert!(deadline_report.files_complete(), "{deadline_report:?}");
@@ -823,7 +831,7 @@ fn a_publication_after_the_deadline_is_late_even_when_closed() {
     let (deadline_report, last) = shutdown_held(
         start(&temp),
         |s, on| s.hold_io_finish.store(on, Ordering::Release),
-        Duration::from_millis(300),
+        HELD_DEADLINE,
     );
     assert_eq!(deadline_report.files_late, None);
     assert!(!deadline_report.files_settled());
@@ -843,11 +851,11 @@ fn a_late_host_turn_does_not_change_the_verdict() {
     let logger = start(&temp);
     let shared = std::sync::Arc::clone(&logger.shared);
     let releaser = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(HELD_DEADLINE + Duration::from_millis(400));
         shared.hold_host.store(false, Ordering::Release);
     });
     logger.shared.hold_host.store(true, Ordering::Release);
-    let first = logger.shutdown(Duration::from_millis(300));
+    let first = logger.shutdown(HELD_DEADLINE);
     releaser.join().unwrap();
     // The cells were published long before the late turn: Closed at once.
     let Ok(super::Shutdown::Closed(report)) = first else {
@@ -976,7 +984,7 @@ fn a_network_thread_not_yet_ended_keeps_the_shutdown_open_after_final_counts() {
 
 /// RV-258: a host that reports nothing within the deadline plus the report
 /// grace returns `Unresponsive` at that bound; a later `wait` still gets the
-/// result. (About five seconds: the grace is five.)
+/// result. (About eight seconds: the deadline is three, the grace five.)
 #[test]
 #[cfg_attr(miri, ignore)]
 fn an_unresponsive_host_returns_at_the_deadline_plus_the_grace() {
@@ -984,7 +992,9 @@ fn an_unresponsive_host_returns_at_the_deadline_plus_the_grace() {
     let logger = start(&temp);
     let shared = std::sync::Arc::clone(&logger.shared);
     shared.hold_host.store(true, Ordering::Release);
-    let deadline = Duration::from_millis(200);
+    // The host is held only after the core closed: the core must close
+    // before the deadline, or the deadline report comes from the core loop.
+    let deadline = HELD_DEADLINE;
     let begun = Instant::now();
     let pending = match logger.shutdown(deadline) {
         Err(ShutdownError::Unresponsive(pending)) => pending,
@@ -1040,7 +1050,7 @@ fn one_late_io_thread_of_two_leaves_the_verdict_open() {
             s.hold_io_cell
                 .store(if on { 0b10 } else { 0 }, Ordering::Release)
         },
-        Duration::from_millis(300),
+        HELD_DEADLINE,
     );
     assert_eq!(deadline_report.files_late, None, "{deadline_report:?}");
     assert!(!deadline_report.files_settled());

@@ -4,12 +4,12 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-02 / Codex |
 | 대상 | [요청서](REV-086_REQUEST.md), 문서 `59ac332`, 제품·시험 `e806590..8afddc2`, API §25.2·EV-147~152 |
-| 종합 판정 | 최초·1차·2차 재확인 **Conditional** |
-| 상태 | **Open** — 최초 11건 + 1차 재확인 5건 + 2차 재확인 2건 조치, 재확인 대기 |
+| 종합 판정 | 최초·1차·2차 재확인 **Conditional**, 최종 3차 재확인 **Pass** |
+| 상태 | **Closed**(2026-12-02, RV-293~308 총 16건 조치 확인·최종 추가 지적 0건) |
 
 ## 1. 요약정리
 
-**P1 2건, P2 8건, P3 1건.** 마지막 구독 핸들이 해제되는 도중에는 봉인이 미정산 사본을 남긴 채 확정될 수 있다. 리스너 정지 요청은 host에서 차단 잠금을 잡아 종료 기한 보고를 지연시킬 수 있다. 구독 칸 교체, 손실 파일 집계, 종료 실패 보고와 함께 수정한 뒤 재확인이 필요하다.
+**최초 P1 2건, P2 8건, P3 1건.** 마지막 구독 핸들이 해제되는 도중에는 봉인이 미정산 사본을 남긴 채 확정될 수 있다. 리스너 정지 요청은 host에서 차단 잠금을 잡아 종료 기한 보고를 지연시킬 수 있다. 재확인에서 지적 5건을 추가했고, 최종 3차 재확인에서 전체 16건의 조치를 수락했다.
 
 | 확인 | 결과 |
 |---|---|
@@ -46,17 +46,17 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-293 | **P1** | [hub.rs:694](../../../crates/dot-logger/src/adapters/remote/hub.rs#L694) · §5.4 | 마지막 구독 Drop과 봉인이 겹치면 미정산 상태를 확정하고 이후 계수가 변한다 | 구독 핸들의 강한 참조 수와 무관하게 봉인 구간에서 전 사본을 정산 | 수용 | 조치 — 재확인 대기 |
-| RV-294 | **P1** | [remote.rs:897](../../../crates/dot-logger/src/logger/remote.rs#L897) · §5.9 | host가 리스너 정지 중 ledger를 차단 대기해 기한 보고를 놓칠 수 있다 | 리스너가 자체 정리를 하게 하거나 정지 절차 전체를 비차단화 | 수용 | 조치 — 재확인 대기 |
-| RV-295 | P2 | [ledger.rs:435](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L435) · §5.4 | 퇴역 구독의 미정산 사본이 같은 칸에 들어온 새 구독에 기록된다 | 정산 시 구독 ID 확인 또는 칸을 항목 끝까지 보유 | 수용 | 조치 — 재확인 대기 |
-| RV-296 | P2 | [ledger.rs:644](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L644), [loss_file.rs:206](../../../crates/dot-logger/src/logger/loss_file.rs#L206) · §5.4 | 서로 다른 시점의 합계·구독 표본이 파일에 같은 손실을 두 번 쓸 수 있다 | 파일용 합계와 구독 상세를 같은 게시 시점에서 취득하고 stale 표시 유지 | 수용 | 조치 — 재확인 대기 |
-| RV-297 | P2 | [loss_file.rs:195](../../../crates/dot-logger/src/logger/loss_file.rs#L195) · S5 | 첫 성공 표본 이전 손실을 기준선으로 흡수한다 | 세션 시작의 0 표본을 사용하고 첫 표본이 마지막인 경우도 기록 | 수용 | 조치 — 재확인 대기 |
-| RV-298 | P2 | [loss_file.rs:262](../../../crates/dot-logger/src/logger/loss_file.rs#L262) · S5 | 1,024칸을 채운 원인들과 다른 원인이 들어오면 합치지 못하고 버린다 | 원인별 집계 자리를 예약해 과밀 시에도 건수·바이트 보존 | 수용 | 조치 — 재확인 대기 |
-| RV-299 | P2 | [remote.rs:587](../../../crates/dot-logger/src/logger/remote.rs#L587) · §5.9 | 정지 요청 뒤 네트워크 panic·오류를 정상 종료와 같은 상태로 보고한다 | 정상 배수·기한 취소·실패를 구분하고 종료 중 실패도 기록 | 수용 | 조치 — 재확인 대기 |
-| RV-300 | P2 | [loss_file.rs:149](../../../crates/dot-logger/src/logger/loss_file.rs#L149), [ledger.rs:228](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L228) · §5.10 | 관리 대상 표본·증분·기록 버퍼의 동시 할당이 예약 산식에서 빠진다 | 작업 버퍼를 선할당하고 동시 보유 피크를 예약에 반영 | 수용 | 조치 — 재확인 대기 |
-| RV-301 | P2 | [host.rs:754](../../../crates/dot-logger/src/logger/host.rs#L754), [mod.rs:442](../../../crates/dot-logger/src/logger/mod.rs#L442) · §5.9 | 보조 CAS의 `Failed`가 다른 셀이 Pending인 보고를 실패 확정으로 바꾸지 못한다 | 셀 실패를 판정과 진단에 전달하고 두 셀 시험 추가 | 수용 | 조치 — 재확인 대기 |
-| RV-302 | P2 | [ledger_tests.rs:549](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L549) | freshness 시험이 경합 없이 통과할 수 있고 독자 단언 실패 뒤 writer가 종료하지 않는다 | 시작 동기화와 unwind 안전한 종료를 적용하고 돌연변이 재확인 | 수용 | 조치 — 재확인 대기 |
-| RV-303 | P3 | [README.md:200](../../../README.md#L200), [logger rustdoc](../../../crates/dot-logger/src/logger/mod.rs#L43) · NFR-010 | 기한까지 ACK를 보장하는 듯하고 네트워크 전용의 무파일 설명에 명시적 파일 옵션 예외가 빠졌다 | 기한 내 시도와 기한 시 정산을 구분하고 무파일 기본 동작에 예외 표기 | 수용 | 조치 — 재확인 대기 |
+| RV-293 | **P1** | [hub.rs:694](../../../crates/dot-logger/src/adapters/remote/hub.rs#L694) · §5.4 | 마지막 구독 Drop과 봉인이 겹치면 미정산 상태를 확정하고 이후 계수가 변한다 | 구독 핸들의 강한 참조 수와 무관하게 봉인 구간에서 전 사본을 정산 | 수용 | Closed |
+| RV-294 | **P1** | [remote.rs:897](../../../crates/dot-logger/src/logger/remote.rs#L897) · §5.9 | host가 리스너 정지 중 ledger를 차단 대기해 기한 보고를 놓칠 수 있다 | 리스너가 자체 정리를 하게 하거나 정지 절차 전체를 비차단화 | 수용 | Closed |
+| RV-295 | P2 | [ledger.rs:435](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L435) · §5.4 | 퇴역 구독의 미정산 사본이 같은 칸에 들어온 새 구독에 기록된다 | 정산 시 구독 ID 확인 또는 칸을 항목 끝까지 보유 | 수용 | Closed |
+| RV-296 | P2 | [ledger.rs:644](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L644), [loss_file.rs:206](../../../crates/dot-logger/src/logger/loss_file.rs#L206) · §5.4 | 서로 다른 시점의 합계·구독 표본이 파일에 같은 손실을 두 번 쓸 수 있다 | 파일용 합계와 구독 상세를 같은 게시 시점에서 취득하고 stale 표시 유지 | 수용 | Closed |
+| RV-297 | P2 | [loss_file.rs:195](../../../crates/dot-logger/src/logger/loss_file.rs#L195) · S5 | 첫 성공 표본 이전 손실을 기준선으로 흡수한다 | 세션 시작의 0 표본을 사용하고 첫 표본이 마지막인 경우도 기록 | 수용 | Closed |
+| RV-298 | P2 | [loss_file.rs:262](../../../crates/dot-logger/src/logger/loss_file.rs#L262) · S5 | 1,024칸을 채운 원인들과 다른 원인이 들어오면 합치지 못하고 버린다 | 원인별 집계 자리를 예약해 과밀 시에도 건수·바이트 보존 | 수용 | Closed |
+| RV-299 | P2 | [remote.rs:587](../../../crates/dot-logger/src/logger/remote.rs#L587) · §5.9 | 정지 요청 뒤 네트워크 panic·오류를 정상 종료와 같은 상태로 보고한다 | 정상 배수·기한 취소·실패를 구분하고 종료 중 실패도 기록 | 수용 | Closed |
+| RV-300 | P2 | [loss_file.rs:149](../../../crates/dot-logger/src/logger/loss_file.rs#L149), [ledger.rs:228](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L228) · §5.10 | 관리 대상 표본·증분·기록 버퍼의 동시 할당이 예약 산식에서 빠진다 | 작업 버퍼를 선할당하고 동시 보유 피크를 예약에 반영 | 수용 | Closed |
+| RV-301 | P2 | [host.rs:754](../../../crates/dot-logger/src/logger/host.rs#L754), [mod.rs:442](../../../crates/dot-logger/src/logger/mod.rs#L442) · §5.9 | 보조 CAS의 `Failed`가 다른 셀이 Pending인 보고를 실패 확정으로 바꾸지 못한다 | 셀 실패를 판정과 진단에 전달하고 두 셀 시험 추가 | 수용 | Closed |
+| RV-302 | P2 | [ledger_tests.rs:549](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L549) | freshness 시험이 경합 없이 통과할 수 있고 독자 단언 실패 뒤 writer가 종료하지 않는다 | 시작 동기화와 unwind 안전한 종료를 적용하고 돌연변이 재확인 | 수용 | Closed |
+| RV-303 | P3 | [README.md:200](../../../README.md#L200), [logger rustdoc](../../../crates/dot-logger/src/logger/mod.rs#L43) · NFR-010 | 기한까지 ACK를 보장하는 듯하고 네트워크 전용의 무파일 설명에 명시적 파일 옵션 예외가 빠졌다 | 기한 내 시도와 기한 시 정산을 구분하고 무파일 기본 동작에 예외 표기 | 수용 | Closed |
 
 ### 상세 내역
 
@@ -137,9 +137,9 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-304 | **P1** | [hub.rs:408](../../../crates/dot-logger/src/adapters/remote/hub.rs#L408), [hub.rs:489](../../../crates/dot-logger/src/adapters/remote/hub.rs#L489) · §5.4 | registry 안에서 소멸하는 임시 구독 핸들이 역순으로 ledger를 잡아 교착할 수 있다 | registry 보호 중 strong 핸들의 마지막 해제가 일어나지 않게 조회 구조 변경 | 수용 | 조치 — 재확인 대기 |
-| RV-305 | P2 | [loss_file.rs:261](../../../crates/dot-logger/src/logger/loss_file.rs#L261) · §5.10 | 새 표본에서 사라진 구독의 열린 구간이 남아 선할당 한도를 넘는다 | 표본에서 사라진 키를 새 키 생성 전에 닫고 건수·바이트와 무할당을 검증 | 수용 | 조치 — 재확인 대기 |
-| RV-306 | P2 | [loss_file.rs:454](../../../crates/dot-logger/src/logger/loss_file.rs#L454), [loss_file.rs:521](../../../crates/dot-logger/src/logger/loss_file.rs#L521) · API §25.2 S5 | 쓰기 버퍼 배출 실패 시 유실된 구간 수가 `loss_file_dropped`에 반영되지 않는다 | 버퍼에서 아직 확정되지 않은 구간 수를 추적하고 배출 실패 경계 시험 추가 | 수용 | 조치 — 재확인 대기 |
+| RV-304 | **P1** | [hub.rs:408](../../../crates/dot-logger/src/adapters/remote/hub.rs#L408), [hub.rs:489](../../../crates/dot-logger/src/adapters/remote/hub.rs#L489) · §5.4 | registry 안에서 소멸하는 임시 구독 핸들이 역순으로 ledger를 잡아 교착할 수 있다 | registry 보호 중 strong 핸들의 마지막 해제가 일어나지 않게 조회 구조 변경 | 수용 | Closed |
+| RV-305 | P2 | [loss_file.rs:261](../../../crates/dot-logger/src/logger/loss_file.rs#L261) · §5.10 | 새 표본에서 사라진 구독의 열린 구간이 남아 선할당 한도를 넘는다 | 표본에서 사라진 키를 새 키 생성 전에 닫고 건수·바이트와 무할당을 검증 | 수용 | Closed |
+| RV-306 | P2 | [loss_file.rs:454](../../../crates/dot-logger/src/logger/loss_file.rs#L454), [loss_file.rs:521](../../../crates/dot-logger/src/logger/loss_file.rs#L521) · API §25.2 S5 | 쓰기 버퍼 배출 실패 시 유실된 구간 수가 `loss_file_dropped`에 반영되지 않는다 | 버퍼에서 아직 확정되지 않은 구간 수를 추적하고 배출 실패 경계 시험 추가 | 수용 | Closed |
 
 #### RV-304 — 조회가 registry를 잡은 채 ledger를 다시 잡는다
 
@@ -178,8 +178,8 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-307 | P2 | [loss_file.rs:277](../../../crates/dot-logger/src/logger/loss_file.rs#L277), [loss_file.rs:307](../../../crates/dot-logger/src/logger/loss_file.rs#L307) · §5.10 | 사라진 키를 제거하기 전에 새 키를 넣어 한 표본 처리 도중 예약을 넘을 수 있다 | 퇴역 키를 증분 적용 전에 닫고 최대 표본 크기에서 무할당 단언 | 수용 | 조치 — 재확인 대기 |
-| RV-308 | P2 | [loss_file.rs:450](../../../crates/dot-logger/src/logger/loss_file.rs#L450), [loss_file.rs:491](../../../crates/dot-logger/src/logger/loss_file.rs#L491) · API §25.2 S5 | 회전 뒤 JSON 머리 쓰기 실패를 잃은 손실 구간 1건으로 더 센다 | 머리 기록과 구간 버퍼 집계를 분리하고 회전 중 머리 실패 검증 | 수용 | 조치 — 재확인 대기 |
+| RV-307 | P2 | [loss_file.rs:277](../../../crates/dot-logger/src/logger/loss_file.rs#L277), [loss_file.rs:307](../../../crates/dot-logger/src/logger/loss_file.rs#L307) · §5.10 | 사라진 키를 제거하기 전에 새 키를 넣어 한 표본 처리 도중 예약을 넘을 수 있다 | 퇴역 키를 증분 적용 전에 닫고 최대 표본 크기에서 무할당 단언 | 수용 | Closed |
+| RV-308 | P2 | [loss_file.rs:450](../../../crates/dot-logger/src/logger/loss_file.rs#L450), [loss_file.rs:491](../../../crates/dot-logger/src/logger/loss_file.rs#L491) · API §25.2 S5 | 회전 뒤 JSON 머리 쓰기 실패를 잃은 손실 구간 1건으로 더 센다 | 머리 기록과 구간 버퍼 집계를 분리하고 회전 중 머리 실패 검증 | 수용 | Closed |
 
 #### RV-307 — 새 키를 먼저 넣어 예약 한도를 일시적으로 넘긴다
 
@@ -197,3 +197,11 @@
 | RV-308 | 수용 | `start_file`은 머리 쓰기 앞뒤로 `lost`를 보존한다 — 머리는 구간이 아니므로 실패해도 잃은 구간 수에 들어가지 않는다(쓰려던 구간 1건은 호출부가 센다) | `…a_failed_header_after_rotation_counts_no_lost_interval`(1,024 B 회전, 새 머리 5 B 뒤 실패 → `take_lost()` 0). 보존을 뺀 돌연변이에서 실패 |
 
 **공통 검증:** 두 Rust 워크스페이스 all-features 각 **850 Pass**·5 ignored(새 시험 2), Clippy `-D warnings`(두 Rust 워크스페이스, dot-logger no-default·remote), fmt.
+
+### [리뷰어] 3차 조치 재확인 및 마감 (2026-12-02, Codex)
+
+대상 `48255d2..8eb05f9`. 판정 **Pass**. RV-293~308 총 16건 조치를 확인했고, 이번 재확인에서 추가 지적은 0건이다.
+
+- **RV-307 및 RV-300·305 잔여.** `Sampler::take()`가 현재 표본에서 사라진 구독의 열린 구간을 새 키를 넣기 전에 닫는다. 유지되는 구간과 새 구간의 키가 현재 표본 안에 있으므로 동시 보유 상한을 확인했다. 실제 sampler의 독립 probe에서 매번 12개 ID를 교체한 20표본 × L3 원인 6개를 처리해 입력과 출력이 1,440건·14,400 B로 일치했고, 추가 할당과 폐기는 각각 0이었다.
+- **RV-308 및 RV-306 잔여.** 회전 전에 기존 구간 버퍼를 성공적으로 배출하고, 새 머리 기록 전후로 구간 유실 계수를 보존한다. 기록 스레드 경로의 독립 probe에서 1,024 B 회전 뒤 새 머리 5 B만 기록되도록 실패를 주입했다. 이전 6개 구간은 회전 파일에 남았고, 실패가 표시되며 `loss_file_dropped`는 새 구간 1건만 셌다.
+- **검증.** Rust 1.96.0에서 logger 단위 52개, ledger 18개, 네트워크 출력 통합 13개, client 통합 10개, heap 1개가 모두 통과했다. 독립 probe 2개와 fmt·diff 공백 검사도 통과했다. 조치 커밋 CI run `46885581527`은 마지막 확인 시 대기 중이었다. TASK-050의 CI 확인과 완료 기준 수락은 개발 세션에서 이어 간다.

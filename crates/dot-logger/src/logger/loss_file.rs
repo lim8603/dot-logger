@@ -612,6 +612,23 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    /// A temporary directory removed when dropped, also when the test fails.
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("dot-logger-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     fn v(records: u64) -> Volume {
         Volume {
             records,
@@ -770,9 +787,8 @@ mod tests {
     /// complete, and they are counted; the lines before stay in the file.
     #[test]
     fn a_failed_write_counts_every_buffered_line_it_lost() {
-        let dir =
-            std::env::temp_dir().join(format!("dot-logger-losspartial-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = TempDir::new("losspartial");
+        let dir = &temp.0;
         let path = dir.join("loss.jsonl");
         let mut w = Writer::open(path.clone(), 1 << 20, Instant::now(), 1).unwrap();
         let header = std::fs::read(&path).unwrap().len();
@@ -798,7 +814,6 @@ mod tests {
             2,
             "{text}"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// RV-307: two samples list twelve different streams each, every one
@@ -835,9 +850,8 @@ mod tests {
     /// the caller).
     #[test]
     fn a_failed_header_after_rotation_counts_no_lost_interval() {
-        let dir =
-            std::env::temp_dir().join(format!("dot-logger-lossheader-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = TempDir::new("lossheader");
+        let dir = &temp.0;
         let mut w = Writer::open(dir.join("loss.jsonl"), MIN_BYTES, Instant::now(), 1).unwrap();
         let iv = Interval {
             start_ns: 1,
@@ -857,7 +871,6 @@ mod tests {
         w.accept = Some(5);
         assert!(w.write(&iv).is_err(), "the rotation's header fails");
         assert_eq!(w.take_lost(), 0, "no buffered interval was lost");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// RV-300: after start, sampling (growth, interval changes, the second's
@@ -884,8 +897,8 @@ mod tests {
         });
         assert_eq!(allocations, 0, "sampler allocations");
 
-        let dir = std::env::temp_dir().join(format!("dot-logger-lossalloc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = TempDir::new("lossalloc");
+        let dir = &temp.0;
         let mut w = Writer::open(dir.join("loss.jsonl"), MIN_BYTES, Instant::now(), 1).unwrap();
         let (result, allocations) = crate::test_alloc::allocations(|| {
             (0..200).try_for_each(|i| {
@@ -905,7 +918,6 @@ mod tests {
         result.unwrap();
         assert_eq!(allocations, 0, "writer allocations (with rotation)");
         drop(w);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -957,12 +969,8 @@ mod tests {
 
     #[test]
     fn the_writer_rotates_at_max_bytes_and_keeps_one_previous_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "dot-logger-lossfile-{}-{}",
-            std::process::id(),
-            line!()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = TempDir::new("lossfile");
+        let dir = &temp.0;
         let path = dir.join("loss.jsonl");
         std::fs::write(&path, b"old run\n").unwrap();
         let mut w = Writer::open(path.clone(), MIN_BYTES, Instant::now(), 0xab).unwrap();
@@ -987,6 +995,5 @@ mod tests {
             );
             assert!(text.contains("\"cause\":\"cut\""));
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

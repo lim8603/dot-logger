@@ -22,7 +22,9 @@
 //! sample that met a writer every time is skipped and the next one covers
 //! its growth. The first sample counts from zero at the logger's origin
 //! (RV-297). The sampler and the writer allocate nothing after start: their
-//! buffers are reserved in the control partition (RV-300).
+//! buffers are reserved in the control partition (RV-300). One exception is
+//! outside them: on Windows, the standard library converts the path to
+//! UTF-16 on the heap for a rotation's rename and open (freed in the call).
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -916,7 +918,37 @@ mod tests {
             w.flush()
         });
         result.unwrap();
-        assert_eq!(allocations, 0, "writer allocations (with rotation)");
+        // Windows' standard library converts a path to UTF-16 on the heap
+        // for the rename and open of a rotation (transient, freed in the
+        // call; not the writer's storage, run `46882796448`). Elsewhere a
+        // rotation allocates nothing either.
+        if !cfg!(windows) {
+            assert_eq!(allocations, 0, "writer allocations (with rotation)");
+        }
+        drop(w);
+        // Lines without a rotation allocate nothing on every OS.
+        let mut w = Writer::open(dir.join("big.jsonl"), 1 << 30, Instant::now(), 1).unwrap();
+        let (result, allocations) = crate::test_alloc::allocations(|| {
+            (0..200).try_for_each(|i| {
+                w.write(&Interval {
+                    start_ns: i,
+                    end_ns: u64::MAX,
+                    cause: 0,
+                    subscription: u64::MAX,
+                    loss: Volume {
+                        records: u64::MAX,
+                        bytes: u64::MAX,
+                    },
+                })
+            })?;
+            w.flush()
+        });
+        result.unwrap();
+        assert_eq!(allocations, 0, "writer allocations (lines, no rotation)");
+        assert!(
+            w.written > 8 * 1024,
+            "the buffer was written out at least once"
+        );
         drop(w);
     }
 

@@ -1572,7 +1572,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | registry 조회 | registry는 `(id, Weak)`. 조회는 맞는 ID만 registry 밖에서 승격 — registry 아래에서 구독 destructor(ledger 획득)가 돌지 않는다(RV-304) |
 | 네트워크 종료 결과 | 스레드가 비우기·봉인·취소(`Ok`)와 오류·panic(실패)을 구분해 돌려준다. 정지 뒤 실패도 `NetworkHealth.failed`(RV-299) |
 | 게시 epoch | `Published.epoch`가 게시 전체를 감싼다. 손실 파일은 모든 묶음을 한 게시 시점으로 읽고(`consistent_into`), 실패한 표본은 건너뛴다. `Health`는 묶음별 seqlock 그대로(RV-296) |
-| 손실 파일 | 원점 0 표본에서 시작(RV-297), 초 버퍼 마지막 11칸은 새 원인용(`MERGE_AT`, RV-298), 목록에서 사라진 구독의 구간은 그 표본에서 닫음(RV-305), 시작 뒤 할당 0 — 표본·증분·스냅샷·기록 버퍼를 예약에 포함(RV-300), 쓰기 실패로 잃은 줄은 `loss_file_dropped`(RV-306) |
+| 손실 파일 | 원점 0 표본에서 시작(RV-297), 초 버퍼 마지막 11칸은 새 원인용(`MERGE_AT`, RV-298), 목록에서 사라진 구독의 구간은 그 표본의 증분 적용 전에 닫음(RV-305·307), 시작 뒤 할당 0 — 표본·증분·스냅샷·기록 버퍼를 예약에 포함(RV-300), 쓰기 실패로 잃은 구간 줄은 `loss_file_dropped`, 머리 줄은 세지 않음(RV-306·308) |
 | 셀 실패 | `Failed` 셀 하나면 보고 `io_failed`(보조 CAS 경로 포함). 마지막 `finish` 뒤 정리는 별도 `catch_unwind` 안(RV-301) |
 
 **종료(S4, §5.9):** `Logger::shutdown(deadline)`의 반환 타입·수신 상한(기한 + `REPORT_GRACE`)·`Incomplete` 최대 1회·`PendingShutdown::wait` 의미는 그대로다. 바뀌는 것은 「`Closed` = 구성된 자원만 기다림」과 위 보고 값이다.

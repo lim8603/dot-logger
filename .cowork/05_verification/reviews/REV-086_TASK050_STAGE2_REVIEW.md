@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-02 / Codex |
 | 대상 | [요청서](REV-086_REQUEST.md), 문서 `59ac332`, 제품·시험 `e806590..8afddc2`, API §25.2·EV-147~152 |
 | 종합 판정 | 최초·1차·2차 재확인 **Conditional** |
-| 상태 | **Open** — 최초 11건 + 1차 재확인 3건·잔여 2건 조치, 재확인 대기 |
+| 상태 | **Open** — 최초 11건 + 1차 재확인 5건 + 2차 재확인 2건 조치, 재확인 대기 |
 
 ## 1. 요약정리
 
@@ -178,8 +178,8 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-307 | P2 | [loss_file.rs:277](../../../crates/dot-logger/src/logger/loss_file.rs#L277), [loss_file.rs:307](../../../crates/dot-logger/src/logger/loss_file.rs#L307) · §5.10 | 사라진 키를 제거하기 전에 새 키를 넣어 한 표본 처리 도중 예약을 넘을 수 있다 | 퇴역 키를 증분 적용 전에 닫고 최대 표본 크기에서 무할당 단언 | — | Open |
-| RV-308 | P2 | [loss_file.rs:450](../../../crates/dot-logger/src/logger/loss_file.rs#L450), [loss_file.rs:491](../../../crates/dot-logger/src/logger/loss_file.rs#L491) · API §25.2 S5 | 회전 뒤 JSON 머리 쓰기 실패를 잃은 손실 구간 1건으로 더 센다 | 머리 기록과 구간 버퍼 집계를 분리하고 회전 중 머리 실패 검증 | — | Open |
+| RV-307 | P2 | [loss_file.rs:277](../../../crates/dot-logger/src/logger/loss_file.rs#L277), [loss_file.rs:307](../../../crates/dot-logger/src/logger/loss_file.rs#L307) · §5.10 | 사라진 키를 제거하기 전에 새 키를 넣어 한 표본 처리 도중 예약을 넘을 수 있다 | 퇴역 키를 증분 적용 전에 닫고 최대 표본 크기에서 무할당 단언 | 수용 | 조치 — 재확인 대기 |
+| RV-308 | P2 | [loss_file.rs:450](../../../crates/dot-logger/src/logger/loss_file.rs#L450), [loss_file.rs:491](../../../crates/dot-logger/src/logger/loss_file.rs#L491) · API §25.2 S5 | 회전 뒤 JSON 머리 쓰기 실패를 잃은 손실 구간 1건으로 더 센다 | 머리 기록과 구간 버퍼 집계를 분리하고 회전 중 머리 실패 검증 | 수용 | 조치 — 재확인 대기 |
 
 #### RV-307 — 새 키를 먼저 넣어 예약 한도를 일시적으로 넘긴다
 
@@ -188,3 +188,12 @@
 #### RV-308 — 회전 머리 실패가 손실 구간을 한 건 더 센다
 
 **[리뷰어]** 회전은 기존 파일의 구간 버퍼를 먼저 정상 배출하고, 새 파일에서 `start_file()`의 머리를 같은 버퍼로 써서 즉시 flush한다. 머리가 일부만 쓰이고 실패하면 `write_out()`은 그 개행을 `lost = 1`로 센다. `run()`은 실제로 쓰지 못한 새 구간 1건과 `take_lost()`의 머리 1건을 합쳐 `loss_file_dropped`를 2만큼 올린다. 실제 writer로 1,024 B 회전을 유도하고 새 머리를 5 B만 받은 뒤 실패하도록 주입해, 유실된 버퍼 구간이 0인데 `take_lost() == 1`인 것을 확인했다. 머리 실패 시에는 Degraded 상태와 쓰지 못한 새 구간 1건만 반영한다.
+
+### [처리담당] 2차 재확인 지적 조치 (2026-12-02, 개발 세션)
+
+| 지적 | 판정 | 처리 내용 | 검증 근거 |
+|---|---|---|---|
+| RV-307 | 수용 | 퇴역 구독의 열린 구간 닫기를 `take()` 맨 앞(증분 적용과 새 키 push 전)으로 옮겼다. 열린 구간은 어느 순간에도 한 표본의 키 수를 넘지 않는다 | `loss_file::tests::a_full_turnover_of_streams_never_exceeds_the_reserved_keys`(구독 한도 4, 표본마다 서로 다른 12개 ID × L3 원인 6개 증가, 20표본: 할당 0, 기록 건수 1,440 = 입력, `dropped` 0). 닫기를 뒤로 되돌린 돌연변이에서 실패 |
+| RV-308 | 수용 | `start_file`은 머리 쓰기 앞뒤로 `lost`를 보존한다 — 머리는 구간이 아니므로 실패해도 잃은 구간 수에 들어가지 않는다(쓰려던 구간 1건은 호출부가 센다) | `…a_failed_header_after_rotation_counts_no_lost_interval`(1,024 B 회전, 새 머리 5 B 뒤 실패 → `take_lost()` 0). 보존을 뺀 돌연변이에서 실패 |
+
+**공통 검증:** 두 Rust 워크스페이스 all-features 각 **850 Pass**·5 ignored(새 시험 2), Clippy `-D warnings`(두 Rust 워크스페이스, dot-logger no-default·remote), fmt.

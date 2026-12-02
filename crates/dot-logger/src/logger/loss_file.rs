@@ -251,6 +251,20 @@ impl Sampler {
     /// sample (zero at the origin for the first) opens or extends intervals.
     /// `last` flushes everything (final sample).
     pub(crate) fn take(&mut self, now: Instant, last: bool) {
+        // A subscription no longer listed (retired) gets no growth entry:
+        // its interval closes first, before this sample adds its keys, so
+        // the open intervals never exceed one sample's keys (RV-305·307).
+        // Its later growth is subscription 0's.
+        let mut i = 0;
+        while i < self.open.len() {
+            let id = self.open[i].subscription;
+            if id != 0 && !self.next.subscriptions.iter().any(|(s, _)| *s == id) {
+                let gone = self.open.swap_remove(i);
+                self.close(gone);
+            } else {
+                i += 1;
+            }
+        }
         let (from, to) = (self.ns(self.last_at), self.ns(now));
         let (sample, previous) = (&self.next, &self.previous);
         let mut grown = std::mem::take(&mut self.grown);
@@ -300,20 +314,6 @@ impl Sampler {
             }
         }
         self.grown = grown;
-        // A subscription no longer listed (retired) gets no growth entry:
-        // its interval closes here, before the next sample adds keys, so
-        // the open intervals stay within this sample's keys (RV-305). Its
-        // later growth is subscription 0's.
-        let mut i = 0;
-        while i < self.open.len() {
-            let id = self.open[i].subscription;
-            if id != 0 && !self.next.subscriptions.iter().any(|(s, _)| *s == id) {
-                let gone = self.open.swap_remove(i);
-                self.close(gone);
-            } else {
-                i += 1;
-            }
-        }
         std::mem::swap(&mut self.previous, &mut self.next);
         self.last_at = now;
         let second = now.saturating_duration_since(self.second_start) >= Duration::from_secs(1);
@@ -459,8 +459,12 @@ impl Writer {
             self.session, self.origin_unix_ns
         ))?;
         self.written = 0;
-        self.push(&header)?;
-        self.flush()
+        // The header is not an interval: a failed header write loses none
+        // (RV-308).
+        let lost = self.lost;
+        let result = self.push(&header).and_then(|()| self.flush());
+        self.lost = lost;
+        result
     }
 
     /// Buffer one line; the buffer is written out first when it is full.
@@ -794,6 +798,65 @@ mod tests {
             2,
             "{text}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// RV-307: two samples list twelve different streams each, every one
+    /// growing in all six subscription causes. The first sample's intervals
+    /// close before the second's open, so the open intervals never exceed
+    /// the reserved keys: nothing is allocated.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_full_turnover_of_streams_never_exceeds_the_reserved_keys() {
+        let (mut s, mut rx, stats) = sampler(PER_SECOND * QUEUE_SECONDS);
+        let t = Instant::now();
+        let mut written = 0u64;
+        let ((), allocations) = crate::test_alloc::allocations(|| {
+            for k in 0..20u64 {
+                let next = s.next_sample();
+                next.subscriptions.clear();
+                for j in 0..12u64 {
+                    next.subscriptions.push((1 + k * 12 + j, [v(1); 6]));
+                }
+                next.totals = [v(12 * (k + 1)); 6];
+                s.take(t + SAMPLE * (k as u32 + 1), k == 19);
+                while let Ok(i) = rx.pop() {
+                    written += i.loss.records;
+                }
+            }
+        });
+        assert_eq!(allocations, 0);
+        assert_eq!(stats.dropped.load(Ordering::Relaxed), 0);
+        assert_eq!(written, 20 * 12 * 6, "every copy lost is written once");
+    }
+
+    /// RV-308: a rotation whose new header fails after 5 bytes loses no
+    /// buffered interval; only the interval being written is dropped (by
+    /// the caller).
+    #[test]
+    fn a_failed_header_after_rotation_counts_no_lost_interval() {
+        let dir =
+            std::env::temp_dir().join(format!("dot-logger-lossheader-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = Writer::open(dir.join("loss.jsonl"), MIN_BYTES, Instant::now(), 1).unwrap();
+        let iv = Interval {
+            start_ns: 1,
+            end_ns: 2,
+            cause: 9,
+            subscription: 2,
+            loss: v(1),
+        };
+        let line = w.buffer.len();
+        w.write(&iv).unwrap();
+        let line = w.buffer.len() - line;
+        while w.written + line as u64 <= MIN_BYTES {
+            w.write(&iv).unwrap();
+        }
+        w.flush().unwrap();
+        assert_eq!(w.take_lost(), 0);
+        w.accept = Some(5);
+        assert!(w.write(&iv).is_err(), "the rotation's header fails");
+        assert_eq!(w.take_lost(), 0, "no buffered interval was lost");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

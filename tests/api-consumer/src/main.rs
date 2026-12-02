@@ -321,6 +321,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     facade_contract()?;
     #[cfg(feature = "remote")]
     remote_contract(&plan)?;
+    #[cfg(feature = "remote")]
+    network_only_contract()?;
     println!(
         "tracked admission/routing/MCAP file sync/shutdown and facade passed; {} bytes reserved",
         plan.reserved_bytes()
@@ -444,6 +446,78 @@ fn facade_contract() -> Result<(), Box<dyn std::error::Error>> {
     assert!(report.is_success(), "{report:?}");
     assert_eq!(report.core.required.complete, 10);
     std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// MS-013 stage 2 (TASK-050): a network-only logger from outside the crate —
+/// no file output, the `#[non_exhaustive]` reports read with wildcard arms,
+/// and a shutdown judged per output.
+#[cfg(feature = "remote")]
+fn network_only_contract() -> Result<(), Box<dyn std::error::Error>> {
+    use dot_logger::adapters::remote::ServerConfig;
+    use dot_logger::logger::{
+        Budget, Durability, EncodeError, EventError, Logger, NetworkOutput, Record, Schema,
+        Shutdown, WriterQuota,
+    };
+    struct Tick(u32);
+    impl Record for Tick {
+        const SCHEMA: Schema = Schema::new(0x5449_434b, 1, "le-u32");
+        fn encode(&self, out: &mut [u8]) -> Result<usize, EncodeError> {
+            out.get_mut(..4)
+                .ok_or(EncodeError)?
+                .copy_from_slice(&self.0.to_le_bytes());
+            Ok(4)
+        }
+    }
+    let server = ServerConfig {
+        enabled: true,
+        ..Default::default()
+    };
+    let budget = Budget::new()
+        .memory_bytes(64 << 20)
+        .drop_deadline(Duration::from_secs(3))
+        .writer_quota(WriterQuota::small(64, 64));
+    let builder = Logger::builder()
+        .budget(budget)
+        .network_output("live", NetworkOutput::new(server))
+        .channel::<Tick>("robot/tick")
+        .writer("control");
+    let plan = builder.plan()?;
+    assert_eq!(plan.sync_every, Duration::ZERO, "{plan:?}");
+    let logger = builder.start()?;
+    assert!(logger.directories().is_empty());
+    assert!(matches!(
+        logger.mark_event(),
+        Err(EventError::NotConfigured)
+    ));
+    let health = logger.health();
+    match health.durability {
+        Durability::None => {}
+        other => return Err(format!("network-only durability {other:?}").into()),
+    }
+    let tick = logger.channel::<Tick>("robot/tick")?;
+    let mut writer = logger.take_writer("control")?;
+    std::thread::spawn(move || {
+        for i in 0..10 {
+            while writer.try_log(tick, &Tick(i)).is_err() {
+                std::thread::yield_now();
+            }
+        }
+    })
+    .join()
+    .map_err(|_| "writer thread panicked")?;
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(5))? else {
+        return Err("network-only shutdown did not close".into());
+    };
+    let network = report.network.as_ref().ok_or("no network report")?;
+    assert!(network.finalized && network.reclaimed, "{report:?}");
+    assert_eq!(report.files_late, Some(false));
+    assert!(report.files_closed_at.is_none() && report.files_settled());
+    // Nobody subscribed: a success, but every copy is a counted loss.
+    assert!(report.is_success(), "{report:?}");
+    assert_eq!(network.counts.ring.no_subscriber.records, 10);
+    assert_eq!(report.network_loss().map(|v| v.records), Some(10));
+    assert!(!report.is_lossless());
     Ok(())
 }
 

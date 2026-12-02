@@ -28,9 +28,13 @@
 //! | `l1_file.rs` | typed records from an RT thread, judged shutdown | ≤ 20 lines, ≤ 6 concepts |
 //! | `l2_rt_writers.rs` | two RT writers, a zero-copy raw loan | ≤ 40 lines, ≤ 10 concepts |
 //! | `l3_tracing.rs`, `l3_remote.rs` | L1 plus `tracing`/`log` or a gRPC server | ≤ 6 more lines |
+//! | `l3_network.rs` | L1 without files, records only to gRPC subscribers | ≤ 6 more lines |
 //!
 //! `scripts/check-integration-surface.py` enforces these limits and the
 //! reviewed [`logger`] surface.
+//!
+//! What each output combination guarantees (durability, shutdown, who
+//! knows about losses) is tabled in [`logger`].
 //!
 //! # Features
 //!

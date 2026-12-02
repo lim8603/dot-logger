@@ -33,6 +33,35 @@
 //! # Ok(()) }
 //! ```
 //!
+//! # Outputs and what each guarantees
+//!
+//! A logger has file outputs ([`LoggerBuilder::file_output`](crate::logger::LoggerBuilder::file_output)), at most one
+//! network output (`LoggerBuilder::network_output`, feature `remote`), or
+//! both. The legacy `LoggerBuilder::remote` tap serves copies next to files
+//! and cannot be combined with a network output.
+//!
+//! | Outputs | Durability | By the shutdown deadline | Who knows about losses | [`Health::durability`](crate::logger::Health::durability) |
+//! |---|---|---|---|---|
+//! | Files only | Synchronized every `sync_every` | Records written and synchronized | The logger: shutdown report and the `.logger/loss` topic in the files | `File { sync_every }` |
+//! | Files + `remote()` tap | Files as above | Files only | Files: the logger. Tap copies: only the subscriber, as gaps (not counted) | `File { .. }` |
+//! | Files + network output | Files as above; copies are not stored | Files, and the subscribers' acknowledgements | Files: the logger. Network: `Health::network` accounting and the subscriber's gaps | `File { .. }` |
+//! | Network output only | None: records live in memory only | Subscribers' acknowledgements | `Health::network` accounting (and the optional `NetworkOutput::loss_file`) and the subscriber's gaps | `None` |
+//!
+//! With no file output, [`Plan::sync_every`](crate::logger::Plan::sync_every) is [`Duration::ZERO`](std::time::Duration::ZERO) (no
+//! periodic sync; a given `Budget::sync_every` is reported as
+//! [`PlanWarning::Unused`](crate::logger::PlanWarning::Unused)), `drop_deadline` is still required,
+//! [`Logger::directories`](crate::logger::Logger::directories) is empty and [`Logger::mark_event`](crate::logger::Logger::mark_event) returns
+//! [`EventError::NotConfigured`](crate::logger::EventError::NotConfigured).
+//!
+//! At shutdown, [`Shutdown::Closed`](crate::logger::Shutdown::Closed) waits only for the configured outputs.
+//! [`FacadeReport::is_success`](crate::logger::FacadeReport::is_success) judges the file side
+//! ([`FacadeReport::files_complete`](crate::logger::FacadeReport::files_complete): every record written, synchronized and
+//! published by the deadline; with no file output, the core closed in time).
+//! `FacadeReport::is_lossless` adds the network side: its counts are final
+//! and `FacadeReport::network_loss` is zero. A copy that reached no
+//! subscriber is a counted loss, so a network-only logger with nobody
+//! listening succeeds but is not lossless.
+//!
 //! The detailed modules remain the advanced path. Ownership: the shared
 //! capture core lives behind one management-held `Arc`; each
 //! [`crate::logger::Writer`] owns its endpoint and only builds borrowed views of the core.
@@ -1441,7 +1470,8 @@ impl Logger {
         health
     }
 
-    /// Bound listener address of [`LoggerBuilder::remote`]; `None` without it.
+    /// Bound listener address of [`LoggerBuilder::remote`] or
+    /// [`LoggerBuilder::network_output`]; `None` without either.
     #[cfg(feature = "remote")]
     pub fn remote_addr(&self) -> Option<std::net::SocketAddr> {
         self.remote_addr

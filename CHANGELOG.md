@@ -15,7 +15,7 @@ version.
   (`RoutingConfig::observer`, `Router::take_observer`, `ObserverReader`)
   within the same dispatch, outside completion tracking. A configuration
   with no tracked target now starts when an observer is configured.
-- Facade network output declaration (MS-013 stage 2, in progress):
+- Facade network output declaration (MS-013 stage 2):
   `LoggerBuilder::network_output(name, NetworkOutput)` with ring, copy
   budget, limits and initial switch, `LoggerBuilder::file_output_named` and
   `ChannelOptions::outputs_named`. Channels without a selection keep going
@@ -40,7 +40,9 @@ version.
   `Health::durability` is `None`, `Plan::sync_every` is `Duration::ZERO`
   and `Budget::sync_every` is not required (a given value is reported as the
   new `PlanWarning::Unused(Missing::SyncEvery)`); `drop_deadline` still is.
-  Event windows are `EventError::NotConfigured`.
+  Event windows are `EventError::NotConfigured`. Recipe
+  `examples/recipes/l3_network.rs`; the README and the `logger` rustdoc
+  table what each output combination guarantees.
 - Shutdown reports per configured output (MS-013 stage 2):
   `FacadeReport::files_closed_at`, `files_late`, `network`
   (`NetworkReport { counts, finalized, reclaimed }`), and
@@ -74,15 +76,22 @@ version.
 
 ### Changed (breaking for facade users)
 
+- **`FacadeReport::is_success()` and `Shutdown::is_success()` are stricter
+  (same signature, different meaning).** Success now also requires every
+  file segment to be published by the deadline: a `Closed` shutdown whose
+  last segment was published after the deadline is no longer a success
+  (`report.files_late == Some(true)`). Code that treated `Closed` as
+  success, or that retries on `is_success() == false`, should read
+  `files_late` and `files_settled()` to tell a late but complete file from
+  a failed one. `is_success()` still judges files only; with a network
+  output, use `is_lossless()` to include the network side. With no file
+  output, `is_success()` means the core closed in time.
 - `logger::Missing::FileOutput` is now `Missing::Output` (no output of any
   kind), and `StartError` has a new `Conflict` variant (a second
   `network_output`, or one next to `remote()`).
 - `Health` has new fields `durability` and (feature `remote`) `network`,
   and `Degradation` a new `OutputLosing` variant.
 - `PlanWarning` has a new `Unused` variant.
-- `FacadeReport::is_success()` now also requires every file segment to be
-  published by the deadline: a `Closed` shutdown whose last segment was
-  published after the deadline is not a success (`files_late == Some(true)`).
 - `#[non_exhaustive]` on the facade report and error types `Health`,
   `OutputHealth`, `HealthState`, `Degradation`, `Failure`, `FacadeReport`,
   `Plan`, `PlanWarning`, `Missing`, `StartError`, `ShutdownError`,

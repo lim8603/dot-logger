@@ -119,8 +119,8 @@ cargo run --locked -p dot-logger --example recipe_l1_file
   and writer quotas for a 1 kHz loop. Use `Budget` to set them yourself.
 - `try_log` never waits. When the queue is full the record is rejected and
   counted.
-- `shutdown(..).is_success()` is true only when every record was written and
-  synchronized before the deadline.
+- `shutdown(..).is_success()` is true only when every record was written,
+  synchronized and published in the files before the deadline.
 
 ## Recipes
 
@@ -134,15 +134,18 @@ message type) and the `dot_logger` names it uses.
 | [`l2_rt_writers.rs`](examples/recipes/l2_rt_writers.rs) | Two real-time writers, zero-copy frames from a loaned slot | ≤ 40 lines, ≤ 10 names | 40, 7 |
 | [`l3_tracing.rs`](examples/recipes/l3_tracing.rs) | L1 plus `tracing`/`log` input | ≤ 6 lines more than L1 | +3 |
 | [`l3_remote.rs`](examples/recipes/l3_remote.rs) | L1 plus a loopback gRPC server | ≤ 6 lines more than L1 | +5 |
+| [`l3_network.rs`](examples/recipes/l3_network.rs) | L1 without files: records go only to a loopback gRPC server's subscribers | ≤ 6 lines more than L1 | +6 |
 
 ```sh
 cargo run --locked -p dot-logger --example recipe_l2_rt_writers
 cargo run --locked -p dot-logger --features tracing-adapter --example recipe_l3_tracing
 cargo run --locked -p dot-logger --features remote --example recipe_l3_remote
+cargo run --locked -p dot-logger --features remote --example recipe_l3_network
 ```
 
-The L3 remote recipe prints its server address and exits after writing. To
-try subscriptions, use the longer-running `live_host` example described in
+The L3 remote and network recipes print their server address and exit after
+writing; with nobody subscribed, the network recipe reports its 1,000 copies
+as lost. To try subscriptions, use the longer-running `live_host` example described in
 [Live view and dashboard](#live-view-and-dashboard).
 
 ## Options on the default path
@@ -186,10 +189,39 @@ let mark = logger.mark_event()?;                          // protect [-30 s, +10
 A host application can pass a `.logger/` directory under its own project root,
 as above; the name dot-logger comes from that quiet `.logger/` folder.
 
+## Outputs and what each guarantees
+
+A logger writes to file outputs, to one network output
+(`LoggerBuilder::network_output`, feature `remote`), or to both. A network
+output streams copies to gRPC subscribers and counts every copy it could not
+deliver. The older `LoggerBuilder::remote` tap also serves copies next to
+files, without counting them, and cannot be combined with a network output.
+
+| Outputs | Durability | By the shutdown deadline | Who knows about losses | `Health::durability` |
+|---|---|---|---|---|
+| Files only | Synchronized every `sync_every` | Records written and synchronized | The logger: shutdown report and the `.logger/loss` topic in the files | `File { sync_every }` |
+| Files + `remote()` tap | Files as above | Files only | Files: the logger. Tap copies: only the subscriber, as gaps | `File { .. }` |
+| Files + network output | Files as above; copies are not stored | Files, and subscribers' acknowledgements | Files: the logger. Network: `Health::network` and the subscriber's gaps | `File { .. }` |
+| Network output only | None: records live in memory only | Subscribers' acknowledgements | `Health::network`, an optional `NetworkOutput::loss_file`, and the subscriber's gaps | `None` |
+
+- **Network only:** no file, directory or IO thread is created.
+  `Plan::sync_every` is zero and `sync_every` is not needed (a given value
+  is reported as `PlanWarning::Unused`); `drop_deadline` still is. Event
+  windows return `EventError::NotConfigured`.
+- **Shutdown:** `Closed` waits only for the configured outputs.
+  `is_success()` judges the file side (with no file output, that the core
+  closed in time). `report.is_lossless()` adds the network side: its counts
+  are final and `report.network_loss()` is zero. A copy that reached no
+  subscriber is a counted loss.
+- **Loss accounting:** `Health::network` counts each copy once at three
+  stages (copy ring, ring items, subscription copies), and each stage adds
+  up in every snapshot. `NetworkOutput::loss_file` keeps a local JSON Lines
+  summary of losses (time interval, cause, subscription, records, bytes).
+
 ## Live view and dashboard
 
-Enable the gRPC server on the default path with `LoggerBuilder::remote`. It
-binds to loopback by default, on a port chosen by the system; read the actual
+Enable the gRPC server on the default path with `LoggerBuilder::remote` or
+`LoggerBuilder::network_output`. It binds to loopback by default, on a port chosen by the system; read the actual
 address from `logger.remote_addr()`. Remote hosts need HTTPS and a token.
 
 The viewer turns that server into a Foxglove WebSocket and an operations

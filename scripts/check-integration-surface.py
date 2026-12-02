@@ -41,6 +41,7 @@ LIMITS = {
     "l2_rt_writers.rs": ("recipe_l2_rt_writers", [], 40, 10, None),
     "l3_tracing.rs": ("recipe_l3_tracing", ["tracing-adapter"], None, None, "l1_file.rs"),
     "l3_remote.rs": ("recipe_l3_remote", ["remote"], None, None, "l1_file.rs"),
+    "l3_network.rs": ("recipe_l3_network", ["remote"], None, None, "l1_file.rs"),
 }
 L3_EXTRA_LINES = 6
 

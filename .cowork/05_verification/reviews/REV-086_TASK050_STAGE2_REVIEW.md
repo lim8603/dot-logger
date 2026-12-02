@@ -4,7 +4,7 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-02 / Codex |
 | 대상 | [요청서](REV-086_REQUEST.md), 문서 `59ac332`, 제품·시험 `e806590..8afddc2`, API §25.2·EV-147~152 |
-| 종합 판정 | **Conditional** |
+| 종합 판정 | 최초 및 1차 재확인 **Conditional** |
 | 상태 | **Open** — 11건 조치, 재확인 대기 |
 
 ## 1. 요약정리
@@ -121,3 +121,34 @@
 | RV-303 | 수용 | README·`logger` rustdoc 표의 기한 열을 「가능한 만큼 송신·확인, 기한에 남은 것은 손실로 셈」으로 고치고, 네트워크 전용에 명시적 `loss_file` 예외를 적었다. `NetworkHealth`·README·CHANGELOG에 「등식은 각 fresh 묶음 안에서, 묶음 사이는 순간 어긋날 수 있음, 최종 보고는 전체 일치」를 명시했다 | rustdoc `-D warnings`(기본·all-features·remote) |
 
 **공통 검증(2026-12-02, 조치 커밋):** 두 Rust(1.96.0·1.85.0) 워크스페이스 all-features 각 **844 Pass**·5 ignored(이전 833 + 새 시험 11), Clippy `-D warnings`(워크스페이스 all-features 두 Rust, dot-logger no-default·remote·profiling·remote+profiling, 1.85 no-default), fmt, 공개 표면 42/60 변화 없음, NFR-008 guard·외부 소비자(1.96.0) Pass, Miri(nightly-2026-10-26) `pool::` 부분 Pass(새 시험 할당자 확인). 시험 전용 `test_alloc`은 `unsafe`가 들어간 시험 빌드 전용 모듈이다 — 제품 unsafe 경계(pool/storage)는 그대로이고, Cargo.toml 설명에 적었다.
+
+### [리뷰어] 1차 조치 재확인 (2026-12-02, Codex)
+
+대상 `178f9f0..9f2c646`. 판정 **Conditional 유지**. 최초 11건 중 9건의 조치를 확인했다. RV-294·300은 일부 조치만 확인했으며 추가 지적은 P1 1건·P2 2건이다.
+
+| 확인 | 결과 |
+|---|---|
+| 조치 확인 | RV-293 봉인 시 ledger 자체 정산·봉인 뒤 전이 차단, RV-295 칸 소유 확인, RV-296 epoch 일관 읽기·stale 보존, RV-297 원점 기준선, RV-298 원인별 자리, RV-299 종료 중 실패 전달, RV-301 실패 셀·정리 panic 처리, RV-302 시험 진행 확인·종료 guard, RV-303 보장표와 예외 기록 |
+| 일부 조치 | RV-294는 ledger 경합 시험을 통과했지만 해당 잠금 안의 registry 차단 대기가 남았다. RV-300은 고정 ID의 정상 표본·기록 경로를 선할당했지만 퇴역 ID가 쌓이는 경로가 예약 상한을 넘는다. |
+| 독립 실행(Rust 1.96.0) | logger 단위 47개·ledger 17개·네트워크 출력 통합 13개·client 네트워크 통합 10개·heap 1개, fmt 및 diff 공백 검사 통과. 임시 독립 probe에서 실제 `Sampler`와 저장소의 계수 할당자를 사용해 RV-305를 재현했다. RV-294 잔여·RV-304·306은 코드 경로로 확인했다. |
+| CI | 마지막 확인 시 S6 `46878575775` 진행 중, 조치 `46882796448` 대기 중. |
+
+**RV-294 잔여 · P1.** `try_close`는 ledger에는 `try_lock`을 쓰지만, 획득 뒤 `end_all`에서 registry를 `lock()`으로 잡는다. `try_seal`도 같은 경로다. 리스너의 `ack_batch → find`나 네트워크 스레드의 `offer_item → find`는 ledger 없이 registry만 보유할 수 있다. 이 스레드가 registry를 가진 채 지연되면 host는 ledger 획득에 성공하고도 기한 보고 전에 막힌다. ledger만 잡는 기존 시험은 이 경우를 검출하지 못한다. host가 호출하는 정산·정지 경로 전체를 비차단으로 만들고, registry만 보류한 기한 보고 시험을 추가한다. [hub.rs:489](../../../crates/dot-logger/src/adapters/remote/hub.rs#L489) · [hub.rs:723](../../../crates/dot-logger/src/adapters/remote/hub.rs#L723) · [hub.rs:856](../../../crates/dot-logger/src/adapters/remote/hub.rs#L856)
+
+| ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
+|---|---|---|---|---|---|---|
+| RV-304 | **P1** | [hub.rs:408](../../../crates/dot-logger/src/adapters/remote/hub.rs#L408), [hub.rs:489](../../../crates/dot-logger/src/adapters/remote/hub.rs#L489) · §5.4 | registry 안에서 소멸하는 임시 구독 핸들이 역순으로 ledger를 잡아 교착할 수 있다 | registry 보호 중 strong 핸들의 마지막 해제가 일어나지 않게 조회 구조 변경 | — | Open |
+| RV-305 | P2 | [loss_file.rs:261](../../../crates/dot-logger/src/logger/loss_file.rs#L261) · §5.10 | 새 표본에서 사라진 구독의 열린 구간이 남아 선할당 한도를 넘는다 | 표본에서 사라진 키를 새 키 생성 전에 닫고 건수·바이트와 무할당을 검증 | — | Open |
+| RV-306 | P2 | [loss_file.rs:454](../../../crates/dot-logger/src/logger/loss_file.rs#L454), [loss_file.rs:521](../../../crates/dot-logger/src/logger/loss_file.rs#L521) · API §25.2 S5 | 쓰기 버퍼 배출 실패 시 유실된 구간 수가 `loss_file_dropped`에 반영되지 않는다 | 버퍼에서 아직 확정되지 않은 구간 수를 추적하고 배출 실패 경계 시험 추가 | — | Open |
+
+#### RV-304 — 조회가 registry를 잡은 채 ledger를 다시 잡는다
+
+**[리뷰어]** `find(B)`는 registry guard 안에서 `Weak::upgrade`한 후보 A가 불일치하면 그 임시 Arc를 바로 내린다. A의 실제 스트림이 다른 스레드에서 먼저 참조를 내렸다면 이 임시 Arc가 마지막이다. 이 상태에서 `Subscription::drop → close → ledger()`가 실행된다. 한편 host가 ledger를 먼저 잡고 `end_all`에서 registry를 기다리면 양쪽 모두 진행할 수 없다. `subscriptions()`도 registry guard 안에서 임시 Arc를 해제한다. 단순한 host의 registry 재시도와 함께, 이 조회들이 registry를 쥔 채 destructor를 실행하지 않도록 고친다. 조회 중 마지막 strong 참조 해제와 종료 경로를 겹치는 회귀를 추가한다. [hub.rs:195](../../../crates/dot-logger/src/adapters/remote/hub.rs#L195) · [hub.rs:352](../../../crates/dot-logger/src/adapters/remote/hub.rs#L352)
+
+#### RV-305 — 퇴역한 구독의 열린 구간이 초 경계까지 쌓인다
+
+**[리뷰어]** `grown`은 현재 표본에 들어 있는 구독 ID만 다룬다. 직전 표본의 구독이 다음 표본 전에 퇴역하면 그 열린 구간에는 증분이 0인 항목이 들어오지 않아 초 경계까지 남는다. 따라서 `open`의 동시 키 수가 한 표본의 활성 + 최근 구독 수로 제한되지 않는다. 실제 sampler를 사용한 독립 probe에서 구독 한도 4, 매 10 ms의 최근 종료 구독 8개 전부 교체, 구독마다 Gap 1건을 입력했다. 18번째 표본(180 ms)에 열린 구간 144개가 예약한 143칸을 넘어 추가 할당 1회가 발생했다. 직전 표본에서 사라진 ID의 열린 구간을 새 ID 처리 전에 닫고, 퇴역 사이에 증가한 손실은 기존 방식대로 구독 0으로 귀속한다. 누적 건수·바이트와 시작 뒤 무할당을 같은 시험에서 확인한다.
+
+#### RV-306 — 쓰기 오류가 버퍼의 유실 구간 수를 잃는다
+
+**[리뷰어]** `write_out()`은 `write_all()`의 결과와 무관하게 버퍼를 비운다. 여러 구간이 버퍼에 들어간 뒤 최종 flush가 실패하면 `failed`만 올라가고 그 구간들의 `dropped`가 늘지 않는다. 회전이나 버퍼 부족으로 기존 버퍼를 배출하다 실패하면 호출부에서 새 구간 1개만 센다. 따라서 Degraded는 맞지만 보고의 `loss_file_dropped`가 실제로 잃은 요약 구간 수를 과소보고한다. 여러 줄 버퍼의 첫 쓰기 실패 및 부분 쓰기를 주입해 배출을 완료한 줄과 실패로 유실된 줄의 집계를 확인한다.

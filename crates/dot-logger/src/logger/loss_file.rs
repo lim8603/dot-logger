@@ -300,6 +300,20 @@ impl Sampler {
             }
         }
         self.grown = grown;
+        // A subscription no longer listed (retired) gets no growth entry:
+        // its interval closes here, before the next sample adds keys, so
+        // the open intervals stay within this sample's keys (RV-305). Its
+        // later growth is subscription 0's.
+        let mut i = 0;
+        while i < self.open.len() {
+            let id = self.open[i].subscription;
+            if id != 0 && !self.next.subscriptions.iter().any(|(s, _)| *s == id) {
+                let gone = self.open.swap_remove(i);
+                self.close(gone);
+            } else {
+                i += 1;
+            }
+        }
         std::mem::swap(&mut self.previous, &mut self.next);
         self.last_at = now;
         let second = now.saturating_duration_since(self.second_start) >= Duration::from_secs(1);
@@ -368,6 +382,11 @@ pub(crate) struct Writer {
     file: Option<File>,
     buffer: Vec<u8>,
     written: u64,
+    /// Buffered lines a failed write lost (whole lines not written).
+    lost: u64,
+    /// Test-only: bytes the file still accepts before a write fails.
+    #[cfg(test)]
+    pub(crate) accept: Option<usize>,
 }
 
 /// One formatted line on the stack.
@@ -417,6 +436,9 @@ impl Writer {
             file: None,
             buffer: Vec::with_capacity(WRITE_BUFFER),
             written: 0,
+            lost: 0,
+            #[cfg(test)]
+            accept: None,
         };
         if writer.path.exists() {
             std::fs::rename(&writer.path, &writer.rotated)?;
@@ -451,14 +473,47 @@ impl Writer {
         Ok(())
     }
 
+    /// Write the buffer out. On an error the lines not completely written
+    /// are counted in `lost` (a partly written line is lost too, RV-306).
     fn write_out(&mut self) -> std::io::Result<()> {
-        if self.buffer.is_empty() {
-            return Ok(());
+        let mut done = 0;
+        let result = loop {
+            if done == self.buffer.len() {
+                break Ok(());
+            }
+            match self.write_some(done) {
+                Ok(0) => break Err(std::io::ErrorKind::WriteZero.into()),
+                Ok(n) => done += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => break Err(e),
+            }
+        };
+        if result.is_err() {
+            let unwritten = &self.buffer[done..];
+            self.lost += unwritten.iter().filter(|&&b| b == b'\n').count() as u64;
         }
-        let file = self.file.as_mut().ok_or(std::io::ErrorKind::BrokenPipe)?;
-        let result = file.write_all(&self.buffer);
         self.buffer.clear();
         result
+    }
+
+    fn write_some(&mut self, from: usize) -> std::io::Result<usize> {
+        let file = self.file.as_mut().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let bytes = &self.buffer[from..];
+        #[cfg(test)]
+        if let Some(accept) = self.accept.as_mut() {
+            if *accept == 0 {
+                return Err(std::io::ErrorKind::Other.into());
+            }
+            let n = file.write(&bytes[..bytes.len().min(*accept)])?;
+            *accept -= n;
+            return Ok(n);
+        }
+        file.write(bytes)
+    }
+
+    /// Lines lost by failed writes since the last call.
+    pub(crate) fn take_lost(&mut self) -> u64 {
+        std::mem::take(&mut self.lost)
     }
 
     /// Write one interval; rotate first when it would pass `max_bytes`.
@@ -522,10 +577,17 @@ pub(crate) fn run(
                 stats.failed.store(true, Ordering::Release);
                 stats.dropped.fetch_add(1, Ordering::Relaxed);
             }
+            // Buffered lines a failed write took with it (RV-306).
+            stats
+                .dropped
+                .fetch_add(writer.take_lost(), Ordering::Relaxed);
         }
         if wrote && writer.flush().is_err() {
             stats.failed.store(true, Ordering::Release);
         }
+        stats
+            .dropped
+            .fetch_add(writer.take_lost(), Ordering::Relaxed);
         if stopping {
             return;
         }
@@ -661,6 +723,78 @@ mod tests {
             let expected = if cause == 9 { PER_SECOND as u64 + 3 } else { 3 };
             assert_eq!(of, expected, "cause {cause}");
         }
+    }
+
+    /// RV-305: every sample lists eight new streams (the recently ended
+    /// ones turn over between samples), each with one gap. Intervals of
+    /// streams no longer listed close at once: nothing is allocated after
+    /// start and every gap is in the file.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn intervals_of_streams_no_longer_listed_close_without_allocating() {
+        let (mut s, mut rx, stats) = sampler(PER_SECOND * QUEUE_SECONDS);
+        let t = Instant::now();
+        let mut out = Vec::with_capacity(PER_SECOND * QUEUE_SECONDS);
+        let samples = 300u64;
+        let ((), allocations) = crate::test_alloc::allocations(|| {
+            for k in 0..samples {
+                let next = s.next_sample();
+                next.subscriptions.clear();
+                for j in 0..8u64 {
+                    let mut l3 = [Volume::default(); 6];
+                    l3[0] = v(1);
+                    next.subscriptions.push((1 + k * 8 + j, l3));
+                }
+                next.totals[0] = v(8 * (k + 1));
+                s.take(t + SAMPLE * (k as u32 + 1), k + 1 == samples);
+                while let Ok(i) = rx.pop() {
+                    out.push(i);
+                }
+            }
+        });
+        assert_eq!(allocations, 0);
+        assert_eq!(stats.dropped.load(Ordering::Relaxed), 0);
+        let gaps: u64 = out
+            .iter()
+            .filter(|i| i.cause == 5)
+            .map(|i| i.loss.records)
+            .sum();
+        assert_eq!(gaps, 8 * samples, "every gap is written once");
+    }
+
+    /// RV-306: a write that fails part-way loses the lines it did not
+    /// complete, and they are counted; the lines before stay in the file.
+    #[test]
+    fn a_failed_write_counts_every_buffered_line_it_lost() {
+        let dir =
+            std::env::temp_dir().join(format!("dot-logger-losspartial-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("loss.jsonl");
+        let mut w = Writer::open(path.clone(), 1 << 20, Instant::now(), 1).unwrap();
+        let header = std::fs::read(&path).unwrap().len();
+        let interval = |i: u64| Interval {
+            start_ns: i,
+            end_ns: i + 1,
+            cause: 9,
+            subscription: 2,
+            loss: v(1),
+        };
+        for i in 0..3 {
+            w.write(&interval(i)).unwrap();
+        }
+        let line = w.buffer.len() / 3;
+        // The first line and part of the second reach the file.
+        w.accept = Some(line + 5);
+        assert!(w.flush().is_err());
+        assert_eq!(w.take_lost(), 2);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.len(), header + line + 5);
+        assert_eq!(
+            text.lines().filter(|l| l.ends_with('}')).count(),
+            2,
+            "{text}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// RV-300: after start, sampling (growth, interval changes, the second's

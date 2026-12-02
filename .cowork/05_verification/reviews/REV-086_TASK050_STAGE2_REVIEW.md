@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-02 / Codex |
 | 대상 | [요청서](REV-086_REQUEST.md), 문서 `59ac332`, 제품·시험 `e806590..8afddc2`, API §25.2·EV-147~152 |
 | 종합 판정 | 최초 및 1차 재확인 **Conditional** |
-| 상태 | **Open** — 11건 조치, 재확인 대기 |
+| 상태 | **Open** — 최초 11건 + 1차 재확인 3건·잔여 2건 조치, 재확인 대기 |
 
 ## 1. 요약정리
 
@@ -137,9 +137,9 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-304 | **P1** | [hub.rs:408](../../../crates/dot-logger/src/adapters/remote/hub.rs#L408), [hub.rs:489](../../../crates/dot-logger/src/adapters/remote/hub.rs#L489) · §5.4 | registry 안에서 소멸하는 임시 구독 핸들이 역순으로 ledger를 잡아 교착할 수 있다 | registry 보호 중 strong 핸들의 마지막 해제가 일어나지 않게 조회 구조 변경 | — | Open |
-| RV-305 | P2 | [loss_file.rs:261](../../../crates/dot-logger/src/logger/loss_file.rs#L261) · §5.10 | 새 표본에서 사라진 구독의 열린 구간이 남아 선할당 한도를 넘는다 | 표본에서 사라진 키를 새 키 생성 전에 닫고 건수·바이트와 무할당을 검증 | — | Open |
-| RV-306 | P2 | [loss_file.rs:454](../../../crates/dot-logger/src/logger/loss_file.rs#L454), [loss_file.rs:521](../../../crates/dot-logger/src/logger/loss_file.rs#L521) · API §25.2 S5 | 쓰기 버퍼 배출 실패 시 유실된 구간 수가 `loss_file_dropped`에 반영되지 않는다 | 버퍼에서 아직 확정되지 않은 구간 수를 추적하고 배출 실패 경계 시험 추가 | — | Open |
+| RV-304 | **P1** | [hub.rs:408](../../../crates/dot-logger/src/adapters/remote/hub.rs#L408), [hub.rs:489](../../../crates/dot-logger/src/adapters/remote/hub.rs#L489) · §5.4 | registry 안에서 소멸하는 임시 구독 핸들이 역순으로 ledger를 잡아 교착할 수 있다 | registry 보호 중 strong 핸들의 마지막 해제가 일어나지 않게 조회 구조 변경 | 수용 | 조치 — 재확인 대기 |
+| RV-305 | P2 | [loss_file.rs:261](../../../crates/dot-logger/src/logger/loss_file.rs#L261) · §5.10 | 새 표본에서 사라진 구독의 열린 구간이 남아 선할당 한도를 넘는다 | 표본에서 사라진 키를 새 키 생성 전에 닫고 건수·바이트와 무할당을 검증 | 수용 | 조치 — 재확인 대기 |
+| RV-306 | P2 | [loss_file.rs:454](../../../crates/dot-logger/src/logger/loss_file.rs#L454), [loss_file.rs:521](../../../crates/dot-logger/src/logger/loss_file.rs#L521) · API §25.2 S5 | 쓰기 버퍼 배출 실패 시 유실된 구간 수가 `loss_file_dropped`에 반영되지 않는다 | 버퍼에서 아직 확정되지 않은 구간 수를 추적하고 배출 실패 경계 시험 추가 | 수용 | 조치 — 재확인 대기 |
 
 #### RV-304 — 조회가 registry를 잡은 채 ledger를 다시 잡는다
 
@@ -152,3 +152,14 @@
 #### RV-306 — 쓰기 오류가 버퍼의 유실 구간 수를 잃는다
 
 **[리뷰어]** `write_out()`은 `write_all()`의 결과와 무관하게 버퍼를 비운다. 여러 구간이 버퍼에 들어간 뒤 최종 flush가 실패하면 `failed`만 올라가고 그 구간들의 `dropped`가 늘지 않는다. 회전이나 버퍼 부족으로 기존 버퍼를 배출하다 실패하면 호출부에서 새 구간 1개만 센다. 따라서 Degraded는 맞지만 보고의 `loss_file_dropped`가 실제로 잃은 요약 구간 수를 과소보고한다. 여러 줄 버퍼의 첫 쓰기 실패 및 부분 쓰기를 주입해 배출을 완료한 줄과 실패로 유실된 줄의 집계를 확인한다.
+
+### [처리담당] 1차 재확인 지적 조치 (2026-12-02, 개발 세션)
+
+| 지적 | 판정 | 처리 내용 | 검증 근거 |
+|---|---|---|---|
+| RV-294 잔여 | 수용 | host가 부르는 봉인(`try_seal`)과 리스너 정지(`try_close`)가 registry도 `try_lock`으로 잡는다. 못 잡으면 ledger를 놓고 `false`(다음 턴 재시도). `end_all`은 잡은 registry를 받는다 | `logger::tests::a_held_stream_registry_does_not_delay_the_deadline_report`(registry만 붙잡고 파일 + tap 종료·네트워크 전용 종료 둘 다 기한에 `Incomplete`, 네트워크는 `finalized` 거짓, 놓으면 `Closed`). `try_close`·`try_seal`을 각각 차단 잠금으로 되돌린 돌연변이에서 실패 |
+| RV-304 | 수용 | registry가 `(id, Weak)`를 보관한다. `find`는 맞는 ID의 `Weak`만 복사해 registry를 놓은 뒤 올리고, `subscriptions`는 `strong_count`만 본다. 조회가 registry를 쥔 동안 남의 핸들을 올리지 않으므로 destructor(ledger 획득)가 registry 아래에서 돌지 않는다. `end_all`은 이미 ledger를 쥐고 구독을 먼저 끝내므로 그 안의 해제는 잠금을 잡지 않는다 | 시험 빌드 불변식: 조회 표시(스레드 지역) 중 끝나지 않은 구독의 destructor가 돌면 panic. `ledger_tests::lookups_never_drop_another_streams_last_handle`(가입·해제 반복 + 조회 2 스레드 300 ms). 옛 조회로 되돌린 돌연변이 3/3회 실패(0.3 s, 매달림 없음) |
+| RV-300 잔여·RV-305 | 수용 | 표본 처리 끝에 이번 목록에 없는 구독의 열린 구간을 닫는다(새 키보다 먼저). 열린 구간은 한 표본의 키 수 안에 머문다. 퇴역 뒤 증가는 기존대로 구독 0 | `loss_file::tests::intervals_of_streams_no_longer_listed_close_without_allocating`(매 표본 새 구독 8개·Gap 1씩 300회: 할당 0, Gap 합 2,400 = 입력, `dropped` 0). 닫기를 끈 돌연변이에서 실패 |
+| RV-306 | 수용 | `write_out`이 직접 쓰기 반복으로 몇 바이트가 나갔는지 알고, 실패하면 완전히 쓰지 못한 줄(부분 줄 포함) 수를 `lost`로 남긴다. 기록 스레드가 매 구간·flush 뒤 `take_lost`를 `loss_file_dropped`에 더한다 | `…a_failed_write_counts_every_buffered_line_it_lost`(3줄 버퍼, 첫 줄 + 5 B만 받고 실패 → `lost` 2, 파일에 완전한 줄 1 + 머리). 집계를 뺀 돌연변이에서 실패 |
+
+**공통 검증:** 두 Rust 워크스페이스 all-features 각 **848 Pass**·5 ignored(새 시험 4), Clippy `-D warnings`(두 Rust 워크스페이스, dot-logger feature 4조합), fmt, rustdoc(기본·all-features), 공개 표면 42/60.

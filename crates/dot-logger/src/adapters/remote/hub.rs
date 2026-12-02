@@ -36,9 +36,13 @@ pub(crate) struct Shared {
     published: Published,
     _reservation: Reservation,
 }
+/// Live stream handles by ID. A lookup never upgrades a handle it does not
+/// return, so no `Subscription` destructor (which takes the ledger) runs
+/// while the registry is held, except in `end_all`, which already holds
+/// the ledger and ends each stream first (RV-304).
 struct Registry {
     next: u64,
-    slots: Vec<Weak<Subscription>>,
+    slots: Vec<(u64, Weak<Subscription>)>,
 }
 /// Host-driven bounded command inbox, independent of the application's runtime.
 pub struct CommandInbox {
@@ -351,9 +355,17 @@ impl Subscription {
 }
 impl Drop for Subscription {
     fn drop(&mut self) {
+        // Test builds check RV-304: a lookup holding the registry never
+        // drops a live stream's last handle (its `close` takes the ledger).
+        #[cfg(test)]
+        assert!(
+            self.ended.load(Ordering::Acquire) || !lookup::active(),
+            "a stream's destructor ran under a registry lookup (RV-304)"
+        );
         self.close();
     }
 }
+
 impl RemoteHub {
     /// Pre-reserve all adapter-owned queue/buffer limits; never binds a listener.
     pub fn new(
@@ -409,12 +421,14 @@ impl RemoteHub {
         let Ok(reg) = self.shared.subs.lock() else {
             return 0;
         };
+        #[cfg(test)]
+        let _lookup = lookup::Mark::enter();
         let mut count = 0;
-        for sub in reg.slots.iter().filter_map(Weak::upgrade) {
+        for (id, _) in reg.slots.iter().filter(|(_, s)| s.strong_count() > 0) {
             if count == out.len() {
                 break;
             }
-            out[count] = sub.id;
+            out[count] = *id;
             count += 1;
         }
         count
@@ -450,7 +464,7 @@ impl RemoteHub {
             .subs
             .lock()
             .map_err(|_| RemoteError::Transport)?;
-        r.slots.retain(|s| s.strong_count() > 0);
+        r.slots.retain(|(_, s)| s.strong_count() > 0);
         // An accounting hub admits by its own active count, so a handle being
         // dropped still holds its slot until its end is counted.
         if r.slots.len() >= l.subscriptions || ledger.active() >= l.subscriptions {
@@ -479,23 +493,30 @@ impl RemoteHub {
                 last_mono: None,
             }),
         });
-        r.slots.push(Arc::downgrade(&sub));
+        r.slots.push((id, Arc::downgrade(&sub)));
         drop(r);
         ledger.publish(&self.shared.published);
         Ok(sub)
     }
     /// Registry lookup only. Call it before taking the ledger, so the handle
-    /// is dropped after the ledger guard.
+    /// is dropped after the ledger guard. Only the matching handle is
+    /// upgraded, and it is returned: no destructor runs under the registry.
     fn find(&self, id: u64) -> Result<Arc<Subscription>, RemoteError> {
-        self.shared
+        let registry = self
+            .shared
             .subs
             .lock()
-            .map_err(|_| RemoteError::Transport)?
+            .map_err(|_| RemoteError::Transport)?;
+        #[cfg(test)]
+        let _lookup = lookup::Mark::enter();
+        let weak = registry
             .slots
             .iter()
-            .filter_map(Weak::upgrade)
-            .find(|s| s.id == id)
-            .ok_or(RemoteError::Gone)
+            .find(|(i, _)| *i == id)
+            .map(|(_, s)| s.clone())
+            .ok_or(RemoteError::Gone)?;
+        drop(registry);
+        weak.upgrade().ok_or(RemoteError::Gone)
     }
     /// Queue one copy, or apply the overflow policy. The caller holds the
     /// ledger and has checked filters and the record limit.
@@ -701,18 +722,41 @@ impl RemoteHub {
             guard,
             _hold: profiling::span(Section::HubLockHold),
         };
-        self.seal_held(&mut ledger, copied);
+        // The host must not wait for the registry either (RV-294).
+        let Some(registry) = self.try_registry() else {
+            return false;
+        };
+        self.seal_with(&registry, &mut ledger, copied);
         true
     }
 
-    /// The seal under a held ledger. Reachable streams end through their
-    /// handles; the ledger then settles every slot still active from its
-    /// own counts (a handle being dropped or poisoned, RV-293) and refuses
-    /// later transitions. Streams end and no new one joins; management
-    /// requests on the same listener keep working while the logger runs.
+    /// The registry without waiting; `None` while another thread holds it.
+    /// A poisoned registry is used as is: ending streams only reads it.
+    fn try_registry(&self) -> Option<std::sync::MutexGuard<'_, Registry>> {
+        match self.shared.subs.try_lock() {
+            Ok(r) => Some(r),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+        }
+    }
+
+    /// The seal under a ledger the caller holds (a test standing in for a
+    /// busy lock elsewhere).
+    #[cfg(test)]
     pub(crate) fn seal_held(&self, ledger: &mut Ledger, copied: crate::routing::Volume) {
+        #[allow(clippy::unwrap_used)]
+        let registry = self.shared.subs.lock().unwrap();
+        self.seal_with(&registry, ledger, copied);
+    }
+    /// The seal under the held ledger and registry. Reachable streams end
+    /// through their handles; the ledger then settles every slot still
+    /// active from its own counts (a handle being dropped or poisoned,
+    /// RV-293) and refuses later transitions. Streams end and no new one
+    /// joins; management requests on the same listener keep working while
+    /// the logger runs.
+    fn seal_with(&self, registry: &Registry, ledger: &mut Ledger, copied: crate::routing::Volume) {
         if !ledger.sealed {
-            self.end_all(ledger);
+            self.end_all(registry, ledger);
             ledger.seal();
         }
         ledger.abandon(copied);
@@ -720,14 +764,12 @@ impl RemoteHub {
     }
     /// End every registered stream under the held ledger. Each handle's end
     /// is counted before the temporary handle drops, so its `Drop` takes no lock.
-    fn end_all(&self, ledger: &mut Ledger) {
-        if let Ok(r) = self.shared.subs.lock() {
-            for sub in r.slots.iter().filter_map(Weak::upgrade) {
-                if let Ok(mut s) = sub.state.lock() {
-                    sub.end(&mut s, ledger);
-                } else {
-                    sub.ended.store(true, Ordering::Release);
-                }
+    fn end_all(&self, registry: &Registry, ledger: &mut Ledger) {
+        for sub in registry.slots.iter().filter_map(|(_, s)| s.upgrade()) {
+            if let Ok(mut s) = sub.state.lock() {
+                sub.end(&mut s, ledger);
+            } else {
+                sub.ended.store(true, Ordering::Release);
             }
         }
     }
@@ -846,7 +888,9 @@ impl RemoteHub {
     pub fn close(&self) {
         self.shared.closed.store(true, Ordering::Release);
         if let Ok(mut ledger) = self.shared.ledger() {
-            self.end_all(&mut ledger);
+            if let Ok(registry) = self.shared.subs.lock() {
+                self.end_all(&registry, &mut ledger);
+            }
             ledger.publish(&self.shared.published);
         }
     }
@@ -864,7 +908,11 @@ impl RemoteHub {
             guard,
             _hold: profiling::span(Section::HubLockHold),
         };
-        self.end_all(&mut ledger);
+        let Some(registry) = self.try_registry() else {
+            return false;
+        };
+        self.end_all(&registry, &mut ledger);
+        drop(registry);
         ledger.publish(&self.shared.published);
         true
     }
@@ -923,7 +971,35 @@ impl Shared {
     pub(crate) fn ledger_for_test(&self) -> std::sync::MutexGuard<'_, Ledger> {
         self.ledger.lock().unwrap()
     }
+    /// Hold the stream registry (as a lookup on another thread would).
+    #[allow(clippy::unwrap_used)]
+    pub(crate) fn registry_for_test(&self) -> impl Drop + '_ {
+        self.subs.lock().unwrap()
+    }
     pub(crate) fn published_for_test(&self) -> &Published {
         &self.published
+    }
+}
+/// Test builds: whether this thread is inside a registry lookup.
+#[cfg(test)]
+mod lookup {
+    use std::cell::Cell;
+    thread_local! {
+        static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    }
+    pub(super) fn active() -> bool {
+        ACTIVE.with(Cell::get)
+    }
+    pub(super) struct Mark;
+    impl Mark {
+        pub(super) fn enter() -> Self {
+            ACTIVE.with(|a| a.set(true));
+            Self
+        }
+    }
+    impl Drop for Mark {
+        fn drop(&mut self) {
+            ACTIVE.with(|a| a.set(false));
+        }
     }
 }

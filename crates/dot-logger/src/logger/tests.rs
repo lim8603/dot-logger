@@ -1161,6 +1161,50 @@ fn a_listener_holding_the_hub_lock_does_not_delay_the_deadline_report() {
     assert!(last.is_success(), "{last:?}");
 }
 
+/// RV-294 (follow-up): a thread holding only the hub's stream registry (a
+/// lookup) cannot keep the host from its deadline report either — neither
+/// when it stops a `remote()` tap nor when it seals a network output.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_held_stream_registry_does_not_delay_the_deadline_report() {
+    use crate::adapters::remote::ServerConfig;
+    let temp = Temp::new();
+    let tap = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("control")
+        .remote(ServerConfig {
+            enabled: true,
+            ..Default::default()
+        })
+        .start()
+        .unwrap();
+    for (logger, network) in [(tap, false), (network_only(), true)] {
+        let hub = logger.shared.listener_hub.get().unwrap().clone();
+        let held = hub.shared.registry_for_test();
+        let first = logger.shutdown(HELD_DEADLINE);
+        let Ok(Shutdown::Incomplete { report, pending }) = first else {
+            panic!("the deadline report, not Unresponsive: {first:?}");
+        };
+        if network {
+            assert!(!report.network.as_ref().unwrap().finalized, "{report:?}");
+        }
+        drop(held);
+        let Ok(Shutdown::Closed(last)) = pending.wait(Duration::from_secs(10)) else {
+            panic!("closes once the registry is free");
+        };
+        assert!(last.is_success(), "{last:?}");
+    }
+}
+
 /// RV-299: the network thread fails while waiting for the subscribers'
 /// ACKs after the stop request. The final report says the output failed.
 #[cfg(feature = "remote")]

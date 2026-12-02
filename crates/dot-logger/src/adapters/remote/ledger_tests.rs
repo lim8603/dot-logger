@@ -740,3 +740,52 @@ fn a_consistent_read_matches_the_totals_to_the_streams() {
     assert_eq!(allocations, 0);
     drop(subs);
 }
+
+/// RV-304: streams join and drop their last handle while other threads look
+/// streams up. A lookup holds the registry and must never drop a live
+/// stream's last handle (its destructor takes the ledger: the reverse lock
+/// order). Test builds assert it in the destructor.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn lookups_never_drop_another_streams_last_handle() {
+    let (hub, _inbox, _b) = hub(4);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let churn = scope.spawn(|| {
+            let begun = std::time::Instant::now();
+            while begun.elapsed() < Duration::from_millis(300) {
+                if let Ok(s) = hub.subscribe(
+                    peer(),
+                    filter(None, OverflowPolicy::Gap),
+                    1,
+                    1 << 20,
+                    Duration::from_secs(5),
+                ) {
+                    drop(s);
+                }
+            }
+        });
+        let lookups: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut ids = [0u64; 4];
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        let n = hub.subscriptions(&mut ids);
+                        // A lookup of another id upgrades nothing it skips.
+                        let _ = hub.discard_generations(ids[..n].last().map_or(1, |i| i + 1), 1);
+                    }
+                })
+            })
+            .collect();
+        let churned = churn.join();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        for l in lookups {
+            if let Err(panic) = l.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        if let Err(panic) = churned {
+            std::panic::resume_unwind(panic);
+        }
+    });
+}

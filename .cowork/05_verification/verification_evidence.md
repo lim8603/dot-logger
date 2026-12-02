@@ -2644,5 +2644,6 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **돌연변이(수정을 되돌린 빌드, 대상 시험만):** RV-293·294·295·296·297·298·299·301(두 곳) 모두 실패로 검출. RV-298은 처음 시험이 경계에 닿지 않아 살아남았고, 한 원인으로 1,024건을 채우도록 시험을 고친 뒤 검출. RV-302: S2 구조(단일 seqlock·대기 없음) 3/3회 검출, 단언 실패 주입은 즉시 실패 보고. 단일 seqlock + 짧은 대기 조합은 이 시험에서 통과(대기만으로 fresh 유지 — 기록).
 - **할당 0(RV-300):** 시험 빌드 전용 스레드별 계수 할당자(`crate::test_alloc`, `unsafe`는 이 시험 전용 모듈에만): 표본 300회(초 경계·마지막 표본 포함) 0회, 회전을 포함한 기록 200줄 0회, hub 일관 읽기 2,000회 0회.
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **844 Pass**·5 ignored(이전 833). Clippy `-D warnings`(워크스페이스 all-features 두 Rust, dot-logger no-default·remote·profiling·remote+profiling, 1.85 no-default), rustdoc `-D warnings`(기본·all-features·remote), fmt, 공개 표면 42/60 변화 없음, NFR-008 guard, 외부 소비자 1.96.0, Miri `pool::` 부분(새 할당자 동작 확인).
-- **CI:** 기록 대기.
+- **1차 재확인 조치(같은 날, RV-294 잔여·RV-300 잔여·RV-304~306):** host 경로 registry도 `try_lock`, registry `(id, Weak)` 조회(남의 핸들 미승격 — 시험 빌드 불변식), 목록에서 사라진 구독 구간 즉시 닫기, 쓰기 실패 줄 수 집계. 새 시험 4(registry 보유 중 기한 보고 2경로, 조회·해제 경합 300 ms, ID 교체 표본 300회 할당 0, 부분 쓰기). 돌연변이 5종 모두 검출(RV-304 3/3). 두 Rust 각 **848 Pass**·5 ignored.
+- **CI:** `9f2c646` run `46882796448`(1차 조치) 진행 중, 이후 커밋은 기록 대기.
 

@@ -172,6 +172,10 @@ struct Group {
 /// Published counters: the totals group (header, L2, L3 totals) and one
 /// group per subscription slot. Each holds its own identities.
 pub(crate) struct Published {
+    /// Odd while a publication writes any group: a reader that needs every
+    /// group from one moment (the loss file, RV-296) checks it around its
+    /// copy. `Health` readers use the per-group sequences only.
+    epoch: AtomicU64,
     totals: Group,
     slots: Box<[Group]>,
     /// Last consistent values per group, for the stale fallback.
@@ -204,6 +208,24 @@ pub(crate) struct Snapshot {
     pub subscriptions: Vec<(u64, bool, Copies)>,
     /// Three attempts met a writer: this is the last consistent snapshot.
     pub stale: bool,
+}
+
+impl Snapshot {
+    /// Empty, with room for every slot of a hub of `subscriptions`.
+    pub(crate) fn with_capacity(subscriptions: usize) -> Self {
+        Self {
+            subscriptions: Vec::with_capacity(subscriptions.saturating_add(RECENT)),
+            ..Self::default()
+        }
+    }
+}
+
+/// Bytes of a `Snapshot::with_capacity(subscriptions)`.
+pub(crate) fn snapshot_bytes(subscriptions: usize) -> Option<usize> {
+    subscriptions
+        .checked_add(RECENT)?
+        .checked_mul(size_of::<(u64, bool, Copies)>())?
+        .checked_add(size_of::<Snapshot>())
 }
 
 fn add(v: &mut Volume, bytes: usize, saturated: &mut bool) {
@@ -324,7 +346,8 @@ impl Ledger {
     /// Count one transition of a copy of `bytes` for the subscription in
     /// `slot` and in the totals.
     pub(crate) fn step(&mut self, slot: usize, step: Step, bytes: usize) {
-        if !self.accounting {
+        // Sealed counts are final: a late transition changes nothing (RV-293).
+        if !self.accounting || self.sealed {
             return;
         }
         apply(&mut self.totals, step, bytes, &mut self.saturated);
@@ -336,7 +359,7 @@ impl Ledger {
 
     /// End a subscription's slot; the oldest ended beyond `RECENT` retires.
     pub(crate) fn end(&mut self, slot: usize) {
-        if !self.accounting {
+        if !self.accounting || self.sealed {
             return;
         }
         let Some(s) = self.slots.get_mut(slot) else {
@@ -419,7 +442,17 @@ impl Ledger {
         p.entries
             .iter()
             .find(|(i, _, settled)| *i == id && !settled)
-            .map(|&(_, slot, _)| (slot, p.bytes))
+            .map(|&(_, slot, _)| (self.slot_of(id, slot), p.bytes))
+    }
+
+    /// `slot` while it still holds subscription `id`; else no slot, so a
+    /// transition counts in the totals only. A retired subscription's slot
+    /// can be reused by a later one during an item (RV-295).
+    fn slot_of(&self, id: u64, slot: usize) -> usize {
+        match self.slots.get(slot) {
+            Some(s) if s.id == id && s.state != SlotState::Empty => slot,
+            _ => usize::MAX,
+        }
     }
 
     /// Settle `id`'s entry with the offer outcome counted by the caller.
@@ -436,12 +469,73 @@ impl Ledger {
         let Some(p) = self.progress.take() else {
             return;
         };
-        for &(_, slot, settled) in &p.entries {
+        for &(id, slot, settled) in &p.entries {
             if !settled {
+                let slot = self.slot_of(id, slot);
                 self.step(slot, Step::NotOffered, p.bytes);
             }
         }
         self.spare = p.entries;
+    }
+
+    /// Seal (MS-013 §5.4 감독 정산): close the open item, then end every
+    /// subscription still active from the ledger's own counts — queued and
+    /// partly sent copies become `cut`, sent ones `unacked` — whether or not
+    /// its handle is still reachable (a handle being dropped, a poisoned
+    /// stream: RV-293). After this no transition counts. Idempotent.
+    pub(crate) fn seal(&mut self) {
+        if self.sealed {
+            return;
+        }
+        self.finish();
+        for slot in 0..self.slots.len() {
+            if self.slots[slot].state != SlotState::Active {
+                continue;
+            }
+            let counts = self.slots[slot].counts;
+            for (step, owed) in [
+                (Step::Cut, counts.in_queue),
+                (Step::Unacked, counts.ack_pending),
+            ] {
+                self.step_volume(slot, step, owed);
+            }
+            self.end(slot);
+        }
+        self.sealed = true;
+    }
+
+    /// `step` for a whole volume at once (the seal's settlement).
+    fn step_volume(&mut self, slot: usize, step: Step, v: Volume) {
+        if v.records == 0 && v.bytes == 0 {
+            return;
+        }
+        let (from_slot, to_slot, from_total, to_total) = {
+            let s = &mut self.slots[slot].counts;
+            let t = &mut self.totals;
+            match step {
+                Step::Cut => (&mut s.in_queue, &mut s.cut, &mut t.in_queue, &mut t.cut),
+                _ => (
+                    &mut s.ack_pending,
+                    &mut s.unacked,
+                    &mut t.ack_pending,
+                    &mut t.unacked,
+                ),
+            }
+        };
+        for (from, to) in [(from_slot, to_slot), (from_total, to_total)] {
+            *from = Volume {
+                records: from.records.saturating_sub(v.records),
+                bytes: from.bytes.saturating_sub(v.bytes),
+            };
+            let records = to.records.checked_add(v.records);
+            let bytes = to.bytes.checked_add(v.bytes);
+            self.saturated |= records.is_none() || bytes.is_none();
+            *to = Volume {
+                records: records.unwrap_or(u64::MAX),
+                bytes: bytes.unwrap_or(u64::MAX),
+            };
+        }
+        self.dirty[slot] = true;
     }
 
     /// Supervisor's position settlement: originals copied into the ring that
@@ -465,6 +559,8 @@ impl Ledger {
         if !self.accounting {
             return;
         }
+        out.epoch.fetch_add(1, Ordering::Relaxed);
+        fence(Ordering::Release);
         out.totals.write(|v| {
             v[0].store(self.saturated as u64, Ordering::Relaxed);
             v[1].store(self.retired, Ordering::Relaxed);
@@ -487,6 +583,7 @@ impl Ledger {
                 store(&v[2..SLOT_WIDTH], &s.counts.fields());
             });
         }
+        out.epoch.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -573,6 +670,11 @@ impl Group {
     /// A consistent copy in at most three attempts. Each attempt waits a
     /// bounded moment for the writer to leave its section.
     fn read(&self) -> Option<Box<[u64]>> {
+        let mut copy: Box<[u64]> = vec![0; self.values.len()].into();
+        self.read_into(&mut copy).then_some(copy)
+    }
+    /// `read` into `out` (as long as the group), without allocating.
+    fn read_into(&self, out: &mut [u64]) -> bool {
         for _ in 0..3 {
             let mut before = self.seq.load(Ordering::Acquire);
             for _ in 0..PUBLISH_WAIT_SPINS {
@@ -585,17 +687,15 @@ impl Group {
             if before % 2 == 1 {
                 continue;
             }
-            let copy: Box<[u64]> = self
-                .values
-                .iter()
-                .map(|v| v.load(Ordering::Relaxed))
-                .collect();
+            for (o, v) in out.iter_mut().zip(self.values.iter()) {
+                *o = v.load(Ordering::Relaxed);
+            }
             fence(Ordering::Acquire);
             if self.seq.load(Ordering::Relaxed) == before {
-                return Some(copy);
+                return true;
             }
         }
-        None
+        false
     }
 }
 
@@ -607,6 +707,7 @@ impl Published {
             0
         };
         Self {
+            epoch: AtomicU64::new(0),
             totals: Group::new(if accounting { TOTALS_WIDTH } else { 0 }),
             slots: (0..slots).map(|_| Group::new(SLOT_WIDTH)).collect(),
             last: crate::sync::warm_mutex(Last {
@@ -669,6 +770,87 @@ impl Published {
             subscriptions,
             stale,
         }
+    }
+
+    /// Every group as of one publication, into `out` without allocating
+    /// (its `subscriptions` must hold `subscriptions + RECENT` entries). At
+    /// most three attempts, each waiting a bounded moment for a writer;
+    /// `false` when every attempt met one (`out` is then unspecified).
+    /// The loss file needs this: totals and subscription groups read at
+    /// different moments would attribute one loss twice (RV-296).
+    pub(crate) fn consistent_into(&self, out: &mut Snapshot) -> bool {
+        if self.totals.values.is_empty() {
+            *out = Snapshot {
+                subscriptions: std::mem::take(&mut out.subscriptions),
+                ..Snapshot::default()
+            };
+            out.subscriptions.clear();
+            return true;
+        }
+        let mut t = [0u64; TOTALS_WIDTH];
+        let mut v = [0u64; SLOT_WIDTH];
+        for _ in 0..3 {
+            let mut before = self.epoch.load(Ordering::Acquire);
+            for _ in 0..PUBLISH_WAIT_SPINS {
+                if before % 2 == 0 {
+                    break;
+                }
+                std::hint::spin_loop();
+                before = self.epoch.load(Ordering::Acquire);
+            }
+            if before % 2 == 1 {
+                continue;
+            }
+            for (o, a) in t.iter_mut().zip(self.totals.values.iter()) {
+                *o = a.load(Ordering::Relaxed);
+            }
+            out.subscriptions.clear();
+            for group in self.slots.iter() {
+                for (o, a) in v.iter_mut().zip(group.values.iter()) {
+                    *o = a.load(Ordering::Relaxed);
+                }
+                if v[1] != SlotState::Empty as u64 {
+                    out.subscriptions.push((
+                        v[0],
+                        v[1] == SlotState::Ended as u64,
+                        fields(pairs(&v[2..])),
+                    ));
+                }
+            }
+            fence(Ordering::Acquire);
+            if self.epoch.load(Ordering::Relaxed) != before {
+                continue;
+            }
+            out.subscriptions.sort_unstable_by_key(|s| s.0);
+            let mut ring = pairs(&t[RING_AT..TOTALS_AT]);
+            out.saturated = t[0] != 0;
+            out.retired = t[1];
+            out.sealed = t[2] != 0;
+            out.ring = Ring {
+                dispatched: ring.next().unwrap_or_default(),
+                no_subscriber: ring.next().unwrap_or_default(),
+                abandoned: ring.next().unwrap_or_default(),
+            };
+            out.totals = fields(pairs(&t[TOTALS_AT..TOTALS_WIDTH]));
+            out.stale = false;
+            return true;
+        }
+        false
+    }
+
+    /// Sealed, and the copies still queued and awaiting ACK (records),
+    /// from the totals group without allocating. `None` when every attempt
+    /// met the writer.
+    pub(crate) fn pending(&self) -> Option<(bool, u64, u64)> {
+        if self.totals.values.is_empty() {
+            return Some((false, 0, 0));
+        }
+        let mut t = [0u64; TOTALS_WIDTH];
+        if !self.totals.read_into(&mut t) {
+            return None;
+        }
+        let at = |field: usize| t[TOTALS_AT + 2 * field];
+        Some((t[2] != 0, at(11), at(14)))
     }
 
     /// Simulate a writer stuck mid-publication of the totals (stale path).

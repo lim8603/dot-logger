@@ -541,13 +541,22 @@ fn a_legacy_hub_counts_nothing_and_reserves_no_ledger() {
 /// group has its own sequence, so readers still get fresh, conserved
 /// snapshots instead of falling back to `stale` (found by the S3 heap test:
 /// one sequence over every group was stale throughout a backlog drain).
+/// The reader starts after the writer's first publication and checks that
+/// publications went on while it read (RV-302); a failed assertion in the
+/// reader stops the writer, so the test reports it instead of hanging.
 #[test]
 #[cfg_attr(miri, ignore)]
 fn readers_get_fresh_snapshots_while_the_writer_is_busy() {
     let (hub, _inbox, _b) = hub(4);
     let subs: Vec<_> = (0..4).map(|_| sub(&hub, None, 1, 1 << 20)).collect();
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let (fresh, stale) = std::thread::scope(|scope| {
+    struct StopOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let (fresh, stale, progressed) = std::thread::scope(|scope| {
         scope.spawn(|| {
             let mut seq = 0;
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -556,6 +565,16 @@ fn readers_get_fresh_snapshots_while_the_writer_is_busy() {
             }
         });
         let reader = scope.spawn(|| {
+            let _stop = StopOnDrop(&stop);
+            let begun = std::time::Instant::now();
+            while hub.counts().ring.dispatched.records == 0 {
+                assert!(
+                    begun.elapsed() < Duration::from_secs(10),
+                    "writer never started"
+                );
+                std::thread::yield_now();
+            }
+            let first = hub.counts().ring.dispatched.records;
             let (mut fresh, mut stale) = (0, 0);
             for _ in 0..2_000 {
                 let s = hub.counts();
@@ -565,16 +584,159 @@ fn readers_get_fresh_snapshots_while_the_writer_is_busy() {
                 }
                 if s.stale { stale += 1 } else { fresh += 1 }
             }
-            (fresh, stale)
+            let progressed = hub.counts().ring.dispatched.records - first;
+            (fresh, stale, progressed)
         });
-        let result = reader.join().unwrap();
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        result
+        // Joined inside the scope: a reader panic resumes here, after its
+        // guard stopped the writer.
+        match reader.join() {
+            Ok(result) => result,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
     });
+    assert!(progressed > 0, "the writer published while the reader read");
     // With one sequence over every group this was stale nearly always, so
     // a majority of fresh snapshots tells the two apart. How large the
     // majority is depends on scheduling: a CI Windows runner got 1,744
     // fresh to 256 stale (about 6.8 to 1, run `46421455580`).
-    assert!(fresh > stale, "fresh {fresh}, stale {stale}");
+    assert!(
+        fresh > stale,
+        "fresh {fresh}, stale {stale}, progressed {progressed}"
+    );
+    drop(subs);
+}
+
+/// One queued and one sent copy on a stream whose last handle is being
+/// dropped: the destructor waits for the ledger, so the seal cannot reach
+/// the stream through the registry. The ledger settles it from its own
+/// counts, and the late destructor changes nothing (RV-293).
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_seal_settles_a_stream_whose_last_handle_is_being_dropped() {
+    let (hub, _inbox, _b) = hub(4);
+    let a = sub(&hub, None, 4, 1 << 20);
+    item(&hub, 1, 7, &[1; 5]);
+    item(&hub, 2, 7, &[1; 3]);
+    let sent = chunk(&a); // 5 B sent, awaiting ACK; 3 B still queued
+    assert_eq!(sent.data.len(), 5);
+    let weak = Arc::downgrade(&a);
+    let mut held = hub.shared.ledger_for_test();
+    std::thread::scope(|scope| {
+        let dropper = scope.spawn(move || drop(a));
+        let begun = std::time::Instant::now();
+        while weak.strong_count() > 0 {
+            assert!(begun.elapsed() < Duration::from_secs(10));
+            std::thread::yield_now();
+        }
+        // The handle is gone from the registry's view; its drop waits.
+        hub.seal_held(&mut held, v(2, 8));
+        let sealed = hub.counts();
+        let t = &sealed.totals;
+        assert_eq!((t.unacked, t.cut), (v(1, 5), v(1, 3)), "{t:?}");
+        assert_final(&sealed, v(2, 8));
+        assert!(sealed.sealed && per(&sealed, 1).0, "{sealed:?}");
+        drop(held);
+        dropper.join().unwrap();
+        assert_eq!(hub.counts(), sealed, "the late destructor changes nothing");
+    });
+}
+
+/// A stream whose state lock is poisoned cannot be ended through it; the
+/// seal still settles its copies from the ledger (RV-293).
+#[test]
+fn a_seal_settles_a_poisoned_stream_from_the_ledger() {
+    let (hub, _inbox, _b) = hub(4);
+    let a = sub(&hub, None, 4, 1 << 20);
+    item(&hub, 1, 7, &[1; 5]);
+    a.poison_for_test();
+    assert!(hub.try_seal(v(1, 5)));
+    let sealed = hub.counts();
+    assert_eq!(sealed.totals.cut, v(1, 5));
+    assert_final(&sealed, v(1, 5));
+    drop(a);
+    assert_eq!(hub.counts(), sealed);
+}
+
+/// An owed copy of a stream that ended and retired while its item was
+/// open settles in the totals only, not in the slot a new stream reused
+/// (RV-295).
+#[test]
+fn an_owed_copy_of_a_retired_stream_does_not_land_on_the_slot_reused() {
+    // Two active places: `a` keeps one while its handle lives.
+    let (hub, _inbox, _b) = hub(2);
+    let a = sub(&hub, None, 4, 1 << 20);
+    let r = record(1, 7, 4);
+    let mut owed = [0u64; 2];
+    assert_eq!(hub.begin_item(&r, false, &mut owed).unwrap(), 1);
+    a.close();
+    // Eight more streams end: `a`, the oldest ended, retires; its slot is
+    // the first empty one again.
+    for _ in 0..ledger::RECENT {
+        sub(&hub, None, 4, 1 << 20).close();
+    }
+    let b = sub(&hub, None, 4, 1 << 20);
+    assert_eq!(b.slot_for_test(), a.slot_for_test(), "b reuses a's slot");
+    hub.end_item().unwrap();
+    let s = hub.counts();
+    assert_eq!(s.totals.not_offered, v(1, 4));
+    assert!(s.totals.is_conserved(), "{s:?}");
+    let (ended, counts) = per(&s, b.id);
+    assert!(!ended);
+    assert_eq!(counts, Copies::default(), "the new stream owes nothing");
+    assert!(s.subscriptions.iter().all(|e| e.0 != a.id), "a retired");
+}
+
+/// The loss file reads every group as of one publication: the totals equal
+/// the sum of the listed streams (none retired) in each consistent read,
+/// while a writer keeps publishing (RV-296). The read allocates nothing.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_consistent_read_matches_the_totals_to_the_streams() {
+    let (hub, _inbox, _b) = hub(4);
+    let subs: Vec<_> = (0..2).map(|_| sub(&hub, None, 1, 1 << 20)).collect();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let mut snapshot = Snapshot::with_capacity(4);
+    let (consistent, allocations) = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut seq = 0;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                seq += 1;
+                item(&hub, seq, 7, &[1; 8]);
+            }
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut consistent = 0;
+            let mut allocations = 0;
+            for _ in 0..2_000 {
+                let (ok, n) = crate::test_alloc::allocations(|| hub.counts_into(&mut snapshot));
+                allocations += n;
+                if !ok {
+                    continue;
+                }
+                consistent += 1;
+                let sum = |pick: fn(&Copies) -> Volume| {
+                    snapshot
+                        .subscriptions
+                        .iter()
+                        .fold(Volume::default(), |a, e| Volume {
+                            records: a.records + pick(&e.2).records,
+                            bytes: a.bytes + pick(&e.2).bytes,
+                        })
+                };
+                let t = &snapshot.totals;
+                assert_eq!(sum(|c| c.targeted), t.targeted, "{snapshot:?}");
+                assert_eq!(sum(|c| c.gap), t.gap, "{snapshot:?}");
+                assert_eq!(sum(|c| c.enqueued), t.enqueued, "{snapshot:?}");
+            }
+            (consistent, allocations)
+        }));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        match result {
+            Ok(r) => r,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    });
+    assert!(consistent > 0, "no consistent read in 2,000 attempts");
+    assert_eq!(allocations, 0);
     drop(subs);
 }

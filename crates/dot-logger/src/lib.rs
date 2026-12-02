@@ -56,6 +56,9 @@ pub mod loss;
 pub mod platform;
 pub mod pool;
 mod sync;
+#[cfg(test)]
+#[allow(unsafe_code)]
+pub(crate) mod test_alloc;
 
 /// Bounded management-path fanout, retries, and output retention accounting.
 pub mod routing;

@@ -28,7 +28,8 @@ version.
   once in `Health::network` (`NetworkHealth`): the copy ring (L1,
   `ObserverCounts`), the ring items (L2, `RingCounts`) and the subscription
   copies (L3, `SubscriptionCounts`, per subscription in
-  `SubscriptionReport`); each stage's identity holds in every snapshot.
+  `SubscriptionReport`); each identity holds within each fresh snapshot,
+  and the final counts at shutdown agree across all stages.
   `Health::durability` (`Durability::File { sync_every }` or `None`). A
   failed network thread degrades only that output
   (`Degradation::OutputLosing`); file outputs keep recording. A copy that
@@ -54,8 +55,10 @@ version.
   local summary of network losses as JSON Lines — one line per time
   interval of one loss cause (`start_unix_ns`, `end_unix_ns`, `cause`,
   `subscription`, `records`, `bytes`), sampled every 10 ms from the
-  accounting counters, at most 1,024 intervals per second (more are merged,
-  `NetworkHealth::loss_file_coarsened`), written by a dedicated thread from
+  accounting counters (from zero at start, each sample as of one
+  publication), at most 1,024 intervals per second (more are merged into
+  their cause without losing a count, `NetworkHealth::loss_file_coarsened`),
+  written by a dedicated thread from
   a four-second queue (overflow: `loss_file_dropped`), rotated to
   `<path>.1` at `max_bytes`. A write error is `Degradation::OutputLosing`.
 - Feature `profiling` (MS-013 K14): opt-in cost measurement of the network

@@ -1074,6 +1074,142 @@ fn a_failed_publication_of_one_output_fails_the_files_side() {
     assert!(!report.is_success() && !report.is_lossless());
 }
 
+/// RV-301: of two IO threads, one ends without writing its cell (the host's
+/// backup CAS makes it `Failed`) while the other's cell is held. One failed
+/// cell settles the file side as failed at the deadline, the held one
+/// notwithstanding.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_backup_failed_cell_settles_failure_while_another_is_pending() {
+    let temp = Temp::new();
+    let logger = start_two(&temp);
+    logger.shared.skip_io_cell.store(0b01, Ordering::Release);
+    let (deadline_report, last) = shutdown_held(
+        logger,
+        |s, on| {
+            s.hold_io_cell
+                .store(if on { 0b10 } else { 0 }, Ordering::Release)
+        },
+        HELD_DEADLINE,
+    );
+    assert!(deadline_report.files_settled(), "{deadline_report:?}");
+    assert!(deadline_report.io_failed && !deadline_report.is_success());
+    assert!(
+        last.io_failed && last.files_settled() && !last.is_success(),
+        "{last:?}"
+    );
+}
+
+/// RV-301: a panic in the IO thread's cleanup after its last `finish`
+/// (releasing event windows) still ends in a `Failed` cell: the shutdown
+/// closes with the file side failed instead of the worker failing.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_panic_in_the_io_cleanup_fails_the_files_and_still_closes() {
+    let temp = Temp::new();
+    let logger = start(&temp);
+    logger.shared.inject.store(3, Ordering::Release);
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("closes");
+    };
+    assert!(report.io_failed && report.worker_failed, "{report:?}");
+    assert!(report.files_settled() && !report.is_success());
+}
+
+/// RV-294: a listener holding the hub's lock cannot keep the host from its
+/// deadline report. With a `remote()` tap the host stops the listener after
+/// the files closed; the streams are ended once the lock is free.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_listener_holding_the_hub_lock_does_not_delay_the_deadline_report() {
+    use crate::adapters::remote::ServerConfig;
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("control")
+        .remote(ServerConfig {
+            enabled: true,
+            ..Default::default()
+        })
+        .start()
+        .unwrap();
+    let hub = logger.shared.listener_hub.get().unwrap().clone();
+    let held = hub.shared.ledger_for_test();
+    let begun = Instant::now();
+    let first = logger.shutdown(HELD_DEADLINE);
+    let Ok(Shutdown::Incomplete { report, pending }) = first else {
+        panic!("the deadline report, not Unresponsive: {first:?}");
+    };
+    assert!(begun.elapsed() < HELD_DEADLINE + Duration::from_secs(2));
+    assert!(
+        report.files_settled() && report.files_complete(),
+        "{report:?}"
+    );
+    drop(held);
+    let Ok(Shutdown::Closed(last)) = pending.wait(Duration::from_secs(10)) else {
+        panic!("closes once the lock is free");
+    };
+    assert!(last.is_success(), "{last:?}");
+}
+
+/// RV-299: the network thread fails while waiting for the subscribers'
+/// ACKs after the stop request. The final report says the output failed.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_network_failure_while_finishing_is_reported() {
+    use crate::adapters::remote::{OverflowPolicy, SubscriptionFilter};
+    let logger = network_only();
+    let hub = logger.shared.listener_hub.get().unwrap().clone();
+    // A subscriber that never reads: its copies stay queued.
+    let silent = hub
+        .subscribe(
+            "127.0.0.1:9".parse().unwrap(),
+            SubscriptionFilter {
+                channel: None,
+                minimum_level: crate::capture::Level::Trace,
+                originals: true,
+                overflow: OverflowPolicy::Gap,
+            },
+            4,
+            4096,
+            Duration::from_secs(10),
+        )
+        .unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("control").unwrap();
+    while writer.try_log(blob, &[7u8; 8][..]).is_err() {
+        std::thread::yield_now();
+    }
+    drop(writer);
+    let begun = Instant::now();
+    while hub.counts().totals.in_queue.records == 0 {
+        assert!(begun.elapsed() < Duration::from_secs(10), "never queued");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Idle with an empty ring, the fault fires only in the ACK wait.
+    logger.shared.network_fault.store(true, Ordering::Release);
+    let shutdown = logger.shutdown(Duration::from_secs(10)).unwrap();
+    let Shutdown::Closed(report) = shutdown else {
+        panic!("closes: {shutdown:?}");
+    };
+    let network = report.network.as_ref().unwrap();
+    assert!(network.counts.failed, "{report:?}");
+    assert!(network.finalized && network.reclaimed);
+    assert_eq!(network.counts.subscriptions.cut.records, 1, "{report:?}");
+    assert!(!report.is_lossless());
+    drop(silent);
+}
+
 // ---- TASK-050 S5: the loss file (MS-013 C1, Human option A).
 
 #[cfg(feature = "remote")]

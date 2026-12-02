@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-02 / Codex |
 | 대상 | [요청서](REV-086_REQUEST.md), 문서 `59ac332`, 제품·시험 `e806590..8afddc2`, API §25.2·EV-147~152 |
 | 종합 판정 | **Conditional** |
-| 상태 | **Open** |
+| 상태 | **Open** — 11건 조치, 재확인 대기 |
 
 ## 1. 요약정리
 
@@ -46,17 +46,17 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-293 | **P1** | [hub.rs:694](../../../crates/dot-logger/src/adapters/remote/hub.rs#L694) · §5.4 | 마지막 구독 Drop과 봉인이 겹치면 미정산 상태를 확정하고 이후 계수가 변한다 | 구독 핸들의 강한 참조 수와 무관하게 봉인 구간에서 전 사본을 정산 | — | Open |
-| RV-294 | **P1** | [remote.rs:897](../../../crates/dot-logger/src/logger/remote.rs#L897) · §5.9 | host가 리스너 정지 중 ledger를 차단 대기해 기한 보고를 놓칠 수 있다 | 리스너가 자체 정리를 하게 하거나 정지 절차 전체를 비차단화 | — | Open |
-| RV-295 | P2 | [ledger.rs:435](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L435) · §5.4 | 퇴역 구독의 미정산 사본이 같은 칸에 들어온 새 구독에 기록된다 | 정산 시 구독 ID 확인 또는 칸을 항목 끝까지 보유 | — | Open |
-| RV-296 | P2 | [ledger.rs:644](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L644), [loss_file.rs:206](../../../crates/dot-logger/src/logger/loss_file.rs#L206) · §5.4 | 서로 다른 시점의 합계·구독 표본이 파일에 같은 손실을 두 번 쓸 수 있다 | 파일용 합계와 구독 상세를 같은 게시 시점에서 취득하고 stale 표시 유지 | — | Open |
-| RV-297 | P2 | [loss_file.rs:195](../../../crates/dot-logger/src/logger/loss_file.rs#L195) · S5 | 첫 성공 표본 이전 손실을 기준선으로 흡수한다 | 세션 시작의 0 표본을 사용하고 첫 표본이 마지막인 경우도 기록 | — | Open |
-| RV-298 | P2 | [loss_file.rs:262](../../../crates/dot-logger/src/logger/loss_file.rs#L262) · S5 | 1,024칸을 채운 원인들과 다른 원인이 들어오면 합치지 못하고 버린다 | 원인별 집계 자리를 예약해 과밀 시에도 건수·바이트 보존 | — | Open |
-| RV-299 | P2 | [remote.rs:587](../../../crates/dot-logger/src/logger/remote.rs#L587) · §5.9 | 정지 요청 뒤 네트워크 panic·오류를 정상 종료와 같은 상태로 보고한다 | 정상 배수·기한 취소·실패를 구분하고 종료 중 실패도 기록 | — | Open |
-| RV-300 | P2 | [loss_file.rs:149](../../../crates/dot-logger/src/logger/loss_file.rs#L149), [ledger.rs:228](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L228) · §5.10 | 관리 대상 표본·증분·기록 버퍼의 동시 할당이 예약 산식에서 빠진다 | 작업 버퍼를 선할당하고 동시 보유 피크를 예약에 반영 | — | Open |
-| RV-301 | P2 | [host.rs:754](../../../crates/dot-logger/src/logger/host.rs#L754), [mod.rs:442](../../../crates/dot-logger/src/logger/mod.rs#L442) · §5.9 | 보조 CAS의 `Failed`가 다른 셀이 Pending인 보고를 실패 확정으로 바꾸지 못한다 | 셀 실패를 판정과 진단에 전달하고 두 셀 시험 추가 | — | Open |
-| RV-302 | P2 | [ledger_tests.rs:549](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L549) | freshness 시험이 경합 없이 통과할 수 있고 독자 단언 실패 뒤 writer가 종료하지 않는다 | 시작 동기화와 unwind 안전한 종료를 적용하고 돌연변이 재확인 | — | Open |
-| RV-303 | P3 | [README.md:200](../../../README.md#L200), [logger rustdoc](../../../crates/dot-logger/src/logger/mod.rs#L43) · NFR-010 | 기한까지 ACK를 보장하는 듯하고 네트워크 전용의 무파일 설명에 명시적 파일 옵션 예외가 빠졌다 | 기한 내 시도와 기한 시 정산을 구분하고 무파일 기본 동작에 예외 표기 | — | Open |
+| RV-293 | **P1** | [hub.rs:694](../../../crates/dot-logger/src/adapters/remote/hub.rs#L694) · §5.4 | 마지막 구독 Drop과 봉인이 겹치면 미정산 상태를 확정하고 이후 계수가 변한다 | 구독 핸들의 강한 참조 수와 무관하게 봉인 구간에서 전 사본을 정산 | 수용 | 조치 — 재확인 대기 |
+| RV-294 | **P1** | [remote.rs:897](../../../crates/dot-logger/src/logger/remote.rs#L897) · §5.9 | host가 리스너 정지 중 ledger를 차단 대기해 기한 보고를 놓칠 수 있다 | 리스너가 자체 정리를 하게 하거나 정지 절차 전체를 비차단화 | 수용 | 조치 — 재확인 대기 |
+| RV-295 | P2 | [ledger.rs:435](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L435) · §5.4 | 퇴역 구독의 미정산 사본이 같은 칸에 들어온 새 구독에 기록된다 | 정산 시 구독 ID 확인 또는 칸을 항목 끝까지 보유 | 수용 | 조치 — 재확인 대기 |
+| RV-296 | P2 | [ledger.rs:644](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L644), [loss_file.rs:206](../../../crates/dot-logger/src/logger/loss_file.rs#L206) · §5.4 | 서로 다른 시점의 합계·구독 표본이 파일에 같은 손실을 두 번 쓸 수 있다 | 파일용 합계와 구독 상세를 같은 게시 시점에서 취득하고 stale 표시 유지 | 수용 | 조치 — 재확인 대기 |
+| RV-297 | P2 | [loss_file.rs:195](../../../crates/dot-logger/src/logger/loss_file.rs#L195) · S5 | 첫 성공 표본 이전 손실을 기준선으로 흡수한다 | 세션 시작의 0 표본을 사용하고 첫 표본이 마지막인 경우도 기록 | 수용 | 조치 — 재확인 대기 |
+| RV-298 | P2 | [loss_file.rs:262](../../../crates/dot-logger/src/logger/loss_file.rs#L262) · S5 | 1,024칸을 채운 원인들과 다른 원인이 들어오면 합치지 못하고 버린다 | 원인별 집계 자리를 예약해 과밀 시에도 건수·바이트 보존 | 수용 | 조치 — 재확인 대기 |
+| RV-299 | P2 | [remote.rs:587](../../../crates/dot-logger/src/logger/remote.rs#L587) · §5.9 | 정지 요청 뒤 네트워크 panic·오류를 정상 종료와 같은 상태로 보고한다 | 정상 배수·기한 취소·실패를 구분하고 종료 중 실패도 기록 | 수용 | 조치 — 재확인 대기 |
+| RV-300 | P2 | [loss_file.rs:149](../../../crates/dot-logger/src/logger/loss_file.rs#L149), [ledger.rs:228](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L228) · §5.10 | 관리 대상 표본·증분·기록 버퍼의 동시 할당이 예약 산식에서 빠진다 | 작업 버퍼를 선할당하고 동시 보유 피크를 예약에 반영 | 수용 | 조치 — 재확인 대기 |
+| RV-301 | P2 | [host.rs:754](../../../crates/dot-logger/src/logger/host.rs#L754), [mod.rs:442](../../../crates/dot-logger/src/logger/mod.rs#L442) · §5.9 | 보조 CAS의 `Failed`가 다른 셀이 Pending인 보고를 실패 확정으로 바꾸지 못한다 | 셀 실패를 판정과 진단에 전달하고 두 셀 시험 추가 | 수용 | 조치 — 재확인 대기 |
+| RV-302 | P2 | [ledger_tests.rs:549](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L549) | freshness 시험이 경합 없이 통과할 수 있고 독자 단언 실패 뒤 writer가 종료하지 않는다 | 시작 동기화와 unwind 안전한 종료를 적용하고 돌연변이 재확인 | 수용 | 조치 — 재확인 대기 |
+| RV-303 | P3 | [README.md:200](../../../README.md#L200), [logger rustdoc](../../../crates/dot-logger/src/logger/mod.rs#L43) · NFR-010 | 기한까지 ACK를 보장하는 듯하고 네트워크 전용의 무파일 설명에 명시적 파일 옵션 예외가 빠졌다 | 기한 내 시도와 기한 시 정산을 구분하고 무파일 기본 동작에 예외 표기 | 수용 | 조치 — 재확인 대기 |
 
 ### 상세 내역
 
@@ -108,4 +108,16 @@
 
 | 지적 | 판정(수용·보류·대안·기각) | 처리 내용 | 검증 근거 |
 |---|---|---|---|
-| RV-293~303 | 미기록 | 개발 세션에서 기록 | — |
+| RV-293 | 수용 | 봉인을 ledger 쪽 정산으로 바꿨다. `Ledger::seal`이 열린 항목을 닫은 뒤 아직 Active인 칸을 칸 자체의 순간값으로 정산한다(`in_queue` → `cut`, `ack_pending` → `unacked`, 칸 종료). 핸들 도달 여부(해제 중·poison)와 무관하다. 봉인 뒤에는 `step`·`end`가 아무것도 세지 않는다. `try_seal`은 `seal_held`(핸들로 끝낼 수 있는 구독 → ledger 정산 → `abandon` → 게시) | `ledger_tests::a_seal_settles_a_stream_whose_last_handle_is_being_dropped`(잠금을 쥔 채 다른 스레드가 마지막 핸들을 내리고 `strong_count == 0` 확인 뒤 봉인: `unacked` 1·`cut` 1·순간값 0, 늦은 destructor 뒤 스냅샷 불변), `…a_seal_settles_a_poisoned_stream_from_the_ledger`. 칸 정산을 끈 돌연변이에서 둘 다 실패 |
+| RV-294 | 수용 | host의 리스너 정지가 ledger를 기다리지 않는다. `RemoteHub::try_close`(입장은 바로 닫고 `try_lock`으로 구독 종료)를 쓰고, 못 잡으면 `poll_stopped`가 매 턴 다시 시도한다. host가 쓰는 다른 hub 경로는 이미 비차단이다(봉인 `try_lock`, `Published` 읽기). `Published.last`·`network_last` 잠금은 독자끼리 값 복사 동안만 쥐어 IO·대기가 없으므로 그대로 두었다 | `logger::tests::a_listener_holding_the_hub_lock_does_not_delay_the_deadline_report`(파일 + tap, ledger를 쥔 채 종료 → 기한에 `Incomplete`·파일 판정 확정, 놓으면 `Closed`). `hub.close()`로 되돌린 돌연변이는 8 s 뒤 `Unresponsive`로 실패 |
+| RV-295 | 수용 | 항목 정산이 칸 번호만 믿지 않는다. `Ledger::slot_of(id, slot)`로 그 칸이 아직 같은 구독인지 확인하고, 아니면 합계에만 센다(`finish`·`owed`) | `…an_owed_copy_of_a_retired_stream_does_not_land_on_the_slot_reused`(항목 시작 → 종료 → 8개 종료로 퇴역 → 새 구독이 같은 칸 → 항목 끝: 합계 `not_offered` 1, 새 구독 0·보존식). 확인을 뺀 돌연변이에서 실패 |
+| RV-296 | 수용 | `Published`에 게시 전체를 감싸는 `epoch`(게시 중 홀수)를 두었다. 손실 파일은 `consistent_into`로 모든 묶음을 한 게시 시점으로 읽고, 실패한 표본은 건너뛴다(다음 표본이 증분을 덮음). 마지막 표본은 성공할 때까지 매 턴 재시도한다. `Health` 독자는 묶음별 seqlock 그대로다. `Network::report`의 `stale = false` 강제를 없앴다(최종 보고는 모든 writer가 join된 뒤 읽어 fresh) | `…a_consistent_read_matches_the_totals_to_the_streams`(writer가 게시하는 동안 일관 읽기마다 L3 합계 = 구독 합, 할당 0). epoch 확인을 뺀 돌연변이에서 실패 |
+| RV-297 | 수용 | 표본기가 원점의 0 표본에서 시작한다. 첫 표본도 증분을 계산하고, 첫 표본이 마지막이어도 기록한다 | `loss_file::tests::losses_before_the_first_sample_count_from_the_origin`, `…growth_of_a_retired_subscription…` 기대값 갱신(첫 3건이 구독 7로 남음) |
+| RV-298 | 수용 | 초 버퍼의 마지막 `CAUSES.len()`(11)칸을 아직 없는 원인용으로 남긴다(`MERGE_AT = 1,013`). 그 위에서는 같은 원인으로만 합쳐 건수·바이트가 보존되고 `dropped`는 큐 포화·쓰기 실패에서만 생긴다 | `…a_cause_new_to_a_full_second_takes_a_kept_place`(한 원인으로 1,024건을 닫은 뒤 11개 원인 × 3회: 원인별 건수 일치·`dropped` 0). 옛 동작 돌연변이에서 실패 |
+| RV-299 | 수용 | 네트워크 스레드가 끝난 이유를 돌려준다(`drain` → `Result`: 비우기·봉인 `Gone`·기한 취소는 `Ok`, hub·링 오류는 `Err`, panic은 join 오류). 정지 뒤 `poll`이 실패를 보면 host가 `network_failed`를 세워 보고의 `failed`가 참이 된다. `Closed` 의미는 그대로 | `logger::tests::a_network_failure_while_finishing_is_reported`(읽지 않는 구독 + ACK 대기 중 결함 주입 → `Closed`·`failed`·`cut` 1·`finalized && reclaimed`). 플래그를 빼면 실패 |
+| RV-300 | 수용 | 손실 파일 경로가 시작 뒤 할당하지 않는다. 표본 두 개·증분 목록·hub 스냅샷을 미리 잡아 재사용하고, 열린 구간은 `pop`으로 닫아 용량을 유지한다. 기록기는 줄을 스택에서 서식하고 고정 8 KiB 버퍼에 모은다(회전 경로 포함, `<path>.1` 이름도 시작 때 계산). 네트워크 스레드의 ACK 대기는 합계 묶음만 스택으로 읽는다(`pending`). `control_bytes`에 증분 목록·스냅샷·기록 버퍼를 더했다 | `loss_file::tests::sampling_and_writing_allocate_nothing_after_start`(시험 빌드 전용 스레드별 계수 할당자 `test_alloc`: 표본 300회·초 경계 3번·마지막 표본 할당 0, `MIN_BYTES` 회전을 포함한 200줄 기록 할당 0), RV-296 시험의 일관 읽기 할당 0 |
+| RV-301 | 수용 | 셀 하나라도 `Failed`면 보고의 `io_failed`가 서서 판정이 확정된다(host 보조 CAS 경로 포함 — `Files.failed`). 마지막 `finish` 뒤 정리(이벤트 창 해제)를 별도 `catch_unwind` 안으로 옮겨, 거기서 panic이 나도 셀이 `Failed`로 끝나고 `worker_failed`·`io_failed`가 선다 | `logger::tests::a_backup_failed_cell_settles_failure_while_another_is_pending`(시험 훅 `skip_io_cell`로 셀 없이 끝난 스레드 + 셀 보류 스레드 → 기한 보고 확정 실패), `…a_panic_in_the_io_cleanup_fails_the_files_and_still_closes`. 각 수정을 되돌린 돌연변이에서 실패 |
+| RV-302 | 수용 | 독자는 writer의 첫 게시를 기다린 뒤 읽고, 읽는 동안 게시가 진행됐는지 단언한다. 독자 안의 drop guard가 실패 때도 writer를 멈추고 panic을 전파한다 | 단언 실패 주입 → 즉시 실패 보고(매달림 없음). S2 구조(단일 seqlock·대기 없음) 돌연변이 3/3회 실패, 묶음별·대기 없음도 실패. 단일 seqlock + 짧은 대기는 이 시나리오에서 통과 — 대기만으로도 fresh가 유지된다 |
+| RV-303 | 수용 | README·`logger` rustdoc 표의 기한 열을 「가능한 만큼 송신·확인, 기한에 남은 것은 손실로 셈」으로 고치고, 네트워크 전용에 명시적 `loss_file` 예외를 적었다. `NetworkHealth`·README·CHANGELOG에 「등식은 각 fresh 묶음 안에서, 묶음 사이는 순간 어긋날 수 있음, 최종 보고는 전체 일치」를 명시했다 | rustdoc `-D warnings`(기본·all-features·remote) |
+
+**공통 검증(2026-12-02, 조치 커밋):** 두 Rust(1.96.0·1.85.0) 워크스페이스 all-features 각 **844 Pass**·5 ignored(이전 833 + 새 시험 11), Clippy `-D warnings`(워크스페이스 all-features 두 Rust, dot-logger no-default·remote·profiling·remote+profiling, 1.85 no-default), fmt, 공개 표면 42/60 변화 없음, NFR-008 guard·외부 소비자(1.96.0) Pass, Miri(nightly-2026-10-26) `pool::` 부분 Pass(새 시험 할당자 확인). 시험 전용 `test_alloc`은 `unsafe`가 들어간 시험 빌드 전용 모듈이다 — 제품 unsafe 경계(pool/storage)는 그대로이고, Cargo.toml 설명에 적었다.

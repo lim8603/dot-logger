@@ -158,6 +158,9 @@ pub(crate) struct Shared {
     /// The network output's counter sources, set when its thread starts.
     #[cfg(feature = "remote")]
     pub(crate) network: std::sync::OnceLock<NetworkSource>,
+    /// Test-only: the listener's hub (`remote()` tap or network output).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) listener_hub: std::sync::OnceLock<crate::adapters::remote::RemoteHub>,
     /// The network output thread failed; only that output stopped.
     pub(crate) network_failed: AtomicBool,
     /// The loss file's counters, set when its writer starts.
@@ -179,6 +182,10 @@ pub(crate) struct Shared {
     /// Bit `i` holds IO thread `i` before its cell.
     #[cfg(test)]
     pub(crate) hold_io_cell: AtomicU64,
+    /// Test-only: IO threads (bit per thread) that end without writing
+    /// their cell, leaving it to the host's backup CAS (RV-301).
+    #[cfg(test)]
+    pub(crate) skip_io_cell: AtomicU64,
     /// Target ID whose final `finish` is made to fail (0: none).
     #[cfg(test)]
     pub(crate) fail_finish: AtomicU64,
@@ -209,6 +216,8 @@ impl Shared {
             telemetry: telemetry.then(|| crate::sync::warm_mutex(None)),
             #[cfg(feature = "remote")]
             network: std::sync::OnceLock::new(),
+            #[cfg(all(test, feature = "remote"))]
+            listener_hub: std::sync::OnceLock::new(),
             network_failed: AtomicBool::new(false),
             #[cfg(feature = "remote")]
             loss: std::sync::OnceLock::new(),
@@ -221,6 +230,8 @@ impl Shared {
             hold_io_finish: AtomicBool::new(false),
             #[cfg(test)]
             hold_io_cell: AtomicU64::new(0),
+            #[cfg(test)]
+            skip_io_cell: AtomicU64::new(0),
             #[cfg(test)]
             fail_finish: AtomicU64::new(0),
             #[cfg(test)]

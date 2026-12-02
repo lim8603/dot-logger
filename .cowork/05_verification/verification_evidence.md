@@ -2635,3 +2635,14 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **로컬에서 돌리지 않은 것:** 두 Rust 전체 시험·feature 조합·Miri — 제품 코드가 주석만 바뀌어 CI(3 OS × 2 Rust·feature-matrix·Miri)로 확인한다.
 - **CI:** 기록 대기.
 
+
+<a id="ev-153"></a>
+### EV-153 — TASK-050 REV-086 조치(RV-293~303)
+
+- **대상:** 이 EV를 넣은 main 코드 커밋. 이전 `8afddc2`(S6). 리뷰 [REV-086](reviews/REV-086_TASK050_STAGE2_REVIEW.md) Conditional(P1 2·P2 8·P3 1) → 11건 모두 수용·조치. 구현 요약은 [API §25.2](../03_design_artifacts/interface_contract.md#252-facade-네트워크-출력보고종료-task-050-단계-2) 「REV-086 조치」 표, 지적별 처리·근거는 REV-086 처리담당 표.
+- **새 시험 11개:** `ledger_tests` 4(해제 중 핸들 봉인·poison 구독 봉인·퇴역 칸 재사용·일관 읽기), freshness 시험 재작성, `loss_file::tests` 3(원점 기준선·새 원인 남김 자리·할당 0), `logger::tests` 4(보조 CAS 실패 + 보류 셀·정리 panic·리스너 잠금 중 기한 보고·종료 중 네트워크 실패).
+- **돌연변이(수정을 되돌린 빌드, 대상 시험만):** RV-293·294·295·296·297·298·299·301(두 곳) 모두 실패로 검출. RV-298은 처음 시험이 경계에 닿지 않아 살아남았고, 한 원인으로 1,024건을 채우도록 시험을 고친 뒤 검출. RV-302: S2 구조(단일 seqlock·대기 없음) 3/3회 검출, 단언 실패 주입은 즉시 실패 보고. 단일 seqlock + 짧은 대기 조합은 이 시험에서 통과(대기만으로 fresh 유지 — 기록).
+- **할당 0(RV-300):** 시험 빌드 전용 스레드별 계수 할당자(`crate::test_alloc`, `unsafe`는 이 시험 전용 모듈에만): 표본 300회(초 경계·마지막 표본 포함) 0회, 회전을 포함한 기록 200줄 0회, hub 일관 읽기 2,000회 0회.
+- **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **844 Pass**·5 ignored(이전 833). Clippy `-D warnings`(워크스페이스 all-features 두 Rust, dot-logger no-default·remote·profiling·remote+profiling, 1.85 no-default), rustdoc `-D warnings`(기본·all-features·remote), fmt, 공개 표면 42/60 변화 없음, NFR-008 guard, 외부 소비자 1.96.0, Miri `pool::` 부분(새 할당자 동작 확인).
+- **CI:** 기록 대기.
+

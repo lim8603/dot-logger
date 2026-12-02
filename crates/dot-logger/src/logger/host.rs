@@ -507,13 +507,31 @@ fn run(
                             None
                         };
                         // Event requests to an ended IO thread fail at once
-                        // (`EventError::Closing`) instead of waiting.
-                        for target in chunk.iter_mut() {
-                            target.marks = None;
+                        // (`EventError::Closing`) instead of waiting. This
+                        // cleanup runs under its own unwind guard, so a panic
+                        // here still ends in a `Failed` cell (RV-301).
+                        let cleaned = catch_unwind(AssertUnwindSafe(|| {
+                            for target in chunk.iter_mut() {
+                                target.marks = None;
+                            }
+                            #[cfg(test)]
+                            if config.flags.inject.load(Ordering::Acquire) == 3 {
+                                panic!("injected IO cleanup panic");
+                            }
+                            chunk.iter().any(|t| t.status.is_failed())
+                        }));
+                        if cleaned.is_err() {
+                            config.flags.worker_failed.store(true, Ordering::Release);
+                            config.flags.io_failed.store(true, Ordering::Release);
                         }
                         // The cell is written last: after it this thread can
                         // no longer change the file verdict (RV-265·268).
-                        let failed = chunk.iter().any(|t| t.status.is_failed());
+                        let failed = cleaned.unwrap_or(true);
+                        #[cfg(test)]
+                        if (config.flags.skip_io_cell.load(Ordering::Acquire) >> index) & 1 == 1 {
+                            // Ends without its cell: the host's backup CAS.
+                            return;
+                        }
                         #[cfg(test)]
                         while (config.flags.hold_io_cell.load(Ordering::Acquire) >> index) & 1 == 1
                         {
@@ -765,7 +783,10 @@ fn run(
                     // The deadline path: stop waiting for ACKs and settle.
                     network.cancel();
                 }
-                network.poll(l1, past);
+                if network.poll(l1, past) {
+                    // Failed while finishing (RV-299): the report says so.
+                    config.flags.network_failed.store(true, Ordering::Release);
+                }
                 if network.done() && !listener_stopping {
                     remote.request_stop();
                     listener_stopping = true;
@@ -834,6 +855,8 @@ fn published(origin: Instant, at: Instant) -> u64 {
 #[derive(Clone, Copy)]
 pub(crate) struct Files {
     published: bool,
+    /// A cell is `Failed`: the file side failed, whatever else is pending.
+    failed: bool,
     closed_at: Option<Instant>,
     late: Option<bool>,
 }
@@ -844,9 +867,11 @@ pub(crate) struct Files {
 fn files(cells: &[AtomicU64], deadline: Instant, origin: Instant) -> Files {
     let values: Vec<u64> = cells.iter().map(|c| c.load(Ordering::Acquire)).collect();
     let published = values.iter().all(|&v| v != CELL_PENDING);
-    if values.contains(&CELL_FAILED) || !published {
+    let failed = values.contains(&CELL_FAILED);
+    if failed || !published {
         return Files {
             published,
+            failed,
             closed_at: None,
             late: None,
         };
@@ -857,6 +882,7 @@ fn files(cells: &[AtomicU64], deadline: Instant, origin: Instant) -> Files {
         .max();
     Files {
         published,
+        failed: false,
         closed_at: last,
         late: Some(last.is_some_and(|at| at > deadline)),
     }
@@ -977,7 +1003,9 @@ fn facade_report(
         core,
         writers_outstanding(mailboxes),
         config.flags.worker_failed.load(Ordering::Acquire),
-        config.flags.io_failed.load(Ordering::Acquire),
+        // A `Failed` cell is an IO failure even when the host's backup CAS
+        // wrote it (the thread ended without its cell): settled (RV-301).
+        config.flags.io_failed.load(Ordering::Acquire) || files.failed,
         files.closed_at,
         files.late,
         files.published,

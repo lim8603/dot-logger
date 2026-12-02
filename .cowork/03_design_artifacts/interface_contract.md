@@ -1562,6 +1562,18 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 스레드·예산 | `dot-logger-loss` 기록 스레드 1개(worker +1 스택), 버퍼·큐·열린 구간·표본 2개는 control 구획(`loss_file::control_bytes(S)`). 쓰기 오류는 그 뒤 쓰기 중단 + `failed` → `Degraded(OutputLosing)`, 이후 구간은 `dropped` |
 | 종료 | 봉인(계수 확정) 뒤 마지막 표본을 넣고 기록 스레드에 정지 요청. `reclaimed`는 네트워크 스레드와 기록 스레드가 모두 join된 뒤. 기록 스레드가 막히면 `finalized` 참·`reclaimed` 거짓으로 `Incomplete`, 풀리면 `Closed` |
 
+**REV-086 조치(2026-12-02, 승인 결정 범위 안):**
+
+| 항목 | 구현 |
+|---|---|
+| 봉인 정산 | `Ledger::seal`: 열린 항목을 닫고, 아직 Active인 칸은 칸의 순간값으로 정산(`in_queue` → `cut`, `ack_pending` → `unacked`, 칸 종료) — 구독 핸들 도달 여부와 무관(RV-293). 봉인 뒤 `step`·`end`는 세지 않는다 |
+| 칸 소유 확인 | 항목 entry의 칸이 같은 구독 ID일 때만 칸에 센다, 아니면 합계만(RV-295) |
+| 리스너 정지 | host는 `RemoteHub::try_close`(입장 즉시 닫음, `try_lock`) — 못 잡으면 다음 턴 재시도. host는 hub ledger를 기다리지 않는다(RV-294) |
+| 네트워크 종료 결과 | 스레드가 비우기·봉인·취소(`Ok`)와 오류·panic(실패)을 구분해 돌려준다. 정지 뒤 실패도 `NetworkHealth.failed`(RV-299) |
+| 게시 epoch | `Published.epoch`가 게시 전체를 감싼다. 손실 파일은 모든 묶음을 한 게시 시점으로 읽고(`consistent_into`), 실패한 표본은 건너뛴다. `Health`는 묶음별 seqlock 그대로(RV-296) |
+| 손실 파일 | 원점 0 표본에서 시작(RV-297), 초 버퍼 마지막 11칸은 새 원인용(`MERGE_AT`, RV-298), 시작 뒤 할당 0 — 표본·증분·스냅샷·기록 버퍼를 예약에 포함(RV-300) |
+| 셀 실패 | `Failed` 셀 하나면 보고 `io_failed`(보조 CAS 경로 포함). 마지막 `finish` 뒤 정리는 별도 `catch_unwind` 안(RV-301) |
+
 **종료(S4, §5.9):** `Logger::shutdown(deadline)`의 반환 타입·수신 상한(기한 + `REPORT_GRACE`)·`Incomplete` 최대 1회·`PendingShutdown::wait` 의미는 그대로다. 바뀌는 것은 「`Closed` = 구성된 자원만 기다림」과 위 보고 값이다.
 
 | 구성 | `Closed`가 기다리는 것 | 보고 값 |

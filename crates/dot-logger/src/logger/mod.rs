@@ -44,10 +44,14 @@
 //! |---|---|---|---|---|
 //! | Files only | Synchronized every `sync_every` | Records written and synchronized | The logger: shutdown report and the `.logger/loss` topic in the files | `File { sync_every }` |
 //! | Files + `remote()` tap | Files as above | Files only | Files: the logger. Tap copies: only the subscriber, as gaps (not counted) | `File { .. }` |
-//! | Files + network output | Files as above; copies are not stored | Files, and the subscribers' acknowledgements | Files: the logger. Network: `Health::network` accounting and the subscriber's gaps | `File { .. }` |
-//! | Network output only | None: records live in memory only | Subscribers' acknowledgements | `Health::network` accounting (and the optional `NetworkOutput::loss_file`) and the subscriber's gaps | `None` |
+//! | Files + network output | Files as above; copies are not stored | Files written and synchronized. Copies: sent and acknowledged where possible; what is still queued or unacknowledged at the deadline is counted as lost | Files: the logger. Network: `Health::network` accounting and the subscriber's gaps | `File { .. }` |
+//! | Network output only | None: records live in memory only | Copies sent and acknowledged where possible; at the deadline the rest is counted as lost | `Health::network` accounting (and the optional `NetworkOutput::loss_file`) and the subscriber's gaps | `None` |
 //!
-//! With no file output, [`Plan::sync_every`](crate::logger::Plan::sync_every) is [`Duration::ZERO`](std::time::Duration::ZERO) (no
+//! The network output waits for acknowledgements until the deadline (or a
+//! subscriber's lease); then it stops waiting and settles the counts.
+//!
+//! With no file output (no record file; an explicit
+//! `NetworkOutput::loss_file` is still written), [`Plan::sync_every`](crate::logger::Plan::sync_every) is [`Duration::ZERO`](std::time::Duration::ZERO) (no
 //! periodic sync; a given `Budget::sync_every` is reported as
 //! [`PlanWarning::Unused`](crate::logger::PlanWarning::Unused)), `drop_deadline` is still required,
 //! [`Logger::directories`](crate::logger::Logger::directories) is empty and [`Logger::mark_event`](crate::logger::Logger::mark_event) returns
@@ -1273,6 +1277,10 @@ impl LoggerBuilder {
         ));
         #[cfg(feature = "remote")]
         shared.placed(remote_placed);
+        #[cfg(all(test, feature = "remote"))]
+        if let Some(runtime) = running.runtime.as_ref() {
+            let _ = shared.listener_hub.set(runtime.hub.clone());
+        }
         // One request channel per event output, served by its IO thread.
         let mut marks = Vec::with_capacity(derived.events.len());
         let mut events = Vec::new();

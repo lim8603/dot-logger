@@ -124,15 +124,19 @@ pub struct SubscriptionReport {
 
 /// The network output's accounting in [`Health`](super::Health).
 ///
-/// Each stage is a consistent snapshot read without locking the writers; a
-/// reader that meets a writer three times gets the last consistent one with
-/// `stale` set. Across stages values can differ momentarily (a record counted
-/// in L1 may not be in L2 yet).
+/// The totals of each stage and each subscription's counts are separate
+/// consistent snapshots, read without locking the writers; a reader that
+/// meets a writer three times gets the last consistent one with `stale`
+/// set. Each identity holds within its snapshot. Across stages, and between
+/// the L3 totals and a subscription's counts, values can differ momentarily
+/// (a record counted in L1 may not be in L2 yet). The shutdown report's
+/// final counts agree across all of them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct NetworkHealth {
-    /// The network output thread failed; only this output stopped and later
-    /// records count `observed.output_failed`.
+    /// The network output thread failed, while running or while finishing
+    /// at shutdown; only this output stopped and later records count
+    /// `observed.output_failed`.
     pub failed: bool,
     /// A stage is the previous consistent snapshot.
     pub stale: bool,

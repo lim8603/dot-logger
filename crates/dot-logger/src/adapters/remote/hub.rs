@@ -701,14 +701,22 @@ impl RemoteHub {
             guard,
             _hold: profiling::span(Section::HubLockHold),
         };
-        // Streams end and no new one joins (`sealed`); management requests
-        // on the same listener keep working while the logger runs.
-        ledger.sealed = true;
-        self.end_all(&mut ledger);
-        ledger.finish();
+        self.seal_held(&mut ledger, copied);
+        true
+    }
+
+    /// The seal under a held ledger. Reachable streams end through their
+    /// handles; the ledger then settles every slot still active from its
+    /// own counts (a handle being dropped or poisoned, RV-293) and refuses
+    /// later transitions. Streams end and no new one joins; management
+    /// requests on the same listener keep working while the logger runs.
+    pub(crate) fn seal_held(&self, ledger: &mut Ledger, copied: crate::routing::Volume) {
+        if !ledger.sealed {
+            self.end_all(ledger);
+            ledger.seal();
+        }
         ledger.abandon(copied);
         ledger.publish(&self.shared.published);
-        true
     }
     /// End every registered stream under the held ledger. Each handle's end
     /// is counted before the temporary handle drops, so its `Drop` takes no lock.
@@ -726,6 +734,16 @@ impl RemoteHub {
     /// The published L2/L3 counters, without the ledger lock (§5.4 Health).
     pub(crate) fn counts(&self) -> Snapshot {
         self.shared.published.snapshot()
+    }
+    /// Every counter group as of one publication, into `out` without
+    /// allocating; `false` when a writer kept overlapping (RV-296).
+    pub(crate) fn counts_into(&self, out: &mut Snapshot) -> bool {
+        self.shared.published.consistent_into(out)
+    }
+    /// Sealed, queued copies and copies awaiting ACK (records), without
+    /// allocating; `None` when the writer kept overlapping.
+    pub(crate) fn pending(&self) -> Option<(bool, u64, u64)> {
+        self.shared.published.pending()
     }
     /// Keep a real routing guard until receiver ACK/Unknown can be published.
     /// Failure returns the unchanged delivery for explicit host handling.
@@ -832,6 +850,24 @@ impl RemoteHub {
             ledger.publish(&self.shared.published);
         }
     }
+    /// `close` for the logger's host, which must not wait (MS-013 §5.9):
+    /// admission stops at once; `false` when the ledger was busy and the
+    /// streams were not ended yet (call again next turn).
+    pub(crate) fn try_close(&self) -> bool {
+        self.shared.closed.store(true, Ordering::Release);
+        let guard = match self.shared.ledger.try_lock() {
+            Ok(ledger) => ledger,
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        };
+        let mut ledger = Held {
+            guard,
+            _hold: profiling::span(Section::HubLockHold),
+        };
+        self.end_all(&mut ledger);
+        ledger.publish(&self.shared.published);
+        true
+    }
 }
 /// The held ledger. With `profiling` it times the wait and the hold and
 /// counts contended acquisitions (MS-013 K14).
@@ -866,6 +902,19 @@ impl Shared {
             guard,
             _hold: profiling::span(Section::HubLockHold),
         })
+    }
+}
+#[cfg(test)]
+impl Subscription {
+    pub(crate) fn slot_for_test(&self) -> usize {
+        self.slot
+    }
+    /// Poison this stream's state lock (a panic while it was held).
+    pub(crate) fn poison_for_test(&self) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = self.state.lock();
+            panic!("poison the subscription state for a test");
+        }));
     }
 }
 #[cfg(test)]

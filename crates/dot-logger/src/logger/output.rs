@@ -270,8 +270,10 @@ impl NetworkOutput {
     /// disk write; off by default). Each line is one time interval of one
     /// loss cause — `{start_unix_ns, end_unix_ns, cause, subscription,
     /// records, bytes}`, JSON Lines after a header line — sampled every
-    /// 10 ms from the same counters as [`Health`](super::Health). At most
-    /// 1,024 intervals per second (more are merged, counted
+    /// 10 ms from the same counters as [`Health`](super::Health), each
+    /// sample as of one publication of every counter, from zero at the
+    /// logger's start. At most 1,024 intervals per second (more are merged
+    /// into one of their cause, keeping every count, and counted
     /// `loss_file_coarsened`) wait in a four-second queue for a dedicated
     /// writer thread (a full queue drops them, `loss_file_dropped`). Past
     /// `max_bytes` the file is renamed to `<path>.1` (replacing it) and a

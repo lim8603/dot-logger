@@ -201,10 +201,12 @@ files, without counting them, and cannot be combined with a network output.
 |---|---|---|---|---|
 | Files only | Synchronized every `sync_every` | Records written and synchronized | The logger: shutdown report and the `.logger/loss` topic in the files | `File { sync_every }` |
 | Files + `remote()` tap | Files as above | Files only | Files: the logger. Tap copies: only the subscriber, as gaps | `File { .. }` |
-| Files + network output | Files as above; copies are not stored | Files, and subscribers' acknowledgements | Files: the logger. Network: `Health::network` and the subscriber's gaps | `File { .. }` |
-| Network output only | None: records live in memory only | Subscribers' acknowledgements | `Health::network`, an optional `NetworkOutput::loss_file`, and the subscriber's gaps | `None` |
+| Files + network output | Files as above; copies are not stored | Files written and synchronized. Copies: sent and acknowledged where possible; what is still queued or unacknowledged at the deadline is counted as lost | Files: the logger. Network: `Health::network` and the subscriber's gaps | `File { .. }` |
+| Network output only | None: records live in memory only | Copies sent and acknowledged where possible; at the deadline the rest is counted as lost | `Health::network`, an optional `NetworkOutput::loss_file`, and the subscriber's gaps | `None` |
 
-- **Network only:** no file, directory or IO thread is created.
+- **Network only:** no record file, directory or IO thread is created;
+  the only file written is an explicitly configured
+  `NetworkOutput::loss_file`.
   `Plan::sync_every` is zero and `sync_every` is not needed (a given value
   is reported as `PlanWarning::Unused`); `drop_deadline` still is. Event
   windows return `EventError::NotConfigured`.
@@ -214,8 +216,10 @@ files, without counting them, and cannot be combined with a network output.
   are final and `report.network_loss()` is zero. A copy that reached no
   subscriber is a counted loss.
 - **Loss accounting:** `Health::network` counts each copy once at three
-  stages (copy ring, ring items, subscription copies), and each stage adds
-  up in every snapshot. `NetworkOutput::loss_file` keeps a local JSON Lines
+  stages (copy ring, ring items, subscription copies). Each stage adds up
+  within each fresh snapshot (`stale == false`); stages are published
+  separately, so a live snapshot can be a moment apart between them. The
+  shutdown report's final counts add up across all stages. `NetworkOutput::loss_file` keeps a local JSON Lines
   summary of losses (time interval, cause, subscription, records, bytes).
 
 ## Live view and dashboard

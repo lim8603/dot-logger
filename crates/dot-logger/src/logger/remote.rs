@@ -66,12 +66,15 @@ impl Network {
     /// One host turn after the core closed: join an ended thread, and seal
     /// (settle) once it ended or, past the deadline, regardless (§5.9 3).
     /// Once sealed, the loss file takes its last sample and its writer ends.
+    /// `true` when the thread ended by a failure (a panic, a hub or ring
+    /// error) rather than by draining or by the deadline's cancel (RV-299).
     #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
-    pub(crate) fn poll(&mut self, l1: crate::routing::ObserverCounts, past: bool) {
+    pub(crate) fn poll(&mut self, l1: crate::routing::ObserverCounts, past: bool) -> bool {
         #[cfg(feature = "remote")]
         if let Some(n) = self.imp.as_mut() {
-            n.poll(l1, past);
+            return n.poll(l1, past);
         }
+        false
     }
     /// One host turn while running: sample the loss counters for the loss
     /// file when due (every 10 ms). `l1` is read only then.
@@ -105,8 +108,10 @@ impl Network {
     ) -> Option<NetworkReportOf> {
         #[cfg(feature = "remote")]
         if let Some(n) = &self.imp {
-            let mut counts = flags.network_health()?;
-            counts.stale = false;
+            // `stale` is kept: a deadline report read while a writer kept
+            // overlapping says so (RV-296). The final report is read with
+            // every writer joined, so it is fresh.
+            let counts = flags.network_health()?;
             return Some(super::NetworkReport::new(
                 counts,
                 closing && n.finalized(),
@@ -345,7 +350,9 @@ mod imp {
     /// Owner of the network output thread.
     pub(crate) struct NetworkThread {
         pub(crate) hub: RemoteHub,
-        thread: Option<JoinHandle<()>>,
+        /// The thread returns whether it ended cleanly (drained, sealed or
+        /// cancelled) rather than by a hub or ring error.
+        thread: Option<JoinHandle<bool>>,
         handle: std::thread::Thread,
         stop: Arc<AtomicBool>,
         cancel: Arc<AtomicBool>,
@@ -357,6 +364,8 @@ mod imp {
     /// The loss file's host-side sampler and its writer thread.
     pub(crate) struct LossFile {
         sampler: crate::logger::loss_file::Sampler,
+        /// One hub publication, read without allocating (RV-296·300).
+        snapshot: crate::adapters::remote::ledger::Snapshot,
         thread: Option<JoinHandle<()>>,
         handle: std::thread::Thread,
         stop: Arc<AtomicBool>,
@@ -406,38 +415,39 @@ mod imp {
             status.loss_file(Arc::clone(&stats));
             Ok(Self {
                 sampler: loss_file::Sampler::new(origin, subscriptions, tx, stats),
+                snapshot: crate::adapters::remote::ledger::Snapshot::with_capacity(subscriptions),
                 handle: thread.thread().clone(),
                 thread: Some(thread),
                 stop,
                 finished: false,
             })
         }
+        /// `false` when every read met a hub writer: the sample is skipped
+        /// and the next one covers its growth (RV-296).
         fn sample(
             &mut self,
             now: std::time::Instant,
             l1: &crate::routing::ObserverCounts,
             hub: &RemoteHub,
             last: bool,
-        ) {
-            let counts = hub.counts();
-            if counts.stale && !last {
-                return;
+        ) -> bool {
+            if !hub.counts_into(&mut self.snapshot) {
+                return false;
             }
-            self.sampler.sample(
-                now,
-                crate::logger::loss_file::Sample::new(l1, &counts),
-                last,
-            );
+            self.sampler.next_sample().fill(l1, &self.snapshot);
+            self.sampler.take(now, last);
             self.handle.unpark();
+            true
         }
+        /// The final sample after the seal, retried each host turn until a
+        /// read gets one publication; then the writer is asked to stop.
         fn finish(
             &mut self,
             now: std::time::Instant,
             l1: &crate::routing::ObserverCounts,
             hub: &RemoteHub,
         ) {
-            if !self.finished {
-                self.sample(now, l1, hub, true);
+            if !self.finished && self.sample(now, l1, hub, true) {
                 self.stop.store(true, Ordering::Release);
                 self.handle.unpark();
                 self.finished = true;
@@ -502,7 +512,7 @@ mod imp {
                                 Ok(()) => Some(true),
                                 Err(error) if *requirement == Requirement::Required => {
                                     let _ = ready.send(Err(StartError::Io(error)));
-                                    return;
+                                    return false;
                                 }
                                 Err(_) => Some(false),
                             },
@@ -510,7 +520,7 @@ mod imp {
                         let mut payload = vec![0u8; buffer];
                         let mut owed = vec![0u64; subscriptions];
                         let _ = ready.send(Ok(placed));
-                        drain(
+                        let clean = drain(
                             &mut reader,
                             &hub,
                             &stop,
@@ -526,6 +536,7 @@ mod imp {
                         while hold_exit.load(Ordering::Acquire) {
                             std::thread::sleep(Duration::from_millis(1));
                         }
+                        clean.is_ok()
                     }
                 })
                 .map_err(StartError::Io)?;
@@ -554,6 +565,17 @@ mod imp {
                 }
             }
         }
+        /// Join the ended thread; `true` when it ended by a failure.
+        fn join(&mut self) -> bool {
+            let clean = self
+                .thread
+                .take()
+                .is_some_and(|t| matches!(t.join(), Ok(true)));
+            if !clean {
+                self.failed = true;
+            }
+            !clean
+        }
         pub(crate) fn wake(&self) {
             crate::profiling::add(crate::profiling::Counter::NetworkWakes, 1);
             self.handle.unpark();
@@ -563,9 +585,8 @@ mod imp {
                 && !self.stop.load(Ordering::Acquire)
                 && self.thread.as_ref().is_some_and(JoinHandle::is_finished)
             {
-                if let Some(thread) = self.thread.take() {
-                    let _ = thread.join();
-                }
+                // Ending without being asked to is a failure either way.
+                self.join();
                 self.failed = true;
             }
             self.failed
@@ -584,12 +605,8 @@ mod imp {
             }
             self.sealed
         }
-        pub(crate) fn poll(&mut self, l1: crate::routing::ObserverCounts, past: bool) {
-            if self.thread.as_ref().is_some_and(JoinHandle::is_finished) {
-                if let Some(thread) = self.thread.take() {
-                    let _ = thread.join();
-                }
-            }
+        pub(crate) fn poll(&mut self, l1: crate::routing::ObserverCounts, past: bool) -> bool {
+            let failed = self.thread.as_ref().is_some_and(JoinHandle::is_finished) && self.join();
             // Ended (finished its streams, or failed) or out of time: the
             // host settles; a sealed hub also ends a late thread (§5.4).
             if self.thread.is_none() || past {
@@ -601,6 +618,7 @@ mod imp {
                     loss.poll();
                 }
             }
+            failed
         }
         pub(crate) fn sample_loss(
             &mut self,
@@ -641,7 +659,8 @@ mod imp {
 
     /// The thread body: take each ring item and account it through the hub
     /// (item start, one offer per owed subscription, item end). It ends when
-    /// asked to after the ring is empty, or when the hub is sealed.
+    /// asked to after the ring is empty, or when the hub is sealed: `Ok`.
+    /// A hub or ring error ends it with `Err` (RV-299).
     fn drain(
         reader: &mut ObserverReader,
         hub: &RemoteHub,
@@ -650,7 +669,15 @@ mod imp {
         payload: &mut [u8],
         owed: &mut [u64],
         #[cfg(test)] fault: &AtomicBool,
-    ) {
+    ) -> Result<(), ()> {
+        // The hub refuses once sealed (`Gone`): the host settled, not a fault.
+        let ended = |e: RemoteError| {
+            if e == RemoteError::Gone {
+                Ok(())
+            } else {
+                Err(())
+            }
+        };
         loop {
             // Read the stop request first: the host sets it after its last
             // copy, so an empty ring seen afterwards stays empty.
@@ -663,19 +690,17 @@ mod imp {
                         panic!("injected network output fault");
                     }
                     let bytes = &payload[..item.len];
-                    let Ok(count) = hub.begin_item(&item.record, item.original, owed) else {
-                        return;
+                    let count = match hub.begin_item(&item.record, item.original, owed) {
+                        Ok(count) => count,
+                        Err(e) => return ended(e),
                     };
                     for &id in &owed[..count] {
-                        if hub
-                            .offer_item(id, item.record, bytes, item.original)
-                            .is_err()
-                        {
-                            return;
+                        if let Err(e) = hub.offer_item(id, item.record, bytes, item.original) {
+                            return ended(e);
                         }
                     }
-                    if hub.end_item().is_err() {
-                        return;
+                    if let Err(e) = hub.end_item() {
+                        return ended(e);
                     }
                     drop(span);
                 }
@@ -684,14 +709,10 @@ mod imp {
                     // subscribers to acknowledge what they hold, until the
                     // host cancels at the deadline or seals the hub.
                     while !cancel.load(Ordering::Acquire) {
-                        let counts = hub.counts();
-                        let t = &counts.totals;
-                        if counts.sealed
-                            || (!counts.stale
-                                && t.in_queue.records == 0
-                                && t.ack_pending.records == 0)
-                        {
-                            break;
+                        // Totals only, without allocating (RV-300).
+                        match hub.pending() {
+                            Some((true, _, _)) | Some((_, 0, 0)) => break,
+                            _ => {}
                         }
                         #[cfg(test)]
                         if fault.load(Ordering::Acquire) {
@@ -699,7 +720,7 @@ mod imp {
                         }
                         std::thread::park_timeout(ACK_POLL);
                     }
-                    return;
+                    return Ok(());
                 }
                 Ok(None) => {
                     span.cancel();
@@ -707,7 +728,7 @@ mod imp {
                     std::thread::park_timeout(NETWORK_IDLE);
                 }
                 // The buffer fits the largest record (`budget::derive`).
-                Err(_) => return,
+                Err(_) => return Err(()),
             }
         }
     }
@@ -727,6 +748,8 @@ mod imp {
         pub(crate) session: u128,
         stop: Option<tokio::sync::oneshot::Sender<()>>,
         thread: Option<JoinHandle<()>>,
+        /// `request_stop` could not end the streams yet (ledger busy).
+        closing: bool,
     }
 
     impl Runtime {
@@ -815,6 +838,7 @@ mod imp {
                         session,
                         stop: Some(stop),
                         thread: Some(thread),
+                        closing: false,
                     },
                     placed,
                 )),
@@ -893,18 +917,24 @@ mod imp {
             drop(self);
         }
 
-        /// As `stop`, without waiting for the listener thread.
+        /// As `stop`, without waiting: not for the listener thread, and not
+        /// for the hub's ledger either — a listener holding it must not keep
+        /// the host from its deadline report (RV-294). Streams that could
+        /// not be ended now are ended by `poll_stopped`.
         pub(crate) fn request_stop(&mut self) {
             drop(self.inbox.take());
-            self.hub.close();
+            self.closing = !self.hub.try_close();
             if let Some(stop) = self.stop.take() {
                 let _ = stop.send(());
             }
         }
 
-        /// The listener thread ended; joins it.
+        /// The listener thread ended; joins it. Retries ending the streams.
         pub(crate) fn poll_stopped(&mut self) -> bool {
-            if self.thread.as_ref().is_some_and(|t| !t.is_finished()) {
+            if self.closing {
+                self.closing = !self.hub.try_close();
+            }
+            if self.closing || self.thread.as_ref().is_some_and(|t| !t.is_finished()) {
                 return false;
             }
             if let Some(thread) = self.thread.take() {

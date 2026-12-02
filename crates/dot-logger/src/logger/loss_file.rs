@@ -11,13 +11,21 @@
 //!
 //! When a second has more intervals than fit, the new one is merged into a
 //! buffered interval of the same cause and subscription, else of the same
-//! cause (subscription 0: several), and counted `coarsened`; when the queue
-//! has no room for a second, its intervals are `dropped`. A write error
-//! stops writing (`failed`, `Degraded(OutputLosing)`); later intervals are
-//! counted `dropped`.
+//! cause (subscription 0: several), and counted `coarsened`. The last
+//! [`CAUSES`]`.len()` places are kept for a cause not yet in the buffer, so
+//! merging never loses a count (RV-298). When the queue has no room for a
+//! second, its intervals are `dropped`. A write error stops writing
+//! (`failed`, `Degraded(OutputLosing)`); later intervals are counted
+//! `dropped`.
+//!
+//! Samples are read as one publication of every counter group (RV-296); a
+//! sample that met a writer every time is skipped and the next one covers
+//! its growth. The first sample counts from zero at the logger's origin
+//! (RV-297). The sampler and the writer allocate nothing after start: their
+//! buffers are reserved in the control partition (RV-300).
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,8 +35,11 @@ use crate::routing::{ObserverCounts, Volume};
 
 /// Sampling period of the loss counters: the time resolution.
 pub(crate) const SAMPLE: Duration = Duration::from_millis(10);
-/// Intervals buffered per second before merging.
+/// Intervals buffered per second.
 pub(crate) const PER_SECOND: usize = 1024;
+/// Buffered intervals from which a new one merges into one of its cause;
+/// the places above are kept, one per cause not yet buffered.
+pub(crate) const MERGE_AT: usize = PER_SECOND - CAUSES.len();
 /// Seconds of intervals the writer queue holds.
 pub(crate) const QUEUE_SECONDS: usize = 4;
 /// Smallest `max_bytes`: room for the header and a few intervals.
@@ -53,6 +64,16 @@ pub(crate) const CAUSES: [&str; 11] = [
 /// Causes counted per subscription (L3): indices into `CAUSES` from here.
 const L3_FROM: usize = 5;
 const L3: usize = CAUSES.len() - L3_FROM;
+/// Bytes the writer buffers before writing to the file.
+const WRITE_BUFFER: usize = 8 * 1024;
+/// Longest line: the header or an interval with every number at `u64::MAX`.
+const MAX_LINE: usize = 256;
+
+/// Interval keys a sample can grow, for `subscriptions` (listed slots:
+/// active plus recently ended, and subscription 0).
+fn keys(subscriptions: usize) -> Option<usize> {
+    CAUSES.len().checked_mul(subscriptions.checked_add(9)?)
+}
 
 /// One loss interval: nanoseconds since the logger's origin.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -85,11 +106,21 @@ pub(crate) struct Sample {
 }
 
 impl Sample {
+    /// Empty, with room for every slot of a hub of `subscriptions`.
+    pub(crate) fn with_capacity(subscriptions: usize) -> Self {
+        Self {
+            subscriptions: Vec::with_capacity(subscriptions.saturating_add(8)),
+            ..Self::default()
+        }
+    }
+
+    /// Fill from the L1 counters and one hub publication, reusing storage.
     #[cfg(feature = "remote")]
-    pub(crate) fn new(
+    pub(crate) fn fill(
+        &mut self,
         l1: &ObserverCounts,
         hub: &crate::adapters::remote::ledger::Snapshot,
-    ) -> Self {
+    ) {
         let l3 = |c: &crate::adapters::remote::ledger::Copies| {
             [
                 c.gap,
@@ -100,21 +131,17 @@ impl Sample {
                 c.unacked,
             ]
         };
-        Self {
-            shared: [
-                l1.ring_full,
-                l1.copy_budget_dropped,
-                l1.output_failed,
-                hub.ring.no_subscriber,
-                hub.ring.abandoned,
-            ],
-            totals: l3(&hub.totals),
-            subscriptions: hub
-                .subscriptions
-                .iter()
-                .map(|(id, _, c)| (*id, l3(c)))
-                .collect(),
-        }
+        self.shared = [
+            l1.ring_full,
+            l1.copy_budget_dropped,
+            l1.output_failed,
+            hub.ring.no_subscriber,
+            hub.ring.abandoned,
+        ];
+        self.totals = l3(&hub.totals);
+        self.subscriptions.clear();
+        self.subscriptions
+            .extend(hub.subscriptions.iter().map(|(id, _, c)| (*id, l3(c))));
     }
 }
 
@@ -134,20 +161,28 @@ fn plus(a: Volume, b: Volume) -> Volume {
 /// Host-side interval builder. All storage is allocated at start.
 pub(crate) struct Sampler {
     origin: Instant,
-    last: Option<(Instant, Sample)>,
+    /// When `previous` was taken (the origin before the first sample).
+    last_at: Instant,
+    /// The last sample (zero at the origin) and the one being filled.
+    previous: Sample,
+    next: Sample,
+    /// Growth per (cause, subscription) of the sample being taken.
+    grown: Vec<(u8, u64, Volume)>,
     /// Intervals still growing, keyed by (cause, subscription).
     open: Vec<Interval>,
     /// Closed intervals of the current second.
     second: Vec<Interval>,
-    second_start: Option<Instant>,
+    second_start: Instant,
     queue: rtrb::Producer<Interval>,
     stats: Arc<Stats>,
 }
 
 /// Bytes one loss file reserves in the control partition (MS-013 §5.10):
-/// the second's buffer, the queue, the open intervals and two samples.
+/// the second's buffer, the queue, the open intervals, the growth list,
+/// two samples, the hub snapshot they are read through and the writer's
+/// buffer. Nothing else is allocated after start (RV-300).
 pub(crate) fn control_bytes(subscriptions: usize) -> Option<usize> {
-    let keys = CAUSES.len().checked_mul(subscriptions.checked_add(9)?)?;
+    let keys = keys(subscriptions)?;
     let intervals = PER_SECOND
         .checked_mul(QUEUE_SECONDS.checked_add(1)?)?
         .checked_add(keys)?;
@@ -156,10 +191,17 @@ pub(crate) fn control_bytes(subscriptions: usize) -> Option<usize> {
             .checked_add(8)?
             .checked_mul(size_of::<(u64, [Volume; L3])>())?,
     )?;
+    #[cfg(feature = "remote")]
+    let snapshot = crate::adapters::remote::ledger::snapshot_bytes(subscriptions)?;
+    #[cfg(not(feature = "remote"))]
+    let snapshot = 0;
     intervals
         .checked_mul(size_of::<Interval>())?
+        .checked_add(keys.checked_mul(size_of::<(u8, u64, Volume)>())?)?
         .checked_add(sample.checked_mul(2)?)?
-        .checked_add(size_of::<Stats>() + size_of::<Sampler>())
+        .checked_add(snapshot)?
+        .checked_add(WRITE_BUFFER)?
+        .checked_add(size_of::<Stats>() + size_of::<Sampler>() + size_of::<Writer>())
 }
 
 impl Sampler {
@@ -169,12 +211,16 @@ impl Sampler {
         queue: rtrb::Producer<Interval>,
         stats: Arc<Stats>,
     ) -> Self {
+        let keys = keys(subscriptions).unwrap_or(0);
         Self {
             origin,
-            last: None,
-            open: Vec::with_capacity(CAUSES.len() * (subscriptions + 9)),
+            last_at: origin,
+            previous: Sample::with_capacity(subscriptions),
+            next: Sample::with_capacity(subscriptions),
+            grown: Vec::with_capacity(keys),
+            open: Vec::with_capacity(keys),
             second: Vec::with_capacity(PER_SECOND),
-            second_start: None,
+            second_start: origin,
             queue,
             stats,
         }
@@ -182,24 +228,33 @@ impl Sampler {
 
     /// Whether a sample is due at `now`.
     pub(crate) fn due(&self, now: Instant) -> bool {
-        self.last
-            .as_ref()
-            .is_none_or(|(at, _)| now.saturating_duration_since(*at) >= SAMPLE)
+        now.saturating_duration_since(self.last_at) >= SAMPLE
+    }
+
+    /// The sample to fill before `take`.
+    pub(crate) fn next_sample(&mut self) -> &mut Sample {
+        &mut self.next
+    }
+
+    /// Take one sample at `now` from `next_sample`, as `take` does.
+    #[cfg(test)]
+    pub(crate) fn sample(&mut self, now: Instant, sample: Sample, last: bool) {
+        self.next = sample;
+        self.take(now, last);
     }
 
     fn ns(&self, at: Instant) -> u64 {
         u64::try_from(at.saturating_duration_since(self.origin).as_nanos()).unwrap_or(u64::MAX)
     }
 
-    /// Take one sample at `now`. `last` flushes everything (final sample).
-    pub(crate) fn sample(&mut self, now: Instant, sample: Sample, last: bool) {
-        let Some((before, previous)) = self.last.take() else {
-            self.last = Some((now, sample));
-            self.second_start = Some(now);
-            return;
-        };
-        let (from, to) = (self.ns(before), self.ns(now));
-        let mut grown: Vec<(u8, u64, Volume)> = Vec::new();
+    /// Take the filled `next_sample` at `now`: growth since the previous
+    /// sample (zero at the origin for the first) opens or extends intervals.
+    /// `last` flushes everything (final sample).
+    pub(crate) fn take(&mut self, now: Instant, last: bool) {
+        let (from, to) = (self.ns(self.last_at), self.ns(now));
+        let (sample, previous) = (&self.next, &self.previous);
+        let mut grown = std::mem::take(&mut self.grown);
+        grown.clear();
         for (cause, (a, b)) in sample.shared.iter().zip(&previous.shared).enumerate() {
             grown.push((cause as u8, 0, minus(*a, *b)));
         }
@@ -219,7 +274,7 @@ impl Sampler {
             // Growth of subscriptions no longer listed (retired): one key.
             grown.push((cause, 0, minus(minus(*total, *prior), attributed)));
         }
-        for (cause, subscription, delta) in grown {
+        for (cause, subscription, delta) in grown.drain(..) {
             let at = self
                 .open
                 .iter()
@@ -244,34 +299,33 @@ impl Sampler {
                 (false, None) => {}
             }
         }
-        self.last = Some((now, sample));
-        let second = self
-            .second_start
-            .is_some_and(|s| now.saturating_duration_since(s) >= Duration::from_secs(1));
+        self.grown = grown;
+        std::mem::swap(&mut self.previous, &mut self.next);
+        self.last_at = now;
+        let second = now.saturating_duration_since(self.second_start) >= Duration::from_secs(1);
         if second || last {
             // An interval still growing is cut at the second's end and
             // continues in the next one.
-            for o in std::mem::take(&mut self.open) {
+            while let Some(o) = self.open.pop() {
                 self.close(o);
             }
             self.flush();
-            self.second_start = Some(now);
+            self.second_start = now;
         }
     }
 
     fn close(&mut self, interval: Interval) {
-        if self.second.len() < PER_SECOND {
-            self.second.push(interval);
-            return;
-        }
-        self.stats.coarsened.fetch_add(1, Ordering::Relaxed);
-        let target = self
-            .second
-            .iter()
-            .rposition(|o| o.cause == interval.cause && o.subscription == interval.subscription)
-            .or_else(|| self.second.iter().rposition(|o| o.cause == interval.cause));
+        let target = if self.second.len() < MERGE_AT {
+            None
+        } else {
+            self.second
+                .iter()
+                .rposition(|o| o.cause == interval.cause && o.subscription == interval.subscription)
+                .or_else(|| self.second.iter().rposition(|o| o.cause == interval.cause))
+        };
         match target {
             Some(i) => {
+                self.stats.coarsened.fetch_add(1, Ordering::Relaxed);
                 let o = &mut self.second[i];
                 if o.subscription != interval.subscription {
                     o.subscription = 0;
@@ -280,9 +334,8 @@ impl Sampler {
                 o.end_ns = o.end_ns.max(interval.end_ns);
                 o.loss = plus(o.loss, interval.loss);
             }
-            None => {
-                self.stats.dropped.fetch_add(1, Ordering::Relaxed);
-            }
+            // Below `MERGE_AT`, or the first of its cause: a kept place.
+            None => self.second.push(interval),
         }
     }
 
@@ -304,14 +357,35 @@ impl Sampler {
     }
 }
 
-/// The writer thread's state.
+/// The writer thread's state. Lines are formatted on the stack and
+/// buffered in a fixed buffer: nothing is allocated after `open`.
 pub(crate) struct Writer {
     path: PathBuf,
+    rotated: PathBuf,
     max_bytes: u64,
     origin_unix_ns: u64,
     session: u128,
-    file: Option<BufWriter<File>>,
+    file: Option<File>,
+    buffer: Vec<u8>,
     written: u64,
+}
+
+/// One formatted line on the stack.
+struct Line {
+    bytes: [u8; MAX_LINE],
+    len: usize,
+}
+impl Line {
+    fn new(args: std::fmt::Arguments<'_>) -> std::io::Result<Self> {
+        let mut bytes = [0u8; MAX_LINE];
+        let mut cursor = std::io::Cursor::new(&mut bytes[..]);
+        cursor.write_fmt(args)?;
+        let len = usize::try_from(cursor.position()).unwrap_or(MAX_LINE);
+        Ok(Self { bytes, len })
+    }
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
 }
 
 /// Rotated file name: `<path>.1`.
@@ -333,16 +407,19 @@ impl Writer {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
         let since = u64::try_from(origin.elapsed().as_nanos()).unwrap_or(0);
+        let rotated = rotated(&path);
         let mut writer = Self {
             path,
+            rotated,
             max_bytes,
             origin_unix_ns: now.saturating_sub(since),
             session,
             file: None,
+            buffer: Vec::with_capacity(WRITE_BUFFER),
             written: 0,
         };
         if writer.path.exists() {
-            std::fs::rename(&writer.path, rotated(&writer.path))?;
+            std::fs::rename(&writer.path, &writer.rotated)?;
         }
         writer.start_file()?;
         Ok(writer)
@@ -354,22 +431,40 @@ impl Writer {
             .write(true)
             .truncate(true)
             .open(&self.path)?;
-        let mut file = BufWriter::new(file);
-        let header = format!(
+        self.file = Some(file);
+        let header = Line::new(format_args!(
             "{{\"format\":\"{FORMAT}\",\"session\":\"{:032x}\",\"origin_unix_ns\":{}}}\n",
             self.session, self.origin_unix_ns
-        );
-        file.write_all(header.as_bytes())?;
-        file.flush()?;
-        self.written = header.len() as u64;
-        self.file = Some(file);
+        ))?;
+        self.written = 0;
+        self.push(&header)?;
+        self.flush()
+    }
+
+    /// Buffer one line; the buffer is written out first when it is full.
+    fn push(&mut self, line: &Line) -> std::io::Result<()> {
+        if self.buffer.len() + line.len > self.buffer.capacity() {
+            self.write_out()?;
+        }
+        self.buffer.extend_from_slice(line.as_bytes());
+        self.written += line.len as u64;
         Ok(())
+    }
+
+    fn write_out(&mut self) -> std::io::Result<()> {
+        if self.buffer.is_empty() {
+            return Ok(());
+        }
+        let file = self.file.as_mut().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let result = file.write_all(&self.buffer);
+        self.buffer.clear();
+        result
     }
 
     /// Write one interval; rotate first when it would pass `max_bytes`.
     pub(crate) fn write(&mut self, interval: &Interval) -> std::io::Result<()> {
         let unix = |ns: u64| self.origin_unix_ns.saturating_add(ns);
-        let line = format!(
+        let line = Line::new(format_args!(
             "{{\"start_unix_ns\":{},\"end_unix_ns\":{},\"cause\":\"{}\",\"subscription\":{},\"records\":{},\"bytes\":{}}}\n",
             unix(interval.start_ns),
             unix(interval.end_ns),
@@ -377,25 +472,18 @@ impl Writer {
             interval.subscription,
             interval.loss.records,
             interval.loss.bytes
-        );
-        if self.written + line.len() as u64 > self.max_bytes {
-            if let Some(mut file) = self.file.take() {
-                file.flush()?;
-            }
-            std::fs::rename(&self.path, rotated(&self.path))?;
+        ))?;
+        if self.written + line.len as u64 > self.max_bytes {
+            self.write_out()?;
+            self.file = None;
+            std::fs::rename(&self.path, &self.rotated)?;
             self.start_file()?;
         }
-        let file = self.file.as_mut().ok_or(std::io::ErrorKind::BrokenPipe)?;
-        file.write_all(line.as_bytes())?;
-        self.written += line.len() as u64;
-        Ok(())
+        self.push(&line)
     }
 
     pub(crate) fn flush(&mut self) -> std::io::Result<()> {
-        match self.file.as_mut() {
-            Some(file) => file.flush(),
-            None => Ok(()),
-        }
+        self.write_out()
     }
 }
 
@@ -512,12 +600,115 @@ mod tests {
         let mut next = Sample::default();
         next.totals[0] = v(5);
         s.sample(t + SAMPLE, next, true);
+        let mut out = drain(&mut rx);
+        out.sort_by_key(|i| i.subscription);
+        let got: Vec<_> = out
+            .iter()
+            .map(|i| (i.cause, i.subscription, i.loss))
+            .collect();
+        // The first 3 (counted from the origin) stay with subscription 7.
+        assert_eq!(got, [(5, 0, v(2)), (5, 7, v(3))], "{out:?}");
+    }
+
+    /// RV-297: what was lost before the first sample counts from zero at
+    /// the origin, and a first sample that is also the last is written.
+    #[test]
+    fn losses_before_the_first_sample_count_from_the_origin() {
+        let (mut s, mut rx, _) = sampler(PER_SECOND);
+        s.sample(Instant::now() + SAMPLE, sample(4, 0), true);
         let out = drain(&mut rx);
         assert_eq!(out.len(), 1, "{out:?}");
-        assert_eq!(
-            (out[0].cause, out[0].subscription, out[0].loss),
-            (5, 0, v(2))
-        );
+        assert_eq!((out[0].cause, out[0].loss, out[0].start_ns), (3, v(4), 0));
+    }
+
+    /// RV-298: a second full of one cause still takes a new cause in a kept
+    /// place; later ones of it merge. No count is lost, nothing is dropped.
+    #[test]
+    fn a_cause_new_to_a_full_second_takes_a_kept_place() {
+        let (mut s, mut rx, stats) = sampler(PER_SECOND);
+        let interval = |i: u64, cause: u8| Interval {
+            start_ns: i,
+            end_ns: i + 1,
+            cause,
+            subscription: i,
+            loss: v(1),
+        };
+        let mut sent = 0;
+        // One cause closes as many intervals as a second holds.
+        for i in 0..PER_SECOND as u64 {
+            s.close(interval(i, 9));
+            sent += 1;
+        }
+        // Then every cause, each several times.
+        for round in 0..3 {
+            for cause in 0..CAUSES.len() as u8 {
+                s.close(interval(10_000 + round, cause));
+                sent += 1;
+            }
+        }
+        s.flush();
+        let out = drain(&mut rx);
+        assert!(out.len() <= PER_SECOND, "{}", out.len());
+        assert_eq!(stats.dropped.load(Ordering::Relaxed), 0);
+        let sum: u64 = out.iter().map(|i| i.loss.records).sum();
+        assert_eq!(sum, sent, "every lost record is kept");
+        for cause in 0..CAUSES.len() as u8 {
+            let of: u64 = out
+                .iter()
+                .filter(|i| i.cause == cause)
+                .map(|i| i.loss.records)
+                .sum();
+            let expected = if cause == 9 { PER_SECOND as u64 + 3 } else { 3 };
+            assert_eq!(of, expected, "cause {cause}");
+        }
+    }
+
+    /// RV-300: after start, sampling (growth, interval changes, the second's
+    /// flush) and writing (lines and rotation) allocate nothing.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn sampling_and_writing_allocate_nothing_after_start() {
+        let (mut s, mut rx, _) = sampler(PER_SECOND * QUEUE_SECONDS);
+        let t = Instant::now();
+        let ((), allocations) = crate::test_alloc::allocations(|| {
+            for step in 0..300u64 {
+                let next = s.next_sample();
+                next.shared[3] = v(step / 3);
+                next.totals[0] = v(step);
+                next.subscriptions.clear();
+                for id in 1..=12u64 {
+                    let mut l3 = [Volume::default(); 6];
+                    l3[(id % 6) as usize] = v(step * id / 7);
+                    next.subscriptions.push((id, l3));
+                }
+                s.take(t + SAMPLE * (step as u32 + 1), step == 299);
+                while rx.pop().is_ok() {}
+            }
+        });
+        assert_eq!(allocations, 0, "sampler allocations");
+
+        let dir = std::env::temp_dir().join(format!("dot-logger-lossalloc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = Writer::open(dir.join("loss.jsonl"), MIN_BYTES, Instant::now(), 1).unwrap();
+        let (result, allocations) = crate::test_alloc::allocations(|| {
+            (0..200).try_for_each(|i| {
+                w.write(&Interval {
+                    start_ns: i,
+                    end_ns: u64::MAX,
+                    cause: 0,
+                    subscription: u64::MAX,
+                    loss: Volume {
+                        records: u64::MAX,
+                        bytes: u64::MAX,
+                    },
+                })
+            })?;
+            w.flush()
+        });
+        result.unwrap();
+        assert_eq!(allocations, 0, "writer allocations (with rotation)");
+        drop(w);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -535,8 +726,12 @@ mod tests {
         }
         s.flush();
         let out = drain(&mut rx);
-        assert_eq!(out.len(), PER_SECOND);
-        assert_eq!(stats.coarsened.load(Ordering::Relaxed), extra as u64);
+        // Two causes: from MERGE_AT on, each merges into its own.
+        assert_eq!(out.len(), MERGE_AT);
+        assert_eq!(
+            stats.coarsened.load(Ordering::Relaxed),
+            (PER_SECOND + extra - MERGE_AT) as u64
+        );
         assert_eq!(stats.dropped.load(Ordering::Relaxed), 0);
         let sum: u64 = out.iter().map(|i| i.loss.records).sum();
         assert_eq!(

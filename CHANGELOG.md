@@ -103,8 +103,9 @@ version.
   a failed one. `is_success()` still judges files only; with a network
   output, use `is_lossless()` to include the network side. With no file
   output, `is_success()` means the core closed in time.
-- **`LoggerBuilder::budget()` merges instead of replacing.** A later call
-  now overrides only the fields its `Budget` sets:
+- **`LoggerBuilder::budget()` merges instead of replacing.** The first
+  budget is kept as given; a later call (or a `config()` budget) now
+  overrides only the fields its `Budget` sets:
   `budget(Budget::new().memory_bytes(a).sync_every(s)).budget(Budget::new().memory_bytes(b))`
   keeps `sync_every(s)` and uses `b`. Before, the second call replaced the
   whole budget. A field set to its default value still counts as set.

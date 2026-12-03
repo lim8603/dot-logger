@@ -872,7 +872,13 @@ impl LoggerBuilder {
                 *slot = Some(source);
             }
         }
-        self.budget.get_or_insert_with(Budget::new).merge(budget);
+        // The first budget is kept as given (`Budget::default()` keeps its
+        // zero performance values, as before); later ones merge (REV-088
+        // RV-321).
+        match &mut self.budget {
+            Some(earlier) => earlier.merge(budget),
+            None => self.budget = Some(budget.clone()),
+        }
     }
     /// Compute the loss values the budget leaves unset (or the whole budget,
     /// without `budget`) from a [`Preset`] or custom [`Sizing`] at start, for
@@ -1048,21 +1054,24 @@ impl LoggerBuilder {
         {
             return Err(StartError::Duplicate);
         }
+        // Policies and quotas reach user registrations only: the tracing
+        // channel and its internal writer are code-only (REV-088 RV-322).
+        let (user_channels, user_writers) = (self.channels.len(), self.writers.len());
         if self
             .policies
             .iter()
-            .any(|(topic, ..)| !channels.iter().any(|c| &c.topic == topic))
+            .any(|(topic, ..)| !channels[..user_channels].iter().any(|c| &c.topic == topic))
             || self
                 .quotas
                 .iter()
-                .any(|(name, ..)| !writers.iter().any(|(n, _)| n == name))
+                .any(|(name, ..)| !writers[..user_writers].iter().any(|(n, _)| n == name))
         {
             return Err(StartError::Undeclared);
         }
         // Per channel: who last set the selection, minimum, important_from.
         let mut channel_sources = vec![[None; 3]; channels.len()];
         for (topic, options, source) in &self.policies {
-            let index = channels
+            let index = channels[..user_channels]
                 .iter()
                 .position(|c| &c.topic == topic)
                 .ok_or(StartError::Undeclared)?;
@@ -1092,7 +1101,7 @@ impl LoggerBuilder {
         }
         let mut writer_sources = vec![None; writers.len()];
         for (name, quota, source) in &self.quotas {
-            if let Some(index) = writers.iter().position(|(n, _)| n == name) {
+            if let Some(index) = writers[..user_writers].iter().position(|(n, _)| n == name) {
                 writers[index].1 = Some(*quota);
                 writer_sources[index] = Some(*source);
             }

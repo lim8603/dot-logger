@@ -389,23 +389,28 @@ fn f9_health_is_running_and_tracks_periodic_sync_per_output() {
     // Idle past the overdue bound (4 × 20 ms + 1 s): barriers keep succeeding
     // without new records, so an idle logger is never reported as late.
     std::thread::sleep(Duration::from_millis(1500));
-    let idle = logger.health();
-    assert_eq!(idle.state, HealthState::Running, "{idle:?}");
-    // A barrier completes after the idle period: if barriers stopped, the
-    // last sync would stay 1.5 s old and this times out. One slow barrier on
-    // a loaded runner may leave the newest sync older than 500 ms at a
-    // single sample (Windows CI, run 47122013354), so wait for the next one.
-    let fresh = |h: &dot_logger::logger::Health| {
-        h.outputs[0]
-            .since_sync
-            .is_some_and(|age| age < Duration::from_millis(500))
-    };
-    let resumed = health_until(&logger, Duration::from_secs(3), fresh);
+    // A barrier completes after the idle period and the logger is Running:
+    // if barriers stopped, the last sync would stay 1.5 s old and this times
+    // out. A single sample is not judged: one slow barrier on a loaded runner
+    // (Windows CI, run 47122013354) can leave the newest sync older than
+    // 500 ms, or briefly past the overdue bound, while the next one is
+    // already running (REV-088 RV-323).
+    let resumed = health_until(&logger, Duration::from_secs(3), |h| {
+        h.state == HealthState::Running
+            && h.outputs[0]
+                .since_sync
+                .is_some_and(|age| age < Duration::from_millis(500))
+    });
+    assert_eq!(resumed.state, HealthState::Running, "{resumed:?}");
     assert!(
-        fresh(&resumed),
+        resumed.outputs[0]
+            .since_sync
+            .is_some_and(|age| age < Duration::from_millis(500)),
         "an idle logger must keep syncing: {resumed:?}"
     );
-    assert_eq!(resumed.state, HealthState::Running, "{resumed:?}");
+    // Lateness is not failure: nothing failed while idle.
+    assert!(!resumed.outputs[0].failed, "{resumed:?}");
+    assert_eq!(resumed.outputs[0].failed_records, 0, "{resumed:?}");
     let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
         panic!("shutdown did not close");
     };

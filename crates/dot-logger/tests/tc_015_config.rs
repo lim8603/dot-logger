@@ -572,3 +572,165 @@ fn config_debug_shows_the_structure() {
     assert!(text.contains("disk"), "{text}");
     assert!(text.contains("pose"), "{text}");
 }
+
+// --- REV-088 ---
+
+#[test]
+fn the_first_budget_is_kept_as_given() {
+    // `Budget::default()` has zero performance values; a lone budget keeps
+    // them, so it stays invalid as before (RV-321), from code or a config.
+    let zero = || {
+        Budget::default()
+            .memory_bytes(64 * MIB)
+            .sync_every(Duration::from_millis(20))
+            .drop_deadline(Duration::from_secs(3))
+            .writer_quota(quota())
+    };
+    let base = || {
+        Logger::builder()
+            .file_output(dir("a"), ring())
+            .channel::<Pose>("pose")
+            .writer("w")
+    };
+    assert!(matches!(
+        err(&base().budget(zero())),
+        StartError::InvalidBudget
+    ));
+    assert!(matches!(
+        err(&base().config(LoggerConfig::new().budget(zero()))),
+        StartError::InvalidBudget
+    ));
+    // A later budget merges into it instead of resetting the base.
+    let b = base()
+        .budget(zero())
+        .budget(Budget::new().memory_bytes(96 * MIB));
+    assert!(matches!(err(&b), StartError::InvalidBudget));
+}
+
+#[cfg(feature = "tracing-adapter")]
+#[test]
+fn the_tracing_channel_and_writer_are_code_only() {
+    let traced = || {
+        code().file_output(dir("a"), ring()).tracing(
+            "app/log",
+            tracing::Level::INFO,
+            WriterQuota::small(16, 256),
+        )
+    };
+    let internal = traced()
+        .config(LoggerConfig::new().writer_quota("dot-logger/tracing", WriterQuota::small(8, 1)));
+    assert!(matches!(err(&internal), StartError::Undeclared));
+    let topic = traced()
+        .config(LoggerConfig::new().channel("app/log", ChannelOptions::new().minimum(Level::Warn)));
+    assert!(matches!(err(&topic), StartError::Undeclared));
+    // The tracing channel is reported with default policies; its internal
+    // writer is not a user writer.
+    let sources = traced().explain().unwrap();
+    assert_eq!(
+        sources.get("channel.app/log.minimum"),
+        Some(ValueSource::Default)
+    );
+    assert_eq!(sources.get("writer.dot-logger/tracing.quota"), None);
+    // A user name equal to the internal writer is still a duplicate.
+    let clash = traced().writer("dot-logger/tracing");
+    assert!(matches!(err(&clash), StartError::Duplicate));
+}
+
+#[cfg(feature = "remote")]
+mod network {
+    use super::*;
+    use dot_logger::adapters::remote::{
+        AccessToken, Permission, RemoteLimits, ServerConfig, TlsIdentity,
+    };
+    use dot_logger::logger::{NetworkOutput, PlanWarning};
+
+    const TOKEN: &str = "token-sentinel-0123456789";
+
+    fn limits() -> RemoteLimits {
+        RemoteLimits {
+            connections: 2,
+            subscriptions: 2,
+            commands: 2,
+            message_bytes: 32 * 1024,
+            record_bytes: 64,
+            subscription_records: 64,
+            subscription_bytes: 64 * 64,
+            max_age: Duration::from_secs(10),
+            request_timeout: Duration::from_secs(5),
+        }
+    }
+
+    fn network() -> NetworkOutput {
+        NetworkOutput::new(ServerConfig {
+            enabled: true,
+            ..Default::default()
+        })
+        .limits(limits())
+    }
+
+    #[test]
+    fn a_network_output_does_not_count_as_a_file_index() {
+        let b = code().file_output(dir("a"), ring()).config(
+            LoggerConfig::new()
+                .file_output("disk", dir("disk"), ring())
+                .network_output("net", network()),
+        );
+        assert_eq!(
+            keys(&b, "output."),
+            vec![
+                ("output.disk".into(), ValueSource::Config { call: 0 }),
+                ("output.net".into(), ValueSource::Config { call: 0 }),
+            ]
+        );
+        let b = b.file_output(dir("b"), ring());
+        let outputs: Vec<String> = keys(&b, "output.").into_iter().map(|(k, _)| k).collect();
+        // `disk` is file 0, the network is not a file, the code output is file 1.
+        assert_eq!(outputs, ["output.disk", "output.net", "output.file#1"]);
+    }
+
+    #[test]
+    fn a_network_only_config_derives_sync_every() {
+        let b = Logger::builder()
+            .channel::<Pose>("pose")
+            .writer("w")
+            .config(
+                LoggerConfig::new()
+                    .budget(budget())
+                    .network_output("net", network()),
+            );
+        assert_eq!(source(&b, "budget.sync_every"), ValueSource::Derived);
+        let plan = b.plan().unwrap();
+        assert_eq!(plan.sync_every, Duration::ZERO);
+        assert!(
+            plan.warnings
+                .contains(&PlanWarning::Unused(Missing::SyncEvery))
+        );
+        // With a file output too, the given value is the config's.
+        let b = b.config(file_config("disk"));
+        assert_eq!(
+            source(&b, "budget.sync_every"),
+            ValueSource::Config { call: 0 }
+        );
+    }
+
+    #[test]
+    fn config_debug_hides_credentials() {
+        let server = ServerConfig {
+            enabled: true,
+            tokens: vec![AccessToken::new(TOKEN.into(), Permission::Read).unwrap()],
+            tls: Some(
+                TlsIdentity::new(b"cert-sentinel".to_vec(), b"key-sentinel".to_vec()).unwrap(),
+            ),
+            ..Default::default()
+        };
+        let config =
+            LoggerConfig::new().network_output("net", NetworkOutput::new(server).limits(limits()));
+        let text = format!("{config:?}");
+        for secret in [TOKEN, "cert-sentinel", "key-sentinel"] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+        assert!(text.contains("\"net\""), "{text}");
+        assert!(text.contains("(\"tokens\", 1)"), "{text}");
+        assert!(text.contains("(\"tls\", true)"), "{text}");
+    }
+}

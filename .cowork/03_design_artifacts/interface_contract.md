@@ -1603,3 +1603,106 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 **결정(2026-11-29 Human 「권고안」):** 위 표 「권고」 열 그대로. facade 15개 + `ObserverCounts`는 TASK-050 S1, `RemoteEvent`·`ClientError`는 TASK-052. core의 다른 공개 보고 타입(`ShutdownReport` 등)은 Q7 범위(facade 기존 보고 타입) 밖이다. 필요하면 별도 안건으로 다룬다.
 
 **공개 표면 예상(gate ≤ 60, 현재 35):** TASK-050 +7(`NetworkOutput`·`Durability`·`NetworkHealth`·`NetworkReport`·`RingCounts`·`SubscriptionCounts`·`SubscriptionReport`) → **42**. 변형·필드·메서드는 세지 않는다. `ObserverCounts`·`Volume`은 core 경로라 facade 항목이 아니다. 이후 예상: TASK-051 +6~8(`LoggerConfig`와 하위 설정 타입·`PlanSources`·`ConfigFileError`·`ConfigFileErrorKind`), TASK-052 +5(`SwitchReceipt`·`SwitchError`·`CommandId`·`SwitchStatus`·`OutputState`) → **53~55**. 여유가 5~7개뿐이라 TASK-051에서 하위 설정 타입 수를 먼저 센다.
+
+### 25.3 설정 타입·옵션 파일 (TASK-051, 단계 3)
+
+**상태:** S0 계약 초안(2026-12-03). 설계 원본은 MS-013 §5.5, 결정은 [ADR-018](adrs/ADR-018_config_file_and_merge.md)이다. 아래 「Human 결정 항목」 4개는 승인 전이고, 승인 전에는 S1 구현을 시작하지 않는다.
+
+**의존성 확인(S0, 2026-12-03):**
+
+| 항목 | 결과 |
+|---|---|
+| 채택 | `toml` **1.2.3**(2026-11-25), `default-features = false, features = ["std", "serde", "parse"]`. `display`(직렬화)·`preserve_order`·`unbounded`는 켜지 않는다. 기본 재귀 상한이 깊은 중첩을 막고, 1 MiB 읽기 상한(`Read::take`)은 우리 코드가 건다 |
+| 새로 lock에 들어오는 것 | `toml` 1.2.3·`toml_parser` 1.1.7(2026-11-25)·`toml_datetime` 1.1.3·`serde_spanned` 1.1.3(2026-11-06)·`winnow` 1.0.5(2026-11-05). `serde`·`serde_derive` 1.0.229는 이미 lock에 있다. 모두 yank 아님 |
+| MSRV | `toml`·`toml_parser`·`toml_datetime`·`serde_spanned`의 `rust-version`은 1.85, `winnow`는 1.65. 시험 crate가 1.85.0과 1.96.0에서 빌드됐고, `deny_unknown_fields` 오류가 바이트 위치(`span`)를 준다 |
+| 라이선스 | `winnow`만 MIT, 나머지는 MIT OR Apache-2.0. 우리 `MIT OR Apache-2.0` 배포와 충돌 없음 |
+| 보안 | `cargo audit`(advisory 1,597건, 2026-12-03): 시험 crate 0건. 워크스페이스는 기존 허용 경고 2건만 있다 — `paste` unmaintained(GAP-005), `pin-project-lite` 0.2.17 yanked(0.2.16~0.2.18 모두 yank, 0.2.19가 2026-12-02 출시 — tokio 경유. 이 Task와 무관하고 따로 보고) |
+| feature | 새 feature `config-file = ["dep:toml", "dep:serde"]`. `serde`는 `derive`로 쓴다. 조합 4종(없음·`config-file`·`remote`·`config-file` + `remote`)을 CI feature 행렬에 넣는다 |
+
+**공개 추가(facade, 0.2):**
+
+| 항목 | feature | 계약 |
+|---|---|---|
+| `LoggerConfig` | 없음 | 필드 비공개 builder, `Clone`·`Default`. `Debug`는 비밀을 보이지 않는다(`NetworkOutput`과 같이). 담는 것: `budget(Budget)`, `file_output(name, directory, Retention)`, `network_output(name, NetworkOutput)`(`remote`), `channel(topic, ChannelOptions)`, `writer_quota(name, WriterQuota)`. 설정 안의 출력은 **이름이 반드시 있다**(자동 이름 없음) |
+| `LoggerBuilder::config(self, LoggerConfig) -> Self` | 없음 | 여러 번 부를 수 있다. 코드 선언과 섞여 **호출 순서대로** 아래 병합표를 적용한다 |
+| `LoggerBuilder::explain(&self) -> Result<PlanSources, StartError>` | 없음 | `plan()`과 같은 해석을 하고, 값마다 어디서 왔는지 돌려준다. 공개 `Plan` 필드는 그대로 |
+| `PlanSources` | 없음 | `#[non_exhaustive]`, 공개 필드: budget 값 4개(`memory`·`sync_every`·`drop_deadline`·`writer_quota`), `outputs: Vec<(String, ValueSource)>`(최종 출력 목록, 이름 순서는 선언 순서), `channels: Vec<(String, ValueSource)>`(토픽별 정책의 마지막 출처), `writer_quotas: Vec<(String, ValueSource)>` |
+| `ValueSource` | 없음 | `#[non_exhaustive]` enum: `Code`, `Config { call: usize }`(몇 번째 `config()` 호출인지, 0부터), `Preset`, `Default`(facade 기본값) |
+| `LoggerConfig::from_toml_path(path) -> Result<LoggerConfig, ConfigFileError>` | `config-file` | 파일을 최대 1 MiB + 1바이트 읽어, 넘으면 `TooLarge`. 상대 경로는 이 파일이 있는 디렉터리 기준 |
+| `LoggerConfig::from_toml_str(text, base_dir: Option<&Path>)` | `config-file` | `base_dir`가 `None`인데 상대 경로가 있으면 `RelativePath`. 1 MiB 상한은 문자열에도 같다 |
+| `ConfigFileError` | `config-file` | `#[non_exhaustive]` struct, 공개 필드 `kind: ConfigFileErrorKind`, `line: Option<u32>`, `column: Option<u32>`(1부터, `span`과 원문으로 계산). `Display`·`Debug`는 kind와 위치만 보인다. 원문·값·경로·환경 변수 이름은 넣지 않는다. `source()`는 `None` |
+| `ConfigFileErrorKind` | `config-file` | `#[non_exhaustive]` enum: `Io(std::io::ErrorKind)`, `TooLarge`, `Syntax`, `UnknownKey`, `Version`, `MissingKey`, `Type`, `InvalidValue`(단위·주소·범위), `SecretValue`, `SecretUnavailable`(환경 변수 없음·비밀 파일 읽기 실패), `RelativePath`, `ReservedName`(`#` 포함·자동 이름 형식), `Duplicate`(파일 안 출력 이름 중복), `UnknownOutput`(파일 안 채널이 파일에 없는 출력 이름을 가리킴 — 코드 출력과 합친 뒤 판단은 아래 병합 단계), `Unsupported`(`remote` 없이 `kind = "network"`) |
+
+**공개 표면 예상:** 새 항목 5개(`LoggerConfig`·`PlanSources`·`ValueSource`·`ConfigFileError`·`ConfigFileErrorKind`) → **42 → 47/60**. 하위 설정은 기존 `Budget`·`Retention`·`EventWindow`·`NetworkOutput`·`ChannelOptions`·`WriterQuota`를 그대로 쓴다. TASK-052 +5를 더해도 52.
+
+**병합표(MS-013 §5.5, H7) — 구현 규칙:**
+
+| 항목 | 코드 쪽 | 규칙 |
+|---|---|---|
+| budget | `budget()` | 필드별. 뒤 호출에서 **설정된 필드만** 덮는다(→ 결정 2) |
+| preset | `preset()` | `LoggerConfig`·TOML에 넣지 않는다(→ 결정 4). 지금처럼 비어 있는 손실 값만 채운다 |
+| 출력 | `file_output*`·`network_output` | `config()`에 출력이 하나라도 있으면 그때까지의 출력을 모두 교체(「교체 있음」 표시). 없으면 유지. 그 뒤 코드 선언은 추가 |
+| 숫자 index | `ChannelOptions::outputs` | 「교체 있음」 구성에서 숫자 index를 쓴 채널이 있으면 `InvalidOutputs`. 설정 안의 `ChannelOptions`가 숫자 index를 쓰면 언제나 `InvalidOutputs` |
+| 자동 이름 | `file_output` | 참조 불가(`outputs_named`·설정에서 쓰면 `InvalidOutputs`), 사용자 이름에 `#` 금지(코드는 `Duplicate`가 아닌 `InvalidOutputs`, 파일은 `ReservedName`) |
+| 채널 정책 | `channel_with` | 토픽·필드별(`outputs`/`outputs_named` 선택, `minimum`, `important_from` 각각). 설정의 토픽이 코드에 `channel::<T>`로 없으면 시작 거절(→ 결정 1) |
+| writer quota | `writer_with` | writer 이름별로 뒤가 교체. 설정의 writer가 코드에 없으면 시작 거절(→ 결정 1) |
+| 오류 순서 | — | 파싱(`Syntax`) → 스키마(`UnknownKey`·`Version`·`SecretValue`·`ReservedName`…, `from_toml_*`에서) → 병합(`Duplicate`·`InvalidOutputs`·결정 1, `plan()`/`start()`에서) → 기존 `start()` 검증 |
+
+**TOML 스키마 `version = 1`:**
+
+```toml
+version = 1                          # 필수, 1만
+
+[budget]                             # 모든 키 선택. 준 것만 「설정됨」
+memory = "1 GiB"                     # 크기: 정수(바이트) 또는 "<정수> B|KiB|MiB|GiB|TiB"
+sync_every = "100 ms"                # 시간: "<정수> ns|us|ms|s|min|h"
+drop_deadline = "3 s"
+io_threads = 2
+batching = { records = 64, wait = "2 ms" }
+idle_wait = "1 ms"
+worker_cpus = { cpus = [2, 3], requirement = "required" }   # "required" | "optional"
+writer_quota = { small_slots = 4096, small_slot_bytes = 256, raw_slots = 0, raw_slot_bytes = 0, important_slots = 0 }
+
+[[output]]
+name = "disk"                        # 필수, 비어 있지 않음, '#' 금지
+kind = "file"
+directory = "logs"                   # 상대 경로는 설정 파일 디렉터리 기준
+retention = { ring = "8 GiB" }       # 또는 { continuous = "..", reserve = ".." }
+events = { pre = "5 s", post = "5 s", hold = "60 s", max_events = 4, protected_bytes = "1 GiB" }   # ring에서만
+
+[[output]]
+name = "net"
+kind = "network"                     # feature `remote` 없으면 Unsupported
+bind = "0.0.0.0:7400"
+anonymous_loopback_read = false
+tls_cert_path = "certs/logger.crt"   # 64 KiB 이하, 로드 때 읽음
+tls_key_path = "certs/logger.key"
+tokens = [{ env = "DOT_LOGGER_TOKEN", permission = "manage" }]   # 또는 { path = ".." }. 값 직접 기재 금지
+limits = { connections = 4, subscriptions = 2, commands = 4, message_bytes = "2 KiB", record_bytes = "1 KiB", subscription_records = 4096, subscription_bytes = "128 MiB", max_age = "10 s", request_timeout = "5 s" }   # 전부 또는 생략(생략하면 지금 규칙으로 유도)
+ring = { records = 65536, bytes = "64 MiB" }
+copy_bytes_per_turn = "1 MiB"
+loss_file = { path = "net-loss.jsonl", max_bytes = "16 MiB" }
+
+[channel."robot/joint"]
+outputs = ["net"]                    # 이름만. 숫자 index 없음
+minimum = "info"                     # trace|debug|info|warn|error|fatal
+important_from = "warn"
+
+[writer."control"]
+quota = { small_slots = 1024, small_slot_bytes = 128 }
+```
+
+- 서버 `enabled`는 `kind = "network"`가 있으면 참이다. 출력의 시작 스위치(`NetworkOutput::enabled`) 키는 MS-013 §7.1대로 TASK-052에서 더한다(→ 결정 3).
+- 비밀: `token`·`value`·`tls_key`·`private_key`·`password`·`secret` 키는 어디에 있든 `SecretValue`다(`UnknownKey`보다 먼저). 토큰은 `env`·`path`로만 받고, `from_toml_*`가 그때 읽는다. 읽은 비밀은 `LoggerConfig`의 `Debug`에 나오지 않는다.
+- 크기·시간은 정수와 IEC 단위만 받는다. `MB`·`1.5 s`처럼 모호한 값은 `InvalidValue`다.
+
+**Human 결정 항목(J — 승인 전, 권고 포함):**
+
+| # | 질문 | 선택지 | 권고 |
+|---|---|---|---|
+| 1 | 설정에만 있는 토픽·writer의 시작 거절 오류 | A: 새 변형 `StartError::Undeclared`(`StartError`는 `#[non_exhaustive]`라 추가는 breaking 아님) / B: 기존 `InvalidOutputs` 재사용 | **A** — 출력 선택 오류와 원인이 달라서, 파일 오타를 바로 알 수 있다 |
+| 2 | 코드 `budget()`을 두 번 부르면 | A: 필드별 병합(뒤 호출에서 설정된 필드만 덮음 — 지금은 통째 교체라 **의미 변경**, CHANGELOG에 적음) / B: 코드는 통째 교체로 두고 `config()`만 필드별 | **A** — 병합표 하나로 설명되고, `config()`와 코드가 섞여도 순서 규칙이 같다. 두 번 부르는 코드는 저장소 안에 없음(S1에서 실측) |
+| 3 | 네트워크 출력 시작 스위치(`enabled`) 키 | A: TASK-052에서(§7.1 계획대로) / B: 지금 | **A** — 스위치 의미가 단계 4에서 정해진다 |
+| 4 | preset을 설정·파일에 넣을지 | A: 0.2에서는 코드만 / B: `[preset]` 표 추가 | **A** — 승인된 `LoggerConfig` 항목(ADR-018 결정 1)에 없고, 표면이 늘어난다 |
+
+**시험 계획(S1~S3, MS-013 §8.1 FR-020 행):** 병합표 행마다 순서 2가지(코드 → 설정, 설정 → 코드), 교체 + 숫자 index 거절, 자동 이름 참조 거절, 설정에만 있는 토픽·writer, `explain()` 출처, 같은 내용이면 같은 `Plan`(코드만 vs 파일만). 파일: 모르는 키·버전·비밀 키·환경 변수 없음·1 MiB + 1·상대 경로(base 없음)·`#` 이름·오류 `Display`에 값·원문이 없음(비밀 문자열과 경로를 넣고 검사), 줄·열. 수락: 같은 바이너리 + 파일 3개(파일만/네트워크만/혼합) 시작·종료, feature 조합 4종, `remote` 없이 `kind = "network"`는 `Unsupported`.

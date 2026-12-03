@@ -1606,7 +1606,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 ### 25.3 설정 타입·옵션 파일 (TASK-051, 단계 3)
 
-**상태:** S0 계약 초안 r2(2026-12-03, [REV-087](../05_verification/reviews/REV-087_TASK051_STAGE3_S0_REVIEW.md) 9건 반영). 설계 원본은 MS-013 §5.5, 결정은 [ADR-018](adrs/ADR-018_config_file_and_merge.md)이다. 아래 「Human 결정 항목」 4개는 **2026-12-03 Human 「권고대로」 승인**(세션 관리자 전달 — 권고 A 그대로, REV-087 의견도 4개 모두 A 지지).
+**상태:** S0 계약 초안 r3(2026-12-03, [REV-087](../05_verification/reviews/REV-087_TASK051_STAGE3_S0_REVIEW.md) 최초 9건 + 1차 재확인 4건 반영). 설계 원본은 MS-013 §5.5, 결정은 [ADR-018](adrs/ADR-018_config_file_and_merge.md)이다. 아래 「Human 결정 항목」 4개는 **2026-12-03 Human 「권고대로」 승인**(세션 관리자 전달 — 권고 A 그대로, REV-087 의견도 4개 모두 A 지지).
 
 **의존성 확인(S0, 2026-12-03):**
 
@@ -1632,7 +1632,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | `LoggerConfig::from_toml_path(path) -> Result<LoggerConfig, ConfigFileError>` | `config-file` | 파일을 최대 1 MiB + 1바이트 읽어, 넘으면 `TooLarge`. 상대 경로는 이 파일이 있는 디렉터리 기준 |
 | `LoggerConfig::from_toml_str(text, base_dir: Option<&Path>)` | `config-file` | `base_dir`가 `None`인데 상대 경로가 있으면 `RelativePath`. 1 MiB 상한은 문자열에도 같다 |
 | `ConfigFileError` | `config-file` | `#[non_exhaustive]` struct, 공개 필드 `kind: ConfigFileErrorKind`, `line: Option<u32>`, `column: Option<u32>`. 줄·열은 1부터이고, 열은 **그 줄 시작부터의 Unicode scalar(char) 수 + 1**이다. 줄 끝 `\r\n`·`\n` 모두 한 줄로 센다. `Display`·`Debug`는 kind와 위치만 보인다. 원문·값·경로·환경 변수 이름은 넣지 않는다. `source()`는 `None` |
-| `ConfigFileErrorKind` | `config-file` | `#[non_exhaustive]` enum(13개): `Io(std::io::ErrorKind)`(설정 파일 자체 읽기 — OS 메시지·경로는 보관하지 않는다), `TooLarge`, `Syntax`(중복 TOML 키 포함), `UnknownKey`, `Version`, `MissingKey`, `Type`, `InvalidValue`(단위·주소·범위·짝 조건·개수 상한·비밀 내용 형식), `SecretValue`, `SecretUnavailable`(비밀 참조를 읽지 못함), `RelativePath`, `ReservedName`(이름 선언·참조에 `#`), `Unsupported`(`remote` 없이 `kind = "network"`). 이름의 **존재·중복은 로더가 판정하지 않는다**(RV-309, 아래 병합 단계) |
+| `ConfigFileErrorKind` | `config-file` | `#[non_exhaustive]` enum(13개): `Io(std::io::ErrorKind)`(설정 파일 자체 읽기 — OS 메시지·경로는 보관하지 않는다), `TooLarge`, `Syntax`(중복 TOML 키 포함, 그리고 UTF-8이 아닌 문서 — 위치는 처음 잘못된 바이트 앞까지로 계산), `UnknownKey`, `Version`, `MissingKey`, `Type`(TOML 값의 종류가 스키마와 다름 — 예: 크기 자리에 float `1e3`·`1.5`, 시간 자리에 맨 정수), `InvalidValue`(종류는 맞고 내용이 틀림 — 크기·시간 문자열 문법(`"1e3 B"`·`"1.5 GiB"`·`"10 MB"`), 주소·범위·짝 조건·개수 상한·비밀 내용 형식), `SecretValue`, `SecretUnavailable`(비밀 참조를 읽지 못함), `RelativePath`, `ReservedName`(이름 선언·참조에 `#`), `Unsupported`(`remote` 없이 `kind = "network"`). 이름의 **존재·중복은 로더가 판정하지 않는다**(RV-309, 아래 병합 단계) |
 
 **공개 표면 예상:** 새 항목 5개(`LoggerConfig`·`PlanSources`·`ValueSource`·`ConfigFileError`·`ConfigFileErrorKind`) → **42 → 47/60**. 하위 설정은 기존 `Budget`·`Retention`·`EventWindow`·`NetworkOutput`·`ChannelOptions`·`WriterQuota`를 그대로 쓴다. 결정 1이 A면 `StartError` 변형 1개가 늘지만 변형은 세지 않는다. TASK-052 +5를 더해도 52.
 
@@ -1657,16 +1657,18 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 이름 존재·중복 | 모든 호출을 적용한 **최종 출력 목록**에서 판정한다. 같은 이름 두 번(파일 안이든, 교체 뒤 코드가 같은 이름을 더한 경우든)은 `Duplicate`. 채널이 최종 목록에 없는 이름을 고르면 `InvalidOutputs`. 그래서 코드 출력 `disk`를 파일 채널 정책이 가리키는 구성(파일에 출력 목록 없음)은 유효하고, 앞 파일에 있던 이름이 다음 교체로 사라지면 그 참조는 `InvalidOutputs`다 |
 | 숫자 index | 각 채널의 **최종 출력 선택**이 숫자 목록이고 구성에 「교체 있음」이 있으면 `InvalidOutputs`. 코드가 `outputs(&[0])`를 준 뒤 파일이 같은 채널을 `["net"]`으로 정하면 최종 선택이 이름이라 유효하다. 설정(`LoggerConfig`) 안의 `ChannelOptions`가 숫자 목록을 쓰면 교체 여부와 상관없이 `InvalidOutputs` |
 | 자동 이름 | `file_output`의 자동 이름은 참조할 수 없다(`outputs_named`·설정에서 쓰면 `InvalidOutputs`). 코드에서 `#`가 든 이름을 **선언**하면 빈 이름과 같은 `Duplicate`(「이름이 유효하지 않음」 범주), 코드에서 **참조**하면 `InvalidOutputs`. 파일에서는 선언·참조 모두 로드 때 `ReservedName` |
-| 오류 순서 | 파일: 읽기(`Io`·`TooLarge`) → 파싱(`Syntax`) → 스키마(`Version`·`SecretValue`·`UnknownKey`·`MissingKey`·`Type`·`InvalidValue`·`ReservedName`·`RelativePath`·`Unsupported`) → 비밀 읽기(`SecretUnavailable`·비밀 내용 `InvalidValue`). 병합: `explain()`·`plan()`·`start()`가 같은 순서 — 기존 `Missing` → `Duplicate` → 결정 1의 미등록 → `Conflict` → `InvalidOutputs` → 기존 예산·보존 검증 |
+| 오류 순서 | 파일: 읽기(`Io`·`TooLarge`) → 디코딩·파싱(`Syntax`) → 스키마(`Version`·`SecretValue`·`UnknownKey`·`MissingKey`·`Type`·`InvalidValue`·`ReservedName`·`RelativePath`·`Unsupported`) → 비밀 읽기(`SecretUnavailable`·비밀 내용 `InvalidValue`). 그다음 `explain()`·`plan()`·`start()`가 **같은 공통 구간에서 같은 순서**로(RV-318, ADR-018 결정 5): ① **병합 오류** — `Duplicate`(이름 규칙·중복) → `Undeclared`(결정 1) → `InvalidOutputs`(선택·참조·숫자 index), ② **기존 시작 검증** — `Missing` → `Conflict` → `InvalidBudget`·`Budget`·`Retention` 등. 파일·소켓·스레드를 실제로 만드는 단계의 실패(`Io`·`Storage`·`Remote` bind 등)는 `start()`에만 있고 공통 구간 밖이다. **코드만 쓴 구성도 이 순서를 따르므로**, 이름 오류와 `Missing`이 함께 있으면 지금(`Missing` 먼저)과 달리 이름 오류가 먼저 나온다 — CHANGELOG에 적는다 |
 
 **출처 키(RV-312):** `PlanSources::entries()`는 아래 순서로 **항상 모든 키**를 담는다(생략된 값은 `Default` 또는 `Derived`).
 
 | 키 | 순서 | 비고 |
 |---|---|---|
 | `budget.memory`·`budget.sync_every`·`budget.drop_deadline`·`budget.writer_quota`·`budget.io_threads`·`budget.batching`·`budget.idle_wait`·`budget.worker_cpus` | 이 순서 | `budget.memory`를 preset이 정하면 `Preset`. 파일 출력이 없을 때 `budget.sync_every`는 준 값이 있어도 `Derived`(`Plan.sync_every = ZERO`, 준 값은 `PlanWarning::Unused`) |
-| `output.<name>` | 최종 출력 목록 순서 | 자동 이름 출력도 `output.file#<N>`으로 나온다(보고만, 참조 불가) |
+| `output.<name>` | 최종 출력 목록 순서 | 이름 없는 파일 출력은 `output.file#<N>`(보고·조회만, 선택에는 참조 불가). **`N`은 최종 목록의 파일 출력 순번(0부터, 이름 있는 파일 출력도 세고 네트워크 출력은 세지 않음)** — `ChannelOptions::outputs`의 숫자 index와 같다(RV-320). 예: 선언 순서 `file_output(a)`·`network_output("net")`·`file_output_named("disk")`·`file_output(b)` → `output.file#0`·`output.net`·`output.disk`·`output.file#2` |
 | `channel.<topic>.outputs`·`.minimum`·`.important_from` | 채널 등록 순서, 필드는 이 순서 | 토픽에 `.`이 있어도 마지막 `.` 뒤가 필드다 |
 | `writer.<name>.quota` | writer 등록 순서 | 대입이 없으면 `Default`(budget 기본 quota 상속) |
+
+- 이름은 **이스케이프 없이 그대로** 이어 붙인다. 채널 필드와 writer 필드는 고정 접미어(`.outputs`·`.minimum`·`.important_from`·`.quota`)라 토픽·writer 이름에 `.`이 있어도 `get()`은 키 문자열 전체를 그대로 비교한다(예: `get("channel.robot.arm/joint.minimum")`). 시험에 `.`이 든 토픽·writer 이름을 넣는다.
 
 **TOML 스키마 `version = 1`(RV-314):** 모든 표는 모르는 키를 거절한다. 「필수」가 아닌 키를 생략하면 코드에서 그 메서드를 부르지 않은 것과 같다.
 
@@ -1701,7 +1703,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | | `minimum`·`important_from` | `"trace"\|"debug"\|"info"\|"warn"\|"error"\|"fatal"` | 선택 | 같은 이름 |
 | `[writer."<name>"]` | `quota` | quota 표 | 필수 | `writer_quota(name, ..)` |
 
-- **값 문법:** 크기는 TOML 정수(0 이상) 또는 문자열 `"<10진 정수> <B|KiB|MiB|GiB|TiB>"`(공백 하나, u64 범위라 i64를 넘는 값도 문자열로 줄 수 있다). 시간은 문자열 `"<10진 정수> <ns|us|ms|s|min|h>"`만(맨 정수는 단위가 없어 `Type`). 소수·`MB`·`1e3`은 `InvalidValue`. 곱셈 넘침, 대상 타입(`usize`·`u64`·`Duration`) 범위 밖도 `InvalidValue`. 0이 되는 값의 의미 판정은 코드와 같이 `start()`가 한다.
+- **값 문법:** 크기는 TOML 정수(0 이상) 또는 문자열 `"<10진 정수> <B|KiB|MiB|GiB|TiB>"`(공백 하나, u64 범위라 i64를 넘는 값도 문자열로 줄 수 있다). 시간은 문자열 `"<10진 정수> <ns|us|ms|s|min|h>"`만(맨 정수는 단위가 없어 `Type`). 문자열 안의 소수·`MB`·`1e3`은 `InvalidValue`, TOML float 값(`1.5`·`1e3`)은 `Type`. 곱셈 넘침, 대상 타입(`usize`·`u64`·`Duration`) 범위 밖도 `InvalidValue`. 0이 되는 값의 의미 판정은 코드와 같이 `start()`가 한다.
 - **개수 상한(스키마 단계, `InvalidValue`):** `[[output]]` 64, 채널·writer 표 각 4,096, `worker_cpus.cpus` 1,024, 출력 이름 목록 64, `tokens` 16. 이 상한은 파일 전용 방어선이고 코드 API에는 걸지 않는다.
 - **파일로 정할 수 없는 것(코드 전용):** 채널 타입 등록(`channel::<T>`)·writer 등록, `preset`(→ 결정 4), `telemetry`, `tracing`, `remote()`·`remote_with()` tap, 네트워크 출력 시작 스위치(`NetworkOutput::enabled`, → 결정 3), 보정 profile(`Sizing::profile`). 동등성 시험은 이 밖의 값을 대상으로 한다.
 
@@ -1709,7 +1711,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 - **금지 키 검사는 위치를 안다.** 고정 스키마 키가 놓이는 자리 — `[[output]]` 표와 `tokens` 항목 — 에서만 `token`·`value`·`secret`·`password`·`private_key`·`tls_key`·`tls_cert` 키를 `SecretValue`로 거절한다(같은 표의 다른 모르는 키보다 먼저, 위치는 그 금지 키). `[channel."<topic>"]`·`[writer."<name>"]`의 `<topic>`·`<name>`은 사용자 이름이라 검사하지 않는다(`[channel."secret"]`·`[writer."token"]` 유효).
 - **순서:** 문서 전체의 스키마 검사(키·타입·짝·개수·`env`/`path` 정확히 하나·TLS 쌍, `remote` 없으면 `kind = "network"`에서 `Unsupported`)를 끝낸 **뒤에만** 비밀을 읽는다. 그래서 스키마 오류나 `Unsupported`인 문서는 환경 변수·비밀 파일을 건드리지 않는다.
-- **읽기 상한:** TLS 인증서·키 파일은 각각 64 KiB + 1바이트까지 읽어, 넘으면 `InvalidValue`(64 KiB는 `TlsIdentity::new` 상한). 토큰 파일은 258바이트까지 읽고 끝의 `\n` 또는 `\r\n` 하나만 떼어 낸다. 환경 변수 값은 그대로 쓴다.
+- **읽기 상한:** TLS 인증서·키 파일은 각각 64 KiB + 1바이트까지 읽어, 넘으면 `InvalidValue`(64 KiB는 `TlsIdentity::new` 상한). 토큰 파일은 **259바이트까지 읽어 258바이트를 넘으면 `InvalidValue`**로 먼저 거절하고(RV-316), 그다음 끝의 `\n` 또는 `\r\n` 하나만 떼어 낸다. 그래서 256바이트 + CRLF(258바이트)는 받고, 256바이트 + CRLF + 1바이트(259바이트)는 거절한다. 환경 변수 값은 그대로 쓴다.
 - **분류:** 환경 변수 없음·유니코드 아님, 비밀 파일 열기·읽기 실패는 `SecretUnavailable`. 토큰이 빈 값·UTF-8 아님·16~256 printable ASCII 밖이면 `InvalidValue`. 같은 토큰 값이 두 번이면 두 번째 항목에서 `InvalidValue`. 위치는 모두 그 참조의 `env`·`path`·`tls_*_path` 키다.
 - **보관과 `Debug`:** 읽은 비밀은 `LoggerConfig` 안의 `NetworkOutput`이 소유한다(참조 자체 — 환경 변수 이름·비밀 파일 경로 — 는 보관하지 않는다). `LoggerConfig`의 `Debug`는 출력 이름·종류·`directory`·`loss_file` 경로(일반 출력 경로라 보인다), 토큰 개수, TLS 유무만 보인다. 토큰 값·TLS 바이트는 보이지 않는다. `PlanSources`에는 값이 없고 출처만 있다.
 
@@ -1726,8 +1728,8 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 - **병합(S1):** 위 「선언과 대입」·「출력 병합」 표의 행마다 순서 두 가지(코드 → 설정, 설정 → 코드). 세 호출 시나리오: `config(A) → 코드 출력 추가 → config(B)`에서 B가 출력 없음(유지) / B가 출력 있음(전체 교체), 교체 뒤 코드가 같은 이름 추가(`Duplicate`), 교체 뒤 출력 없는 `config()`가 와도 숫자 선택 거절이 유지됨, `outputs(&[0])` → 파일 `["net"]`(유효), 한 `ChannelOptions`에 숫자 + 이름(`InvalidOutputs`), 파일 quota 뒤 `writer(name)`(quota 유지), `channel::<T>` 뒤 파일 정책(유지). 미등록 토픽·writer(결정 1). `worker_cpus(&[], ..)`와 기본값 명시가 「설정됨」.
 - **출처(S1):** 모든 키가 순서대로 있음, 한 토픽의 필드별 출처가 다름(파일 `minimum`, 코드 `important_from`), 두 번째 `config()`의 `call = 1`, 덮이지 않고 남은 값의 출처, `Derived`(파일 없는 `sync_every`), writer `Default`.
-- **오류 순서(S1):** 같은 구성에 여러 오류를 넣고 `explain()`·`plan()`·`start()`가 같은 첫 오류를 내는지.
-- **파일(S2):** 키마다 생략·필수 누락·타입·짝 하나만·범위 밖, 크기·시간 문법 경계(`u64` 최대 문자열, 넘침, 소수, 단위 없음), 개수 상한 + 1, 모르는 키, 버전, 금지 키(위치별, 모르는 키와 함께일 때 우선, `[channel."secret"]` 유효), 1 MiB와 1 MiB + 1(파일·문자열 각각), 상대 경로(base 없음), `#` 이름 선언·참조, `remote` 없이 `kind = "network"`가 비밀을 읽기 전 `Unsupported`(환경 변수 없는 상태로 확인), 비밀: 환경 변수 없음, 토큰 파일 개행 처리·빈 값·UTF-8 아님·257바이트, TLS 64 KiB + 1, 중복 토큰. 줄·열: UTF-8 멀티바이트 앞의 오류, CRLF 문서.
+- **오류 순서(S1):** 같은 구성에 여러 오류를 넣고 `explain()`·`plan()`·`start()`가 같은 첫 오류를 내는지. 특히 출력 교체로 참조 이름이 사라짐 + `memory` 없음 → `InvalidOutputs`(병합 오류가 `Missing`보다 먼저, RV-318), 코드만 쓴 구성의 중복 토픽 + budget 없음 → `Duplicate`.
+- **파일(S2):** 키마다 생략·필수 누락·타입·짝 하나만·범위 밖, 크기·시간 문법 경계(`u64` 최대 문자열, 넘침, 소수, 단위 없음), 개수 상한 + 1, 모르는 키, 버전, 금지 키(위치별, 모르는 키와 함께일 때 우선, `[channel."secret"]` 유효), 1 MiB와 1 MiB + 1(파일·문자열 각각), 상대 경로(base 없음), `#` 이름 선언·참조, `remote` 없이 `kind = "network"`가 비밀을 읽기 전 `Unsupported`(환경 변수 없는 상태로 확인), 비밀: 환경 변수 없음, 토큰 파일 개행 처리·빈 값·UTF-8 아님·257바이트, TLS 64 KiB + 1, 중복 토큰. 줄·열: UTF-8 멀티바이트 앞의 오류, CRLF 문서, UTF-8이 아닌 바이트(`Syntax`와 위치). 값 종류와 내용: `memory = 1e3`(`Type`) vs `memory = "1e3 B"`(`InvalidValue`), `sync_every = 100`(`Type`), 위치가 그 값을 가리킴(RV-319). 토큰 파일 256 + CRLF 받음, 256 + CRLF + 1 거절.
 - **노출(S2):** 비밀 센티널 문자열(토큰 값·TLS 바이트)과 비밀 참조(환경 변수 이름·경로)를 넣고 `ConfigFileError`의 `Display`·`Debug`·`source()`, `LoggerConfig`의 `Debug`, `PlanSources`에 나타나지 않는지.
 - **수락(S3):** 같은 바이너리 + 파일 3개(파일만/네트워크만/혼합) 시작·종료, 같은 내용이면 같은 `Plan`(코드만 vs 파일만), feature 조합 4종.
 
@@ -1744,3 +1746,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | RV-315 | 금지 키 검사를 고정 키 위치로 한정, 우선순위 |
 | RV-316 | 스키마 → 비밀 읽기 순서, 파일별 읽기 상한, 개행·형식·중복 분류 |
 | RV-317 | 세 호출 시나리오·오류 순서 일치·경계·노출 검사·줄·열 단위를 시험 계획에 추가 |
+| RV-316 후속(r3) | 토큰 파일 259바이트 읽기·258 초과 먼저 거절 → 개행 제거, 받는 예·거절 예 |
+| RV-318(r3) | 병합 오류(`Duplicate` → `Undeclared` → `InvalidOutputs`) → 기존 시작 검증(`Missing` → `Conflict` → 예산·보존) 순서 복구, 공통 구간·`start()` 전용 실패 구분, 코드만 쓴 구성의 순서 변화를 CHANGELOG에. 동시 오류 시험 |
+| RV-319(r3) | UTF-8 아님 → `Syntax`(위치), `Type`(TOML 값 종류)과 `InvalidValue`(문자열 내용) 구분, 시험 |
+| RV-320(r3) | `file#<N>`의 `N` = 최종 목록 파일 순번(이름 있는 파일 포함, 네트워크 제외), 예시, 이름 이스케이프 없음·`.` 든 이름 시험 |

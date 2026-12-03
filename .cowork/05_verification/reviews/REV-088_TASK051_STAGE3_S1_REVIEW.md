@@ -87,3 +87,6 @@
 ### RV-324 후속 — TLS의 실제 Debug 표현을 검사한다
 
 **[리뷰어]** [`config_debug_hides_credentials`](../../../crates/dot-logger/tests/tc_015_config.rs#L710)는 `"cert-sentinel"`·`"key-sentinel"` 문자열이 없음을 검사한다. Rust에서 `Vec<u8>`의 표준 `Debug`는 바이트를 정수 목록으로 출력하므로, 예를 들어 private key 벡터를 `debug_struct().field(...)`로 직접 출력해도 지금 단언은 성공한다. 별도 Rust 실행에서 해당 바이트 목록에 문자열 센티널이 없음을 확인했다. 인증서와 키의 바이트 벡터를 각각 `Debug`로 렌더링한 센티널도 금지하고, 의도적으로 벡터를 포맷하는 변경을 이 시험이 검출하는지 확인한다. 현재 제품 코드에서의 노출은 확인되지 않았다.
+
+**2차 조치(2026-12-03, 개발 세션, 1차 재확인 대응 — RV-324 잔여):** `config_debug_hides_credentials`가 토큰·인증서·키를 문자열로뿐 아니라 `Vec<u8>` 표준 `Debug`가 내는 정수 목록(`format!("{:?}", bytes)`)으로도 찾는다. 검출 확인: `LoggerConfig` `Debug`에 인증서 바이트를 넣은 빌드, 키 바이트를 넣은 빌드 모두 이 시험이 실패(수정 되돌림 뒤 복구). 시험만 변경.
+

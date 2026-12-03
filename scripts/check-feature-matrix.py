@@ -33,7 +33,15 @@ def main():
     # `profiling` (MS-013 K14) only adds timing calls that are empty without
     # it; it instruments the network path, so check it alone, with `remote`
     # and with everything.
-    combinations += [["profiling"], ["remote", "profiling"], [*FEATURES, "calibrate", "profiling"]]
+    combinations += [["profiling"], ["remote", "profiling"]]
+    # `config-file` (TASK-051, API §25.3) reads option files; a network
+    # output in a file needs `remote`, so check it alone (`Unsupported`), with
+    # `remote` and with everything (none and `remote` alone are above).
+    combinations += [
+        ["config-file"],
+        ["remote", "config-file"],
+        [*FEATURES, "calibrate", "profiling", "config-file"],
+    ]
     if shard == 0:
         subprocess.run([sys.executable, "scripts/check-remote-protocol.py"], check=True)
     for features in combinations[shard::shards]:
@@ -54,7 +62,8 @@ def main():
 
     # Resolve the consumer alone: optional network/runtime and compression crates
     # must not become mandatory dependencies through feature unification.
-    forbidden = {"tokio", "tonic", "reqwest", "hyper", "zstd", "zstd-sys", "tracing", "subtle"}
+    forbidden = {"tokio", "tonic", "reqwest", "hyper", "zstd", "zstd-sys", "tracing", "subtle",
+                 "toml"}
     # metadata resolves all workspace members together, including the intentional
     # remote CLI. Inspect each selected package graph to test isolation accurately.
     for consumer in ["dot-logger-api-consumer", "dot-logger-client"]:
@@ -73,7 +82,7 @@ def main():
     subprocess.run(cargo + ["test", "--locked", "-p", "dot-logger-rt-allocation", "--features", "remote"], check=True)
     print(f"TC-001: shard {args.shard}: {len(combinations[shard::shards])} of {len(combinations)} "
           "combinations (16 feature combinations, calibrate alone and with all, profiling "
-          "alone, with remote and with all) and the "
+          "alone and with remote, config-file alone, with remote and with all) and the "
           "independent core consumer passed", flush=True)
 
 

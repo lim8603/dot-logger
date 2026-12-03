@@ -16,6 +16,8 @@ compression-zstd = ["mcap/zstd"]
 calibrate = ["dep:serde_json"]
 # MS-013 K14: opt-in network output cost measurement; not covered by SemVer.
 profiling = []
+# MS-013 stage 3 (API §25.3): read `LoggerConfig` from TOML option files.
+config-file = ["dep:toml"]
 
 [dependencies]
 rtrb.workspace = true
@@ -30,6 +32,7 @@ serde_json = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
 subtle = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
 
 # File-output free space on every Unix (statvfs); Linux also places worker
 # threads (`thread`: sched_{get,set}affinity).

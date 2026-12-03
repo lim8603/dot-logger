@@ -82,6 +82,18 @@ version.
   `StartError::InvalidOutputs`. Output names may not contain `#`
   (`StartError::Duplicate`).
 
+- Option files (MS-013 stage 3, TASK-051 S2), behind the new
+  `config-file` feature: `LoggerConfig::from_toml_path` and
+  `LoggerConfig::from_toml_str(text, base_dir)` read TOML schema version 1
+  (budget, outputs, channel policies, writer quotas) up to 1 MiB, with
+  paths relative to the file. Secrets are referenced only (`env` or `path`
+  tokens, TLS file paths) and read after the whole document passed the
+  schema; a literal secret is refused. Errors are `ConfigFileError`, a
+  `ConfigFileErrorKind` with a line and column, and never show the text,
+  values, paths or variable names. A `network` output in a file needs the
+  `remote` feature (`Unsupported`). New dependency: `toml` 1.2.3 (parser
+  only).
+
 ### Changed (breaking for direct users of the core routing types)
 
 - `Route` has a new `observe` field and `RoutingConfig` a new `observer`

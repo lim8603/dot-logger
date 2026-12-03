@@ -73,6 +73,8 @@
 mod affinity;
 mod budget;
 mod config;
+#[cfg(feature = "config-file")]
+mod config_file;
 mod event;
 mod health;
 mod host;
@@ -102,6 +104,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use crate::capture::Level;
 pub use budget::{Budget, EventWindow, Retention, WriterQuota};
 pub use config::{LoggerConfig, PlanSources, ValueSource};
+#[cfg(feature = "config-file")]
+pub use config_file::{ConfigFileError, ConfigFileErrorKind};
 pub use event::{EventError, EventMark};
 pub use health::{Degradation, Durability, Failure, Health, HealthState, OutputHealth};
 #[cfg(feature = "remote")]

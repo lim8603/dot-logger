@@ -73,6 +73,8 @@ struct logger::LoggerConfig
   fn network_output(self, name: &str, output: super::NetworkOutput) -> Self
   fn channel(self, topic: &str, options: ChannelOptions) -> Self
   fn writer_quota(self, name: &str, quota: WriterQuota) -> Self
+  fn from_toml_path(path: impl AsRef<Path>) -> std::result::Result<Self, ConfigFileError>
+  fn from_toml_str(text: &str, base_dir: Option<&Path>) -> std::result::Result<Self, ConfigFileError>
   impl Default for LoggerConfig
   impl Debug for LoggerConfig
 #[non_exhaustive] struct logger::PlanSources
@@ -96,6 +98,38 @@ struct logger::LoggerConfig
   impl Eq for ValueSource
   impl StructuralPartialEq for ValueSource
   impl PartialEq for ValueSource
+#[non_exhaustive] struct logger::ConfigFileError
+  field kind: ConfigFileErrorKind
+  field line: Option<u32>
+  field column: Option<u32>
+  impl Clone for ConfigFileError
+  impl Copy for ConfigFileError
+  impl Debug for ConfigFileError
+  impl Eq for ConfigFileError
+  impl StructuralPartialEq for ConfigFileError
+  impl PartialEq for ConfigFileError
+  impl Display for ConfigFileError
+  impl Error for ConfigFileError
+#[non_exhaustive] enum logger::ConfigFileErrorKind
+  variant Io(std::io::ErrorKind)
+  variant TooLarge
+  variant Syntax
+  variant UnknownKey
+  variant Version
+  variant MissingKey
+  variant Type
+  variant InvalidValue
+  variant SecretValue
+  variant SecretUnavailable
+  variant RelativePath
+  variant ReservedName
+  variant Unsupported
+  impl Clone for ConfigFileErrorKind
+  impl Copy for ConfigFileErrorKind
+  impl Debug for ConfigFileErrorKind
+  impl Eq for ConfigFileErrorKind
+  impl StructuralPartialEq for ConfigFileErrorKind
+  impl PartialEq for ConfigFileErrorKind
 #[non_exhaustive] enum logger::EventError
   variant NotConfigured
   variant Quota

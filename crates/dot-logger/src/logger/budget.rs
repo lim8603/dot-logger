@@ -144,7 +144,31 @@ pub struct Budget {
     worker_cpus: Option<(Vec<usize>, Requirement)>,
     /// Memory left to the preset: exact requirement plus 10 %.
     memory_auto: bool,
+    /// Fields a setter gave, as `1 << field` (API §25.3 decision 2): a later
+    /// `budget()`/`config()` call overrides only these. A value equal to the
+    /// default, and `worker_cpus(&[], ..)`, still count as given.
+    given: u8,
 }
+
+/// Budget fields in the order `PlanSources` reports them (API §25.3).
+pub(crate) const FIELDS: [&str; 8] = [
+    "memory",
+    "sync_every",
+    "drop_deadline",
+    "writer_quota",
+    "io_threads",
+    "batching",
+    "idle_wait",
+    "worker_cpus",
+];
+pub(crate) const MEMORY: usize = 0;
+pub(crate) const SYNC_EVERY: usize = 1;
+pub(crate) const DROP_DEADLINE: usize = 2;
+pub(crate) const WRITER_QUOTA: usize = 3;
+const IO_THREADS: usize = 4;
+const BATCHING: usize = 5;
+const IDLE_WAIT: usize = 6;
+const WORKER_CPUS: usize = 7;
 
 impl Budget {
     /// Empty budget: loss values unset, performance values at facade defaults
@@ -161,6 +185,7 @@ impl Budget {
     /// Total logger memory; the facade splits it into the core partitions.
     pub fn memory_bytes(mut self, bytes: usize) -> Self {
         self.memory_bytes = Some(bytes);
+        self.given |= 1 << MEMORY;
         self
     }
     /// Period of the ordinary file synchronization barrier. Records accepted
@@ -169,22 +194,26 @@ impl Budget {
     /// sync and reports a given value as `PlanWarning::Unused`.
     pub fn sync_every(mut self, period: Duration) -> Self {
         self.sync_every = Some(period);
+        self.given |= 1 << SYNC_EVERY;
         self
     }
     /// Bounded shutdown performed when a `Logger` is dropped without `shutdown`.
     pub fn drop_deadline(mut self, deadline: Duration) -> Self {
         self.drop_deadline = Some(deadline);
+        self.given |= 1 << DROP_DEADLINE;
         self
     }
     /// Default quota for writers declared without one.
     pub fn writer_quota(mut self, quota: WriterQuota) -> Self {
         self.writer_quota = Some(quota);
+        self.given |= 1 << WRITER_QUOTA;
         self
     }
     /// File IO threads; targets are assigned round-robin. Default 1. A
     /// network-only logger starts none.
     pub fn io_threads(mut self, threads: usize) -> Self {
         self.io_threads = threads;
+        self.given |= 1 << IO_THREADS;
         self
     }
     /// Largest write batch and longest hold before flushing it. The batch is
@@ -193,11 +222,13 @@ impl Budget {
     pub fn batching(mut self, records: usize, wait: Duration) -> Self {
         self.batch_records = records;
         self.batch_wait = wait;
+        self.given |= 1 << BATCHING;
         self
     }
     /// Longest sleep of an idle worker. RT writers never wake workers.
     pub fn idle_wait(mut self, wait: Duration) -> Self {
         self.idle_wait = wait;
+        self.given |= 1 << IDLE_WAIT;
         self
     }
     /// Restrict every worker thread (host and IO) to these CPUs to reduce
@@ -207,11 +238,45 @@ impl Budget {
     /// `Health::affinity`; a `Required` one rejects `start()`.
     pub fn worker_cpus(mut self, cpus: &[usize], requirement: Requirement) -> Self {
         self.worker_cpus = (!cpus.is_empty()).then(|| (cpus.to_vec(), requirement));
+        self.given |= 1 << WORKER_CPUS;
         self
     }
 }
 
 impl Budget {
+    /// Whether this budget's setters gave `field` (one of [`FIELDS`]).
+    pub(crate) fn gave(&self, field: usize) -> bool {
+        self.given & (1 << field) != 0
+    }
+    /// Take every field `later` gave, keeping the rest (API §25.3 decision 2).
+    pub(crate) fn merge(&mut self, later: &Budget) {
+        if later.gave(MEMORY) {
+            self.memory_bytes = later.memory_bytes;
+        }
+        if later.gave(SYNC_EVERY) {
+            self.sync_every = later.sync_every;
+        }
+        if later.gave(DROP_DEADLINE) {
+            self.drop_deadline = later.drop_deadline;
+        }
+        if later.gave(WRITER_QUOTA) {
+            self.writer_quota = later.writer_quota;
+        }
+        if later.gave(IO_THREADS) {
+            self.io_threads = later.io_threads;
+        }
+        if later.gave(BATCHING) {
+            self.batch_records = later.batch_records;
+            self.batch_wait = later.batch_wait;
+        }
+        if later.gave(IDLE_WAIT) {
+            self.idle_wait = later.idle_wait;
+        }
+        if later.gave(WORKER_CPUS) {
+            self.worker_cpus = later.worker_cpus.clone();
+        }
+        self.given |= later.given;
+    }
     /// `sync_every` was given (directly, not by a preset).
     pub(crate) fn has_sync_every(&self) -> bool {
         self.sync_every.is_some()

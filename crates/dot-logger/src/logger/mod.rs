@@ -72,6 +72,7 @@
 
 mod affinity;
 mod budget;
+mod config;
 mod event;
 mod health;
 mod host;
@@ -100,6 +101,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// `dot_logger::capture::Level`.
 pub use crate::capture::Level;
 pub use budget::{Budget, EventWindow, Retention, WriterQuota};
+pub use config::{LoggerConfig, PlanSources, ValueSource};
 pub use event::{EventError, EventMark};
 pub use health::{Degradation, Durability, Failure, Health, HealthState, OutputHealth};
 #[cfg(feature = "remote")]
@@ -174,7 +176,13 @@ pub enum StartError {
     /// A channel's output selection is empty, repeats an output, names an
     /// output index or name that was not declared, or mixes
     /// [`ChannelOptions::outputs`] with [`ChannelOptions::outputs_named`].
+    /// Also: a selection by index inside a [`LoggerConfig`], or a final
+    /// selection by index once a configuration replaced the outputs
+    /// (API §25.3).
     InvalidOutputs,
+    /// A [`LoggerConfig`] assigns a policy or quota to a topic or writer
+    /// that code never registered (`channel`, `writer`; API §25.3).
+    Undeclared,
     /// The memory budget is short: `resource` needs `required` bytes.
     Budget {
         /// Partition that does not fit.
@@ -691,8 +699,22 @@ impl ChannelOptions {
     }
 }
 
+/// Registrations with their assigned policies and quotas (API §25.3).
+struct Merged {
+    channels: Vec<ChannelSpec>,
+    writers: Vec<(String, Option<WriterQuota>)>,
+    routes: Vec<output::Selection>,
+    /// Per channel: sources of the selection, `minimum`, `important_from`.
+    channel_sources: Vec<[Option<ValueSource>; 3]>,
+    /// Per writer: source of its quota (`None`: the budget default).
+    writer_sources: Vec<Option<ValueSource>>,
+    #[cfg(feature = "tracing-adapter")]
+    tracing: Option<::tracing::Level>,
+}
+
 /// What `resolve` decided before any allocation or IO.
 struct Resolved {
+    sources: PlanSources,
     channels: Vec<ChannelSpec>,
     writers: Vec<String>,
     storage: Vec<StorageChannel>,
@@ -771,9 +793,22 @@ pub enum PlanWarning {
 #[derive(Default)]
 pub struct LoggerBuilder {
     budget: Option<Budget>,
+    /// Who last gave each budget field, in `budget::FIELDS` order.
+    budget_sources: [Option<ValueSource>; 8],
     outputs: output::Outputs,
+    /// A `config()` replaced the outputs (H7): final selections by index
+    /// are refused from then on, even after an output-less `config()`.
+    replaced: bool,
+    /// `config()` calls so far.
+    config_calls: usize,
+    /// Registered channels (topic and type); policies come from `policies`.
     channels: Vec<ChannelSpec>,
+    /// Channel policy assignments in call order (API §25.3).
+    policies: Vec<(String, ChannelOptions, ValueSource)>,
+    /// Registered writers; quotas come from `quotas`.
     writers: Vec<(String, Option<WriterQuota>)>,
+    /// Writer quota assignments in call order.
+    quotas: Vec<(String, WriterQuota, ValueSource)>,
     telemetry: bool,
     preset: Option<Sizing>,
     #[cfg(feature = "tracing-adapter")]
@@ -790,10 +825,54 @@ pub struct LoggerBuilder {
 const TRACING_WRITER: &str = "dot-logger/tracing";
 
 impl LoggerBuilder {
-    /// Explicit budget; required.
+    /// Explicit budget; required (here, in a [`LoggerConfig`] or through a
+    /// preset). A later call overrides only the fields its budget sets
+    /// (API §25.3): `budget(b1).budget(b2)` keeps what `b2` leaves unset.
     pub fn budget(mut self, budget: Budget) -> Self {
-        self.budget = Some(budget);
+        self.merge_budget(&budget, ValueSource::Code);
         self
+    }
+    /// Merge a [`LoggerConfig`] in call order with the code declarations
+    /// (API §25.3): outputs replaced as a whole when it has any, channel
+    /// policies and writer quotas assigned, budget fields merged. See
+    /// [`LoggerConfig`] for the rules and [`explain`](Self::explain) for the
+    /// result.
+    pub fn config(mut self, config: LoggerConfig) -> Self {
+        let source = ValueSource::Config {
+            call: self.config_calls,
+        };
+        self.config_calls += 1;
+        if let Some(budget) = &config.budget {
+            self.merge_budget(budget, source);
+        }
+        if !config.outputs.is_empty() {
+            self.replaced = true;
+            self.outputs.replace(
+                config
+                    .outputs
+                    .into_iter()
+                    .map(|mut output| {
+                        output.source = source;
+                        output
+                    })
+                    .collect(),
+            );
+        }
+        for (topic, options) in config.channels {
+            self.policies.push((topic, options, source));
+        }
+        for (name, quota) in config.writer_quotas {
+            self.quotas.push((name, quota, source));
+        }
+        self
+    }
+    fn merge_budget(&mut self, budget: &Budget, source: ValueSource) {
+        for (field, slot) in self.budget_sources.iter_mut().enumerate() {
+            if budget.gave(field) {
+                *slot = Some(source);
+            }
+        }
+        self.budget.get_or_insert_with(Budget::new).merge(budget);
     }
     /// Compute the loss values the budget leaves unset (or the whole budget,
     /// without `budget`) from a [`Preset`] or custom [`Sizing`] at start, for
@@ -806,8 +885,11 @@ impl LoggerBuilder {
     /// Add a file output below an existing directory. A fresh session/target
     /// namespace is created inside it. May be called more than once.
     pub fn file_output(mut self, directory: impl AsRef<Path>, retention: Retention) -> Self {
-        self.outputs
-            .push_file(None, directory.as_ref().to_path_buf(), retention);
+        self.outputs.push(output::OutputSpec::file(
+            None,
+            directory.as_ref().to_path_buf(),
+            retention,
+        ));
         self
     }
     /// Like [`file_output`](Self::file_output), with a name that
@@ -820,11 +902,11 @@ impl LoggerBuilder {
         directory: impl AsRef<Path>,
         retention: Retention,
     ) -> Self {
-        self.outputs.push_file(
+        self.outputs.push(output::OutputSpec::file(
             Some(name.to_owned()),
             directory.as_ref().to_path_buf(),
             retention,
-        );
+        ));
         self
     }
     /// Add the network output `name` (API §25.2): subscribers receive copies
@@ -837,7 +919,8 @@ impl LoggerBuilder {
     /// goes to it.
     #[cfg(feature = "remote")]
     pub fn network_output(mut self, name: &str, output: NetworkOutput) -> Self {
-        self.outputs.push_network(name.to_owned(), output);
+        self.outputs
+            .push(output::OutputSpec::network(name.to_owned(), output));
         self
     }
     /// Register a channel for records of type `T`, routed to every file output.
@@ -859,21 +942,27 @@ impl LoggerBuilder {
         self.channels.push(ChannelSpec {
             topic: topic.into(),
             schema: T::SCHEMA,
-            outputs: options.outputs,
-            names: options.names,
-            important_from: options.important_from,
-            minimum: options.minimum,
+            outputs: None,
+            names: None,
+            important_from: None,
+            minimum: None,
         });
+        self.policies
+            .push((topic.into(), options, ValueSource::Code));
         self
     }
-    /// Declare a writer using the budget's default quota.
+    /// Register a writer. Its quota is the last one assigned to it
+    /// ([`writer_with`](Self::writer_with) or a [`LoggerConfig`]), else the
+    /// budget's default quota; registering assigns nothing (API §25.3).
     pub fn writer(mut self, name: &str) -> Self {
         self.writers.push((name.into(), None));
         self
     }
-    /// Declare a writer with its own quota.
+    /// Register a writer and assign it its own quota. A later assignment
+    /// (another `config()`) replaces the quota.
     pub fn writer_with(mut self, name: &str, quota: WriterQuota) -> Self {
-        self.writers.push((name.into(), Some(quota)));
+        self.writers.push((name.into(), None));
+        self.quotas.push((name.into(), quota, ValueSource::Code));
         self
     }
     /// Enable fixed producer counters, sampled once per second into
@@ -924,7 +1013,11 @@ impl LoggerBuilder {
 
     /// Everything `start()` decides before any allocation or IO; shared with
     /// [`plan`](Self::plan) so both report the same budget.
-    fn resolve(&self) -> Result<Resolved, StartError> {
+    /// Apply the policy and quota assignments to the registrations and
+    /// check the merge (API §25.3): names (`Duplicate`), registrations
+    /// (`Undeclared`), then selections (`InvalidOutputs`). These come before
+    /// the start validation in `resolve` (RV-318).
+    fn merge(&self) -> Result<Merged, StartError> {
         #[cfg_attr(not(feature = "tracing-adapter"), allow(unused_mut))]
         let mut channels = self.channels.clone();
         #[cfg_attr(not(feature = "tracing-adapter"), allow(unused_mut))]
@@ -943,6 +1036,100 @@ impl LoggerBuilder {
             writers.push((TRACING_WRITER.into(), Some(*quota)));
             *min
         });
+        let duplicate = |names: Vec<&str>| {
+            names
+                .iter()
+                .enumerate()
+                .any(|(i, name)| name.is_empty() || names[..i].contains(name))
+        };
+        if duplicate(channels.iter().map(|c| c.topic.as_str()).collect())
+            || duplicate(writers.iter().map(|(n, _)| n.as_str()).collect())
+            || !self.outputs.names_valid()
+        {
+            return Err(StartError::Duplicate);
+        }
+        if self
+            .policies
+            .iter()
+            .any(|(topic, ..)| !channels.iter().any(|c| &c.topic == topic))
+            || self
+                .quotas
+                .iter()
+                .any(|(name, ..)| !writers.iter().any(|(n, _)| n == name))
+        {
+            return Err(StartError::Undeclared);
+        }
+        // Per channel: who last set the selection, minimum, important_from.
+        let mut channel_sources = vec![[None; 3]; channels.len()];
+        for (topic, options, source) in &self.policies {
+            let index = channels
+                .iter()
+                .position(|c| &c.topic == topic)
+                .ok_or(StartError::Undeclared)?;
+            let (spec, sources) = (&mut channels[index], &mut channel_sources[index]);
+            let by_index = options.outputs.is_some();
+            // Both kinds in one options, or an index inside a configuration.
+            if by_index && (options.names.is_some() || matches!(source, ValueSource::Config { .. }))
+            {
+                return Err(StartError::InvalidOutputs);
+            }
+            if by_index || options.names.is_some() {
+                spec.outputs.clone_from(&options.outputs);
+                spec.names.clone_from(&options.names);
+                sources[0] = Some(*source);
+            }
+            if let Some(level) = options.minimum {
+                spec.minimum = Some(level);
+                sources[1] = Some(*source);
+            }
+            if let Some(level) = options.important_from {
+                spec.important_from = Some(level);
+                sources[2] = Some(*source);
+            }
+        }
+        if self.replaced && channels.iter().any(|c| c.outputs.is_some()) {
+            return Err(StartError::InvalidOutputs);
+        }
+        let mut writer_sources = vec![None; writers.len()];
+        for (name, quota, source) in &self.quotas {
+            if let Some(index) = writers.iter().position(|(n, _)| n == name) {
+                writers[index].1 = Some(*quota);
+                writer_sources[index] = Some(*source);
+            }
+        }
+        // Output targets per channel, 1-based like the core target IDs, and
+        // whether the network output observes the channel.
+        let routes = channels
+            .iter()
+            .map(|spec| {
+                self.outputs
+                    .select(spec.outputs.as_deref(), spec.names.as_deref())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Merged {
+            channels,
+            writers,
+            routes,
+            channel_sources,
+            writer_sources,
+            #[cfg(feature = "tracing-adapter")]
+            tracing,
+        })
+    }
+
+    /// Everything `start()` decides before any allocation or IO; shared with
+    /// [`plan`](Self::plan) and [`explain`](Self::explain) so all report the
+    /// same budget and the same first error.
+    fn resolve(&self) -> Result<Resolved, StartError> {
+        let Merged {
+            channels,
+            writers,
+            routes,
+            channel_sources,
+            writer_sources,
+            #[cfg(feature = "tracing-adapter")]
+            tracing,
+        } = self.merge()?;
         let mut budget = self.budget.clone();
         // `sync_every` only applies to file outputs (MS-013 §5.8). With no
         // output at all the usual list is reported, `Missing::Output` included.
@@ -978,18 +1165,6 @@ impl LoggerBuilder {
         if !missing.is_empty() {
             return Err(StartError::Missing(missing));
         }
-        let duplicate = |names: Vec<&str>| {
-            names
-                .iter()
-                .enumerate()
-                .any(|(i, name)| name.is_empty() || names[..i].contains(name))
-        };
-        if duplicate(channels.iter().map(|c| c.topic.as_str()).collect())
-            || duplicate(writers.iter().map(|(n, _)| n.as_str()).collect())
-            || !self.outputs.names_valid()
-        {
-            return Err(StartError::Duplicate);
-        }
         #[cfg(feature = "remote")]
         if self.outputs.networks().count() > 1
             || (self.outputs.has_network() && self.remote.is_some())
@@ -997,15 +1172,7 @@ impl LoggerBuilder {
             return Err(StartError::Conflict);
         }
         let budget = budget.ok_or(StartError::InvalidBudget)?;
-        // Output targets per channel, 1-based like the core target IDs, and
-        // whether the network output observes the channel.
-        let routes = channels
-            .iter()
-            .map(|spec| {
-                self.outputs
-                    .select(spec.outputs.as_deref(), spec.names.as_deref())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let sources = self.sources(&filled, &channels, &channel_sources, &writer_sources);
         let storage: Vec<StorageChannel> = channels
             .iter()
             .enumerate()
@@ -1090,8 +1257,7 @@ impl LoggerBuilder {
         });
         // Only user writers can log to a classified channel; the tracing
         // writer is excluded. `derive` already checked every quota resolves.
-        let reserved = self
-            .writers
+        let reserved = writers[..self.writers.len()]
             .iter()
             .filter_map(|(_, q)| q.or(budget.default_quota()))
             .any(|q| q.important_slots > 0);
@@ -1102,6 +1268,7 @@ impl LoggerBuilder {
             warnings.push(PlanWarning::Unused(Missing::SyncEvery));
         }
         Ok(Resolved {
+            sources,
             channels,
             writers: writers.into_iter().map(|(name, _)| name).collect(),
             storage,
@@ -1115,6 +1282,57 @@ impl LoggerBuilder {
             #[cfg(feature = "remote")]
             remote,
         })
+    }
+
+    /// `PlanSources` keys in their documented order (API §25.3).
+    fn sources(
+        &self,
+        filled: &[Missing],
+        channels: &[ChannelSpec],
+        channel_sources: &[[Option<ValueSource>; 3]],
+        writer_sources: &[Option<ValueSource>],
+    ) -> PlanSources {
+        let or_default = |s: Option<ValueSource>| s.unwrap_or(ValueSource::Default);
+        let mut entries = Vec::new();
+        for (field, name) in budget::FIELDS.iter().enumerate() {
+            let preset = match field {
+                budget::MEMORY => Some(Missing::Memory),
+                budget::SYNC_EVERY => Some(Missing::SyncEvery),
+                budget::DROP_DEADLINE => Some(Missing::DropDeadline),
+                budget::WRITER_QUOTA => Some(Missing::WriterQuota),
+                _ => None,
+            };
+            let source = if field == budget::SYNC_EVERY && self.outputs.file_count() == 0 {
+                ValueSource::Derived
+            } else if preset.is_some_and(|m| filled.contains(&m)) {
+                ValueSource::Preset
+            } else {
+                or_default(self.budget_sources[field])
+            };
+            entries.push((format!("budget.{name}"), source));
+        }
+        entries.extend(self.outputs.sources());
+        for (spec, sources) in channels.iter().zip(channel_sources) {
+            for (field, source) in ["outputs", "minimum", "important_from"].iter().zip(sources) {
+                entries.push((
+                    format!("channel.{}.{field}", spec.topic),
+                    or_default(*source),
+                ));
+            }
+        }
+        // The tracing writer is internal: user writers only.
+        for ((name, _), source) in self.writers.iter().zip(writer_sources) {
+            entries.push((format!("writer.{name}.quota"), or_default(*source)));
+        }
+        PlanSources { entries }
+    }
+
+    /// Where every configured value came from (API §25.3): budget fields,
+    /// outputs, channel policy fields and writer quotas, each as
+    /// [`ValueSource`]. Resolves like [`plan`](Self::plan) and fails with the
+    /// same first error.
+    pub fn explain(&self) -> Result<PlanSources, StartError> {
+        Ok(self.resolve()?.sources)
     }
 
     /// The budget `start()` would use, without allocating, binding or creating

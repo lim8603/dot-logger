@@ -391,7 +391,21 @@ fn f9_health_is_running_and_tracks_periodic_sync_per_output() {
     std::thread::sleep(Duration::from_millis(1500));
     let idle = logger.health();
     assert_eq!(idle.state, HealthState::Running, "{idle:?}");
-    assert!(idle.outputs[0].since_sync.unwrap() < Duration::from_millis(500));
+    // A barrier completes after the idle period: if barriers stopped, the
+    // last sync would stay 1.5 s old and this times out. One slow barrier on
+    // a loaded runner may leave the newest sync older than 500 ms at a
+    // single sample (Windows CI, run 47122013354), so wait for the next one.
+    let fresh = |h: &dot_logger::logger::Health| {
+        h.outputs[0]
+            .since_sync
+            .is_some_and(|age| age < Duration::from_millis(500))
+    };
+    let resumed = health_until(&logger, Duration::from_secs(3), fresh);
+    assert!(
+        fresh(&resumed),
+        "an idle logger must keep syncing: {resumed:?}"
+    );
+    assert_eq!(resumed.state, HealthState::Running, "{resumed:?}");
     let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
         panic!("shutdown did not close");
     };

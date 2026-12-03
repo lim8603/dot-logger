@@ -2,7 +2,7 @@
 //! output is an optional name plus a kind. File outputs are tracked core
 //! targets; the network output is the route copy observer (API §25.2).
 
-use super::{Retention, StartError};
+use super::{Retention, StartError, ValueSource};
 use std::path::PathBuf;
 
 /// What an output is and what it needs at start.
@@ -22,6 +22,29 @@ pub(crate) struct OutputSpec {
     /// Explicit name from `file_output_named`/`network_output`.
     pub(crate) name: Option<String>,
     pub(crate) kind: OutputKind,
+    /// Who declared it (API §25.3 `PlanSources`).
+    pub(crate) source: ValueSource,
+}
+
+impl OutputSpec {
+    pub(crate) fn file(name: Option<String>, directory: PathBuf, retention: Retention) -> Self {
+        Self {
+            name,
+            kind: OutputKind::File {
+                directory,
+                retention,
+            },
+            source: ValueSource::Code,
+        }
+    }
+    #[cfg(feature = "remote")]
+    pub(crate) fn network(name: String, output: NetworkOutput) -> Self {
+        Self {
+            name: Some(name),
+            kind: OutputKind::Network(Box::new(output)),
+            source: ValueSource::Code,
+        }
+    }
 }
 
 /// Declared outputs. File outputs keep their own declaration order: their
@@ -49,26 +72,29 @@ impl Selection {
 }
 
 impl Outputs {
-    pub(crate) fn push_file(
-        &mut self,
-        name: Option<String>,
-        directory: PathBuf,
-        retention: Retention,
-    ) {
-        self.0.push(OutputSpec {
-            name,
-            kind: OutputKind::File {
-                directory,
-                retention,
-            },
-        });
+    pub(crate) fn push(&mut self, spec: OutputSpec) {
+        self.0.push(spec);
     }
-    #[cfg(feature = "remote")]
-    pub(crate) fn push_network(&mut self, name: String, output: NetworkOutput) {
-        self.0.push(OutputSpec {
-            name: Some(name),
-            kind: OutputKind::Network(Box::new(output)),
-        });
+    /// Replace every declared output (a `config()` with outputs, H7).
+    pub(crate) fn replace(&mut self, specs: Vec<OutputSpec>) {
+        self.0 = specs;
+    }
+    /// `PlanSources` keys in declaration order: the name, or `file#<N>` with
+    /// `N` the file index for an unnamed file output (API §25.3, RV-320).
+    pub(crate) fn sources(&self) -> Vec<(String, ValueSource)> {
+        let mut file = 0usize;
+        self.0
+            .iter()
+            .map(|o| {
+                let is_file = matches!(o.kind, OutputKind::File { .. });
+                let key = match &o.name {
+                    Some(name) => format!("output.{name}"),
+                    None => format!("output.file#{file}"),
+                };
+                file += usize::from(is_file);
+                (key, o.source)
+            })
+            .collect()
     }
     /// File outputs in their declaration order.
     #[cfg_attr(not(feature = "remote"), allow(clippy::unnecessary_filter_map))]
@@ -118,14 +144,15 @@ impl Outputs {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
-    /// Names are optional, but a given name is non-empty and unique among
-    /// outputs (`StartError::Duplicate`).
+    /// Names are optional, but a given name is non-empty, free of `#` (the
+    /// automatic name form, API §25.3) and unique among outputs
+    /// (`StartError::Duplicate`).
     pub(crate) fn names_valid(&self) -> bool {
         let names: Vec<&str> = self.0.iter().filter_map(|o| o.name.as_deref()).collect();
         !names
             .iter()
             .enumerate()
-            .any(|(i, n)| n.is_empty() || names[..i].contains(n))
+            .any(|(i, n)| n.is_empty() || n.contains('#') || names[..i].contains(n))
     }
 
     /// Route of one channel (API §25.2, H5). Without a selection a channel

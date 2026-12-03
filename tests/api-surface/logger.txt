@@ -65,6 +65,37 @@ struct logger::WriterQuota
   impl Eq for WriterQuota
   impl StructuralPartialEq for WriterQuota
   impl PartialEq for WriterQuota
+struct logger::LoggerConfig
+  field .. (private)
+  fn new() -> Self
+  fn budget(self, budget: Budget) -> Self
+  fn file_output(self, name: &str, directory: impl AsRef<Path>, retention: Retention) -> Self
+  fn network_output(self, name: &str, output: super::NetworkOutput) -> Self
+  fn channel(self, topic: &str, options: ChannelOptions) -> Self
+  fn writer_quota(self, name: &str, quota: WriterQuota) -> Self
+  impl Default for LoggerConfig
+  impl Debug for LoggerConfig
+#[non_exhaustive] struct logger::PlanSources
+  field .. (private)
+  fn entries(&Self) -> &[(String, ValueSource)]
+  fn get(&Self, key: &str) -> Option<ValueSource>
+  impl Clone for PlanSources
+  impl Debug for PlanSources
+  impl Eq for PlanSources
+  impl StructuralPartialEq for PlanSources
+  impl PartialEq for PlanSources
+#[non_exhaustive] enum logger::ValueSource
+  variant Code
+  variant Config { call: usize }
+  variant Preset
+  variant Default
+  variant Derived
+  impl Clone for ValueSource
+  impl Copy for ValueSource
+  impl Debug for ValueSource
+  impl Eq for ValueSource
+  impl StructuralPartialEq for ValueSource
+  impl PartialEq for ValueSource
 #[non_exhaustive] enum logger::EventError
   variant NotConfigured
   variant Quota
@@ -340,6 +371,7 @@ struct logger::Writer
   variant Conflict
   variant InvalidBudget
   variant InvalidOutputs
+  variant Undeclared
   variant Budget { resource: crate::config::Resource, required: usize, available: usize }
   variant Retention { required: u64, available: u64 }
   variant Config(crate::config::ConfigError)
@@ -466,6 +498,7 @@ struct logger::ChannelOptions
 struct logger::LoggerBuilder
   field .. (private)
   fn budget(self, budget: Budget) -> Self
+  fn config(self, config: LoggerConfig) -> Self
   fn preset(self, sizing: Sizing) -> Self
   fn file_output(self, directory: impl AsRef<Path>, retention: Retention) -> Self
   fn file_output_named(self, name: &str, directory: impl AsRef<Path>, retention: Retention) -> Self
@@ -478,6 +511,7 @@ struct logger::LoggerBuilder
   fn tracing(self, topic: &str, min: ::tracing::Level, quota: WriterQuota) -> Self
   fn remote(self, server: crate::adapters::remote::ServerConfig) -> Self
   fn remote_with(self, server: crate::adapters::remote::ServerConfig, limits: crate::adapters::remote::RemoteLimits) -> Self
+  fn explain(&Self) -> Result<PlanSources, StartError>
   fn plan(&Self) -> Result<Plan, StartError>
   fn start(self) -> Result<Logger, StartError>
   impl Default for LoggerBuilder

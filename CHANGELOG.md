@@ -68,6 +68,20 @@ version.
   locks, wakes). `dot-logger-client` forwards it for its sections. Not
   covered by SemVer; without the feature nothing is compiled in.
 
+- Shared configuration type (MS-013 stage 3, TASK-051 S1):
+  `LoggerConfig` holds outputs, channel policies, writer quotas and budget
+  fields, and `LoggerBuilder::config(LoggerConfig)` merges it with the code
+  declarations in call order. A configuration with outputs replaces every
+  output declared before it; channel policies and writer quotas are
+  assigned field by field; code still registers channel types and writer
+  names. `LoggerBuilder::explain()` returns `PlanSources`, the
+  `ValueSource` of every budget field, output, channel policy field and
+  writer quota. A topic or writer only a configuration names rejects start
+  with the new `StartError::Undeclared`; a selection by index inside a
+  configuration, or once a configuration replaced the outputs, is
+  `StartError::InvalidOutputs`. Output names may not contain `#`
+  (`StartError::Duplicate`).
+
 ### Changed (breaking for direct users of the core routing types)
 
 - `Route` has a new `observe` field and `RoutingConfig` a new `observer`
@@ -89,6 +103,16 @@ version.
   a failed one. `is_success()` still judges files only; with a network
   output, use `is_lossless()` to include the network side. With no file
   output, `is_success()` means the core closed in time.
+- **`LoggerBuilder::budget()` merges instead of replacing.** A later call
+  now overrides only the fields its `Budget` sets:
+  `budget(Budget::new().memory_bytes(a).sync_every(s)).budget(Budget::new().memory_bytes(b))`
+  keeps `sync_every(s)` and uses `b`. Before, the second call replaced the
+  whole budget. A field set to its default value still counts as set.
+- **Start errors report name problems first.** `start()`, `plan()` and
+  `explain()` now check names and selections (`Duplicate`, `Undeclared`,
+  `InvalidOutputs`) before missing values (`Missing`) and the other start
+  checks (`Conflict`, budget). A builder with both a duplicate topic and no
+  budget now returns `Duplicate` instead of `Missing([Budget])`.
 - `logger::Missing::FileOutput` is now `Missing::Output` (no output of any
   kind), and `StartError` has a new `Conflict` variant (a second
   `network_output`, or one next to `remote()`).

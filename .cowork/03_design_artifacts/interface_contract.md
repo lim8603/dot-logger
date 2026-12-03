@@ -1606,7 +1606,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 ### 25.3 설정 타입·옵션 파일 (TASK-051, 단계 3)
 
-**상태:** S0 계약 초안 r3(2026-12-03, [REV-087](../05_verification/reviews/REV-087_TASK051_STAGE3_S0_REVIEW.md) 최초 9건 + 1차 재확인 4건 반영). 설계 원본은 MS-013 §5.5, 결정은 [ADR-018](adrs/ADR-018_config_file_and_merge.md)이다. 아래 「Human 결정 항목」 4개는 **2026-12-03 Human 「권고대로」 승인**(세션 관리자 전달 — 권고 A 그대로, REV-087 의견도 4개 모두 A 지지).
+**상태:** S0 계약 초안 r3(2026-12-03, [REV-087](../05_verification/reviews/REV-087_TASK051_STAGE3_S0_REVIEW.md) 최초 9건 + 1차 재확인 4건 반영). **S1 구현**(2026-12-03, `logger/config.rs`·`budget.rs`·`output.rs`·`mod.rs`, 시험 `tc_015_config.rs` 25개, [EV-154](../05_verification/verification_evidence.md#ev-154)) — 리뷰 REV-088 대기. 표면 45/60(`ConfigFileError`·`ConfigFileErrorKind`는 S2). 설계 원본은 MS-013 §5.5, 결정은 [ADR-018](adrs/ADR-018_config_file_and_merge.md)이다. 아래 「Human 결정 항목」 4개는 **2026-12-03 Human 「권고대로」 승인**(세션 관리자 전달 — 권고 A 그대로, REV-087 의견도 4개 모두 A 지지).
 
 **의존성 확인(S0, 2026-12-03):**
 

@@ -42,15 +42,15 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-309 | P2 | [API §25.3 오류·병합](../../03_design_artifacts/interface_contract.md#L1634), [ADR-018 결정 3~5](../../03_design_artifacts/adrs/ADR-018_config_file_and_merge.md#결정) | 파일의 이름 참조·출력 중복을 로더와 병합 중 어디에서 거절하는지 충돌한다 | 참조와 출력 중복을 승인된 병합 단계에서 판정하고 오류 표를 맞춘다 | — | Open |
-| RV-310 | P2 | [API §25.3 채널 정책](../../03_design_artifacts/interface_contract.md#L1645), [ChannelOptions](../../../crates/dot-logger/src/logger/mod.rs#L672) | 이름 선택으로 숫자 선택을 덮은 뒤에도 예전 숫자 선택이 거절 근거로 남을 수 있다 | 출력 선택을 한 단위로 병합하고 최종 선택을 검증한다 | — | Open |
-| RV-311 | P2 | [API §25.3 writer quota](../../03_design_artifacts/interface_contract.md#L1648), [writer 등록](../../../crates/dot-logger/src/logger/mod.rs#L869) | 코드의 이름 전용 선언과 명시 quota 대입, 중복 등록의 차이가 불명확하다 | 이름 등록과 quota 대입을 구분하고 각 호출 순서의 결과를 적는다 | — | Open |
-| RV-312 | P2 | [API §25.3 PlanSources](../../03_design_artifacts/interface_contract.md#L1628), [Budget](../../../crates/dot-logger/src/logger/budget.rs#L135) | 한 토픽에 출처가 여러 개일 때와 성능 예산 필드의 출처를 표현할 수 없다 | 출처 조회 단위와 생략·무효화·정렬 규칙을 확정한다 | — | Open |
-| RV-313 | P2 | [API §25.3 LoggerConfig](../../03_design_artifacts/interface_contract.md#L1626), [원격 자격 증명](../../../crates/dot-logger/src/adapters/remote/types.rs#L103) | 네트워크 설정이 보유하는 타입은 `Clone`이 없는데 공개 `LoggerConfig: Clone`을 약속한다 | 복제 범위와 자격 증명 소유·Debug 계약을 S1 전에 확정한다 | — | Open |
-| RV-314 | P2 | [API §25.3 TOML v1](../../03_design_artifacts/interface_contract.md#L1651), [Retention](../../../crates/dot-logger/src/logger/budget.rs#L318) | 링 출력의 디스크 여유 공간 설정이 빠지고 필수·기본·짝 조건과 단위 범위가 결정되지 않았다 | 스키마 표로 코드 동등성과 각 유효성 판정 단계를 명시한다 | — | Open |
-| RV-315 | P2 | [API §25.3 비밀 키](../../03_design_artifacts/interface_contract.md#L1696), [ChannelOptions](../../../crates/dot-logger/src/logger/mod.rs#L849) | 비밀 키 전역 거절이 적법한 토픽·writer 이름까지 가로막는다 | 고정 스키마 키와 사용자 식별자를 구분한다 | — | Open |
-| RV-316 | P2 | [API §25.3 토큰·TLS](../../03_design_artifacts/interface_contract.md#L1678), [원격 값 제약](../../../crates/dot-logger/src/adapters/remote/types.rs#L103) | 외부 비밀 읽기의 크기·개수·검증 순서가 빠졌다 | IO 전에 구조를 검사하고 TLS·토큰 파일을 각각 한도까지 읽는다 | — | Open |
-| RV-317 | P3 | [API §25.3 시험 계획](../../03_design_artifacts/interface_contract.md#L1708) | 두 호출의 순서 시험으로는 여러 번 적용했을 때의 상태와 최종 출처 오류가 드러나지 않는다 | 세 호출 시나리오, 경계값, 진단 표면 검사를 명시한다 | — | Open |
+| RV-309 | P2 | [API §25.3 오류·병합](../../03_design_artifacts/interface_contract.md#L1634), [ADR-018 결정 3~5](../../03_design_artifacts/adrs/ADR-018_config_file_and_merge.md#결정) | 파일의 이름 참조·출력 중복을 로더와 병합 중 어디에서 거절하는지 충돌한다 | 참조와 출력 중복을 승인된 병합 단계에서 판정하고 오류 표를 맞춘다 | 수용 — API §25.3 r2 | 조치(재확인 대기) |
+| RV-310 | P2 | [API §25.3 채널 정책](../../03_design_artifacts/interface_contract.md#L1645), [ChannelOptions](../../../crates/dot-logger/src/logger/mod.rs#L672) | 이름 선택으로 숫자 선택을 덮은 뒤에도 예전 숫자 선택이 거절 근거로 남을 수 있다 | 출력 선택을 한 단위로 병합하고 최종 선택을 검증한다 | 수용 — API §25.3 r2 | 조치(재확인 대기) |
+| RV-311 | P2 | [API §25.3 writer quota](../../03_design_artifacts/interface_contract.md#L1648), [writer 등록](../../../crates/dot-logger/src/logger/mod.rs#L869) | 코드의 이름 전용 선언과 명시 quota 대입, 중복 등록의 차이가 불명확하다 | 이름 등록과 quota 대입을 구분하고 각 호출 순서의 결과를 적는다 | 수용 — API §25.3 r2 | 조치(재확인 대기) |
+| RV-312 | P2 | [API §25.3 PlanSources](../../03_design_artifacts/interface_contract.md#L1628), [Budget](../../../crates/dot-logger/src/logger/budget.rs#L135) | 한 토픽에 출처가 여러 개일 때와 성능 예산 필드의 출처를 표현할 수 없다 | 출처 조회 단위와 생략·무효화·정렬 규칙을 확정한다 | 수용 — API §25.3 r2 | 조치(재확인 대기) |
+| RV-313 | P2 | [API §25.3 LoggerConfig](../../03_design_artifacts/interface_contract.md#L1626), [원격 자격 증명](../../../crates/dot-logger/src/adapters/remote/types.rs#L103) | 네트워크 설정이 보유하는 타입은 `Clone`이 없는데 공개 `LoggerConfig: Clone`을 약속한다 | 복제 범위와 자격 증명 소유·Debug 계약을 S1 전에 확정한다 | 수용 — API §25.3 r2 | 조치(재확인 대기) |
+| RV-314 | P2 | [API §25.3 TOML v1](../../03_design_artifacts/interface_contract.md#L1651), [Retention](../../../crates/dot-logger/src/logger/budget.rs#L318) | 링 출력의 디스크 여유 공간 설정이 빠지고 필수·기본·짝 조건과 단위 범위가 결정되지 않았다 | 스키마 표로 코드 동등성과 각 유효성 판정 단계를 명시한다 | 수용 — API §25.3 r2 | 조치(재확인 대기) |
+| RV-315 | P2 | [API §25.3 비밀 키](../../03_design_artifacts/interface_contract.md#L1696), [ChannelOptions](../../../crates/dot-logger/src/logger/mod.rs#L849) | 비밀 키 전역 거절이 적법한 토픽·writer 이름까지 가로막는다 | 고정 스키마 키와 사용자 식별자를 구분한다 | 수용 — API §25.3 r2 | 조치(재확인 대기) |
+| RV-316 | P2 | [API §25.3 토큰·TLS](../../03_design_artifacts/interface_contract.md#L1678), [원격 값 제약](../../../crates/dot-logger/src/adapters/remote/types.rs#L103) | 외부 비밀 읽기의 크기·개수·검증 순서가 빠졌다 | IO 전에 구조를 검사하고 TLS·토큰 파일을 각각 한도까지 읽는다 | 수용 — API §25.3 r2 | 조치(재확인 대기) |
+| RV-317 | P3 | [API §25.3 시험 계획](../../03_design_artifacts/interface_contract.md#L1708) | 두 호출의 순서 시험으로는 여러 번 적용했을 때의 상태와 최종 출처 오류가 드러나지 않는다 | 세 호출 시나리오, 경계값, 진단 표면 검사를 명시한다 | 수용 — API §25.3 r2 | 조치(재확인 대기) |
 
 ### 상세 내역
 
@@ -102,3 +102,19 @@
 ### 처리담당 (개발 세션)
 
 각 RV의 수용 여부, 조치 내용, 변경 커밋 및 검증 결과를 기록할 자리다. 재확인은 해당 변경 커밋을 기준으로 한다.
+
+**1차 조치(2026-12-03, 개발 세션):** 9건 모두 수용. [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3)을 r2로 고쳤고, 절 끝 「REV-087 반영」 표에 RV별 반영을 적었다. 제품 코드 변경은 없다(S0는 계약). 요약:
+
+| RV | 조치 |
+|---|---|
+| RV-309 | 이름 존재·중복을 최종 출력 목록에서 병합 단계 판정(`Duplicate`·`InvalidOutputs`). 로더의 `Duplicate`·`UnknownOutput` 삭제(13개로). `#` 이름: 코드 선언 `Duplicate`·코드 참조 `InvalidOutputs`·파일 선언/참조 `ReservedName` |
+| RV-310 | 출력 선택을 생략/숫자/이름 한 값으로 병합, 숫자 제한은 「교체 있음」 + 최종 선택에 적용(교체 표시는 빈 `config()` 뒤에도 유지). 한 `ChannelOptions`에 둘 다는 병합 전 `InvalidOutputs` |
+| RV-311 | 「선언과 대입」 표: `writer(name)`·`channel::<T>`는 등록만, quota·정책 대입은 `writer_with`·`channel_with`·`config()`. 코드 이중 등록은 기존 `Duplicate` |
+| RV-312 | `PlanSources`를 키 목록(`entries()`·`get()`)으로 — budget 8필드, `output.<name>`, `channel.<topic>.<field>` 3필드, `writer.<name>.quota`. 항상 모든 키, 순서 고정, `ValueSource::Derived` 추가 |
+| RV-313 | `LoggerConfig`의 `Clone` 철회(나중 추가는 non-breaking). 읽은 비밀은 `NetworkOutput`이 소유, 참조(환경 변수 이름·비밀 경로)는 보관 안 함, `Debug` 범위 명시(일반 경로는 보임) |
+| RV-314 | 스키마 표(위치·키·값·필수/기본·짝·코드 대응), ring에도 `reserve`, `events`는 `retention` 안, 값 문법(u64 문자열·`Duration`·넘침), 개수 상한, 코드 전용 항목 목록 |
+| RV-315 | 금지 키 검사를 `[[output]]`·`tokens` 항목 자리로 한정, 같은 표의 모르는 키보다 먼저, 사용자 이름(`[channel."secret"]`) 제외 |
+| RV-316 | 스키마 전체 검사 뒤에만 비밀 읽기(`Unsupported`가 먼저), TLS 64 KiB + 1·토큰 258바이트 상한, 끝 개행 하나 제거, `SecretUnavailable`/`InvalidValue` 분류, 중복 토큰, 위치 |
+| RV-317 | 시험 계획에 세 호출 시나리오·교체 표시 유지·오류 순서 일치·경계·노출 센티널·줄·열 단위(char, CRLF) 추가 |
+
+**결정 항목:** 2026-12-03 Human 「권고대로」(세션 관리자 전달) — 1~4 모두 A로 승인. 리뷰 의견(4개 모두 A 지지)과 같다. 결정 1의 `Undeclared`는 단위 변형으로 적었다.

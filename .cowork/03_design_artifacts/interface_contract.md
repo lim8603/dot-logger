@@ -1606,19 +1606,19 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 ### 25.3 설정 타입·옵션 파일 (TASK-051, 단계 3)
 
-**상태:** S0 계약 초안 r3(2026-12-03, [REV-087](../05_verification/reviews/REV-087_TASK051_STAGE3_S0_REVIEW.md) 최초 9건 + 1차 재확인 4건 반영). **S1 구현**(2026-12-03, `logger/config.rs`·`budget.rs`·`output.rs`·`mod.rs`, 시험 `tc_015_config.rs` 25개, [EV-154](../05_verification/verification_evidence.md#ev-154)) — 리뷰 REV-088 대기. 표면 45/60(`ConfigFileError`·`ConfigFileErrorKind`는 S2). 설계 원본은 MS-013 §5.5, 결정은 [ADR-018](adrs/ADR-018_config_file_and_merge.md)이다. 아래 「Human 결정 항목」 4개는 **2026-12-03 Human 「권고대로」 승인**(세션 관리자 전달 — 권고 A 그대로, REV-087 의견도 4개 모두 A 지지).
+**상태:** S0 계약 초안 r3(2026-12-03, [REV-087](../05_verification/reviews/REV-087_TASK051_STAGE3_S0_REVIEW.md) 최초 9건 + 1차 재확인 4건 반영). **S1 구현**(2026-12-03, `logger/config.rs`·`budget.rs`·`output.rs`·`mod.rs`, 시험 `tc_015_config.rs` 25개, [EV-154](../05_verification/verification_evidence.md#ev-154)) — REV-088 Closed. **S2 구현**(2026-12-03, `logger/config_file.rs`, 시험 `tc_015_config_file.rs` 23개, [EV-155](../05_verification/verification_evidence.md#ev-155)) — 리뷰 REV-089 대기. 표면 **47/60**. 설계 원본은 MS-013 §5.5, 결정은 [ADR-018](adrs/ADR-018_config_file_and_merge.md)이다. 아래 「Human 결정 항목」 4개는 **2026-12-03 Human 「권고대로」 승인**(세션 관리자 전달 — 권고 A 그대로, REV-087 의견도 4개 모두 A 지지).
 
 **의존성 확인(S0, 2026-12-03):**
 
 | 항목 | 결과 |
 |---|---|
-| 채택 | `toml` **1.2.3**(2026-11-25), `default-features = false, features = ["std", "serde", "parse"]`. `display`(직렬화)·`preserve_order`·`unbounded`는 켜지 않는다 |
-| 새로 lock에 들어오는 것 | `toml` 1.2.3·`toml_parser` 1.1.7(2026-11-25)·`toml_datetime` 1.1.3·`serde_spanned` 1.1.3(2026-11-06)·`winnow` 1.0.5(2026-11-05). `serde`·`serde_derive` 1.0.229는 이미 lock에 있다. 모두 yank 아님. 최종 lock(예: 시험 crate는 `syn` 3.0.10, 워크스페이스는 3.0.9)은 S2에서 실제 feature를 넣은 뒤 다시 확인한다 |
+| 채택 | `toml` **1.2.3**(2026-11-25), `default-features = false, features = ["std", "parse"]` — **S2 구현에서 `serde` 제외**(2026-12-03): 위치가 붙은 파싱 트리(`toml::de::DeTable`)를 스키마 순서대로 직접 걸어, 비밀 키 우선·`Type`/`InvalidValue` 구분·문서 순서 첫 오류를 계약대로 낸다(serde derive로는 이 순서를 정할 수 없음). `display`(직렬화)·`preserve_order`·`unbounded`는 켜지 않는다 |
+| 새로 lock에 들어오는 것 | **S2 실측(워크스페이스 lock):** `toml` 1.2.3·`toml_parser` 1.1.7·`toml_datetime` 1.1.3·`serde_spanned` 1.1.3·`toml_writer` 1.2.0(lock에만, 이 feature 조합에서는 빌드 안 됨)·`winnow` 1.0.5 — 6개, `serde_core`·`syn` 변화 없음. 모두 yank 아님, `cargo audit` 새 경고 0 |
 | MSRV | `toml`·`toml_parser`·`toml_datetime`·`serde_spanned`의 `rust-version`은 1.85, `winnow`는 1.65. 시험 crate가 1.85.0과 1.96.0에서 빌드됐고, `deny_unknown_fields` 오류가 바이트 위치(`span`)를 준다(REV-087에서 독립 재현) |
 | 라이선스 | `winnow`만 MIT, 나머지는 MIT OR Apache-2.0. 우리 `MIT OR Apache-2.0` 배포와 충돌 없음 |
 | 보안 | `cargo audit`(advisory 1,597건, 2026-12-03): 시험 crate 0건. 워크스페이스는 기존 허용 경고 2건만 있다 — `paste` unmaintained(GAP-005), `pin-project-lite` 0.2.17 yanked(0.2.16~0.2.18 모두 yank, 0.2.19가 2026-12-02 출시 — tokio 경유. 이 Task와 무관하고 따로 보고) |
 | 입력 상한 | 문서는 1 MiB(`Read::take`, 문자열도 같음). 파서 기본 재귀 상한이 깊은 중첩을 거절한다(REV-087: 128단 배열 거절). 1 MiB 안의 큰 평면 배열·긴 문자열은 파싱되므로, 항목 수는 스키마 단계에서 막는다(아래 「개수 상한」). 외부 비밀 파일은 별도 상한(아래 「비밀」) |
-| feature | 새 feature `config-file = ["dep:toml", "dep:serde"]`. `serde`는 `derive`로 쓴다. 조합 4종(없음·`config-file`·`remote`·`config-file` + `remote`)을 CI feature 행렬에 넣는다 |
+| feature | 새 feature `config-file = ["dep:toml"]`. 조합 4종(없음·`config-file`·`remote`·`config-file` + `remote`)을 CI feature 행렬에 넣었다(`check-feature-matrix.py`, 전체 조합에도 포함 — 21 → 23). 외부 소비자 의존 트리에 `toml`이 없음을 같은 스크립트가 확인 |
 
 **공개 추가(facade, 0.2):**
 

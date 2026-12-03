@@ -2662,3 +2662,15 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **회귀(1.85.0):** 워크스페이스 all-features **875 Pass**·5 ignored.
 - **REV-088 1차 조치(RV-321~324):** 첫 budget은 준 그대로 보관(`Budget::default()` 단독은 지금처럼 `InvalidBudget`), 설정 대입은 사용자 등록만(tracing 채널·내부 writer는 `Undeclared`), f9는 `Running` + 새 sync 표본을 함께 기다림·실패는 따로 단언, `remote` 시험 3개(혼합 출력 순번·네트워크 전용 `Derived`·`Debug` 비밀 비노출). 새 시험 5개(`tc_015_config` 30개), RV-321·322 수정을 되돌린 빌드에서 각 시험 실패 확인. 두 Rust 각 **880 Pass**·5 ignored, Clippy(두 Rust, no-default·remote·tracing-adapter), 표면 45/60 변화 없음.
 - **CI:** S1 리뷰 뒤 push에서 기록.
+
+<a id="ev-155"></a>
+### EV-155 — TASK-051 S2: TOML 옵션 파일(feature `config-file`, API §25.3)
+
+- **대상:** S2 로컬 커밋(2026-12-03 #001 마감, push 전 — REV-089 리뷰 뒤 push). 이전 `c5782af`(S1 push).
+- **구현:** `logger/config_file.rs` — `LoggerConfig::from_toml_path`(1 MiB + 1바이트 읽기, UTF-8 아님은 `Syntax`·위치, base = 파일 디렉터리)·`from_toml_str(text, base_dir)`, `ConfigFileError`(`kind`·`line`·`column`, 문자 단위 열, 원문·값·경로 미노출, `source()` 없음)·`ConfigFileErrorKind` 13종. `toml` 1.2.3을 `std`·`parse`만으로 쓰고 위치가 붙은 `DeTable`을 스키마 순서로 직접 검사(serde 제외 — §25.3 의존성 표). 순서: 읽기 → 파싱 → 버전 → 스키마 전체(키는 span 순, 출력 표·토큰 항목은 금지 키가 모르는 키보다 먼저, `remote` 없으면 `Unsupported`) → 비밀 읽기(TLS 64 KiB + 1, 토큰 파일 259바이트·258 초과 거절·끝 개행 하나, 환경 변수, 중복 토큰). feature `config-file = ["dep:toml"]`, CI 행렬에 `config-file`·`remote` + `config-file` 추가(21 → 23), 외부 소비자 트리에 `toml` 금지.
+- **시험(`tests/tc_015_config_file.rs`, all-features 23개 / `config-file`만 20개):** 최소 파일 = 코드 구성 같은 `Plan`, 파일 기준 상대 경로로 시작·종료, 없는 파일 `Io(NotFound)`, 1 MiB 정확히 받음·+1 `TooLarge`(문자열·파일), 구문·중복 키 `Syntax`·위치, UTF-8 아님 위치, 버전(없음 `MissingKey`, 2·문자열 `Version`, 모르는 키보다 먼저), 위치별 모르는 키, `Type`/`InvalidValue` 구분(float·문자열 문법·단위·음수·맨 정수 시간), 크기·시간 범위(u64 문자열, 넘침), 짝·배타 키, 개수 상한(출력 65·CPU 1,025), `#` 이름, 상대 경로 base 없음, 참조·중복은 병합 몫, 사용자 이름 `secret`·`token` 유효, 금지 키 우선·위치, 문자 열·CRLF, 오류에 센티널 없음, `remote` 없으면 비밀 읽기 전 `Unsupported`. `remote`: 네트워크 출력 plan, 키 규칙(bind·TLS 쌍·limits 9개·토큰 env/path·권한·`value` 금지·17개), 비밀(256 + CRLF/LF 받음, +1·빈 값·짧음·UTF-8 아님·공백 거절, 없는 파일 `SecretUnavailable`·줄, 중복, 미설정 변수, 뒤 스키마 오류 우선, TLS 64 KiB + 1), 환경 변수 토큰.
+- **구문 위치 기대값 1건 수정:** 닫히지 않은 배열은 파서가 `[` 바로 뒤(2행 11열)를 보고한다.
+- **돌연변이(`tc_015_config_file`만):** 출력 표 금지 키 검사 끔, 비밀 파일을 한 바이트 덜 읽음, float 크기를 `InvalidValue`로, 열을 바이트로 셈, 문자열 1 MiB 상한 끔, 토큰 끝 CRLF 유지 — **6종 모두 검출**.
+- **검사:** feature `config-file` 589 Pass, `remote,config-file` 674 Pass(dot-logger만). Clippy `-D warnings`(워크스페이스 all-features 1.96.0·1.85.0, `config-file`·`remote,config-file` 두 Rust), rustdoc `-D warnings`(all-features·`config-file`), fmt. 공개 표면 45 → **47/60**(diff 확인 뒤 bless), 외부 소비자 1.96.0·1.85.0 Pass, `cargo audit` 새 경고 0. lock 새 crate 6개(`toml`·`toml_parser`·`toml_datetime`·`serde_spanned`·`toml_writer`·`winnow`).
+- **확인하지 못한 것:** 워크스페이스 전체 회귀(두 Rust)는 세션 마감 때 실행 중이라 결과 미확인 — 다음 세션 첫 작업.
+- **CI:** REV-089 뒤 push에서 기록.

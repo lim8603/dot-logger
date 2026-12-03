@@ -21,6 +21,7 @@
 
 ## 현재 결정과 제약
 
+- **2026-12-03 Human 「초록색이 아니면 실패」·「지금과 같이 운용」 — CI 판정과 macOS:** 취소를 포함해 초록이 아닌 run은 모두 실패로 보고한다. macOS arm64 러너 부족 취소(최근 4 run 연속)는 지금처럼 push CI에 두고 실패 작업만 재실행한다. 근본 대안(self-hosted Mac — 공개 저장소라 PR에서는 돌지 않게, 유료 대형 러너, macOS 야간 분리)은 보류.
 - **2026-12-03 Human 「권고대로」(세션 관리자 전달) — TASK-051 S0 결정 1~4:** 1 설정에만 있는 토픽·writer는 새 단위 변형 `StartError::Undeclared`, 2 코드 `budget()` 여러 번은 필드별 병합(의미 변경, CHANGELOG 예시), 3 네트워크 출력 시작 스위치 파일 키는 TASK-052, 4 preset은 0.2에서 코드만. REV-087 의견도 모두 같다. 근거 [API §25.3](../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3). **`pin-project-lite` yank는 미결정 — 다음 브리핑 때 처리 여부·방법을 제안한다(Human 지시).**
 - **2026-12-03 Human 「단계(S) 끝에 리뷰요청 꼭하고 지적사항 모두 처리하고 푸시」 — push 규칙:** CI 실패 메일 12건(2026-11-28~12-02) 회고. 단계 끝 독립 리뷰 → 지적 모두 처리·재확인 Pass → 한 번 푸시, 빨간 CI 위 푸시 금지, OS 민감 시험은 브랜치 수동 CI 먼저, 러너 부족은 실패 작업만 재실행. `ci.yml` push는 main만·concurrency cancel-in-progress. 「작업 단위별 커밋/푸시 위임」의 작업 단위는 리뷰를 통과한 단계다. 근거 [coding_convention](../04_implementation/coding_convention.md) 「push와 CI」·[retrospective](retrospective.md).
 - **2026-11-30 Human 「profiling, 권고대로」 — K14 계측 방식(D안):** 선택 feature `profiling` + core 모듈 `dot_logger::profiling`(facade 표면 0), 처음 범위는 네트워크 경로 구간 8개 + 계수 10개, SemVer 대상 아님. 근거: 측정은 TASK-053·T8 재검증·이후 개선 비교로 반복되므로 같은 코드로 다시 재야 하고(spike·perf만으로는 비교가 어긋남), 기본 빌드 비용 0. 대안 A(스레드 분리만)·B(횟수만)·C(실행 중 켜기 — 켜는 API가 표면에 들어감)·E(perf, Linux 전용·권한)는 기각. 계약 [API §25.2](../03_design_artifacts/interface_contract.md#252-facade-네트워크-출력보고종료-task-050-단계-2) K14 행.

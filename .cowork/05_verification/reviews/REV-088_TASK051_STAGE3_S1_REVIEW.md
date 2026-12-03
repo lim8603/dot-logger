@@ -39,10 +39,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-321 | P2 | [merge_budget](../../../crates/dot-logger/src/logger/mod.rs#L872), [Budget 기본값](../../../crates/dot-logger/src/logger/budget.rs#L134) | 첫 명시 budget도 `Budget::new()`에서 시작해 기존 `Budget::default()`의 코드 경로를 바꾼다 | 첫 호출의 의미를 보존하거나 변경 범위를 명시하고 회귀 시험을 추가한다 | — | Open |
-| RV-322 | P2 | [tracing 등록](../../../crates/dot-logger/src/logger/mod.rs#L1025), [출처 생성](../../../crates/dot-logger/src/logger/mod.rs#L1323) | 설정이 내부 tracing quota를 덮는데 출처에서 보이지 않는다 | 사용자 등록과 내부 등록을 구분해 설정 적용 범위를 계약에 맞춘다 | — | Open |
-| RV-323 | P3 | [f9 이후 상태 검사](../../../crates/dot-logger/tests/tc_013_facade.rs#L389) | 순간 `SyncOverdue`는 새 폴링에 도달하기 전에 여전히 실패한다 | 유휴 sync 진행과 회복 상태를 함께 기다리고 실패 상태는 별도로 검사한다 | — | Open |
-| RV-324 | P3 | [설정 시험의 출처·Debug](../../../crates/dot-logger/tests/tc_015_config.rs#L470) | 네트워크가 포함된 설정에 대한 출처와 비밀 비노출 계약의 검출 시험이 빠졌다 | remote feature 시험에서 혼합 출력 순번·네트워크 전용 `Derived`·비밀 비노출을 직접 단언한다 | — | Open |
+| RV-321 | P2 | [merge_budget](../../../crates/dot-logger/src/logger/mod.rs#L872), [Budget 기본값](../../../crates/dot-logger/src/logger/budget.rs#L134) | 첫 명시 budget도 `Budget::new()`에서 시작해 기존 `Budget::default()`의 코드 경로를 바꾼다 | 첫 호출의 의미를 보존하거나 변경 범위를 명시하고 회귀 시험을 추가한다 | 수용 | 조치(재확인 대기) |
+| RV-322 | P2 | [tracing 등록](../../../crates/dot-logger/src/logger/mod.rs#L1025), [출처 생성](../../../crates/dot-logger/src/logger/mod.rs#L1323) | 설정이 내부 tracing quota를 덮는데 출처에서 보이지 않는다 | 사용자 등록과 내부 등록을 구분해 설정 적용 범위를 계약에 맞춘다 | 수용 | 조치(재확인 대기) |
+| RV-323 | P3 | [f9 이후 상태 검사](../../../crates/dot-logger/tests/tc_013_facade.rs#L389) | 순간 `SyncOverdue`는 새 폴링에 도달하기 전에 여전히 실패한다 | 유휴 sync 진행과 회복 상태를 함께 기다리고 실패 상태는 별도로 검사한다 | 수용 | 조치(재확인 대기) |
+| RV-324 | P3 | [설정 시험의 출처·Debug](../../../crates/dot-logger/tests/tc_015_config.rs#L470) | 네트워크가 포함된 설정에 대한 출처와 비밀 비노출 계약의 검출 시험이 빠졌다 | remote feature 시험에서 혼합 출력 순번·네트워크 전용 `Derived`·비밀 비노출을 직접 단언한다 | 수용 | 조치(재확인 대기) |
 
 ### RV-321 — 처음 받은 Budget의 동작이 함께 바뀐다
 
@@ -63,3 +63,13 @@
 ### 처리담당 (개발 세션)
 
 각 지적의 조치 내용, 변경 커밋 및 검증 근거를 기록한다.
+
+**1차 조치(2026-12-03, 개발 세션):** 4건 모두 수용. 코드·시험은 S1 조치 커밋, 계약은 [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3) 「선언과 대입」 표에 반영.
+
+| RV | 조치 | 검증 |
+|---|---|---|
+| RV-321 | 처음 받은 budget은 준 그대로 보관하고 그다음부터 병합(`merge_budget`). `Budget::default()` 하나만 주면 지금처럼 0 성능값 → `InvalidBudget`. 계약·CHANGELOG에 「첫 budget은 그대로」 명시 | 새 시험 `the_first_budget_is_kept_as_given`(코드·설정 양쪽, 뒤 병합이 기반을 바꾸지 않음). 수정을 되돌린 빌드에서 실패 |
+| RV-322 | 미등록 판정과 정책·quota 대입을 사용자 등록 범위(`self.channels`·`self.writers` 길이)로 한정. tracing 채널·내부 writer는 중복 검사에만 들어가고 설정 대입은 `Undeclared`. 출처에는 tracing 채널(정책 `Default`)만, 내부 writer는 없음 | 새 시험 `the_tracing_channel_and_writer_are_code_only`(`tracing-adapter`: 내부 writer quota·tracing 토픽 정책 → `Undeclared`, 출처, 사용자 이름 충돌 `Duplicate`). 수정을 되돌린 빌드에서 실패 |
+| RV-323 | f9: 1.5 s 휴지 직후 즉시 상태 단언 삭제. 3 s 안에 `Running` **이고** `since_sync < 500 ms`인 표본을 기다린 뒤 두 조건을 다시 단언, 실패와 지연을 가르려고 `failed == false`·`failed_records == 0`을 따로 단언 | `tc_013_facade` f9 Pass |
+| RV-324 | `remote` 시험 모듈 추가: 설정의 파일 + 네트워크 혼합에서 네트워크는 파일 순번에 들지 않음(`output.file#1`), 네트워크 전용 설정의 `budget.sync_every = Derived`(`Plan.sync_every = ZERO`·`Unused`), 파일을 더하면 `Config`. 합성 토큰·TLS 표식으로 `LoggerConfig` `Debug` 비노출, 토큰 수·TLS 유무 표시 | 새 시험 3개 Pass |
+

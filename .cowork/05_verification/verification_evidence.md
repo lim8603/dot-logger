@@ -2660,4 +2660,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **CHANGELOG:** Added(설정 타입), Changed(breaking, 굵게): `budget()` 필드별 병합, 시작 오류의 이름 문제 우선.
 - **CI 흔들림 수정(같은 S1 묶음):** S0 문서 push의 run `47122013354`에서 `contracts (windows-2025, 1.85.0, 0)` 실패 — 기존 `tc_013_facade::f9_health_is_running_and_tracks_periodic_sync_per_output`가 1.5 s 쉰 뒤 **한 번 읽은** `since_sync < 500 ms`를 단언했는데 Windows 러너에서 넘었다(최근 실패 run 40개 안에 이 시험 실패는 없음, 처음 관측). 보호하려는 것은 「쉰 로거도 sync를 계속한다」이므로, 3 s 안에 `since_sync < 500 ms`인 표본이 나오길 기다리는 단언으로 바꿨다(sync가 멈추면 1.5 s 넘게 늙어 시간 초과로 실패). 시험만 변경.
 - **회귀(1.85.0):** 워크스페이스 all-features **875 Pass**·5 ignored.
+- **REV-088 1차 조치(RV-321~324):** 첫 budget은 준 그대로 보관(`Budget::default()` 단독은 지금처럼 `InvalidBudget`), 설정 대입은 사용자 등록만(tracing 채널·내부 writer는 `Undeclared`), f9는 `Running` + 새 sync 표본을 함께 기다림·실패는 따로 단언, `remote` 시험 3개(혼합 출력 순번·네트워크 전용 `Derived`·`Debug` 비밀 비노출). 새 시험 5개(`tc_015_config` 30개), RV-321·322 수정을 되돌린 빌드에서 각 시험 실패 확인. 두 Rust 각 **880 Pass**·5 ignored, Clippy(두 Rust, no-default·remote·tracing-adapter), 표면 45/60 변화 없음.
 - **CI:** S1 리뷰 뒤 push에서 기록.

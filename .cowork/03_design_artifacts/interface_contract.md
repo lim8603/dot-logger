@@ -1643,10 +1643,10 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 출력 | — | 코드 `file_output*`·`network_output`, `config()`의 출력 목록 | 아래 「출력」 |
 | 채널 | `channel::<T>(topic)`·`channel_with::<T>(topic, ..)`. 같은 토픽 두 번은 기존대로 `Duplicate` | `channel_with`의 `ChannelOptions`, `config()`의 `channel(topic, ..)` | 필드 3개를 따로: **출력 선택**(생략 / 숫자 목록 / 이름 목록을 하나의 값으로), `minimum`, `important_from`. 뒤 대입이 **준 필드만** 덮는다. `channel::<T>`와 `ChannelOptions::new()`는 모든 필드 생략이라 앞 값을 지우지 않는다 |
 | writer | `writer(name)`·`writer_with(name, ..)`. 같은 이름 두 번은 기존대로 `Duplicate` | `writer_with`의 quota, `config()`의 `writer_quota(name, ..)` | 명시 quota끼리는 뒤가 교체. `writer(name)`은 등록만 하고 quota를 대입하지 않는다(그래서 파일 quota 뒤에 불러도 지우지 않는다). 대입이 없으면 budget의 기본 `writer_quota` |
-| budget | — | 코드 `budget()`, `config()`의 budget | 필드별(→ 결정 2). **명시한 필드는 값이 기본값과 같아도 「설정됨」**이고, `worker_cpus(&[], ..)`(제한 해제)도 설정됨이다. 내부 표시는 비공개 |
+| budget | — | 코드 `budget()`, `config()`의 budget | 필드별(→ 결정 2). **처음 받은 budget은 준 그대로 보관**하고(`Budget::default()`의 0 성능값도 지금처럼 유지, REV-088 RV-321) 그다음부터 병합한다. **명시한 필드는 값이 기본값과 같아도 「설정됨」**이고, `worker_cpus(&[], ..)`(제한 해제)도 설정됨이다. 내부 표시는 비공개 |
 
 - 같은 `ChannelOptions` 하나에 숫자와 이름을 함께 주면 지금처럼 `InvalidOutputs`다(병합 전 판정).
-- 설정의 토픽·writer가 코드에 등록되지 않았으면 시작 거절(→ 결정 1).
+- 설정의 토픽·writer가 코드에 등록되지 않았으면 시작 거절(→ 결정 1). `tracing()`이 만드는 채널과 내부 writer(`dot-logger/tracing`)는 코드 전용이라 설정이 대입할 수 없다(`Undeclared`). 이름 중복 검사에는 그대로 들어가고, 출처에는 tracing 채널만(정책은 `Default`) 나오며 내부 writer는 나오지 않는다(REV-088 RV-322).
 
 **출력 병합(H7·Q8, RV-309·310):**
 

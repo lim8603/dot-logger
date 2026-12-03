@@ -3,8 +3,8 @@
 | 항목 | 내용 |
 |---|---|
 | 일자 / 리뷰어 | 2026-12-03 / Codex |
-| 대상 | [요청서](REV-088_REQUEST.md), 구현·시험 `660e10d`, 문서 `9f0b29e`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3) r3, [EV-154](../verification_evidence.md#ev-154) |
-| 종합 판정 | **Conditional** |
+| 대상 | [요청서](REV-088_REQUEST.md), 구현·시험 `660e10d`, 문서 `9f0b29e`, 1차 재확인 `d63fd34`·`16f0929`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3) r3, [EV-154](../verification_evidence.md#ev-154) |
+| 종합 판정 | 최초·1차 재확인 **Conditional** |
 | 상태 | **Open** |
 
 ## 1. 요약정리
@@ -39,10 +39,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-321 | P2 | [merge_budget](../../../crates/dot-logger/src/logger/mod.rs#L872), [Budget 기본값](../../../crates/dot-logger/src/logger/budget.rs#L134) | 첫 명시 budget도 `Budget::new()`에서 시작해 기존 `Budget::default()`의 코드 경로를 바꾼다 | 첫 호출의 의미를 보존하거나 변경 범위를 명시하고 회귀 시험을 추가한다 | 수용 | 조치(재확인 대기) |
-| RV-322 | P2 | [tracing 등록](../../../crates/dot-logger/src/logger/mod.rs#L1025), [출처 생성](../../../crates/dot-logger/src/logger/mod.rs#L1323) | 설정이 내부 tracing quota를 덮는데 출처에서 보이지 않는다 | 사용자 등록과 내부 등록을 구분해 설정 적용 범위를 계약에 맞춘다 | 수용 | 조치(재확인 대기) |
-| RV-323 | P3 | [f9 이후 상태 검사](../../../crates/dot-logger/tests/tc_013_facade.rs#L389) | 순간 `SyncOverdue`는 새 폴링에 도달하기 전에 여전히 실패한다 | 유휴 sync 진행과 회복 상태를 함께 기다리고 실패 상태는 별도로 검사한다 | 수용 | 조치(재확인 대기) |
-| RV-324 | P3 | [설정 시험의 출처·Debug](../../../crates/dot-logger/tests/tc_015_config.rs#L470) | 네트워크가 포함된 설정에 대한 출처와 비밀 비노출 계약의 검출 시험이 빠졌다 | remote feature 시험에서 혼합 출력 순번·네트워크 전용 `Derived`·비밀 비노출을 직접 단언한다 | 수용 | 조치(재확인 대기) |
+| RV-321 | P2 | [merge_budget](../../../crates/dot-logger/src/logger/mod.rs#L872), [Budget 기본값](../../../crates/dot-logger/src/logger/budget.rs#L134) | 첫 명시 budget도 `Budget::new()`에서 시작해 기존 `Budget::default()`의 코드 경로를 바꾼다 | 첫 호출의 의미를 보존하거나 변경 범위를 명시하고 회귀 시험을 추가한다 | 수용 | 조치(재확인 대기) |수용 | Resolved |
+| RV-322 | P2 | [tracing 등록](../../../crates/dot-logger/src/logger/mod.rs#L1025), [출처 생성](../../../crates/dot-logger/src/logger/mod.rs#L1323) | 설정이 내부 tracing quota를 덮는데 출처에서 보이지 않는다 | 사용자 등록과 내부 등록을 구분해 설정 적용 범위를 계약에 맞춘다 | 수용 | 조치(재확인 대기) |수용 | Resolved |
+| RV-323 | P3 | [f9 이후 상태 검사](../../../crates/dot-logger/tests/tc_013_facade.rs#L389) | 순간 `SyncOverdue`는 새 폴링에 도달하기 전에 여전히 실패한다 | 유휴 sync 진행과 회복 상태를 함께 기다리고 실패 상태는 별도로 검사한다 | 수용 | 조치(재확인 대기) |수용 | Resolved |
+| RV-324 | P3 | [설정 시험의 출처·Debug](../../../crates/dot-logger/tests/tc_015_config.rs#L470) | 네트워크가 포함된 설정에 대한 출처와 비밀 비노출 계약의 검출 시험이 빠졌다 | remote feature 시험에서 혼합 출력 순번·네트워크 전용 `Derived`·비밀 비노출을 직접 단언한다 | 수용 | 조치(재확인 대기) |수용 | Open |
 
 ### RV-321 — 처음 받은 Budget의 동작이 함께 바뀐다
 
@@ -73,3 +73,17 @@
 | RV-323 | f9: 1.5 s 휴지 직후 즉시 상태 단언 삭제. 3 s 안에 `Running` **이고** `since_sync < 500 ms`인 표본을 기다린 뒤 두 조건을 다시 단언, 실패와 지연을 가르려고 `failed == false`·`failed_records == 0`을 따로 단언 | `tc_013_facade` f9 Pass |
 | RV-324 | `remote` 시험 모듈 추가: 설정의 파일 + 네트워크 혼합에서 네트워크는 파일 순번에 들지 않음(`output.file#1`), 네트워크 전용 설정의 `budget.sync_every = Derived`(`Plan.sync_every = ZERO`·`Unused`), 파일을 더하면 `Config`. 합성 토큰·TLS 표식으로 `LoggerConfig` `Debug` 비노출, 토큰 수·TLS 유무 표시 | 새 시험 3개 Pass |
 
+## 5. 1차 재확인 (2026-12-03)
+
+**Conditional.** RV-321~323 조치 확인, RV-324의 TLS 바이트 비노출 단언 보완이 남았다. 추가 지적 0건, 잔여 P1 0건·P2 0건·P3 1건. Linux Rust 1.96.0 all-features에서 설정 시험 30개와 f9가 통과했다. Windows에서는 재실행하지 않았다.
+
+| RV | 판정 | 재확인 근거 |
+|---|---|---|
+| RV-321 | 조치 확인 | 첫 budget의 성능값을 유지하고 다음 호출부터 명시 필드만 덮는다. 코드와 설정 양쪽에서 기존 `InvalidBudget`을 시험한다. |
+| RV-322 | 조치 확인 | 정책·quota 대입은 사용자 등록 범위만 사용한다. 내부 이름의 중복 검사와 tracing 채널·writer의 출처 범위가 보존된다. |
+| RV-323 | 조치 확인 | 유휴 구간 뒤 `Running`과 신선한 sync를 함께 기다려 일시적인 늦음은 허용한다. sync가 멈추면 신선도 조건을 충족하지 못한다. |
+| RV-324 | 일부 조치, Open | 혼합 출력 순번, 네트워크 전용 `Derived`, 토큰 문자열 비노출은 시험한다. TLS의 `Vec<u8>`가 정수 목록으로 노출되는 경우는 현재 센티널 검사를 통과한다. |
+
+### RV-324 후속 — TLS의 실제 Debug 표현을 검사한다
+
+**[리뷰어]** [`config_debug_hides_credentials`](../../../crates/dot-logger/tests/tc_015_config.rs#L710)는 `"cert-sentinel"`·`"key-sentinel"` 문자열이 없음을 검사한다. Rust에서 `Vec<u8>`의 표준 `Debug`는 바이트를 정수 목록으로 출력하므로, 예를 들어 private key 벡터를 `debug_struct().field(...)`로 직접 출력해도 지금 단언은 성공한다. 별도 Rust 실행에서 해당 바이트 목록에 문자열 센티널이 없음을 확인했다. 인증서와 키의 바이트 벡터를 각각 `Debug`로 렌더링한 센티널도 금지하고, 의도적으로 벡터를 포맷하는 변경을 이 시험이 검출하는지 확인한다. 현재 제품 코드에서의 노출은 확인되지 않았다.

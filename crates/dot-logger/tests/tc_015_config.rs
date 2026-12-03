@@ -726,7 +726,19 @@ mod network {
         let config =
             LoggerConfig::new().network_output("net", NetworkOutput::new(server).limits(limits()));
         let text = format!("{config:?}");
-        for secret in [TOKEN, "cert-sentinel", "key-sentinel"] {
+        // As text and as the byte lists a derived `Debug` of `Vec<u8>` would
+        // print (REV-088 RV-324).
+        let cert_bytes = format!("{:?}", b"cert-sentinel".to_vec());
+        let key_bytes = format!("{:?}", b"key-sentinel".to_vec());
+        let token_bytes = format!("{:?}", TOKEN.as_bytes().to_vec());
+        for secret in [
+            TOKEN,
+            "cert-sentinel",
+            "key-sentinel",
+            &cert_bytes,
+            &key_bytes,
+            &token_bytes,
+        ] {
             assert!(!text.contains(secret), "{secret} leaked: {text}");
         }
         assert!(text.contains("\"net\""), "{text}");

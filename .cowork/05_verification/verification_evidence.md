@@ -2672,5 +2672,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **구문 위치 기대값 1건 수정:** 닫히지 않은 배열은 파서가 `[` 바로 뒤(2행 11열)를 보고한다.
 - **돌연변이(`tc_015_config_file`만):** 출력 표 금지 키 검사 끔, 비밀 파일을 한 바이트 덜 읽음, float 크기를 `InvalidValue`로, 열을 바이트로 셈, 문자열 1 MiB 상한 끔, 토큰 끝 CRLF 유지 — **6종 모두 검출**.
 - **검사:** feature `config-file` 589 Pass, `remote,config-file` 674 Pass(dot-logger만). Clippy `-D warnings`(워크스페이스 all-features 1.96.0·1.85.0, `config-file`·`remote,config-file` 두 Rust), rustdoc `-D warnings`(all-features·`config-file`), fmt. 공개 표면 45 → **47/60**(diff 확인 뒤 bless), 외부 소비자 1.96.0·1.85.0 Pass, `cargo audit` 새 경고 0. lock 새 crate 6개(`toml`·`toml_parser`·`toml_datetime`·`serde_spanned`·`toml_writer`·`winnow`).
-- **확인하지 못한 것:** 워크스페이스 전체 회귀(두 Rust)는 세션 마감 때 실행 중이라 결과 미확인 — 다음 세션 첫 작업.
+- **회귀:** 1.96.0 워크스페이스 all-features **903 Pass**·5 ignored(이전 880 + 23). 1.85.0은 마감 시 실행 중 — 결과는 아래 줄 또는 다음 세션.
 - **CI:** REV-089 뒤 push에서 기록.

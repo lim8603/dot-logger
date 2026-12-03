@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-03 / Codex |
 | 대상 | [요청서](REV-088_REQUEST.md), 구현·시험 `660e10d`, 문서 `9f0b29e`, 1차 재확인 `d63fd34`·`16f0929`, 2차 재확인 `f15f847`·`3cb58fe`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3) r3, [EV-154](../verification_evidence.md#ev-154) |
 | 종합 판정 | 최초·1차 재확인 **Conditional**, 2차 재확인 **Pass** |
-| 상태 | **Resolved**(최종 승인 대기) |
+| 상태 | **Closed**(2026-12-03, 개발 세션 수락 — RV-321~324 4건 조치 확인, 2차 재확인 Pass) |
 
 ## 1. 요약정리
 

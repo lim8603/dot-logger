@@ -3,9 +3,9 @@
 | 항목 | 내용 |
 |---|---|
 | 일자 / 리뷰어 | 2026-12-03 / Codex |
-| 대상 | [요청서](REV-088_REQUEST.md), 구현·시험 `660e10d`, 문서 `9f0b29e`, 1차 재확인 `d63fd34`·`16f0929`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3) r3, [EV-154](../verification_evidence.md#ev-154) |
-| 종합 판정 | 최초·1차 재확인 **Conditional** |
-| 상태 | **Open** |
+| 대상 | [요청서](REV-088_REQUEST.md), 구현·시험 `660e10d`, 문서 `9f0b29e`, 1차 재확인 `d63fd34`·`16f0929`, 2차 재확인 `f15f847`·`3cb58fe`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3) r3, [EV-154](../verification_evidence.md#ev-154) |
+| 종합 판정 | 최초·1차 재확인 **Conditional**, 2차 재확인 **Pass** |
+| 상태 | **Resolved**(최종 승인 대기) |
 
 ## 1. 요약정리
 
@@ -42,7 +42,7 @@
 | RV-321 | P2 | [merge_budget](../../../crates/dot-logger/src/logger/mod.rs#L872), [Budget 기본값](../../../crates/dot-logger/src/logger/budget.rs#L134) | 첫 명시 budget도 `Budget::new()`에서 시작해 기존 `Budget::default()`의 코드 경로를 바꾼다 | 첫 호출의 의미를 보존하거나 변경 범위를 명시하고 회귀 시험을 추가한다 | 수용 | 조치(재확인 대기) |수용 | Resolved |
 | RV-322 | P2 | [tracing 등록](../../../crates/dot-logger/src/logger/mod.rs#L1025), [출처 생성](../../../crates/dot-logger/src/logger/mod.rs#L1323) | 설정이 내부 tracing quota를 덮는데 출처에서 보이지 않는다 | 사용자 등록과 내부 등록을 구분해 설정 적용 범위를 계약에 맞춘다 | 수용 | 조치(재확인 대기) |수용 | Resolved |
 | RV-323 | P3 | [f9 이후 상태 검사](../../../crates/dot-logger/tests/tc_013_facade.rs#L389) | 순간 `SyncOverdue`는 새 폴링에 도달하기 전에 여전히 실패한다 | 유휴 sync 진행과 회복 상태를 함께 기다리고 실패 상태는 별도로 검사한다 | 수용 | 조치(재확인 대기) |수용 | Resolved |
-| RV-324 | P3 | [설정 시험의 출처·Debug](../../../crates/dot-logger/tests/tc_015_config.rs#L470) | 네트워크가 포함된 설정에 대한 출처와 비밀 비노출 계약의 검출 시험이 빠졌다 | remote feature 시험에서 혼합 출력 순번·네트워크 전용 `Derived`·비밀 비노출을 직접 단언한다 | 수용 | 조치(재확인 대기) |수용 | Open |
+| RV-324 | P3 | [설정 시험의 출처·Debug](../../../crates/dot-logger/tests/tc_015_config.rs#L470) | 네트워크가 포함된 설정에 대한 출처와 비밀 비노출 계약의 검출 시험이 빠졌다 | remote feature 시험에서 혼합 출력 순번·네트워크 전용 `Derived`·비밀 비노출을 직접 단언한다 | 수용 | 조치(재확인 대기) |수용 | Resolved |
 
 ### RV-321 — 처음 받은 Budget의 동작이 함께 바뀐다
 
@@ -90,3 +90,8 @@
 
 **2차 조치(2026-12-03, 개발 세션, 1차 재확인 대응 — RV-324 잔여):** `config_debug_hides_credentials`가 토큰·인증서·키를 문자열로뿐 아니라 `Vec<u8>` 표준 `Debug`가 내는 정수 목록(`format!("{:?}", bytes)`)으로도 찾는다. 검출 확인: `LoggerConfig` `Debug`에 인증서 바이트를 넣은 빌드, 키 바이트를 넣은 빌드 모두 이 시험이 실패(수정 되돌림 뒤 복구). 시험만 변경.
 
+## 6. 2차 재확인 (2026-12-03)
+
+**Pass.** RV-324 잔여 조치를 확인해 RV-321~324 전체 4건이 해소됐다. 신규 지적은 P1 0건·P2 0건·P3 0건이다.
+
+`config_debug_hides_credentials`는 토큰·인증서·키의 문자열과 표준 `Vec<u8>` 정수 목록을 각각 검사한다. 시험 코드에서 인증서와 키의 검사값이 제품 코드에 전달한 입력과 일치하는지 대조했고, 개발 세션이 각각의 바이트 노출을 넣은 빌드에서 시험 실패를 확인한 기록을 검토했다. Linux Rust 1.96.0에서 `remote` 단독 feature의 대상 시험 1개를 독립 실행해 통과했다. 이번 조치의 제품 코드 변경은 없다.

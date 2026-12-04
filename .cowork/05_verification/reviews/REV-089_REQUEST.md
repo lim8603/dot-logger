@@ -2,13 +2,13 @@
 
 | 항목 | 내용 |
 |---|---|
-| 요청 일자 / 요청자 | 2026-12-03 / lim8603(프로젝트 오너), 작성 AI 개발 세션 |
+| 요청 일자 / 요청자 | 2026-12-03 작성, 2026-12-04 전달 / lim8603(프로젝트 오너), 작성 AI 개발 세션 |
 | 받는 쪽 | 독립 리뷰 전용 세션([세션 프로토콜 §1E](../../01_cowork_protocol/session_protocol.md)) — 제품 코드·시험·스크립트·CI 수정 금지(지적만) |
-| 대상 | [TASK-051](../../04_implementation/tasks/TASK-051.md) S2: `crates/dot-logger/src/logger/config_file.rs`(새), `logger/mod.rs`(모듈·재수출), `Cargo.toml`·`crates/dot-logger/Cargo.toml`(feature `config-file`, `toml`)·`Cargo.lock`, 시험 `crates/dot-logger/tests/tc_015_config_file.rs`(새), `scripts/check-feature-matrix.py`·`.github/workflows/ci.yml`(조합 21 → 23), `tests/api-surface/logger.txt`, `CHANGELOG.md`. 계약 [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), 근거 [EV-155](../verification_evidence.md#ev-155) |
+| 대상 | [TASK-051](../../04_implementation/tasks/TASK-051.md) S2: `crates/dot-logger/src/logger/config_file.rs`(새), `logger/mod.rs`(모듈·재수출), `Cargo.toml`·`crates/dot-logger/Cargo.toml`(feature `config-file`, `toml`)·`Cargo.lock`, 시험 `crates/dot-logger/tests/tc_015_config_file.rs`(새), `scripts/check-feature-matrix.py`·`.github/workflows/ci.yml`(조합 21 → 23), `tests/api-surface/logger.txt`, `CHANGELOG.md`. **추가(2026-12-04):** `b052dae` `Cargo.lock`의 `pin-project-lite` 0.2.17 → 0.2.19(yank 해소, lock만 — Human 「권고대로」). 계약 [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), 근거 [EV-155](../verification_evidence.md#ev-155) |
 | 기준 | **로컬 main 커밋**(이 요청서를 넣은 커밋, 아직 push 안 함). `git diff origin/main..HEAD -- crates tests scripts .github Cargo.toml Cargo.lock CHANGELOG.md` |
 | 결과물 | 이 폴더에 `REV-089_TASK051_STAGE3_S2_REVIEW.md`(초기 상태 `Open`), 지적 번호는 `RV-325`부터. 형식은 [REV-088](REV-088_TASK051_STAGE3_S1_REVIEW.md)과 같게 |
 | 상태 동기화 | 리뷰 세션이 [project_state.md](../../06_evolution/project_state.md)의 미처리 리뷰·코드리뷰 현황에 REV-089를 등록한다. **커밋은 하되 push하지 않는다** |
-| 회신 | Orca 메시지로 개발 세션(`orca_session_id:0143f126-e377-47c8-962f-031ae1728d04`)에 종합 판정·P1/P2/P3 수·문서 경로·커밋을 보낸다 |
+| 회신 | Orca 메시지로 개발 세션(`orca_session_id:79852f2d-8557-4d8b-863e-d0d5701b54cf`, 2026-12-04 #001)에 종합 판정·P1/P2/P3 수·문서 경로·커밋을 보낸다 |
 
 ## 1. 무엇을 보나
 
@@ -19,7 +19,8 @@
 5. **자원:** 1 MiB 상한 아래 큰 배열·긴 문자열의 처리 비용, `entries()` 정렬, 경로 결합, `from_toml_path`의 base(`parent`가 빈 경우 `.`).
 6. **feature 경계:** `config-file`만 켠 빌드(`remote` 없음)의 `Unsupported`·사용하지 않는 코드, 행렬 스크립트 변경(조합 23개, 외부 소비자에 `toml` 금지).
 7. **공개 표면:** 45 → 47(`ConfigFileError`·`ConfigFileErrorKind`, `LoggerConfig::from_toml_path`·`from_toml_str`). `#[non_exhaustive]`, 공개 필드.
-8. **시험 검출력:** `tc_015_config_file.rs` 23개(remote 없는 빌드 20개). EV-155 돌연변이 6종 외에 살아남을 만한 변경.
+8. **yank 해소(`b052dae`):** lock 한 항목만 바뀌었는지, `cargo audit` 허용 경고가 `paste` 하나만 남는지.
+9. **시험 검출력:** `tc_015_config_file.rs` 23개(remote 없는 빌드 20개). EV-155 돌연변이 6종 외에 살아남을 만한 변경.
 
 ## 2. 읽을 것
 

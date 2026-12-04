@@ -21,7 +21,14 @@ retention = { ring = "64 MiB" }
 
 # A network output (needs the `remote` feature as well). Secrets are only
 # referenced, never written here: a token from an environment variable or a
-# file, TLS from certificate and key files.
+# file, TLS from certificate and key files. To try files and network:
+#   1. copy this file somewhere and create `logs` next to it;
+#   2. uncomment the block below and the `outputs` line of the channel (a
+#      channel without `outputs` goes to the file outputs only);
+#   3. keep the `tokens` line only with ROBOT_LOGGER_TOKEN set to a token of
+#      16 to 256 printable ASCII characters (otherwise `SecretUnavailable`);
+#   4. cargo run --locked -p dot-logger --features remote,config-file \
+#        --example config_file -- path/to/logger.toml
 #
 # [[output]]
 # name = "net"

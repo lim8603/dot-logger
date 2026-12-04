@@ -230,22 +230,46 @@ minimum = "info"
   override one by one; a writer quota replaces the earlier one.
   `LoggerBuilder::explain()` tells where each value came from. A topic or
   writer that only the file names is refused (`StartError::Undeclared`).
+- **Outputs and existing code:** a configuration without outputs keeps the
+  current list, and outputs declared in code after a replacement are
+  appended. Once a configuration replaced the outputs, a channel's final
+  selection must name them (`outputs = ["disk"]` in the file, or
+  `ChannelOptions::outputs_named`); a numeric `ChannelOptions::outputs(&[0])`
+  left from code is refused (`StartError::InvalidOutputs`) until the file or
+  code selects that channel by name.
 - **Values:** sizes are integers or `"<n> B|KiB|MiB|GiB|TiB"`, durations
   `"<n> ns|us|ms|s|min|h"`. Unknown keys are refused. A file is at most
   1 MiB. A `kind = "network"` output also needs the `remote` feature.
 - **Secrets** are referenced, never written in the file: a token
   `{ env = "VAR" }` or `{ path = "token.txt" }`, and `tls_cert_path` /
   `tls_key_path`. They are read only after the whole file passed the schema.
-- **Errors** (`ConfigFileError`) name a kind and the line and column of the
-  first problem in the file, never its text, a value, a path or a variable
-  name.
+- **Errors** (`ConfigFileError`) name a kind and, when known, a line and
+  column — never the file's text, a value, a path or a variable name.
+  Checks run in steps: reading the file (`Io`, `TooLarge`: no position),
+  parsing (`Syntax`), the schema, then the secrets. In the schema step the
+  first problem in the document is reported, except that a wrong `version`
+  comes first and a literal secret key comes first in its table; a missing
+  key is placed at the start of its table, and in an output whose `kind` is
+  wrong or unsupported only `name` is checked besides it. A secret that
+  cannot be read points at its `env`, `path` or `tls_*_path` key.
 
 [`examples/config_file.rs`](examples/config_file.rs) runs with
-[`examples/config/logger.toml`](examples/config/logger.toml), which also shows
-a network output:
+[`examples/config/logger.toml`](examples/config/logger.toml) from a temporary
+directory of its own:
 
 ```sh
 cargo run --locked -p dot-logger --features config-file --example config_file
+```
+
+The same file shows a network output in comments. To try files and network
+together, copy the file, create `logs` next to it, uncomment the network
+block and the channel's `outputs = ["disk", "net"]` line (without it the
+channel goes to the file output only), set `ROBOT_LOGGER_TOKEN` to a token
+of 16–256 printable ASCII characters if you keep the `tokens` line, and pass
+the copy with both features:
+
+```sh
+cargo run --locked -p dot-logger --features remote,config-file --example config_file -- path/to/logger.toml
 ```
 
 ## Outputs and what each guarantees

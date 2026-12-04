@@ -7,12 +7,14 @@
 //! cargo run --locked -p dot-logger --features config-file --example config_file -- my.toml
 //! ```
 //!
-//! Without an argument it copies `examples/config/logger.toml` into a new
-//! temporary directory, creates the `logs` directory that file names (a file
-//! output needs an existing directory), runs there and removes it.
-use dot_logger::logger::{EncodeError, Logger, LoggerConfig, Record, Schema};
-use std::path::PathBuf;
-use std::time::Duration;
+//! Without an argument it writes `examples/config/logger.toml` into a new
+//! temporary directory of its own, creates the `logs` directory that file
+//! names (a file output needs an existing directory), runs there and removes
+//! that directory — unless the logger may still be using it.
+use dot_logger::logger::{EncodeError, Logger, LoggerConfig, Record, Schema, Shutdown};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 struct Pose {
     x: f32,
@@ -28,28 +30,61 @@ impl Record for Pose {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let demo = std::env::args_os().nth(1).is_none().then(|| {
-        std::env::temp_dir().join(format!("dot-logger-config-file-{}", std::process::id()))
-    });
-    let path = match &demo {
-        Some(dir) => {
-            std::fs::create_dir_all(dir.join("logs"))?;
-            let path = dir.join("logger.toml");
-            std::fs::write(&path, include_str!("config/logger.toml"))?;
-            path
-        }
-        None => PathBuf::from(std::env::args_os().nth(1).unwrap_or_default()),
-    };
-    let result = run(&path);
-    if let Some(dir) = demo {
-        let _ = std::fs::remove_dir_all(dir);
-    }
-    result
+/// A directory this example created; removed on drop unless `keep`.
+struct Demo {
+    dir: PathBuf,
+    keep: bool,
 }
 
-fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-    // An error names a kind and a line and column, never the file's text.
+impl Demo {
+    /// A new directory: `create_dir` fails if anything is already there, so
+    /// an existing path is never reused (or later removed).
+    fn new() -> std::io::Result<Self> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        for attempt in 0..100 {
+            let name = format!(
+                "dot-logger-config-file-{}-{nanos}-{attempt}",
+                std::process::id()
+            );
+            let dir = std::env::temp_dir().join(name);
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(Self { dir, keep: false }),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(ErrorKind::AlreadyExists.into())
+    }
+}
+
+impl Drop for Demo {
+    fn drop(&mut self) {
+        if self.keep {
+            eprintln!("left {} (the logger may still use it)", self.dir.display());
+        } else if let Err(e) = std::fs::remove_dir_all(&self.dir) {
+            eprintln!("could not remove {}: {e}", self.dir.display());
+        }
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(path) = std::env::args_os().nth(1) {
+        return run(Path::new(&path), &mut false);
+    }
+    // Dropped on every return below, so a failed step removes what it made.
+    let mut demo = Demo::new()?;
+    std::fs::create_dir(demo.dir.join("logs"))?;
+    let path = demo.dir.join("logger.toml");
+    std::fs::write(&path, include_str!("config/logger.toml"))?;
+    run(&path, &mut demo.keep)
+}
+
+/// `in_use` is set when the logger did not finish with its directories.
+fn run(path: &Path, in_use: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
+    // An error names a kind and, when known, a line and column — never the
+    // file's text. The path is added here by the application.
     let config =
         LoggerConfig::from_toml_path(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let logger = Logger::builder()
@@ -65,7 +100,15 @@ fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         let _ = writer.try_log(pose, &Pose { x, y: 0.0 });
     }
     drop(writer);
-    match logger.shutdown(Duration::from_secs(5))? {
+    // Past the deadline the worker keeps draining: wait for it before the
+    // directory may go, and keep the directory if it never finishes.
+    *in_use = true;
+    let mut shutdown = logger.shutdown(Duration::from_secs(5))?;
+    if let Shutdown::Incomplete { pending, .. } = shutdown {
+        shutdown = pending.wait(Duration::from_secs(30))?;
+    }
+    *in_use = matches!(shutdown, Shutdown::Incomplete { .. });
+    match shutdown {
         shutdown if shutdown.is_success() => Ok(()),
         shutdown => Err(format!("records not all synchronized: {shutdown:?}").into()),
     }

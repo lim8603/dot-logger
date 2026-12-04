@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-04 / Codex |
 | 대상 | [요청서](REV-091_REQUEST.md), 로컬 `main` 기준 `git diff 272083e..7a18e0b`, S4 구현 `c2a6b55`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [ADR-018](../../03_design_artifacts/adrs/ADR-018_config_file_and_merge.md), [EV-158](../verification_evidence.md#ev-158) |
 | 종합 판정 | 최초·1차 재확인 **Conditional**, 2차 재확인 **Pass** (`6e2f22d..0769670`) |
-| 상태 | **Resolved**(2026-12-04, RV-332~335 조치 확인·2차 재확인 Pass, 최종 수락 대기) |
+| 상태 | **Closed**(2026-12-04, 개발 세션 수락 — 2026-10-31 위임에 따라, RV-332~335 4건 조치 확인, 2차 재확인 Pass) |
 
 ## 1. 요약정리 (최초 리뷰)
 

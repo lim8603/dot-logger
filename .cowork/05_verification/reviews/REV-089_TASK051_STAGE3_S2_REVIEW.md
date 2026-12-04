@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-04 / Codex |
 | 대상 | [요청서](REV-089_REQUEST.md), `git diff origin/main..HEAD`(`c5782af` → `8d9f9f8`), S2 구현 `5b88dce`, `pin-project-lite` yank 해소 `b052dae`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [EV-155](../verification_evidence.md#ev-155) |
 | 종합 판정 | 최초·1차 재확인 **Conditional** |
-| 상태 | **Open** — 개발 세션 조치 완료(RV-325~328 Resolved), 재확인 대기(2026-12-04) |
+| 상태 | **Open** — 1차 재확인 후속 조치 완료(RV-325·327), 2차 재확인 대기(2026-12-04) |
 
 ## 1. 요약정리
 
@@ -100,3 +100,16 @@ Linux Rust 1.96.0의 격리 빌드에서 all-features 대상 시험 27개, Rust 
 ### RV-327 후속 — FIFO의 열기 관측과 종료에 상한을 둔다
 
 **[리뷰어]** FIFO 읽기 열기가 반환돼도 writer 스레드가 `opened.store(true)`까지 실행했다는 보장은 없다. 회귀가 파일을 열고 바로 닫으면 시험은 `opened == false`를 볼 수 있다. 그러고 나서 writer가 종료하면 정리 단계의 두 번째 blocking open은 짝이 없어 대기한다. 별도 FIFO 실험에서 첫 open/close 직후 플래그가 `false`인 스케줄을 만들고, 두 번째 open이 외부 타임아웃까지 반환되지 않음을 확인했다. 열기 자체를 관측하는 방식으로 바꾸거나 관측과 정리를 제한 시간 안에 완료하도록 구성한다. 대조군에서 실제 열림을 확인하고, 읽지 않고 열었다 닫는 코드도 잡히는지 확인한다. [FIFO 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L822)
+
+### 처리담당 — 1차 재확인 후속 (2026-12-04)
+
+**RV-325·327 후속 모두 수용·조치, 2차 재확인 요청.** 근거 [EV-156](../verification_evidence.md#ev-156) 「1차 재확인 후속」, 커밋 `44a4e06`.
+
+| RV | 조치 |
+|---|---|
+| RV-325 | 배타 키가 함께 있어도 각 값을 검사한다 — `retention`의 `ring`·`continuous`는 두 크기를, 토큰의 `env`·`path`는 두 참조의 스키마(문자열·상대 경로, 비밀 읽기 없음)를 검사하고 배타 위반(뒤쪽 키 위치)과 위치로 비교. `kind`가 틀리거나 `Unsupported`일 때 공통 키 `name`은 다른 종류와 같이 `need`로 검사한다 — **결정: 빠지면 표 시작의 `MissingKey`라 `kind` 오류보다 먼저**(「빠진 키는 표 시작」 규칙을 그대로 적용). API §25.3 오류 순서 행에 적었다. 시험: `retention = { ring = false, continuous = 1 }` → `ring` 값 `Type`, `{ env = false, path = .. }` → `env` 값 `Type`, 둘 다 유효하면 `path` 키 `InvalidValue`, 틀린 `kind`에 `name` 타입 오류/누락/유효 3가지, `remote` 없는 `kind = "network"`에 `name` 타입 오류/누락. 이 시험들은 직전 구현(`2a76b0c`)에서 실패함을 확인(all-features 2개, `config-file`만 2개) |
+| RV-327 | FIFO 시험을 플래그 없는 방식으로 바꿨다. FIFO에 쓰는 쪽을 두지 않아, 읽기 열기는 쓰는 쪽이 올 때까지 막힌다. 스키마 오류 문서는 로드가 제한 시간(10 s) 안에 돌아오면 열지 않은 것이다 — 열었다 바로 닫는 코드도 열기에서 막히므로 잡힌다(돌연변이 M3 「스키마 단계에서 열고 버림」 검출, 막히면 비차단 쓰기 열기로 풀고 실패). 돌아온 뒤 비차단 쓰기 열기가 실패함(읽는 쪽 없음)도 확인. 대조군(유효 문서)은 로드 스레드가 열기에서 기다리는 것을 비차단 쓰기 열기의 성공으로 보고(읽는 쪽이 있을 때만 성공), 토큰을 써서 로드 성공까지 확인. 모든 대기에 10 s 상한, 정리에서 막히는 열기 없음. Linux·macOS(`O_NONBLOCK` 값 분기), 50회 반복 0 실패 |
+
+**참고 — 리뷰어가 본 공유 target 실패:** 개발 세션의 돌연변이 스크립트가 원본을 복원하면서 수정 시각을 돌연변이 빌드보다 앞으로 되돌려, `-p dot-logger --all-features` 산출물이 돌연변이(M6) 빌드로 남아 있었다(워크스페이스 회귀는 feature 통합이 달라 따로 빌드되어 영향 없음). 스크립트가 복원 뒤 수정 시각을 갱신하도록 고쳤고, 소스를 갱신해 다시 빌드했다.
+
+**검사:** 1.96.0·1.85.0 워크스페이스 all-features 각 **908 Pass**·5 ignored(새 시험 1개 `network::exclusive_token_keys_check_their_values_first`, 나머지는 기존 시험 보강). 대상 시험 all-features 28개·`config-file`만 21개, 20회 반복 0 실패. Clippy `-D warnings` `--all-targets` 6조합 경고 0, fmt. 돌연변이 7종 다시 모두 검출(수정 시각 갱신 뒤).

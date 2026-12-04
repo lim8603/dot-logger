@@ -2685,4 +2685,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **돌연변이(7종 모두 검출):** 채널·writer 상한 +1, 출력 이름 상한 +1, 스키마 단계에서 토큰 파일 열기, `LoggerConfig` `Debug`에 TLS 바이트, 같은 곳에 토큰 값, 모르는 키 즉시 반환, 참조 위치를 값으로.
 - **검사:** Clippy `-D warnings` 워크스페이스 `--all-targets`(all-features·`config-file`·`remote,config-file`, 1.96.0·1.85.0 — 6조합 경고 0), rustdoc `-D warnings` all-features, fmt, 통합 표면 47/60·NFR-008 Pass. `tc_015_config_accept`(S3, 미커밋)는 이 회귀에서 빼 둠.
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **907 Pass**·5 ignored(이전 903 + 4).
+- **1차 재확인 후속(`44a4e06`):** 배타 키(`ring`·`continuous`, 토큰 `env`·`path`)도 각 값을 먼저 검사, 틀린 `kind`·`Unsupported` 옆의 `name`은 누락이면 표 시작 `MissingKey`. FIFO 시험은 쓰는 쪽 없이 열기가 막히는 방식(모든 대기 10 s 상한, 대조군은 비차단 쓰기 열기로 열림 확인, 50회 반복 0 실패). 새 시험은 `2a76b0c` 구현에서 실패 확인. 대상 시험 all-features 28·`config-file`만 21. 돌연변이 7종 재검출 — 처음 돌릴 때 스크립트가 원본 복원으로 수정 시각을 되돌려 `-p dot-logger --all-features` 산출물에 돌연변이 빌드가 남았던 것을 고침(워크스페이스 회귀는 따로 빌드되어 영향 없음). 회귀 두 Rust 각 **908 Pass**·5 ignored.
 - **CI:** REV-089 재확인 뒤 push에서 기록.

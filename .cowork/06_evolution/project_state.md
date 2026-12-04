@@ -70,7 +70,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | TASK-048 | MS-013 단계 0(골든·spike·H6) | AI | Done | 2026-11-29 | S1 골든 Done(EV-137)·S2 spike ①②⑤ 합격(EV-139) ·F1 A안 승인·S3(EV-140)·S4(EV-141) 합격·S5(EV-142·143)·S6 Done, REV-084 Closed(10건) → 완료. G0 승인(2026-11-29) |
 | TASK-049 | MS-013 단계 1(core 복사 observer) | AI | Done | 2026-11-29 | 완료: REV-085 Closed(13건), CI `e806590` 19/19, [EV-144](../05_verification/verification_evidence.md#ev-144)~[146](../05_verification/verification_evidence.md#ev-146) |
 | TASK-050 | MS-013 단계 2(네트워크 출력·회계·종료) | AI | Done | 2026-12-03 | 완료: REV-086 Closed(16건), CI `18f989f` 19/19, [EV-147](../05_verification/verification_evidence.md#ev-147)~[153](../05_verification/verification_evidence.md#ev-153). FR-021 runtime·TLS 측정 공개는 TASK-053 |
-| TASK-051 | MS-013 단계 3(설정 타입·옵션 파일) | AI | In Progress | 2026-12-04 | S0·S1 Done, S2 REV-089 Closed → S1 CI 초록 확인 뒤 push → S3(시험 작성됨, stash) |
+| TASK-051 | MS-013 단계 3(설정 타입·옵션 파일) | AI | In Progress | 2026-12-04 | S0·S1 Done, S2 REV-089 Closed → 브랜치 CI·push, S3 구현(로컬 `4d3dd63`, EV-157) → REV-090 → S4 |
 | TASK-052~054 | MS-013 단계 4~6(스위치·wire → 처리량 공개 → DB 게이트) | AI | Planned | 2026-12-03 | 스텝·일정은 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록) |
 | TASK-043 | RT용 미룬 서식 로그 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |
 | TASK-044 | `Record` derive 또는 prost 연동 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |

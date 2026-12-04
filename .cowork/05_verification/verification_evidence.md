@@ -2687,3 +2687,16 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **907 Pass**·5 ignored(이전 903 + 4).
 - **1차 재확인 후속(`44a4e06`):** 배타 키(`ring`·`continuous`, 토큰 `env`·`path`)도 각 값을 먼저 검사, 틀린 `kind`·`Unsupported` 옆의 `name`은 누락이면 표 시작 `MissingKey`. FIFO 시험은 쓰는 쪽 없이 열기가 막히는 방식(모든 대기 10 s 상한, 대조군은 비차단 쓰기 열기로 열림 확인, 50회 반복 0 실패). 새 시험은 `2a76b0c` 구현에서 실패 확인. 대상 시험 all-features 28·`config-file`만 21. 돌연변이 7종 재검출 — 처음 돌릴 때 스크립트가 원본 복원으로 수정 시각을 되돌려 `-p dot-logger --all-features` 산출물에 돌연변이 빌드가 남았던 것을 고침(워크스페이스 회귀는 따로 빌드되어 영향 없음). 회귀 두 Rust 각 **908 Pass**·5 ignored.
 - **CI:** REV-089 재확인 뒤 push에서 기록.
+
+<a id="ev-157"></a>
+### EV-157 — TASK-051 S3: 같은 앱 + 옵션 파일 3개 수락(FR-020)
+
+- **대상:** 로컬 커밋 `4d3dd63`(2026-12-04 #001, S2 `d721560` 위). 시험 `crates/dot-logger/tests/tc_015_config_accept.rs`(새), 옵션 파일 `tests/fixtures/config/{file_only,network_only,mixed}.toml`(새). 제품 코드 변경 없음.
+- **방식:** `app(path)` 하나가 채널 타입(`pose`·`status`)과 writer `w`만 선언하고 `LoggerConfig::from_toml_path`로 나머지를 받는다. 파일만 바꿔 시작 → 채널마다 32건 → `shutdown(5 s)`. 출력 디렉터리 `logs`는 배포가 만든다(파일 출력은 기존 디렉터리가 필요 — 코드와 같음, 첫 실행에서 `Io(NotFound)`로 확인).
+- **판정(remote + config-file):** 파일만 — 디렉터리 1·리스너 없음·records/assigned/complete 64/64/64·파일 생김. 네트워크만 — 디렉터리 0·리스너 있음·64/0/0·디스크 기록 0. 혼합(`pose` → disk + net, `status` → net) — 디렉터리 1·리스너·64/32/32·파일 생김. 세 파일 모두 같은 구성을 코드로 쓴 `LoggerConfig`와 `Plan` 같음.
+- **remote 없이(config-file만):** 같은 `app()`에서 파일만은 시작·종료 성공, 네트워크만·혼합은 `ConfigFileErrorKind::Unsupported`, 디스크 기록 0.
+- **feature 조합 4종:** 없음·`remote`(시험 파일 컴파일 제외, 0개 Pass), `config-file`(2 Pass), `remote,config-file`(4 Pass), all-features 4 Pass. 1.96.0·1.85.0 모두.
+- **검출력:** 혼합 파일의 `status`를 `["disk", "net"]`로 바꾸면 혼합 회계(64/64/64)와 `Plan` 비교 2개가 실패.
+- **검사:** Clippy `-D warnings`(`config-file`·`remote,config-file`, 두 Rust), fmt. 임시 디렉터리 잔여 0.
+- **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **912 Pass**·5 ignored(S2 908 + 4).
+- **리뷰:** [REV-090](reviews/REV-090_REQUEST.md) 요청. **CI:** 리뷰 뒤 push에서 기록.

@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-04 / Codex |
 | 대상 | [요청서](REV-089_REQUEST.md), `git diff origin/main..HEAD`(`c5782af` → `8d9f9f8`), S2 구현 `5b88dce`, `pin-project-lite` yank 해소 `b052dae`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [EV-155](../verification_evidence.md#ev-155) |
-| 종합 판정 | 최초·1차 재확인 **Conditional** |
-| 상태 | **Open** — 1차 재확인 후속 조치 완료(RV-325·327), 2차 재확인 대기(2026-12-04) |
+| 종합 판정 | 최초·1차 재확인 **Conditional**, 2차 재확인 **Pass** |
+| 상태 | **Resolved** — RV-325~328 조치 확인, Human 최종 승인 대기(2026-12-04) |
 
 ## 1. 요약정리
 
@@ -42,9 +42,9 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-325 | P2 | [필드 검사](../../../crates/dot-logger/src/logger/config_file.rs#L236), [최상위 순회](../../../crates/dot-logger/src/logger/config_file.rs#L440), [batching](../../../crates/dot-logger/src/logger/config_file.rs#L537) | span 정렬 뒤에도 뒤쪽 키 오류와 값 오류를 먼저 반환한다 | 예외 우선순위를 유지하면서 문서의 첫 스키마 오류를 선택하고 동시 오류를 시험한다 | 수용 — 조치 | Open(1차 재확인) |
+| RV-325 | P2 | [필드 검사](../../../crates/dot-logger/src/logger/config_file.rs#L236), [최상위 순회](../../../crates/dot-logger/src/logger/config_file.rs#L440), [batching](../../../crates/dot-logger/src/logger/config_file.rs#L537) | span 정렬 뒤에도 뒤쪽 키 오류와 값 오류를 먼저 반환한다 | 예외 우선순위를 유지하면서 문서의 첫 스키마 오류를 선택하고 동시 오류를 시험한다 | 수용 — 조치 | Resolved |
 | RV-326 | P3 | [참조 위치](../../../crates/dot-logger/src/logger/config_file.rs#L737), [TLS 진단](../../../crates/dot-logger/src/logger/config_file.rs#L832), [비밀 계약](../../03_design_artifacts/interface_contract.md#L1715) | 참조 값의 열을 보고하며 빈 TLS 키에는 인증서 위치를 보고한다 | 실패한 참조 키의 span을 보관하고 인증서와 키의 내용을 각각 검사한다 | 수용 — 조치 | Resolved |
-| RV-327 | P3 | [비노출 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L431), [비밀 읽기 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L535), [환경 변수 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L601) | 실제 비밀 파일 열기 여부와 파일에서 읽어들인 자격 증명의 비노출을 직접 확인하지 않는다 | 합성 자격 증명과 파일 열기 관측을 사용하고 환경 변수를 시험 프로세스에 고정한다 | 수용 — 조치 | Open(1차 재확인) |
+| RV-327 | P3 | [비노출 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L431), [비밀 읽기 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L535), [환경 변수 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L601) | 실제 비밀 파일 열기 여부와 파일에서 읽어들인 자격 증명의 비노출을 직접 확인하지 않는다 | 합성 자격 증명과 파일 열기 관측을 사용하고 환경 변수를 시험 프로세스에 고정한다 | 수용 — 조치 | Resolved |
 | RV-328 | P3 | [개수 상한 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L338), [개수 상한 계약](../../03_design_artifacts/interface_contract.md#L1707) | 채널·writer의 4,096개와 채널 출력 이름의 64개 상한을 제거해도 기존 시험이 통과할 수 있다 | 세 상한에 대해 경계 안팎을 각각 검사한다 | 수용 — 조치 | Resolved |
 
 ### RV-325 — 문서에서 앞선 스키마 오류가 뒤쪽 오류에 가려진다
@@ -113,3 +113,14 @@ Linux Rust 1.96.0의 격리 빌드에서 all-features 대상 시험 27개, Rust 
 **참고 — 리뷰어가 본 공유 target 실패:** 개발 세션의 돌연변이 스크립트가 원본을 복원하면서 수정 시각을 돌연변이 빌드보다 앞으로 되돌려, `-p dot-logger --all-features` 산출물이 돌연변이(M6) 빌드로 남아 있었다(워크스페이스 회귀는 feature 통합이 달라 따로 빌드되어 영향 없음). 스크립트가 복원 뒤 수정 시각을 갱신하도록 고쳤고, 소스를 갱신해 다시 빌드했다.
 
 **검사:** 1.96.0·1.85.0 워크스페이스 all-features 각 **908 Pass**·5 ignored(새 시험 1개 `network::exclusive_token_keys_check_their_values_first`, 나머지는 기존 시험 보강). 대상 시험 all-features 28개·`config-file`만 21개, 20회 반복 0 실패. Clippy `-D warnings` `--all-targets` 6조합 경고 0, fmt. 돌연변이 7종 다시 모두 검출(수정 시각 갱신 뒤).
+
+## 6. 2차 재확인 (2026-12-04)
+
+**Pass.** `233b682..d328c56`에서 RV-325·327 후속 조치를 확인해 RV-325~328 네 건이 모두 해소됐다. 신규·잔여 모두 **P1 0건·P2 0건·P3 0건**이다.
+
+| RV | 판정 | 재확인 근거 |
+|---|---|---|
+| RV-325 | 조치 확인 | 배타 키를 둘 다 썼을 때 보존 정책의 두 크기와 토큰의 두 참조 값도 검사한다. 앞쪽 값의 타입 오류가 뒤쪽 배타 위반보다 먼저 반환된다. 틀린 `kind`나 `Unsupported`와 함께 `name`이 빠지면 표 시작의 `MissingKey`를 반환한다. `name`이 있으면 해당 값의 오류와 `kind` 오류의 위치를 비교한다. 코드·시험·API §25.3이 일치한다. |
+| RV-327 | 조치 확인 | 오류 문서에는 쓰는 쪽을 두지 않아 읽기 열기에서 대기하는 회귀를 시간 제한으로 검출한다. 대조군은 비차단 쓰기 열기에 성공하고 토큰을 쓴 뒤 로드 성공을 확인한다. 이전 플래그 경쟁과 정리 단계의 blocking open이 사라졌다. |
+
+Linux에서 Rust 1.96.0 격리 빌드의 all-features 대상 시험 28개와 Rust 1.85.0의 `config-file` 단독 대상 시험 21개가 통과했다. 격리 바이너리에서 FIFO 시험을 50회 반복해 모두 통과했고, 포맷과 diff 공백 검사도 통과했다. 두 Rust의 워크스페이스 전체 908개 통과와 돌연변이 7종 검출은 개발 세션의 [EV-156](../verification_evidence.md#ev-156) 기록을 대조했다. macOS·Windows는 독립 실행 범위 밖이다.

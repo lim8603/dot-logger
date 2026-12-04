@@ -1,0 +1,68 @@
+# REV-089 — TASK-051 단계 3 S2 TOML 옵션 파일 독립 리뷰
+
+| 항목 | 내용 |
+|---|---|
+| 일자 / 리뷰어 | 2026-12-04 / Codex |
+| 대상 | [요청서](REV-089_REQUEST.md), `git diff origin/main..HEAD`(`c5782af` → `8d9f9f8`), S2 구현 `5b88dce`, `pin-project-lite` yank 해소 `b052dae`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [EV-155](../verification_evidence.md#ev-155) |
+| 종합 판정 | **Conditional** |
+| 상태 | **Open** |
+
+## 1. 요약정리
+
+**P1 0건, P2 1건, P3 3건.** 동시에 잘못된 값이 있으면 문서에서 뒤에 나온 오류가 먼저 보고될 수 있다. 비밀 참조 오류는 키 대신 값의 열을 가리키며, 빈 TLS 키를 인증서 오류 위치에 표시한다. 비밀 읽기의 부작용·비노출과 일부 개수 상한을 고정할 회귀 시험이 필요하다.
+
+| 확인 | 결과 |
+|---|---|
+| 독립 시험 | Linux의 Rust 1.85.0·1.96.0 각각에서 `tc_015_config_file` all-features 23개, `--no-default-features --features config-file` 20개 통과. `cargo fmt --all --check`와 기준 diff의 `git diff --check` 통과. 워크스페이스 전체 회귀는 EV-155 기록을 확인했다. 23개 조합 전체 및 Windows·macOS CI는 독립 실행 범위 밖이다. |
+| 스키마·RT | 필수·기본·짝 조건과 기존 setter 대응, 정수 기수·구분자, 값 문법과 대상 타입, 파일의 상대 경로 기준, 13개 오류와 UTF-8·CRLF 위치를 대조했다. 1 MiB 상한 안에서 전체 파싱 후 표의 키를 span으로 정렬한다. 파서의 기본 깊이 제한을 유지한다. TOML 읽기·파싱·비밀 I/O는 설정을 만드는 시작 전 경로에 있다. |
+| 비밀 | 버전 및 전체 스키마 검사 뒤에만 비밀을 읽는다. Linux에서 합성 비밀 파일을 감시해 뒤쪽 스키마 오류가 있을 때 파일을 열지 않고, 같은 문서에서 오류를 제거하면 파일을 여는 것을 확인했다. 토큰 파일 259바이트 읽기, 258 초과 선거절, 개행 하나 제거, TLS 파일별 64 KiB 상한, 참조별 오류 분류를 대조했다. 오류와 설정의 포맷 경로에서 토큰 값·TLS 바이트·비밀 참조의 노출은 발견하지 못했다. |
+| 의존성·표면 | `DeTable` 사용은 위치와 분류 제어에 적합하다. `toml`은 `std`·`parse`만 활성화되며 새 lock 항목 6개 중 `toml_writer`는 해당 빌드 트리에 없다. 두 소비자의 normal/build 의존 트리에 `toml`이 없다. 기존 조합을 포함해 CI 설정은 23개다. 통합 표면 검사 47/60, 스냅샷·레시피 5개·NFR-008 통과. 기존 rustdoc 링크 경고가 출력됐다. |
+| yank 해소 | `b052dae`는 `Cargo.lock`의 `pin-project-lite` 버전과 checksum만 변경한다(0.2.17 → 0.2.19). 기준 lock으로 실행한 `cargo audit`는 종료 코드 0이며 기존 `paste 1.0.15`의 유지보수 중단 경고 한 건만 남았다. |
+
+## 2. 파일 변경표
+
+| 구분 | 파일 | 내용 |
+|---|---|---|
+| 생성 | 이 리뷰 문서 | 최초 판정과 지적 |
+| 수정 | [project_state.md](../../06_evolution/project_state.md) | REV-089 Open 등록 |
+| 검토 | [config_file.rs](../../../crates/dot-logger/src/logger/config_file.rs), [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs), [config.rs](../../../crates/dot-logger/src/logger/config.rs), [remote/types.rs](../../../crates/dot-logger/src/adapters/remote/types.rs) | 로더, 공개 재수출과 기존 설정·자격 증명 타입의 연결 |
+| 검토 | [워크스페이스 manifest](../../../Cargo.toml), [dot-logger manifest](../../../crates/dot-logger/Cargo.toml), [Cargo.lock](../../../Cargo.lock), [행렬 스크립트](../../../scripts/check-feature-matrix.py), [CI](../../../.github/workflows/ci.yml) | `config-file` 경계, MSRV, 의존성, yank 해소 |
+| 검토 | [설정 파일 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs), [공개 표면](../../../tests/api-surface/logger.txt), [CHANGELOG](../../../CHANGELOG.md), [TASK-051](../../04_implementation/tasks/TASK-051.md) | 검출력, 공개 타입·메서드, 변경 안내와 작업 범위 |
+
+## 3. 클래스(타입) 변경표
+
+| 대상 diff | 파일 | 타입 | 역할 |
+|---|---|---|---|
+| 추가 | `logger/config_file.rs` | `ConfigFileError`, `ConfigFileErrorKind` | `#[non_exhaustive]` 공개 진단 타입. kind와 선택적 위치를 반환한다. |
+| 수정 | `logger/config_file.rs`, `logger/mod.rs` | `LoggerConfig` | `config-file` 조건에서 `from_toml_path`·`from_toml_str` 추가. 오류 타입을 facade에서 재수출한다. |
+| 추가 | `logger/config_file.rs` | `Fail`, `Fields`, `Schema`, `Output` | 내부 진단 위치, 스키마 검사, 검증된 설정과 비밀 참조 보관 |
+| 추가 | `logger/config_file.rs` | `network::Network`, `network::Source`, `network::Reference` | `remote` 조건에서 네트워크 스키마와 비밀 읽기 단계를 연결한다. |
+
+## 4. 리뷰 포인트
+
+| ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
+|---|---|---|---|---|---|---|
+| RV-325 | P2 | [필드 검사](../../../crates/dot-logger/src/logger/config_file.rs#L236), [최상위 순회](../../../crates/dot-logger/src/logger/config_file.rs#L440), [batching](../../../crates/dot-logger/src/logger/config_file.rs#L537) | span 정렬 뒤에도 뒤쪽 키 오류와 값 오류를 먼저 반환한다 | 예외 우선순위를 유지하면서 문서의 첫 스키마 오류를 선택하고 동시 오류를 시험한다 | — | Open |
+| RV-326 | P3 | [참조 위치](../../../crates/dot-logger/src/logger/config_file.rs#L737), [TLS 진단](../../../crates/dot-logger/src/logger/config_file.rs#L832), [비밀 계약](../../03_design_artifacts/interface_contract.md#L1715) | 참조 값의 열을 보고하며 빈 TLS 키에는 인증서 위치를 보고한다 | 실패한 참조 키의 span을 보관하고 인증서와 키의 내용을 각각 검사한다 | — | Open |
+| RV-327 | P3 | [비노출 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L431), [비밀 읽기 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L535), [환경 변수 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L601) | 실제 비밀 파일 열기 여부와 파일에서 읽어들인 자격 증명의 비노출을 직접 확인하지 않는다 | 합성 자격 증명과 파일 열기 관측을 사용하고 환경 변수를 시험 프로세스에 고정한다 | — | Open |
+| RV-328 | P3 | [개수 상한 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L338), [개수 상한 계약](../../03_design_artifacts/interface_contract.md#L1707) | 채널·writer의 4,096개와 채널 출력 이름의 64개 상한을 제거해도 기존 시험이 통과할 수 있다 | 세 상한에 대해 경계 안팎을 각각 검사한다 | — | Open |
+
+### RV-325 — 문서에서 앞선 스키마 오류가 뒤쪽 오류에 가려진다
+
+**[리뷰어]** `Fields::read`는 같은 표의 키를 span 순으로 정렬하지만 모든 모르는 키를 값 검사보다 먼저 처리한다. `version = 1` 다음에 `budget = false`, `bogus = 1`을 두면 2행의 `Type` 대신 3행 1열의 `UnknownKey`가 반환된다. `batching = { wait = 1, records = -1 }`은 `records`를 먼저 읽어 3행 34열의 `InvalidValue`를 반환한다. `wait`의 `Type`은 3행 21열이다. 배열도 동일한 문제를 일으킨다. 첫 `[[output]]`은 유효하고 `[budget]`의 `memory = false` 다음에 두 번째 `[[output]]`의 `kind = 'bad'`를 두면, 로더는 배열을 한 번에 처리해 8행의 `Type`보다 10행 8열의 `InvalidValue`를 먼저 반환한다. 세 경우 모두 공개 로더 호출에서 재현했다. 버전 우선과 같은 표의 금지 키 우선을 유지하면서 값·하위 표·배열 원소의 오류 후보에 실제 문서 위치를 적용한다. [API §25.3](../../03_design_artifacts/interface_contract.md#L1615)
+
+### RV-326 — 비밀 오류가 참조 키를 가리키지 않는다
+
+**[리뷰어]** `Reference::at`은 `at(value)`로 저장된다. `tokens = [{ path = "absent", permission = "read" }]`에서 없는 파일은 `path`의 13열 대신 값의 20열에서 `SecretUnavailable`을 반환한다. 같은 형식의 `env` 행도 13열 대신 19열을 반환한다. TLS에서는 비어 있지 않은 인증서 파일과 빈 키 파일을 두었을 때 `TlsIdentity::new`의 실패를 인증서 값 위치로 변환해, 키가 있는 7행 1열 대신 인증서가 있는 6행 17열을 보고한다. 키 span은 `entries()`에서 이미 확보한다. 외부 비밀을 읽는 단계에서 해당 키 span을 보존하고 TLS 인증서·키의 빈 값과 초과 크기를 각 키 위치로 시험한다. [API §25.3](../../03_design_artifacts/interface_contract.md#L1715)
+
+### RV-327 — 비밀 읽기 부작용과 비노출을 직접 시험한다
+
+**[리뷰어]** 뒤쪽 스키마 오류 시험은 반환된 `UnknownKey`만 본다. 구현이 비밀 파일을 먼저 열고 그 결과를 보류했다가 스키마 오류를 반환해도 통과할 수 있다. 정상 입력에서 파일이 열리는 대조군과 함께, 스키마가 잘못된 경우에 열기 자체가 없음을 시험한다. 비노출 시험의 센티널은 일반 스키마 오류에만 들어간다. `SecretUnavailable`에서 참조 경로·환경 변수 이름이 `Display`·`Debug`·`source()`에 나타나는지, 파일 로드로 성공한 구성에서 토큰·TLS 및 참조가 `LoggerConfig`와 `PlanSources`에 나타나는지 직접 확인한다. TLS에는 RV-324와 같이 바이트의 정수 목록도 검사한다. 환경 변수 성공 시험은 `CARGO_MANIFEST_DIR`의 길이·공백에 따라 실패 분기만 검사할 수 있으므로, 시험 자식 프로세스에 유효한 합성 토큰을 설정한다. 현재 구현에서는 파일 열기 순서의 위반이나 비노출 위반을 발견하지 못했다. [API §25.3 시험 계획](../../03_design_artifacts/interface_contract.md#L1733)
+
+### RV-328 — 채널·writer 및 출력 선택의 개수 상한을 회귀 시험에 넣는다
+
+**[리뷰어]** 기존 시험은 출력 65개, CPU 1,025개, 토큰 17개를 거절하는지 확인한다. 채널 표와 writer 표 각각의 개수 검사 및 채널 `outputs` 상한에는 대응하는 시험이 없다. 독립 호출에서 채널·writer 각각 4,096개와 출력 이름 64개가 로드되고, 각각 한 항목을 더하면 `InvalidValue`가 반환되는 것을 확인했다. 이 입력들을 경계 시험으로 옮겨 해당 상한을 올리거나 제거하는 변경을 검출한다. [API §25.3 개수 상한](../../03_design_artifacts/interface_contract.md#L1707)
+
+### 처리담당 (개발 세션)
+
+각 지적의 판정, 조치 내용, 변경 커밋 및 검증 근거를 기록한다.

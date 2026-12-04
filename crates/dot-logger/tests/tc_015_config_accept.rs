@@ -9,24 +9,47 @@
 //! file-only one still runs, so the same code builds in all four feature
 //! combinations (none, `remote`, `config-file`, both — the first two compile
 //! this file out).
+//!
+//! Routing is checked per topic (REV-090 RV-329): the two channels carry
+//! different payloads, the closed segments are read back per topic, and the
+//! network output's final accounting counts what it observed.
 #![cfg(feature = "config-file")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use dot_logger::logger::{
-    ConfigFileError, EncodeError, Logger, LoggerBuilder, LoggerConfig, Record, Schema, Shutdown,
+    Channel, ConfigFileError, EncodeError, Logger, LoggerBuilder, LoggerConfig, Record, Schema,
+    Shutdown, Writer,
 };
+use dot_logger::storage::NativeReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PER_CHANNEL: u64 = 32;
+/// Bound on retrying a full queue, so a stuck worker fails the test instead
+/// of hanging it before `shutdown` (REV-090 RV-330).
+const LOG_DEADLINE: Duration = Duration::from_secs(10);
+
+const POSE: [u8; 8] = [b'P'; 8];
+const STATUS: [u8; 4] = [b'S'; 4];
 
 struct Pose;
 impl Record for Pose {
     const SCHEMA: Schema = Schema::new(0x504f_5345, 1, "le-i32x2");
     fn encode(&self, out: &mut [u8]) -> Result<usize, EncodeError> {
-        out.get_mut(..8).ok_or(EncodeError)?.fill(0);
+        out.get_mut(..8).ok_or(EncodeError)?.copy_from_slice(&POSE);
         Ok(8)
+    }
+}
+
+struct Status;
+impl Record for Status {
+    const SCHEMA: Schema = Schema::new(0x5354_4154, 1, "le-u32");
+    fn encode(&self, out: &mut [u8]) -> Result<usize, EncodeError> {
+        out.get_mut(..4)
+            .ok_or(EncodeError)?
+            .copy_from_slice(&STATUS);
+        Ok(4)
     }
 }
 
@@ -91,7 +114,7 @@ impl Drop for Temp {
 fn declarations() -> LoggerBuilder {
     Logger::builder()
         .channel::<Pose>("pose")
-        .channel::<Pose>("status")
+        .channel::<Status>("status")
         .writer("w")
 }
 
@@ -102,6 +125,50 @@ struct Run {
     records: u64,
     assigned: u64,
     complete: u64,
+    /// Records of each topic in the closed segments: (`pose`, `status`).
+    stored: (u64, u64),
+    /// Records the network output observed; `None` without one.
+    observed: Option<u64>,
+}
+
+/// Records per topic in the closed segments of one output directory.
+fn stored(dir: Option<&Path>) -> (u64, u64) {
+    let Some(dir) = dir else {
+        return (0, 0);
+    };
+    let (mut pose, mut status) = (0, 0);
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        assert_eq!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("mcap"),
+            "only closed segments may remain: {path:?}"
+        );
+        let bytes = std::fs::read(&path).unwrap();
+        for message in NativeReader::new(&bytes, 4096, 8).unwrap() {
+            match message.unwrap().payload {
+                payload if payload == POSE => pose += 1,
+                payload if payload == STATUS => status += 1,
+                other => panic!("unknown payload {other:?}"),
+            }
+        }
+    }
+    (pose, status)
+}
+
+/// Logs `count` records, retrying a full queue until `LOG_DEADLINE`.
+fn log_all<T: Record>(writer: &mut Writer, channel: Channel<T>, record: &T, what: &str) {
+    let begun = Instant::now();
+    for index in 0..PER_CHANNEL {
+        while let Err(error) = writer.try_log(channel, record) {
+            assert!(error.is_capacity(), "{what} #{index}: {error:?}");
+            assert!(
+                begun.elapsed() < LOG_DEADLINE,
+                "{what} #{index}: still full after {LOG_DEADLINE:?}: {error:?}"
+            );
+            std::thread::yield_now();
+        }
+    }
 }
 
 /// The application: identical for every option file.
@@ -115,27 +182,33 @@ fn app(path: &Path) -> Result<Run, ConfigFileError> {
     #[cfg(not(feature = "remote"))]
     let listening = false;
     let directories = logger.directories().len();
+    let directory = logger.directories().first().cloned();
+    let file = path.file_name().unwrap().to_string_lossy().into_owned();
     let mut writer = logger.take_writer("w").unwrap();
-    for topic in ["pose", "status"] {
-        let channel = logger.channel::<Pose>(topic).unwrap();
-        for _ in 0..PER_CHANNEL {
-            while let Err(error) = writer.try_log(channel, &Pose) {
-                assert!(error.is_capacity(), "{error:?}");
-                std::thread::yield_now();
-            }
-        }
-    }
+    let pose = logger.channel::<Pose>("pose").unwrap();
+    log_all(&mut writer, pose, &Pose, &format!("{file} pose"));
+    let status = logger.channel::<Status>("status").unwrap();
+    log_all(&mut writer, status, &Status, &format!("{file} status"));
     drop(writer);
     match logger.shutdown(Duration::from_secs(5)).unwrap() {
         Shutdown::Closed(report) => {
             assert!(report.is_success(), "{report:?}");
             let totals = report.core.totals;
+            #[cfg(feature = "remote")]
+            let observed = report
+                .network
+                .as_ref()
+                .map(|n| n.counts.observed.observed.records);
+            #[cfg(not(feature = "remote"))]
+            let observed = None;
             Ok(Run {
                 directories,
                 listening,
                 records: totals.records,
                 assigned: totals.assigned,
                 complete: totals.complete,
+                stored: stored(directory.as_deref()),
+                observed,
             })
         }
         other => panic!("{other:?}"),
@@ -153,7 +226,8 @@ fn the_file_only_file_writes_files_and_opens_no_listener() {
         (2 * PER_CHANNEL, 2 * PER_CHANNEL, 2 * PER_CHANNEL),
         "{run:?}"
     );
-    assert!(!temp.written().is_empty());
+    assert_eq!(run.stored, (PER_CHANNEL, PER_CHANNEL), "{run:?}");
+    assert_eq!(run.observed, None, "{run:?}");
 }
 
 #[cfg(not(feature = "remote"))]
@@ -195,6 +269,8 @@ mod with_remote {
             (2 * PER_CHANNEL, 0, 0),
             "{run:?}"
         );
+        // Both topics reach the network output; nothing reaches a disk.
+        assert_eq!(run.observed, Some(2 * PER_CHANNEL), "{run:?}");
         assert_eq!(temp.written(), Vec::<PathBuf>::new());
     }
 
@@ -209,7 +285,9 @@ mod with_remote {
             (2 * PER_CHANNEL, PER_CHANNEL, PER_CHANNEL),
             "{run:?}"
         );
-        assert!(!temp.written().is_empty());
+        // Per topic: only `pose` on disk, both observed by the network.
+        assert_eq!(run.stored, (PER_CHANNEL, 0), "{run:?}");
+        assert_eq!(run.observed, Some(2 * PER_CHANNEL), "{run:?}");
     }
 
     fn budget(sync: bool) -> Budget {

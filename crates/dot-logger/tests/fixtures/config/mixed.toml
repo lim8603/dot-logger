@@ -11,6 +11,8 @@ writer_quota = { small_slots = 64, small_slot_bytes = 64 }
 [[output]]
 name = "disk"
 kind = "file"
+# Relative to this file. The directory must already exist (a file output
+# does not create it, as in code): create `logs` next to this file first.
 directory = "logs"
 retention = { ring = "64 MiB" }
 

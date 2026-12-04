@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-04 / Codex |
 | 대상 | [요청서](REV-089_REQUEST.md), `git diff origin/main..HEAD`(`c5782af` → `8d9f9f8`), S2 구현 `5b88dce`, `pin-project-lite` yank 해소 `b052dae`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [EV-155](../verification_evidence.md#ev-155) |
 | 종합 판정 | 최초·1차 재확인 **Conditional**, 2차 재확인 **Pass** |
-| 상태 | **Resolved** — RV-325~328 조치 확인, Human 최종 승인 대기(2026-12-04) |
+| 상태 | **Closed**(2026-12-04, 개발 세션 수락 — 2026-10-31 위임에 따라, RV-325~328 4건 조치 확인, 2차 재확인 Pass) |
 
 ## 1. 요약정리
 

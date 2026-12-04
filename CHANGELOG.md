@@ -90,9 +90,13 @@ version.
   tokens, TLS file paths) and read after the whole document passed the
   schema; a literal secret is refused. Errors are `ConfigFileError`, a
   `ConfigFileErrorKind` with a line and column, and never show the text,
-  values, paths or variable names. A `network` output in a file needs the
-  `remote` feature (`Unsupported`). New dependency: `toml` 1.2.3 (parser
-  only).
+  values, paths or variable names; the error is the first one in the
+  document (a missing key at the start of its table, a secret error at the
+  key of its reference). A `network` output in a file needs the `remote`
+  feature (`Unsupported`). New dependency: `toml` 1.2.3 (parser only).
+  Example `config_file` with `examples/config/logger.toml` (TASK-051 S4):
+  one program whose outputs come from the file; a file output's directory
+  must already exist.
 
 ### Changed (breaking for direct users of the core routing types)
 

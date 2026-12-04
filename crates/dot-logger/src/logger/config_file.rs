@@ -3,10 +3,13 @@
 //! schema, then secrets — so that a document with any schema error, or an
 //! output kind this build does not support, never touches a secret.
 //!
-//! The schema is walked by hand over the spanned document: keys are taken in
-//! document order, a literal secret is reported before an unknown key of the
-//! same table, and a TOML value of the wrong kind (`Type`) is told apart from
-//! a string with wrong contents (`InvalidValue`).
+//! The schema is walked by hand over the spanned document, so the error
+//! reported is the first one in the document (REV-089): every table checks
+//! all of its keys and the error with the smallest position wins, except
+//! that the version comes first and a literal secret key comes first in its
+//! table. A missing key is placed at the start of its table. A TOML value of
+//! the wrong kind (`Type`) is told apart from a string with wrong contents
+//! (`InvalidValue`). Secret errors point at the key of the reference.
 
 use super::config::LoggerConfig;
 use super::output::OutputSpec;
@@ -184,6 +187,30 @@ impl LoggerConfig {
     /// Read a TOML option document (schema version 1, at most 1 MiB).
     /// Relative paths are relative to `base_dir`; without one they are
     /// refused ([`ConfigFileErrorKind::RelativePath`]).
+    ///
+    /// ```
+    /// use dot_logger::logger::{ConfigFileErrorKind, LoggerConfig};
+    /// use std::path::Path;
+    ///
+    /// let text = r#"
+    /// version = 1
+    /// [[output]]
+    /// name = "disk"
+    /// kind = "file"
+    /// directory = "logs"
+    /// retention = { ring = "64 MiB" }
+    /// [channel."robot/pose"]
+    /// minimum = "info"
+    /// "#;
+    /// let config = LoggerConfig::from_toml_str(text, Some(Path::new("/srv/robot")))?;
+    /// # let _ = config;
+    ///
+    /// // Errors name a kind and a position, never the text.
+    /// let error = LoggerConfig::from_toml_str("version = 1\nmemory = 1\n", None).unwrap_err();
+    /// assert_eq!(error.kind, ConfigFileErrorKind::UnknownKey);
+    /// assert_eq!((error.line, error.column), (Some(2), Some(1)));
+    /// # Ok::<(), dot_logger::logger::ConfigFileError>(())
+    /// ```
     pub fn from_toml_str(
         text: &str,
         base_dir: Option<&Path>,

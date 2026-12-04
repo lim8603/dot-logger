@@ -101,6 +101,12 @@ name = "recipe_l3_network"
 path = "../../examples/recipes/l3_network.rs"
 required-features = ["remote"]
 
+# TASK-051 S4 (API §25.3): one program, its outputs from an option file.
+[[example]]
+name = "config_file"
+path = "../../examples/config_file.rs"
+required-features = ["config-file"]
+
 # TASK-029 S4: the dot-probe style integration on the facade only.
 [[example]]
 name = "dot_probe_facade"

@@ -1,0 +1,37 @@
+# dot-logger option file (schema version 1, feature `config-file`).
+# The code registers the channel `robot/pose` and the writer `control`;
+# this file decides outputs, channel policies, writer quotas and the budget.
+# Swap the file to change where records go without rebuilding.
+version = 1
+
+[budget]
+memory = "64 MiB"
+sync_every = "20 ms"
+drop_deadline = "3 s"
+writer_quota = { small_slots = 64, small_slot_bytes = 64 }
+
+# A file output. Relative paths are relative to this file. The directory
+# must already exist (a file output does not create it, as in code): create
+# `logs` next to this file first.
+[[output]]
+name = "disk"
+kind = "file"
+directory = "logs"
+retention = { ring = "64 MiB" }
+
+# A network output (needs the `remote` feature as well). Secrets are only
+# referenced, never written here: a token from an environment variable or a
+# file, TLS from certificate and key files.
+#
+# [[output]]
+# name = "net"
+# kind = "network"
+# bind = "127.0.0.1:0"
+# tokens = [{ env = "ROBOT_LOGGER_TOKEN", permission = "read" }]
+
+[channel."robot/pose"]
+minimum = "info"
+# outputs = ["disk", "net"]   # by name; without it a channel goes to every file output
+
+[writer.control]
+quota = { small_slots = 64, small_slot_bytes = 64, important_slots = 4 }

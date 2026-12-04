@@ -78,6 +78,9 @@ def main():
     subprocess.run(cargo + ["run", "--locked", "-p", "dot-logger-api-consumer"], check=True)
     subprocess.run(cargo + ["test", "--locked", "-p", "dot-logger-rt-allocation"], check=True)
     subprocess.run(cargo + ["run", "--locked", "-p", "dot-logger", "--example", "scoped_capture"], check=True)
+    # TASK-051 S4: the option-file example runs its bundled file end to end.
+    subprocess.run(cargo + ["run", "--locked", "-p", "dot-logger", "--features", "config-file",
+                            "--example", "config_file"], check=True)
     subprocess.run(cargo + ["run", "--locked", "-p", "dot-logger-api-consumer", "--features", "remote"], check=True)
     subprocess.run(cargo + ["test", "--locked", "-p", "dot-logger-rt-allocation", "--features", "remote"], check=True)
     print(f"TC-001: shard {args.shard}: {len(combinations[shard::shards])} of {len(combinations)} "

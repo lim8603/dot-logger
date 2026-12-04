@@ -189,6 +189,65 @@ let mark = logger.mark_event()?;                          // protect [-30 s, +10
 A host application can pass a `.logger/` directory under its own project root,
 as above; the name dot-logger comes from that quiet `.logger/` folder.
 
+## Option files
+
+With the `config-file` feature, an option file can decide outputs, channel
+policies, writer quotas and the budget, so the same program writes files,
+streams over the network or both depending on the file it is given. The code
+still registers channel types and writer names:
+
+```rust
+let config = LoggerConfig::from_toml_path("robot/logger.toml")?;
+let logger = Logger::builder()
+    .channel::<Pose>("robot/pose")
+    .writer("control")
+    .config(config)          // merged with the code in call order
+    .start()?;
+```
+
+```toml
+version = 1
+
+[budget]
+memory = "64 MiB"
+sync_every = "20 ms"
+drop_deadline = "3 s"
+writer_quota = { small_slots = 64, small_slot_bytes = 64 }
+
+[[output]]
+name = "disk"
+kind = "file"
+directory = "logs"            # relative to this file; must already exist
+retention = { ring = "64 MiB" }
+
+[channel."robot/pose"]
+minimum = "info"
+```
+
+- **Merging:** `LoggerBuilder::config` can be called more than once, mixed
+  with code, in call order. A configuration with outputs replaces every
+  output declared before it; channel policy fields and budget fields
+  override one by one; a writer quota replaces the earlier one.
+  `LoggerBuilder::explain()` tells where each value came from. A topic or
+  writer that only the file names is refused (`StartError::Undeclared`).
+- **Values:** sizes are integers or `"<n> B|KiB|MiB|GiB|TiB"`, durations
+  `"<n> ns|us|ms|s|min|h"`. Unknown keys are refused. A file is at most
+  1 MiB. A `kind = "network"` output also needs the `remote` feature.
+- **Secrets** are referenced, never written in the file: a token
+  `{ env = "VAR" }` or `{ path = "token.txt" }`, and `tls_cert_path` /
+  `tls_key_path`. They are read only after the whole file passed the schema.
+- **Errors** (`ConfigFileError`) name a kind and the line and column of the
+  first problem in the file, never its text, a value, a path or a variable
+  name.
+
+[`examples/config_file.rs`](examples/config_file.rs) runs with
+[`examples/config/logger.toml`](examples/config/logger.toml), which also shows
+a network output:
+
+```sh
+cargo run --locked -p dot-logger --features config-file --example config_file
+```
+
 ## Outputs and what each guarantees
 
 A logger writes to file outputs, to one network output
@@ -281,6 +340,7 @@ No feature is enabled by default.
 | `tracing-adapter` | `tracing` and `log` input |
 | `compression-zstd` | zstd support in the MCAP dependency (dot-logger itself writes uncompressed chunks) |
 | `calibrate` | Machine calibration and JSON profiles for presets |
+| `config-file` | TOML option files for `LoggerConfig` (`toml` parser) |
 
 ## Examples
 
@@ -288,6 +348,7 @@ No feature is enabled by default.
 |---|---|
 | [`dot_probe_facade`](examples/dot_probe_facade.rs) | A robot-application integration on the default path only: `tracing` logs, 1 kHz joint telemetry and 30 Hz camera frames into files plus a gRPC server. Modeled on dot-probe, the first application that uses dot-logger |
 | [`dot_probe_*`](crates/dot-logger-client/examples) | Advanced-path integrations modeled on the same application, including InfluxDB output and a configuration before/after comparison; see the [client README](crates/dot-logger-client/README.md) |
+| [`config_file`](examples/config_file.rs) | One program whose outputs, channel policies and budget come from an option file ([`logger.toml`](examples/config/logger.toml)); `--features config-file` |
 | [`general_logs`](examples/general_logs.rs) | `tracing`/`log` input on the advanced path |
 | [`ups_simulation`](crates/dot-logger/examples/ups_simulation.rs) | Power-alarm and shutdown-deadline simulation (`--plan`, `--run DIR`) |
 | [`soak`](crates/dot-logger/examples/soak.rs) | Long-run load with resource samples, and an external power cut: alarm, then a kill 3 s later (Linux) |

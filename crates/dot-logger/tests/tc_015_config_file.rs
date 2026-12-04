@@ -353,6 +353,29 @@ fn counts_are_capped_in_files() {
         cpus.join(",")
     ));
     assert_eq!(kind(&text), Kind::InvalidValue);
+    // Channel and writer tables: 4,096 entries each (RV-328).
+    let tables = |n: usize, table: &str, body: &str| {
+        let mut text = doc("");
+        for i in 0..n {
+            text.push_str(&format!("[{table}.\"t{i}\"]\n{body}"));
+        }
+        text
+    };
+    let quota = "quota = { small_slots = 1, small_slot_bytes = 64 }\n";
+    load(&tables(4096, "channel", "")).unwrap();
+    assert_eq!(kind(&tables(4097, "channel", "")), Kind::InvalidValue);
+    load(&tables(4096, "writer", quota)).unwrap();
+    assert_eq!(kind(&tables(4097, "writer", quota)), Kind::InvalidValue);
+    // A channel's output names: 64.
+    let names = |n: usize| {
+        let list: Vec<String> = (0..n).map(|i| format!("\"o{i}\"")).collect();
+        doc(&format!(
+            "[channel.pose]\noutputs = [{}]\n",
+            list.join(", ")
+        ))
+    };
+    load(&names(64)).unwrap();
+    assert_eq!(kind(&names(65)), Kind::InvalidValue);
 }
 
 #[test]
@@ -425,6 +448,51 @@ fn positions_count_characters_and_both_line_ends() {
     assert_eq!(at(text), (Kind::Type, Some(2), Some(32)));
     let crlf = "version = 1\r\n# \u{e9}\r\nbogus = 1\r\n";
     assert_eq!(at(crlf), (Kind::UnknownKey, Some(3), Some(1)));
+}
+
+/// RV-325: the first schema error in document order is reported, whatever
+/// table, key or array item it is in (the version and a literal secret in
+/// its table still come first).
+#[test]
+fn the_first_schema_error_in_the_document_is_reported() {
+    // A value error before an unknown key of the same table.
+    assert_eq!(
+        at("version = 1\nbudget = false\nbogus = 1\n"),
+        (Kind::Type, Some(2), Some(10))
+    );
+    assert_eq!(
+        at("version = 1\n[budget]\nmemory = false\nbogus = 1\n"),
+        (Kind::Type, Some(3), Some(10))
+    );
+    // And an unknown key before a value error.
+    assert_eq!(
+        at("version = 1\n[budget]\nbogus = 1\nmemory = false\n"),
+        (Kind::UnknownKey, Some(3), Some(1))
+    );
+    // Keys of an inline table in their own order.
+    assert_eq!(
+        at("version = 1\n[budget]\nbatching = { wait = 1, records = -1 }\n"),
+        (Kind::Type, Some(3), Some(21))
+    );
+    assert_eq!(
+        at("version = 1\n[budget]\nwriter_quota = { small_slot_bytes = 1.5, small_slots = -1 }\n"),
+        (Kind::Type, Some(3), Some(37))
+    );
+    // A later item of an array of tables comes after a table between them.
+    let text = "version = 1\n[[output]]\nname = \"disk\"\nkind = \"file\"\n\
+                directory = \"logs\"\nretention = { ring = 1 }\n[budget]\nmemory = false\n\
+                [[output]]\nkind = 'bad'\n";
+    assert_eq!(at(text), (Kind::Type, Some(8), Some(10)));
+    // Channel and writer entries in document order across tables.
+    let text = "version = 1\n[channel.a]\nminimum = \"info\"\n[writer.w]\nquota = 1\n\
+                [channel.b]\nminimum = 1\n";
+    assert_eq!(at(text), (Kind::Type, Some(5), Some(9)));
+    // The common `name` before an invalid `kind`.
+    let text = "version = 1\n[[output]]\nname = 5\nkind = \"bad\"\n";
+    assert_eq!(at(text), (Kind::Type, Some(3), Some(8)));
+    // A literal secret still comes first in its table.
+    let text = "version = 1\n[[output]]\nname = 5\ntoken = \"abc\"\n";
+    assert_eq!(at(text), (Kind::SecretValue, Some(4), Some(1)));
 }
 
 #[test]
@@ -574,7 +642,10 @@ mod network {
         );
         let missing = "tokens = [{ path = \"absent\", permission = \"read\" }]\n".to_owned();
         let e = from(missing).unwrap_err();
-        assert_eq!((e.kind, e.line), (Kind::SecretUnavailable, Some(7)));
+        assert_eq!(
+            (e.kind, e.line, e.column),
+            (Kind::SecretUnavailable, Some(7), Some(13))
+        );
         // The same token twice: the second one.
         temp.file("t1", b"0123456789abcdef");
         let twice = "tokens = [{ path = \"t1\", permission = \"read\" }, \
@@ -597,20 +668,197 @@ mod network {
         assert_eq!(from(tls).unwrap_err().kind, Kind::InvalidValue);
     }
 
+    /// RV-327: a synthetic token in a variable set for a child run of this
+    /// very test (the parent cannot set variables safely while other tests
+    /// run).
     #[test]
     fn a_variable_token_is_read_from_the_environment() {
-        // Cargo sets CARGO_MANIFEST_DIR for test processes; whether it is a
-        // valid token depends on the checkout path.
-        let value = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        let valid =
-            (16..=256).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_graphic());
-        let text = net("tokens = [{ env = \"CARGO_MANIFEST_DIR\", permission = \"read\" }]\n");
-        match load(&text) {
-            Ok(config) => {
-                assert!(valid);
-                assert!(!format!("{config:?}").contains(&value));
+        const VARIABLE: &str = "DOT_LOGGER_TC015_ENV_TOKEN";
+        const TOKEN: &str = "EnvSentinel-0123456789abcdef";
+        match std::env::var(VARIABLE) {
+            Ok(value) => {
+                assert_eq!(value, TOKEN);
+                let text = net(&format!(
+                    "tokens = [{{ env = \"{VARIABLE}\", permission = \"read\" }}]\n"
+                ));
+                let config = load(&text).unwrap();
+                let shown = format!("{config:?}");
+                assert!(shown.contains("(\"tokens\", 1)"), "{shown}");
+                assert!(
+                    !shown.contains(TOKEN) && !shown.contains(VARIABLE),
+                    "{shown}"
+                );
+                let sources = format!("{:?}", plan_sources(config).entries());
+                assert!(!sources.contains(TOKEN) && !sources.contains(VARIABLE));
             }
-            Err(e) => assert!(!valid && e.kind == Kind::InvalidValue, "{e:?}"),
+            Err(_) => {
+                // Output captured: the child's summary line must not count
+                // as another test run in this one's output.
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "network::a_variable_token_is_read_from_the_environment",
+                        "--exact",
+                        "--test-threads=1",
+                    ])
+                    .env(VARIABLE, TOKEN)
+                    .output()
+                    .unwrap();
+                let out = String::from_utf8_lossy(&child.stdout);
+                assert!(child.status.success(), "{out}");
+                assert!(out.contains("1 passed"), "{out}");
+            }
         }
+    }
+
+    fn plan_sources(config: LoggerConfig) -> dot_logger::logger::PlanSources {
+        code()
+            .budget(
+                Budget::new()
+                    .memory_bytes(64 * MIB)
+                    .drop_deadline(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(64, 64)),
+            )
+            .config(config)
+            .explain()
+            .unwrap()
+    }
+
+    /// RV-326: a secret error points at the key of the reference that
+    /// failed — `env`/`path` of a token, `tls_cert_path` or `tls_key_path`.
+    #[test]
+    fn secret_errors_point_at_the_reference_key() {
+        let temp = Temp::new();
+        let from = |extra: &str| {
+            let e = LoggerConfig::from_toml_str(&net(extra), Some(&temp.0)).unwrap_err();
+            (e.kind, e.line, e.column)
+        };
+        assert_eq!(
+            from(
+                "tokens = [{ env = \"DOT_LOGGER_TEST_UNSET_VARIABLE\", permission = \"read\" }]\n"
+            ),
+            (Kind::SecretUnavailable, Some(7), Some(13))
+        );
+        temp.file("short", b"abc");
+        assert_eq!(
+            from("tokens = [{ permission = \"read\", path = \"short\" }]\n"),
+            (Kind::InvalidValue, Some(7), Some(34))
+        );
+        temp.file("cert", b"certificate");
+        temp.file("empty", b"");
+        temp.file("big", &vec![b'k'; 64 * 1024 + 1]);
+        let tls = |cert: &str, key: &str| {
+            from(&format!(
+                "tls_cert_path = \"{cert}\"\ntls_key_path = \"{key}\"\n"
+            ))
+        };
+        assert_eq!(tls("cert", "empty"), (Kind::InvalidValue, Some(8), Some(1)));
+        assert_eq!(tls("empty", "cert"), (Kind::InvalidValue, Some(7), Some(1)));
+        assert_eq!(tls("cert", "big"), (Kind::InvalidValue, Some(8), Some(1)));
+        assert_eq!(tls("big", "cert"), (Kind::InvalidValue, Some(7), Some(1)));
+        assert_eq!(
+            tls("cert", "absent"),
+            (Kind::SecretUnavailable, Some(8), Some(1))
+        );
+    }
+
+    /// RV-327: a secret that fails to load shows neither its reference nor
+    /// its content; a loaded one shows in no `Debug` and no source entry,
+    /// TLS bytes not even as a list of integers.
+    #[test]
+    fn secrets_and_their_references_are_never_shown() {
+        let temp = Temp::new();
+        let path = "PathSentinel7c1e";
+        let variable = "DOT_LOGGER_VARIABLE_SENTINEL_UNSET";
+        for extra in [
+            format!("tokens = [{{ path = \"{path}\", permission = \"read\" }}]\n"),
+            format!("tokens = [{{ env = \"{variable}\", permission = \"read\" }}]\n"),
+            format!("tls_cert_path = \"{path}\"\ntls_key_path = \"{path}2\"\n"),
+        ] {
+            let e = LoggerConfig::from_toml_str(&net(&extra), Some(&temp.0)).unwrap_err();
+            assert_eq!(e.kind, Kind::SecretUnavailable);
+            let shown = format!("{e} {e:?}");
+            assert!(
+                !shown.contains(path) && !shown.contains(variable),
+                "{shown}"
+            );
+            assert!(std::error::Error::source(&e).is_none());
+        }
+        let token = "TokenSentinel-0123456789abcdef";
+        let cert: Vec<u8> = (0..32).map(|i| 200 + i).collect();
+        let key: Vec<u8> = (0..32).map(|i| 100 + i).collect();
+        temp.file("tok-ref", format!("{token}\n").as_bytes());
+        temp.file("cert-ref", &cert);
+        temp.file("key-ref", &key);
+        let text = net(
+            "tokens = [{ path = \"tok-ref\", permission = \"manage\" }]\n\
+             tls_cert_path = \"cert-ref\"\ntls_key_path = \"key-ref\"\n",
+        );
+        let config = LoggerConfig::from_toml_str(&text, Some(&temp.0)).unwrap();
+        let shown = format!("{config:?}");
+        let sources = format!("{:?}", plan_sources(config).entries());
+        let integers = |bytes: &[u8]| format!("{:?}", &bytes[..8]);
+        let integers = [integers(&cert), integers(&key)];
+        let integers = [
+            &integers[0][1..integers[0].len() - 1],
+            &integers[1][1..integers[1].len() - 1],
+        ];
+        for text in [&shown, &sources] {
+            for hidden in [
+                token,
+                "tok-ref",
+                "cert-ref",
+                "key-ref",
+                integers[0],
+                integers[1],
+            ] {
+                assert!(!text.contains(hidden), "{hidden} in {text}");
+            }
+        }
+        assert!(shown.contains("(\"tokens\", 1)"), "{shown}");
+    }
+
+    /// RV-327: a document with a schema error never opens a secret file.
+    /// The token file is a FIFO whose writer only finishes opening when a
+    /// reader opens it, so a load that returns without the writer having
+    /// written has not opened the file.
+    #[cfg(unix)]
+    #[test]
+    fn a_schema_error_opens_no_secret_file() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let temp = Temp::new();
+        let fifo = temp.0.join("fifo");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let opened = Arc::new(AtomicBool::new(false));
+        let writer = |opened: Arc<AtomicBool>| {
+            let fifo = fifo.clone();
+            std::thread::spawn(move || {
+                use std::io::Write as _;
+                let mut file = std::fs::OpenOptions::new().write(true).open(fifo).unwrap();
+                opened.store(true, Ordering::SeqCst);
+                let _ = file.write_all(b"0123456789abcdef\n");
+            })
+        };
+        let token = "tokens = [{ path = \"fifo\", permission = \"read\" }]\n";
+        // A schema error after the reference: no open.
+        let thread = writer(Arc::clone(&opened));
+        let e = LoggerConfig::from_toml_str(&net(&format!("{token}bogus = 1\n")), Some(&temp.0))
+            .unwrap_err();
+        assert_eq!(e.kind, Kind::UnknownKey);
+        assert!(!opened.load(Ordering::SeqCst));
+        // Release the writer, then the control: a valid document opens it.
+        drop(std::fs::File::open(&fifo).unwrap());
+        thread.join().unwrap();
+        opened.store(false, Ordering::SeqCst);
+        let thread = writer(Arc::clone(&opened));
+        LoggerConfig::from_toml_str(&net(token), Some(&temp.0)).unwrap();
+        assert!(opened.load(Ordering::SeqCst));
+        thread.join().unwrap();
     }
 }

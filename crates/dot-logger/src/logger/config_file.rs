@@ -225,10 +225,64 @@ fn entries<'t, 'a>(table: &'t DeTable<'a>) -> Vec<(&'t str, usize, &'t Value<'a>
     list
 }
 
+// --- document order (RV-325) ---
+//
+// The schema step reports the first error in the document: every table
+// checks all of its keys, and of the errors found the one with the smallest
+// offset wins. Two errors come before that order: the version (a later
+// version may have other keys) and a literal secret key in an output or
+// token table (that table's error, before its other keys).
+
+fn offset(fail: &Fail) -> usize {
+    fail.at.unwrap_or(0)
+}
+
+/// Both results, or the earlier of their errors.
+fn both<A, B>(a: Result<A>, b: Result<B>) -> Result<(A, B)> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(e), Ok(_)) | (Ok(_), Err(e)) => Err(e),
+        (Err(x), Err(y)) => Err(if offset(&y) < offset(&x) { y } else { x }),
+    }
+}
+
+/// All results as nested pairs `(a, (b, (c, ..)))`, or the earliest error.
+macro_rules! all {
+    ($a:expr $(,)?) => { $a };
+    ($a:expr, $($rest:expr),+ $(,)?) => { both($a, all!($($rest),+)) };
+}
+
+/// The earliest error of a table whose keys build one value in turn.
+#[derive(Default)]
+struct First(Option<Fail>);
+
+impl First {
+    fn note(&mut self, fail: Fail) {
+        if self.0.as_ref().is_none_or(|e| offset(&fail) < offset(e)) {
+            self.0 = Some(fail);
+        }
+    }
+    /// `set(builder, value)` for a valid value; the builder as it was otherwise.
+    fn set<B, T>(&mut self, builder: B, value: Result<T>, set: impl FnOnce(B, T) -> B) -> B {
+        match value {
+            Ok(value) => set(builder, value),
+            Err(fail) => {
+                self.note(fail);
+                builder
+            }
+        }
+    }
+    fn finish<T>(self, value: T) -> Result<T> {
+        self.0.map_or(Ok(value), Err)
+    }
+}
+
 /// The keys of one schema table, checked against what it allows.
 struct Fields<'t, 'a> {
     list: Vec<(&'t str, usize, &'t Value<'a>)>,
     at: usize,
+    /// Offset of the first key the table does not allow.
+    unknown: Option<usize>,
 }
 
 impl<'t, 'a> Fields<'t, 'a> {
@@ -240,13 +294,31 @@ impl<'t, 'a> Fields<'t, 'a> {
                 return fail(ConfigFileErrorKind::SecretValue, *offset);
             }
         }
-        if let Some((_, offset, _)) = list.iter().find(|(k, ..)| !allowed.contains(k)) {
-            return fail(ConfigFileErrorKind::UnknownKey, *offset);
+        let unknown = list
+            .iter()
+            .find(|(k, ..)| !allowed.contains(k))
+            .map(|(_, offset, _)| *offset);
+        Ok(Self { list, at, unknown })
+    }
+    /// The table's value, or its first unknown key if that comes earlier.
+    fn done<T>(&self, value: Result<T>) -> Result<T> {
+        match self.unknown {
+            Some(at) => {
+                both(fail::<()>(ConfigFileErrorKind::UnknownKey, at), value).map(|(_, v)| v)
+            }
+            None => value,
         }
-        Ok(Self { list, at })
     }
     fn get(&self, key: &str) -> Option<&'t Value<'a>> {
         self.list.iter().find(|(k, ..)| *k == key).map(|(.., v)| *v)
+    }
+    /// Offset of a key that is present.
+    #[cfg(feature = "remote")]
+    fn key_at(&self, key: &str) -> usize {
+        self.list
+            .iter()
+            .find(|(k, ..)| *k == key)
+            .map_or(self.at, |(_, offset, _)| *offset)
     }
     fn need(&self, key: &str) -> Result<&'t Value<'a>> {
         self.get(key).ok_or(Fail {
@@ -449,41 +521,55 @@ impl Schema {
             channels: Vec::new(),
             writers: Vec::new(),
         };
+        // Array items and table entries are checked one by one, so a later
+        // item of `[[output]]` comes after a table written between them.
+        let mut first = First::default();
         for (key, _, value) in &fields.list {
-            match *key {
-                "budget" => schema.budget = Some(read_budget(value)?),
-                "output" => {
-                    for item in array(value, MAX_OUTPUTS)? {
-                        schema.outputs.push(read_output(item, base)?);
-                    }
-                }
-                "channel" => {
-                    let list = entries(table(value)?);
-                    if list.len() > MAX_ENTRIES {
-                        return fail(ConfigFileErrorKind::InvalidValue, at(value));
-                    }
-                    for (topic, _, policy) in list {
+            schema = match *key {
+                "budget" => first.set(schema, read_budget(value), |mut s, budget| {
+                    s.budget = Some(budget);
+                    s
+                }),
+                "output" => match array(value, MAX_OUTPUTS) {
+                    Ok(items) => items.iter().fold(schema, |schema, item| {
+                        first.set(schema, read_output(item, base), |mut s, output| {
+                            s.outputs.push(output);
+                            s
+                        })
+                    }),
+                    Err(fail) => {
+                        first.note(fail);
                         schema
-                            .channels
-                            .push((topic.to_owned(), read_channel(policy)?));
                     }
-                }
-                "writer" => {
-                    let list = entries(table(value)?);
-                    if list.len() > MAX_ENTRIES {
-                        return fail(ConfigFileErrorKind::InvalidValue, at(value));
-                    }
-                    for (writer, _, item) in list {
-                        let fields = Fields::read(table(item)?, at(item), &["quota"], false)?;
+                },
+                "channel" => match named(value) {
+                    Ok(list) => list.into_iter().fold(schema, |schema, (topic, _, policy)| {
+                        first.set(schema, read_channel(policy), |mut s, options| {
+                            s.channels.push((topic.to_owned(), options));
+                            s
+                        })
+                    }),
+                    Err(fail) => {
+                        first.note(fail);
                         schema
-                            .writers
-                            .push((writer.to_owned(), read_quota(fields.need("quota")?)?));
                     }
-                }
-                _ => {}
-            }
+                },
+                "writer" => match named(value) {
+                    Ok(list) => list.into_iter().fold(schema, |schema, (writer, _, item)| {
+                        first.set(schema, read_writer(item), |mut s, quota| {
+                            s.writers.push((writer.to_owned(), quota));
+                            s
+                        })
+                    }),
+                    Err(fail) => {
+                        first.note(fail);
+                        schema
+                    }
+                },
+                _ => schema,
+            };
         }
-        Ok(schema)
+        fields.done(first.finish(schema))
     }
 
     /// The secret step, then the configuration.
@@ -525,40 +611,66 @@ fn read_budget(value: &Value<'_>) -> Result<Budget> {
         ],
         false,
     )?;
+    let mut first = First::default();
     let mut budget = Budget::new();
     for (key, _, value) in &fields.list {
         budget = match *key {
-            "memory" => budget.memory_bytes(size_usize(value)?),
-            "sync_every" => budget.sync_every(duration(value)?),
-            "drop_deadline" => budget.drop_deadline(duration(value)?),
-            "idle_wait" => budget.idle_wait(duration(value)?),
-            "io_threads" => budget.io_threads(count(value)?),
-            "batching" => {
-                let batch = Fields::read(table(value)?, at(value), &["records", "wait"], false)?;
-                budget.batching(
-                    count(batch.need("records")?)?,
-                    duration(batch.need("wait")?)?,
-                )
-            }
-            "worker_cpus" => {
-                let cpus = Fields::read(table(value)?, at(value), &["cpus", "requirement"], false)?;
-                let list = array(cpus.need("cpus")?, MAX_CPUS)?
-                    .iter()
-                    .map(count)
-                    .collect::<Result<Vec<_>>>()?;
-                let requirement = cpus.need("requirement")?;
-                let requirement = match string(requirement)? {
-                    "required" => Requirement::Required,
-                    "optional" => Requirement::Optional,
-                    _ => return fail(ConfigFileErrorKind::InvalidValue, at(requirement)),
-                };
-                budget.worker_cpus(&list, requirement)
-            }
-            "writer_quota" => budget.writer_quota(read_quota(value)?),
+            "memory" => first.set(budget, size_usize(value), Budget::memory_bytes),
+            "sync_every" => first.set(budget, duration(value), Budget::sync_every),
+            "drop_deadline" => first.set(budget, duration(value), Budget::drop_deadline),
+            "idle_wait" => first.set(budget, duration(value), Budget::idle_wait),
+            "io_threads" => first.set(budget, count(value), Budget::io_threads),
+            "batching" => first.set(budget, read_batching(value), |b, (records, wait)| {
+                b.batching(records, wait)
+            }),
+            "worker_cpus" => first.set(budget, read_cpus(value), |b, (cpus, requirement)| {
+                b.worker_cpus(&cpus, requirement)
+            }),
+            "writer_quota" => first.set(budget, read_quota(value), Budget::writer_quota),
             _ => budget,
         };
     }
-    Ok(budget)
+    fields.done(first.finish(budget))
+}
+
+fn read_batching(value: &Value<'_>) -> Result<(usize, Duration)> {
+    let fields = Fields::read(table(value)?, at(value), &["records", "wait"], false)?;
+    fields.done(both(
+        fields.need("records").and_then(count),
+        fields.need("wait").and_then(duration),
+    ))
+}
+
+fn read_cpus(value: &Value<'_>) -> Result<(Vec<usize>, Requirement)> {
+    let fields = Fields::read(table(value)?, at(value), &["cpus", "requirement"], false)?;
+    let cpus = fields.need("cpus").and_then(|list| {
+        array(list, MAX_CPUS)?
+            .iter()
+            .map(count)
+            .collect::<Result<Vec<_>>>()
+    });
+    let requirement = fields
+        .need("requirement")
+        .and_then(|value| match string(value)? {
+            "required" => Ok(Requirement::Required),
+            "optional" => Ok(Requirement::Optional),
+            _ => fail(ConfigFileErrorKind::InvalidValue, at(value)),
+        });
+    fields.done(both(cpus, requirement))
+}
+
+/// A table of user-named entries (channels, writers), at most 4,096.
+fn named<'t, 'a>(value: &'t Value<'a>) -> Result<Vec<(&'t str, usize, &'t Value<'a>)>> {
+    let list = entries(table(value)?);
+    if list.len() > MAX_ENTRIES {
+        return fail(ConfigFileErrorKind::InvalidValue, at(value));
+    }
+    Ok(list)
+}
+
+fn read_writer(value: &Value<'_>) -> Result<WriterQuota> {
+    let fields = Fields::read(table(value)?, at(value), &["quota"], false)?;
+    fields.done(fields.need("quota").and_then(read_quota))
 }
 
 fn read_quota(value: &Value<'_>) -> Result<WriterQuota> {
@@ -574,15 +686,22 @@ fn read_quota(value: &Value<'_>) -> Result<WriterQuota> {
         ],
         false,
     )?;
-    let mut quota = WriterQuota::small(
-        count(fields.need("small_slots")?)?,
-        size_usize(fields.need("small_slot_bytes")?)?,
-    );
-    if let Some((slots, bytes)) = fields.pair("raw_slots", "raw_slot_bytes")? {
-        quota = quota.with_raw(count(slots)?, size_usize(bytes)?);
+    let (small, (raw, important)) = fields.done(all!(
+        both(
+            fields.need("small_slots").and_then(count),
+            fields.need("small_slot_bytes").and_then(size_usize),
+        ),
+        fields
+            .pair("raw_slots", "raw_slot_bytes")
+            .and_then(|pair| pair.map(|(s, b)| both(count(s), size_usize(b))).transpose()),
+        fields.get("important_slots").map(count).transpose(),
+    ))?;
+    let mut quota = WriterQuota::small(small.0, small.1);
+    if let Some((slots, bytes)) = raw {
+        quota = quota.with_raw(slots, bytes);
     }
-    if let Some(important) = fields.get("important_slots") {
-        quota = quota.important(count(important)?);
+    if let Some(important) = important {
+        quota = quota.important(important);
     }
     Ok(quota)
 }
@@ -594,24 +713,29 @@ fn read_channel(value: &Value<'_>) -> Result<ChannelOptions> {
         &["outputs", "minimum", "important_from"],
         false,
     )?;
+    let mut first = First::default();
     let mut options = ChannelOptions::new();
     for (key, _, value) in &fields.list {
         options = match *key {
-            "outputs" => {
-                let names = array(value, MAX_NAMES)?;
-                if names.is_empty() {
-                    return fail(ConfigFileErrorKind::InvalidValue, at(value));
-                }
-                let names = names.iter().map(name).collect::<Result<Vec<_>>>()?;
+            "outputs" => first.set(options, read_names(value), |o, names| {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                options.outputs_named(&names)
-            }
-            "minimum" => options.minimum(level(value)?),
-            "important_from" => options.important_from(level(value)?),
+                o.outputs_named(&names)
+            }),
+            "minimum" => first.set(options, level(value), ChannelOptions::minimum),
+            "important_from" => first.set(options, level(value), ChannelOptions::important_from),
             _ => options,
         };
     }
-    Ok(options)
+    fields.done(first.finish(options))
+}
+
+/// A channel's output names: not empty, at most 64.
+fn read_names(value: &Value<'_>) -> Result<Vec<String>> {
+    let names = array(value, MAX_NAMES)?;
+    if names.is_empty() {
+        return fail(ConfigFileErrorKind::InvalidValue, at(value));
+    }
+    names.iter().map(name).collect()
 }
 
 const FILE_KEYS: [&str; 4] = ["name", "kind", "directory", "retention"];
@@ -633,34 +757,52 @@ const NETWORK_KEYS: [&str; 11] = [
 fn read_output(value: &Value<'_>, base: Option<&Path>) -> Result<Output> {
     let output = table(value)?;
     // Literal secrets first, then the kind decides the other keys.
-    let any = Fields::read(output, at(value), &[], true).or_else(|f| match f.kind {
-        ConfigFileErrorKind::UnknownKey => Ok(Fields {
-            list: entries(output),
-            at: at(value),
-        }),
-        _ => Err(f),
-    })?;
+    let any = Fields::read(output, at(value), &[], true)?;
     let kind = any.need("kind")?;
-    match string(kind)? {
-        "file" => {
+    // Without a known kind only `name` is checked with it: the other keys
+    // depend on the kind.
+    let decided = |fail: Fail| -> Result<Output> {
+        Err(match any.get("name").map(name).transpose() {
+            Err(earlier) if offset(&earlier) < offset(&fail) => earlier,
+            _ => fail,
+        })
+    };
+    match string(kind) {
+        Ok("file") => {
             let fields = Fields::read(output, at(value), &FILE_KEYS, false)?;
+            let (name, (directory, retention)) = fields.done(all!(
+                fields.need("name").and_then(name),
+                fields.need("directory").and_then(|d| path(d, base)),
+                fields.need("retention").and_then(read_retention),
+            ))?;
             Ok(Output::File {
-                name: name(fields.need("name")?)?,
-                directory: path(fields.need("directory")?, base)?,
-                retention: read_retention(fields.need("retention")?)?,
+                name,
+                directory,
+                retention,
             })
         }
         #[cfg(feature = "remote")]
-        "network" => {
+        Ok("network") => {
             let fields = Fields::read(output, at(value), &NETWORK_KEYS, false)?;
+            let (name, network) = fields.done(both(
+                fields.need("name").and_then(name),
+                network::Network::read(&fields, base),
+            ))?;
             Ok(Output::Network {
-                name: name(fields.need("name")?)?,
-                network: Box::new(network::Network::read(&fields, base)?),
+                name,
+                network: Box::new(network),
             })
         }
         #[cfg(not(feature = "remote"))]
-        "network" => fail(ConfigFileErrorKind::Unsupported, at(kind)),
-        _ => fail(ConfigFileErrorKind::InvalidValue, at(kind)),
+        Ok("network") => decided(Fail {
+            kind: ConfigFileErrorKind::Unsupported,
+            at: Some(at(kind)),
+        }),
+        Ok(_) => decided(Fail {
+            kind: ConfigFileErrorKind::InvalidValue,
+            at: Some(at(kind)),
+        }),
+        Err(fail) => decided(fail),
     }
 }
 
@@ -671,35 +813,52 @@ fn read_retention(value: &Value<'_>) -> Result<Retention> {
         &["ring", "continuous", "reserve", "events"],
         false,
     )?;
-    let mut retention = match (fields.get("ring"), fields.get("continuous")) {
-        (Some(_), Some(second)) => return fail(ConfigFileErrorKind::InvalidValue, at(second)),
-        (Some(ring), None) => Retention::ring(size(ring)?),
-        (None, Some(continuous)) => Retention::continuous(size(continuous)?),
-        (None, None) => return fail(ConfigFileErrorKind::MissingKey, at(value)),
+    let mode = match (fields.get("ring"), fields.get("continuous")) {
+        (Some(ring), Some(continuous)) => fail(
+            ConfigFileErrorKind::InvalidValue,
+            at(ring).max(at(continuous)),
+        ),
+        (Some(ring), None) => size(ring).map(Retention::ring),
+        (None, Some(continuous)) => size(continuous).map(Retention::continuous),
+        (None, None) => fail(ConfigFileErrorKind::MissingKey, at(value)),
     };
-    if let Some(reserve) = fields.get("reserve") {
-        retention = retention.reserve(size(reserve)?);
+    let (mut retention, (reserve, events)) = fields.done(all!(
+        mode,
+        fields.get("reserve").map(size).transpose(),
+        fields.get("events").map(read_events).transpose(),
+    ))?;
+    if let Some(reserve) = reserve {
+        retention = retention.reserve(reserve);
     }
-    if let Some(events) = fields.get("events") {
-        let event = Fields::read(
-            table(events)?,
-            at(events),
-            &["pre", "post", "hold", "max_events", "protected_bytes"],
-            false,
-        )?;
-        let mut window = EventWindow::new(
-            duration(event.need("pre")?)?,
-            duration(event.need("post")?)?,
-        );
-        if let Some(hold) = event.get("hold") {
-            window = window.hold(duration(hold)?);
-        }
-        if let Some((max, bytes)) = event.pair("max_events", "protected_bytes")? {
-            window = window.limits(count(max)?, size(bytes)?);
-        }
+    if let Some(window) = events {
         retention = retention.events(window);
     }
     Ok(retention)
+}
+
+fn read_events(value: &Value<'_>) -> Result<EventWindow> {
+    let fields = Fields::read(
+        table(value)?,
+        at(value),
+        &["pre", "post", "hold", "max_events", "protected_bytes"],
+        false,
+    )?;
+    let (pre, (post, (hold, limits))) = fields.done(all!(
+        fields.need("pre").and_then(duration),
+        fields.need("post").and_then(duration),
+        fields.get("hold").map(duration).transpose(),
+        fields
+            .pair("max_events", "protected_bytes")
+            .and_then(|pair| pair.map(|(m, b)| both(count(m), size(b))).transpose()),
+    ))?;
+    let mut window = EventWindow::new(pre, post);
+    if let Some(hold) = hold {
+        window = window.hold(hold);
+    }
+    if let Some((max, bytes)) = limits {
+        window = window.limits(max, bytes);
+    }
+    Ok(window)
 }
 
 #[cfg(feature = "remote")]
@@ -734,86 +893,118 @@ mod network {
         loss_file: Option<(PathBuf, u64)>,
     }
 
-    fn reference(value: &Value<'_>, base: Option<&Path>, is_path: bool) -> Result<Reference> {
+    /// A reference whose errors point at its key (`key_at`, RV-326); a
+    /// relative path without a base is the value's error.
+    fn reference(
+        key_at: usize,
+        value: &Value<'_>,
+        base: Option<&Path>,
+        is_path: bool,
+    ) -> Result<Reference> {
         let source = if is_path {
             Source::Path(path(value, base)?)
         } else {
             Source::Env(string(value)?.to_owned())
         };
-        Ok(Reference {
-            source,
-            at: at(value),
-        })
+        Ok(Reference { source, at: key_at })
+    }
+
+    fn read_token(item: &Value<'_>, base: Option<&Path>) -> Result<(Reference, Permission)> {
+        let token = Fields::read(table(item)?, at(item), &["env", "path", "permission"], true)?;
+        let source = match (token.get("env"), token.get("path")) {
+            // Both: the later of the two keys.
+            (Some(_), Some(_)) => fail(
+                ConfigFileErrorKind::InvalidValue,
+                token.key_at("env").max(token.key_at("path")),
+            ),
+            (Some(env), None) => reference(token.key_at("env"), env, base, false),
+            (None, Some(file)) => reference(token.key_at("path"), file, base, true),
+            (None, None) => fail(ConfigFileErrorKind::MissingKey, at(item)),
+        };
+        let permission = token
+            .need("permission")
+            .and_then(|value| match string(value)? {
+                "read" => Ok(Permission::Read),
+                "manage" => Ok(Permission::Manage),
+                _ => fail(ConfigFileErrorKind::InvalidValue, at(value)),
+            });
+        token.done(both(source, permission))
     }
 
     impl Network {
         pub(super) fn read(fields: &Fields<'_, '_>, base: Option<&Path>) -> Result<Self> {
-            let bind = fields.need("bind")?;
-            let address = string(bind)?
-                .parse()
-                .or_else(|_| fail(ConfigFileErrorKind::InvalidValue, at(bind)))?;
-            let anonymous_loopback_read = match fields.get("anonymous_loopback_read") {
-                Some(value) => boolean(value)?,
-                None => ServerConfig::default().anonymous_loopback_read,
-            };
-            let tls = match fields.pair("tls_cert_path", "tls_key_path")? {
-                Some((cert, key)) => {
-                    Some((reference(cert, base, true)?, reference(key, base, true)?))
-                }
-                None => None,
-            };
-            let mut tokens = Vec::new();
-            if let Some(list) = fields.get("tokens") {
-                for item in array(list, MAX_TOKENS)? {
-                    let token =
-                        Fields::read(table(item)?, at(item), &["env", "path", "permission"], true)?;
-                    let source = match (token.get("env"), token.get("path")) {
-                        (Some(_), Some(second)) => {
-                            return fail(ConfigFileErrorKind::InvalidValue, at(second));
-                        }
-                        (Some(env), None) => reference(env, base, false)?,
-                        (None, Some(file)) => reference(file, base, true)?,
-                        (None, None) => return fail(ConfigFileErrorKind::MissingKey, at(item)),
-                    };
-                    let permission = token.need("permission")?;
-                    let permission = match string(permission)? {
-                        "read" => Permission::Read,
-                        "manage" => Permission::Manage,
-                        _ => return fail(ConfigFileErrorKind::InvalidValue, at(permission)),
-                    };
-                    tokens.push((source, permission));
-                }
-            }
-            let limits = match fields.get("limits") {
-                Some(value) => Some(read_limits(value)?),
-                None => None,
-            };
-            let ring = match fields.get("ring") {
-                Some(value) => {
+            let address = fields.need("bind").and_then(|bind| {
+                string(bind)?
+                    .parse()
+                    .or_else(|_| fail(ConfigFileErrorKind::InvalidValue, at(bind)))
+            });
+            let anonymous_loopback_read = fields
+                .get("anonymous_loopback_read")
+                .map(boolean)
+                .transpose()
+                .map(|v| v.unwrap_or(ServerConfig::default().anonymous_loopback_read));
+            let tls = fields
+                .pair("tls_cert_path", "tls_key_path")
+                .and_then(|pair| {
+                    pair.map(|(cert, key)| {
+                        both(
+                            reference(fields.key_at("tls_cert_path"), cert, base, true),
+                            reference(fields.key_at("tls_key_path"), key, base, true),
+                        )
+                    })
+                    .transpose()
+                });
+            let tokens = fields
+                .get("tokens")
+                .map(|list| {
+                    array(list, MAX_TOKENS)?
+                        .iter()
+                        .map(|item| read_token(item, base))
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()
+                .map(Option::unwrap_or_default);
+            let ring = fields
+                .get("ring")
+                .map(|value| {
                     let ring =
                         Fields::read(table(value)?, at(value), &["records", "bytes"], false)?;
-                    Some((
-                        count(ring.need("records")?)?,
-                        size_usize(ring.need("bytes")?)?,
+                    ring.done(both(
+                        ring.need("records").and_then(count),
+                        ring.need("bytes").and_then(size_usize),
                     ))
-                }
-                None => None,
-            };
-            let copy_bytes_per_turn = match fields.get("copy_bytes_per_turn") {
-                Some(value) => Some(size_usize(value)?),
-                None => None,
-            };
-            let loss_file = match fields.get("loss_file") {
-                Some(value) => {
+                })
+                .transpose();
+            let loss_file = fields
+                .get("loss_file")
+                .map(|value| {
                     let loss =
                         Fields::read(table(value)?, at(value), &["path", "max_bytes"], false)?;
-                    Some((
-                        path(loss.need("path")?, base)?,
-                        size(loss.need("max_bytes")?)?,
+                    loss.done(both(
+                        loss.need("path").and_then(|p| path(p, base)),
+                        loss.need("max_bytes").and_then(size),
                     ))
-                }
-                None => None,
-            };
+                })
+                .transpose();
+            let (
+                address,
+                (
+                    anonymous_loopback_read,
+                    (tls, (tokens, (limits, (ring, (copy_bytes_per_turn, loss_file))))),
+                ),
+            ) = all!(
+                address,
+                anonymous_loopback_read,
+                tls,
+                tokens,
+                fields.get("limits").map(read_limits).transpose(),
+                ring,
+                fields
+                    .get("copy_bytes_per_turn")
+                    .map(size_usize)
+                    .transpose(),
+                loss_file,
+            )?;
             Ok(Self {
                 address,
                 anonymous_loopback_read,
@@ -830,8 +1021,15 @@ mod network {
         pub(super) fn load(self) -> Result<NetworkOutput> {
             let tls = match self.tls {
                 Some((cert, key)) => {
+                    // Each file's own key for its errors (RV-326).
                     let certificate = read_secret(&cert, TLS_LIMIT)?;
+                    if certificate.is_empty() {
+                        return fail(ConfigFileErrorKind::InvalidValue, cert.at);
+                    }
                     let private_key = read_secret(&key, TLS_LIMIT)?;
+                    if private_key.is_empty() {
+                        return fail(ConfigFileErrorKind::InvalidValue, key.at);
+                    }
                     Some(
                         TlsIdentity::new(certificate, private_key)
                             .or_else(|_| fail(ConfigFileErrorKind::InvalidValue, cert.at))?,
@@ -922,16 +1120,48 @@ mod network {
             ],
             false,
         )?;
+        let count = |key| fields.need(key).and_then(count);
+        let size = |key| fields.need(key).and_then(size_usize);
+        let duration = |key| fields.need(key).and_then(duration);
+        let (
+            connections,
+            (
+                subscriptions,
+                (
+                    commands,
+                    (
+                        message_bytes,
+                        (
+                            record_bytes,
+                            (
+                                subscription_records,
+                                (subscription_bytes, (max_age, request_timeout)),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ) = fields.done(all!(
+            count("connections"),
+            count("subscriptions"),
+            count("commands"),
+            size("message_bytes"),
+            size("record_bytes"),
+            count("subscription_records"),
+            size("subscription_bytes"),
+            duration("max_age"),
+            duration("request_timeout"),
+        ))?;
         Ok(RemoteLimits {
-            connections: count(fields.need("connections")?)?,
-            subscriptions: count(fields.need("subscriptions")?)?,
-            commands: count(fields.need("commands")?)?,
-            message_bytes: size_usize(fields.need("message_bytes")?)?,
-            record_bytes: size_usize(fields.need("record_bytes")?)?,
-            subscription_records: count(fields.need("subscription_records")?)?,
-            subscription_bytes: size_usize(fields.need("subscription_bytes")?)?,
-            max_age: duration(fields.need("max_age")?)?,
-            request_timeout: duration(fields.need("request_timeout")?)?,
+            connections,
+            subscriptions,
+            commands,
+            message_bytes,
+            record_bytes,
+            subscription_records,
+            subscription_bytes,
+            max_age,
+            request_timeout,
         })
     }
 }

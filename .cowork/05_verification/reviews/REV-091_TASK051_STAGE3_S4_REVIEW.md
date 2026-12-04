@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-04 / Codex |
 | 대상 | [요청서](REV-091_REQUEST.md), 로컬 `main` 기준 `git diff 272083e..7a18e0b`, S4 구현 `c2a6b55`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [ADR-018](../../03_design_artifacts/adrs/ADR-018_config_file_and_merge.md), [EV-158](../verification_evidence.md#ev-158) |
-| 종합 판정 | 최초 **Conditional** |
-| 상태 | **Open** |
+| 종합 판정 | 최초·1차 재확인 **Conditional** |
+| 상태 | **Open**(1차 재확인 후 RV-333 1건 남음) |
 
 ## 1. 요약정리 (최초 리뷰)
 
@@ -40,10 +40,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-332 | P2 | [임시 경로 생성·삭제](../../../examples/config_file.rs#L31) | PID 경로가 이미 있으면 기존 파일을 덮어쓰고 디렉터리 전체를 삭제한다. 준비 실패는 정리를 건너뛴다 | 새로 만든 경로의 소유권을 확보하고 준비·실행의 실패 경로에도 정리를 적용한다 | — | Open |
-| RV-333 | P3 | [README 오류](../../../README.md#L239), [CHANGELOG 오류](../../../CHANGELOG.md#L91), [모듈 rustdoc](../../../crates/dot-logger/src/logger/config_file.rs#L6) | 사용자 문서가 문서상 첫 오류와 줄·열을 일반 보장처럼 설명한다. 모듈 rustdoc도 잘못되거나 지원되지 않는 `kind`의 검사 범위를 생략한다 | 단계와 스키마 단계의 예외, 위치가 있는 조건을 명시한다 | — | Open |
-| RV-334 | P3 | [네트워크 블록](../../../examples/config/logger.toml#L22), [README 실행 명령](../../../README.md#L243) | 기본 실행 명령에서 혼합으로 바꾸는 절차에 채널 선택과 토큰 참조 준비가 빠져 있다 | 외부 TOML을 인자로 넘기는 혼합 실행 예에 필요한 feature·채널 선택·토큰 준비를 함께 쓴다 | — | Open |
-| RV-335 | P3 | [README 병합](../../../README.md#L227), [설정 rustdoc](../../../crates/dot-logger/src/logger/config.rs#L23) | 기존 코드에 옵션 파일을 추가할 때 출력 교체 뒤의 숫자 선택 거절과 출력 없는 구성의 동작을 알기 어렵다 | 유지·추가·교체를 명시하고, 교체 후 최종 선택은 이름으로 지정하도록 안내한다 | — | Open |
+| RV-332 | P2 | [임시 경로 생성·삭제](../../../examples/config_file.rs#L31) | PID 경로가 이미 있으면 기존 파일을 덮어쓰고 디렉터리 전체를 삭제한다. 준비 실패는 정리를 건너뛴다 | 새로 만든 경로의 소유권을 확보하고 준비·실행의 실패 경로에도 정리를 적용한다 | 수용 · 조치 확인 | Resolved |
+| RV-333 | P3 | [README 오류](../../../README.md#L239), [CHANGELOG 오류](../../../CHANGELOG.md#L91), [모듈 rustdoc](../../../crates/dot-logger/src/logger/config_file.rs#L6) | 사용자 문서가 문서상 첫 오류와 줄·열을 일반 보장처럼 설명한다. 모듈 rustdoc도 잘못되거나 지원되지 않는 `kind`의 검사 범위를 생략한다 | 단계와 스키마 단계의 예외, 위치가 있는 조건을 명시한다 | 수용 · 일부 조치 | Open |
+| RV-334 | P3 | [네트워크 블록](../../../examples/config/logger.toml#L22), [README 실행 명령](../../../README.md#L243) | 기본 실행 명령에서 혼합으로 바꾸는 절차에 채널 선택과 토큰 참조 준비가 빠져 있다 | 외부 TOML을 인자로 넘기는 혼합 실행 예에 필요한 feature·채널 선택·토큰 준비를 함께 쓴다 | 수용 · 조치 확인 | Resolved |
+| RV-335 | P3 | [README 병합](../../../README.md#L227), [설정 rustdoc](../../../crates/dot-logger/src/logger/config.rs#L23) | 기존 코드에 옵션 파일을 추가할 때 출력 교체 뒤의 숫자 선택 거절과 출력 없는 구성의 동작을 알기 어렵다 | 유지·추가·교체를 명시하고, 교체 후 최종 선택은 이름으로 지정하도록 안내한다 | 수용 · 조치 확인 | Resolved |
 
 ### RV-332 — 임시 경로가 충돌하면 기존 파일까지 삭제한다
 
@@ -77,3 +77,20 @@ README와 CHANGELOG에서 위치는 알 수 있을 때 제시한다고 쓰고, �
 | RV-335 | 수용 | README 「Outputs and existing code」: 출력 없는 구성은 목록 유지, 교체 뒤 코드 선언은 뒤에 추가, 교체 뒤 최종 선택은 이름이어야 하고 남은 `outputs(&[0])`은 `InvalidOutputs`(파일이나 코드에서 이름으로 다시 선택하면 유효) | `9a4e76c` |
 
 **검사(개발 세션, 2026-12-04):** Clippy `-D warnings`(워크스페이스 all-features `--all-targets`, `config-file` 예시 — 1.96.0·1.85.0) 경고 0, rustdoc `-D warnings` 0, doctest Pass, fmt, 통합 표면 47/60·NFR-008 Pass. 제품 코드 변경 없음(rustdoc 문장만)이라 전체 회귀는 EV-158(913 Pass)을 유지한다. 재확인 요청.
+
+## 5. 1차 재확인 (2026-12-04)
+
+**Conditional.** `af10b4b..6d49bf8`에서 RV-332·334·335 조치를 확인했다. RV-333은 문서와 로더가 일치하지 않는 경우 한 건이 남았다. 신규 0건, 잔여 **P1 0건 · P2 0건 · P3 1건**이다.
+
+| ID | 판정 | 재확인 근거 |
+|---|---|---|
+| RV-332 | 조치 확인 | `create_dir` 성공 직후부터 정리 가드가 소유권을 갖고, `AlreadyExists`인 후보는 재사용하지 않는다. 두 Rust의 무인자 실행에서 기존 PID 경로의 표식은 보존하고 새 경로는 정리했다. 쓰기 불가 `TMPDIR`의 생성 실패 및 경로 길이 제한으로 TOML 쓰기에 실패한 경우 모두 새 잔여 경로가 없었다. 코드 대조에서 `Incomplete`이면 30초를 추가로 기다리며, 대기 오류 시 경로를 남겨 알리고 삭제 오류도 보고한다. [예시](../../../examples/config_file.rs#L32), [대기 계약](../../../crates/dot-logger/src/logger/mod.rs#L583) |
+| RV-333 | 일부 조치, Open | 문서에 검사 단계, 위치가 있을 때만 표시한다는 원칙, 스키마 우선순위와 `kind` 예외가 추가됐다. 최상위 `version`이 빠진 경우는 세 문서의 누락 키 규칙과 차이가 남는다. 아래 재현 참조. |
+| RV-334 | 조치 확인 | README대로 `logs`와 혼합 TOML을 준비했다. `config-file` 단독은 `Unsupported` 35행 8열, `remote,config-file`에서 참조 토큰 변수가 없으면 `SecretUnavailable` 37행 13열이었다. 합성 토큰을 설정하거나 선택 사항인 `tokens` 행을 제거하면 정상 종료했다. [README](../../../README.md#L264), [번들 TOML](../../../examples/config/logger.toml#L22) |
+| RV-335 | 조치 확인 | README에 출력 없는 구성은 목록을 유지하고 뒤의 코드 선언을 추가한다는 동작, 교체 후 남은 숫자 선택은 거절되고 이름 선택으로 대체할 수 있다는 설명이 들어갔다. 관련 병합 시험도 통과했다. [README](../../../README.md#L233), [병합 시험](../../../crates/dot-logger/tests/tc_015_config.rs) |
+
+### RV-333 후속 — 최상위 `version` 누락은 위치가 없다
+
+**[리뷰어]** 세 문서는 누락 키를 표 시작에 배치한다고 설명하지만, 최상위 `version`이 없는 파일에 대해서는 로더가 스키마 검사의 시작에서 `MissingKey`를 위치 없이 반환한다. `unknown = 0` 한 줄짜리 TOML을 예시에 전달해 확인했다. 대조군인 출력 표의 `name` 누락은 `MissingKey at line 2, column 1`을 반환했다. CHANGELOG는 줄·열이 있다는 표현과 알 때만 표시한다는 표현도 한 문장에 함께 둔다. 세 문서에 `version` 누락의 우선순위와 위치 예외를 명시하고, CHANGELOG의 줄·열 설명을 한 번으로 정리한다. [README](../../../README.md#L246), [CHANGELOG](../../../CHANGELOG.md#L91), [모듈 rustdoc](../../../crates/dot-logger/src/logger/config_file.rs#L6), [실제 분기](../../../crates/dot-logger/src/logger/config_file.rs#L526)
+
+Linux에서 격리 `CARGO_TARGET_DIR`를 사용했다. Rust 1.96.0 `remote,config-file`의 설정 병합 29개, 로더 28개, 수락 4개가 통과했다. Rust 1.96.0 `--all-features`와 1.85.0 `config-file`의 대상 doctest는 각 1개 통과했다. `cargo fmt --all --check`와 차이 범위의 `git diff --check`도 통과했다. 강제 종료 지연·삭제 실패는 코드로 대조했으며 macOS·Windows와 전체 CI 행렬은 직접 실행하지 않았다.

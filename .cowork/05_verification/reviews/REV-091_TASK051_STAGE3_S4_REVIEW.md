@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-04 / Codex |
 | 대상 | [요청서](REV-091_REQUEST.md), 로컬 `main` 기준 `git diff 272083e..7a18e0b`, S4 구현 `c2a6b55`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [ADR-018](../../03_design_artifacts/adrs/ADR-018_config_file_and_merge.md), [EV-158](../verification_evidence.md#ev-158) |
-| 종합 판정 | 최초·1차 재확인 **Conditional** |
-| 상태 | **Open**(1차 재확인 후 RV-333 1건 남음) |
+| 종합 판정 | 최초·1차 재확인 **Conditional**, 2차 재확인 **Pass** (`6e2f22d..0769670`) |
+| 상태 | **Resolved**(2026-12-04, RV-332~335 조치 확인·2차 재확인 Pass, 최종 수락 대기) |
 
 ## 1. 요약정리 (최초 리뷰)
 
@@ -41,7 +41,7 @@
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
 | RV-332 | P2 | [임시 경로 생성·삭제](../../../examples/config_file.rs#L31) | PID 경로가 이미 있으면 기존 파일을 덮어쓰고 디렉터리 전체를 삭제한다. 준비 실패는 정리를 건너뛴다 | 새로 만든 경로의 소유권을 확보하고 준비·실행의 실패 경로에도 정리를 적용한다 | 수용 · 조치 확인 | Resolved |
-| RV-333 | P3 | [README 오류](../../../README.md#L239), [CHANGELOG 오류](../../../CHANGELOG.md#L91), [모듈 rustdoc](../../../crates/dot-logger/src/logger/config_file.rs#L6) | 사용자 문서가 문서상 첫 오류와 줄·열을 일반 보장처럼 설명한다. 모듈 rustdoc도 잘못되거나 지원되지 않는 `kind`의 검사 범위를 생략한다 | 단계와 스키마 단계의 예외, 위치가 있는 조건을 명시한다 | 수용 · 일부 조치 | Open |
+| RV-333 | P3 | [README 오류](../../../README.md#L239), [CHANGELOG 오류](../../../CHANGELOG.md#L91), [모듈 rustdoc](../../../crates/dot-logger/src/logger/config_file.rs#L6) | 사용자 문서가 문서상 첫 오류와 줄·열을 일반 보장처럼 설명한다. 모듈 rustdoc도 잘못되거나 지원되지 않는 `kind`의 검사 범위를 생략한다 | 단계와 스키마 단계의 예외, 위치가 있는 조건을 명시한다 | 수용 · 조치 확인 | Resolved |
 | RV-334 | P3 | [네트워크 블록](../../../examples/config/logger.toml#L22), [README 실행 명령](../../../README.md#L243) | 기본 실행 명령에서 혼합으로 바꾸는 절차에 채널 선택과 토큰 참조 준비가 빠져 있다 | 외부 TOML을 인자로 넘기는 혼합 실행 예에 필요한 feature·채널 선택·토큰 준비를 함께 쓴다 | 수용 · 조치 확인 | Resolved |
 | RV-335 | P3 | [README 병합](../../../README.md#L227), [설정 rustdoc](../../../crates/dot-logger/src/logger/config.rs#L23) | 기존 코드에 옵션 파일을 추가할 때 출력 교체 뒤의 숫자 선택 거절과 출력 없는 구성의 동작을 알기 어렵다 | 유지·추가·교체를 명시하고, 교체 후 최종 선택은 이름으로 지정하도록 안내한다 | 수용 · 조치 확인 | Resolved |
 
@@ -100,3 +100,13 @@ Linux에서 격리 `CARGO_TARGET_DIR`를 사용했다. Rust 1.96.0 `remote,confi
 | RV | 조치 |
 |---|---|
 | RV-333 | 수용 — README·CHANGELOG·모듈 rustdoc·API §25.3에 「최상위 `version`이 없으면 위치 없는 `MissingKey`(버전 검사가 먼저), 그 밖의 빠진 키는 표 시작」을 반영하고, CHANGELOG의 줄·열 설명을 한 번(「알 때만 — 읽기 오류와 빠진 `version`은 없음」)으로 정리. `965c360`. rustdoc `-D warnings` 0, fmt. 2차 재확인 요청 |
+
+## 6. 2차 재확인 (2026-12-04)
+
+**Pass.** `6e2f22d..0769670`에서 RV-333 후속 조치를 확인했다. RV-332~335 네 건 모두 해소됐으며 신규·잔여 **P1 0건 · P2 0건 · P3 0건**이다.
+
+| ID | 판정 | 재확인 근거 |
+|---|---|---|
+| RV-333 | 조치 확인 | README·CHANGELOG·모듈 rustdoc·API §25.3이 스키마에서 버전을 먼저 검사하며, 최상위 `version`이 빠지면 위치가 없고 다른 필수 키 누락은 해당 표의 시작을 가리킨다고 설명한다. CHANGELOG의 줄·열 설명도 한 번으로 정리됐다. Linux에서 `unknown = 0`은 위치 없는 `MissingKey`, 그 뒤에 `version = 2`를 붙이면 `Version` 2행 11열, 유효한 버전 아래 출력 표에서 `name`을 빼면 `MissingKey` 2행 1열을 반환했다. [README](../../../README.md#L246), [CHANGELOG](../../../CHANGELOG.md#L91), [모듈 rustdoc](../../../crates/dot-logger/src/logger/config_file.rs#L6), [API §25.3](../../03_design_artifacts/interface_contract.md#L1660), [로더](../../../crates/dot-logger/src/logger/config_file.rs#L527) |
+
+Linux의 격리 `CARGO_TARGET_DIR`에서 Rust 1.85.0 `config-file`의 로더 시험 21개와 rustdoc `-D warnings`, 1.96.0 `--all-features`의 대상 doctest 1개가 통과했다. `cargo fmt --all --check`와 범위의 `git diff --check`도 통과했다. macOS·Windows와 전체 CI 행렬은 직접 실행하지 않았다.

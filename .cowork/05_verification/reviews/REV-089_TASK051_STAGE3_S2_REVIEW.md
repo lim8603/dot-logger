@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-04 / Codex |
 | 대상 | [요청서](REV-089_REQUEST.md), `git diff origin/main..HEAD`(`c5782af` → `8d9f9f8`), S2 구현 `5b88dce`, `pin-project-lite` yank 해소 `b052dae`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [EV-155](../verification_evidence.md#ev-155) |
 | 종합 판정 | **Conditional** |
-| 상태 | **Open** |
+| 상태 | **Open** — 개발 세션 조치 완료(RV-325~328 Resolved), 재확인 대기(2026-12-04) |
 
 ## 1. 요약정리
 
@@ -42,10 +42,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-325 | P2 | [필드 검사](../../../crates/dot-logger/src/logger/config_file.rs#L236), [최상위 순회](../../../crates/dot-logger/src/logger/config_file.rs#L440), [batching](../../../crates/dot-logger/src/logger/config_file.rs#L537) | span 정렬 뒤에도 뒤쪽 키 오류와 값 오류를 먼저 반환한다 | 예외 우선순위를 유지하면서 문서의 첫 스키마 오류를 선택하고 동시 오류를 시험한다 | — | Open |
-| RV-326 | P3 | [참조 위치](../../../crates/dot-logger/src/logger/config_file.rs#L737), [TLS 진단](../../../crates/dot-logger/src/logger/config_file.rs#L832), [비밀 계약](../../03_design_artifacts/interface_contract.md#L1715) | 참조 값의 열을 보고하며 빈 TLS 키에는 인증서 위치를 보고한다 | 실패한 참조 키의 span을 보관하고 인증서와 키의 내용을 각각 검사한다 | — | Open |
-| RV-327 | P3 | [비노출 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L431), [비밀 읽기 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L535), [환경 변수 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L601) | 실제 비밀 파일 열기 여부와 파일에서 읽어들인 자격 증명의 비노출을 직접 확인하지 않는다 | 합성 자격 증명과 파일 열기 관측을 사용하고 환경 변수를 시험 프로세스에 고정한다 | — | Open |
-| RV-328 | P3 | [개수 상한 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L338), [개수 상한 계약](../../03_design_artifacts/interface_contract.md#L1707) | 채널·writer의 4,096개와 채널 출력 이름의 64개 상한을 제거해도 기존 시험이 통과할 수 있다 | 세 상한에 대해 경계 안팎을 각각 검사한다 | — | Open |
+| RV-325 | P2 | [필드 검사](../../../crates/dot-logger/src/logger/config_file.rs#L236), [최상위 순회](../../../crates/dot-logger/src/logger/config_file.rs#L440), [batching](../../../crates/dot-logger/src/logger/config_file.rs#L537) | span 정렬 뒤에도 뒤쪽 키 오류와 값 오류를 먼저 반환한다 | 예외 우선순위를 유지하면서 문서의 첫 스키마 오류를 선택하고 동시 오류를 시험한다 | 수용 — 조치 | Resolved |
+| RV-326 | P3 | [참조 위치](../../../crates/dot-logger/src/logger/config_file.rs#L737), [TLS 진단](../../../crates/dot-logger/src/logger/config_file.rs#L832), [비밀 계약](../../03_design_artifacts/interface_contract.md#L1715) | 참조 값의 열을 보고하며 빈 TLS 키에는 인증서 위치를 보고한다 | 실패한 참조 키의 span을 보관하고 인증서와 키의 내용을 각각 검사한다 | 수용 — 조치 | Resolved |
+| RV-327 | P3 | [비노출 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L431), [비밀 읽기 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L535), [환경 변수 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L601) | 실제 비밀 파일 열기 여부와 파일에서 읽어들인 자격 증명의 비노출을 직접 확인하지 않는다 | 합성 자격 증명과 파일 열기 관측을 사용하고 환경 변수를 시험 프로세스에 고정한다 | 수용 — 조치 | Resolved |
+| RV-328 | P3 | [개수 상한 시험](../../../crates/dot-logger/tests/tc_015_config_file.rs#L338), [개수 상한 계약](../../03_design_artifacts/interface_contract.md#L1707) | 채널·writer의 4,096개와 채널 출력 이름의 64개 상한을 제거해도 기존 시험이 통과할 수 있다 | 세 상한에 대해 경계 안팎을 각각 검사한다 | 수용 — 조치 | Resolved |
 
 ### RV-325 — 문서에서 앞선 스키마 오류가 뒤쪽 오류에 가려진다
 
@@ -65,4 +65,15 @@
 
 ### 처리담당 (개발 세션)
 
-각 지적의 판정, 조치 내용, 변경 커밋 및 검증 근거를 기록한다.
+**2026-12-04 개발 세션(#001) — 4건 모두 수용·조치, 재확인 요청.** 시험을 먼저 넣어 RV-325·326 실패(Red)를 확인한 뒤 고쳤다. RV-327·328 시험은 현재 구현에서 통과하는 회귀 시험이라 돌연변이로 검출력을 확인했다. 근거 [EV-156](../verification_evidence.md#ev-156), 커밋 `2a76b0c`.
+
+| ID | 판정 | 조치 |
+|---|---|---|
+| RV-325 | 수용 | 스키마 단계가 표마다 모든 키를 검사하고 위치가 가장 작은 오류를 고른다. `both`·`all!`(두 결과 중 앞선 오류)·`First`(키를 차례로 적용하는 표 — budget·channel·최상위)를 두고, `Fields::read`는 모르는 키를 바로 반환하지 않고 첫 위치만 기억해 `done()`에서 값 오류와 위치로 비교한다. 최상위는 `[[output]]` 원소·채널·writer 항목을 하나씩 비교해, 사이에 쓴 다른 표의 오류가 뒤 원소의 오류보다 먼저다. 예외는 그대로: `Version` 먼저, 출력·토큰 표의 금지 키는 그 표의 오류로 먼저. 정한 것: `MissingKey`(빠진 필수 키·짝)의 위치는 그 표의 시작이라 같은 표 안에서는 먼저 나온다. `kind`가 틀리거나 `Unsupported`면 다른 키의 허용 여부가 정해지지 않으므로 공통 키 `name`만 함께 비교한다. 범위·순서 규칙을 [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3) 오류 순서 행에 적었다. 시험 `the_first_schema_error_in_the_document_is_reported`(리뷰의 세 재현 + 같은 표 값/모르는 키 양방향, 인라인 quota, 채널 → writer → 채널 표 교차, `name` 대 틀린 `kind`, 금지 키 우선 유지) |
+| RV-326 | 수용 | `Reference`가 값 대신 **키 위치**를 갖는다(`Fields::key_at`). 토큰 `env`·`path`, TLS 두 키 모두. TLS는 인증서·키를 각각 읽은 직후 빈 값을 그 키 위치로 거절한다(크기 초과·열기 실패는 이미 파일별). `env`·`path`를 둘 다 쓴 항목은 뒤쪽 키 위치. 시험 `secret_errors_point_at_the_reference_key`(미설정 변수·짧은 토큰 파일의 키 열, TLS 빈 키/빈 인증서/큰 키/큰 인증서/없는 키 파일의 각 키 줄), 기존 없는 토큰 파일 시험에 열(13) 추가 |
+| RV-327 | 수용 | `a_schema_error_opens_no_secret_file`(Unix): 토큰 파일을 FIFO로 두고 쓰기 쪽 스레드가 열기에서 기다리게 해, 스키마 오류 문서의 로드가 끝났을 때 열기가 없음을 확인하고, 같은 참조의 올바른 문서로 열림을 대조한다(FIFO 읽기 열기는 쓰기 쪽과 짝지어져야 끝나므로 경합 없이 판정). `secrets_and_their_references_are_never_shown`: 토큰 파일 경로·미설정 변수 이름·TLS 경로의 `SecretUnavailable`에서 `Display`·`Debug`·`source()`에 참조가 없음, 파일로 읽은 토큰·TLS(정수 목록 형태 포함)·참조 경로가 `LoggerConfig` `Debug`와 `PlanSources` 항목에 없음. 환경 변수 시험은 같은 시험을 자식 프로세스로 다시 실행하며 합성 토큰 변수를 그 자식에만 설정한다(출력은 잡아서 부모 집계에 섞이지 않음) |
+| RV-328 | 수용 | `counts_are_capped_in_files`에 채널·writer 표 각 4,096개 받음·4,097개 `InvalidValue`, 채널 `outputs` 64개 받음·65개 `InvalidValue` 추가 |
+
+**돌연변이(`tc_015_config_file` all-features, 7종 모두 검출):** 채널·writer 상한 +1, 출력 이름 상한 +1, 스키마 단계에서 토큰 파일 열기, `LoggerConfig` `Debug`에 TLS 바이트, 같은 곳에 토큰 값, 모르는 키를 다시 즉시 반환, 참조 위치를 값으로.
+
+**검사:** 1.96.0·1.85.0 워크스페이스 all-features 각 907 Pass·5 ignored(이전 903 + 4). Clippy `-D warnings` `--all-targets` 6조합(두 Rust × all-features·`config-file`·`remote,config-file`) 경고 0, rustdoc·fmt, 통합 표면 47/60·NFR-008 Pass.

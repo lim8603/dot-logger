@@ -2674,3 +2674,15 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사:** feature `config-file` 589 Pass, `remote,config-file` 674 Pass(dot-logger만). Clippy `-D warnings`(워크스페이스 all-features 1.96.0·1.85.0, `config-file`·`remote,config-file` 두 Rust), rustdoc `-D warnings`(all-features·`config-file`), fmt. 공개 표면 45 → **47/60**(diff 확인 뒤 bless), 외부 소비자 1.96.0·1.85.0 Pass, `cargo audit` 새 경고 0. lock 새 crate 6개(`toml`·`toml_parser`·`toml_datetime`·`serde_spanned`·`toml_writer`·`winnow`).
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **903 Pass**·5 ignored(이전 880 + 23).
 - **CI:** REV-089 뒤 push에서 기록.
+
+<a id="ev-156"></a>
+### EV-156 — TASK-051 S2: REV-089 조치(RV-325~328)
+
+- **대상:** `8d9f9f8` 위 로컬 커밋(2026-12-04 #001, push 전 — REV-089 재확인 뒤 push). 계약 [API §25.3](../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3) 오류 순서 행 보강.
+- **RV-325(P2) 문서 순서 첫 오류:** `config_file.rs` 스키마 단계를 「표마다 모든 키 검사 → 위치가 가장 작은 오류」로 바꿈(`both`·`all!`·`First`, `Fields`가 첫 모르는 키 위치만 기억해 `done()`에서 비교). 최상위는 `[[output]]` 원소·채널·writer 항목별로 비교. 예외 유지: `Version` 먼저, 출력·토큰 표의 금지 키는 그 표에서 먼저. `MissingKey` 위치는 표 시작, `kind`가 틀리거나 `Unsupported`면 같은 표에서 `name`만 함께 비교.
+- **RV-326 비밀 오류 위치:** 참조가 키 위치를 가짐(`env`·`path`·`tls_cert_path`·`tls_key_path`), TLS 빈 인증서·빈 키를 각 키로.
+- **시험(`tc_015_config_file.rs`, all-features 23 → 27 / `config-file`만 20 → 21):** 새 4개 — `the_first_schema_error_in_the_document_is_reported`, `network::secret_errors_point_at_the_reference_key`, `network::secrets_and_their_references_are_never_shown`, `network::a_schema_error_opens_no_secret_file`(Unix, FIFO로 열기 관측·대조군). 고친 2개 — 없는 토큰 파일 열(13), 환경 변수 토큰을 자식 프로세스의 합성 변수로(RV-327). 보강 1개 — `counts_are_capped_in_files`에 채널·writer 4,096/4,097, 출력 이름 64/65(RV-328). **Red 확인:** 고치기 전 RV-325·326 시험 3개 실패(`UnknownKey` 3행 대 `Type` 2행, 값 열 19·20 대 키 열 13).
+- **돌연변이(7종 모두 검출):** 채널·writer 상한 +1, 출력 이름 상한 +1, 스키마 단계에서 토큰 파일 열기, `LoggerConfig` `Debug`에 TLS 바이트, 같은 곳에 토큰 값, 모르는 키 즉시 반환, 참조 위치를 값으로.
+- **검사:** Clippy `-D warnings` 워크스페이스 `--all-targets`(all-features·`config-file`·`remote,config-file`, 1.96.0·1.85.0 — 6조합 경고 0), rustdoc `-D warnings` all-features, fmt, 통합 표면 47/60·NFR-008 Pass. `tc_015_config_accept`(S3, 미커밋)는 이 회귀에서 빼 둠.
+- **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **907 Pass**·5 ignored(이전 903 + 4).
+- **CI:** REV-089 재확인 뒤 push에서 기록.

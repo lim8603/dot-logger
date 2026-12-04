@@ -2699,4 +2699,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검출력:** 혼합 파일의 `status`를 `["disk", "net"]`로 바꾸면 혼합 회계(64/64/64)와 `Plan` 비교 2개가 실패.
 - **검사:** Clippy `-D warnings`(`config-file`·`remote,config-file`, 두 Rust), fmt. 임시 디렉터리 잔여 0.
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **912 Pass**·5 ignored(S2 908 + 4).
-- **리뷰:** [REV-090](reviews/REV-090_REQUEST.md) 요청. **CI:** 리뷰 뒤 push에서 기록.
+- **REV-090 조치(`d96052d`):** RV-329 토픽별 판정 — `status`를 다른 타입·페이로드로, 닫힌 세그먼트 토픽별 수(파일만 32/32, 혼합 32/0)와 네트워크 보고서 observed(네트워크만·혼합 64, 파일만 없음). 혼합 파일 변형 3개(토픽 맞바꿈, `pose` → disk만, `status` → disk + net) 모두 검출. RV-330 용량 재시도 10 s 기한·실패 위치 메시지. RV-331 fixture에 `logs` 사전 생성 안내. 두 Rust 대상 시험 Pass, Clippy 0.
+- **리뷰:** [REV-090](reviews/REV-090_REQUEST.md) Conditional(P2 1·P3 2) → 조치 → 재확인 요청. **CI:** 리뷰 뒤 push에서 기록.

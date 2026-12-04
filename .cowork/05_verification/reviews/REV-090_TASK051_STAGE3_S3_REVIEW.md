@@ -64,6 +64,8 @@
 
 | ID | 판정 | 조치 | 검증 근거 |
 |---|---|---|---|
-| RV-329 | 대기 | — | — |
-| RV-330 | 대기 | — | — |
-| RV-331 | 대기 | — | — |
+| RV-329 | 수용 | `status`를 다른 레코드 타입(스키마·페이로드 `S`×4)으로 두고 `pose`는 `P`×8로 써서, 닫힌 세그먼트를 `NativeReader`로 읽어 토픽별 기록 수를 센다. 종료 보고서 `network.counts.observed.observed.records`도 본다. 판정: 파일만 (32, 32)·network 없음, 네트워크만 observed 64·디스크 0, 혼합 (32, 0)·observed 64. 앱은 여전히 타입과 writer만 선언 | `d96052d`. 혼합 파일 변형 3개 모두 검출: 토픽 맞바꿈(`pose` → net, `status` → disk + net), `pose` → disk만, `status` → disk + net. [EV-157](../verification_evidence.md#ev-157) |
+| RV-330 | 수용 | `log_all()`이 용량 오류 재시도에 10 s 기한(`Instant`)을 두고, 실패 메시지에 파일명·토픽·레코드 번호·마지막 오류를 넣는다 | `d96052d` |
+| RV-331 | 수용 | `file_only.toml`·`mixed.toml`의 `directory` 위에 「이 파일 기준 상대 경로, 디렉터리는 미리 있어야 함 — 옆에 `logs`를 먼저 만들 것」 주석. S4 예시 문서에도 같은 안내를 옮긴다(TASK-051 S4) | `d96052d` |
+
+**검사(개발 세션, 2026-12-04):** 대상 시험 `config-file`만 2·`remote,config-file` 4·all-features 4, 1.96.0·1.85.0 모두 Pass. Clippy `-D warnings` 두 Rust × 3조합 경고 0, fmt, 임시 디렉터리 잔여 0. 재확인 요청.

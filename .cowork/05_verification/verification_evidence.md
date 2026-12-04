@@ -2673,7 +2673,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **돌연변이(`tc_015_config_file`만):** 출력 표 금지 키 검사 끔, 비밀 파일을 한 바이트 덜 읽음, float 크기를 `InvalidValue`로, 열을 바이트로 셈, 문자열 1 MiB 상한 끔, 토큰 끝 CRLF 유지 — **6종 모두 검출**.
 - **검사:** feature `config-file` 589 Pass, `remote,config-file` 674 Pass(dot-logger만). Clippy `-D warnings`(워크스페이스 all-features 1.96.0·1.85.0, `config-file`·`remote,config-file` 두 Rust), rustdoc `-D warnings`(all-features·`config-file`), fmt. 공개 표면 45 → **47/60**(diff 확인 뒤 bless), 외부 소비자 1.96.0·1.85.0 Pass, `cargo audit` 새 경고 0. lock 새 crate 6개(`toml`·`toml_parser`·`toml_datetime`·`serde_spanned`·`toml_writer`·`winnow`).
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **903 Pass**·5 ignored(이전 880 + 23).
-- **CI:** REV-089 뒤 push에서 기록.
+- **CI:** main run `47316333532`(`ab617f6`) 19/19(2026-12-04), 브랜치 `47296839484` 19/19 선행.
 
 <a id="ev-156"></a>
 ### EV-156 — TASK-051 S2: REV-089 조치(RV-325~328)
@@ -2686,7 +2686,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사:** Clippy `-D warnings` 워크스페이스 `--all-targets`(all-features·`config-file`·`remote,config-file`, 1.96.0·1.85.0 — 6조합 경고 0), rustdoc `-D warnings` all-features, fmt, 통합 표면 47/60·NFR-008 Pass. `tc_015_config_accept`(S3, 미커밋)는 이 회귀에서 빼 둠.
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **907 Pass**·5 ignored(이전 903 + 4).
 - **1차 재확인 후속(`44a4e06`):** 배타 키(`ring`·`continuous`, 토큰 `env`·`path`)도 각 값을 먼저 검사, 틀린 `kind`·`Unsupported` 옆의 `name`은 누락이면 표 시작 `MissingKey`. FIFO 시험은 쓰는 쪽 없이 열기가 막히는 방식(모든 대기 10 s 상한, 대조군은 비차단 쓰기 열기로 열림 확인, 50회 반복 0 실패). 새 시험은 `2a76b0c` 구현에서 실패 확인. 대상 시험 all-features 28·`config-file`만 21. 돌연변이 7종 재검출 — 처음 돌릴 때 스크립트가 원본 복원으로 수정 시각을 되돌려 `-p dot-logger --all-features` 산출물에 돌연변이 빌드가 남았던 것을 고침(워크스페이스 회귀는 따로 빌드되어 영향 없음). 회귀 두 Rust 각 **908 Pass**·5 ignored.
-- **CI:** REV-089 재확인 뒤 push에서 기록.
+- **CI:** main run `47316333532`(`ab617f6`) 19/19(2026-12-04), 브랜치 `47296839484` 19/19 선행.
 
 <a id="ev-157"></a>
 ### EV-157 — TASK-051 S3: 같은 앱 + 옵션 파일 3개 수락(FR-020)
@@ -2700,7 +2700,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사:** Clippy `-D warnings`(`config-file`·`remote,config-file`, 두 Rust), fmt. 임시 디렉터리 잔여 0.
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **912 Pass**·5 ignored(S2 908 + 4).
 - **REV-090 조치(`d96052d`):** RV-329 토픽별 판정 — `status`를 다른 타입·페이로드로, 닫힌 세그먼트 토픽별 수(파일만 32/32, 혼합 32/0)와 네트워크 보고서 observed(네트워크만·혼합 64, 파일만 없음). 혼합 파일 변형 3개(토픽 맞바꿈, `pose` → disk만, `status` → disk + net) 모두 검출. RV-330 용량 재시도 10 s 기한·실패 위치 메시지. RV-331 fixture에 `logs` 사전 생성 안내. 두 Rust 대상 시험 Pass, Clippy 0.
-- **리뷰:** [REV-090](reviews/REV-090_REQUEST.md) Conditional(P2 1·P3 2) → 조치 → 재확인 요청. **CI:** 리뷰 뒤 push에서 기록.
+- **리뷰:** [REV-090](reviews/REV-090_REQUEST.md) Conditional(P2 1·P3 2) → 조치 → 재확인 요청. **CI:** main run `47316333532`(`ab617f6`) 19/19(2026-12-04), 브랜치 CI 19/19 선행.
 
 <a id="ev-158"></a>
 ### EV-158 — TASK-051 S4: 예시·README·rustdoc·CHANGELOG 마감
@@ -2711,4 +2711,4 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사:** Clippy `-D warnings` 워크스페이스 `--all-targets`(all-features·`config-file`, 1.96.0·1.85.0) 경고 0, rustdoc `-D warnings`(all-features·`config-file`) 0, fmt, 통합 표면 47/60·NFR-008 Pass(README recipe 블록 1 그대로).
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **913 Pass**·5 ignored(912 + doctest 1).
 - **REV-091 조치(`9a4e76c`, Conditional P2 1·P3 3):** 예시가 새 디렉터리만 만들고 그것만 지움(종료 미완료면 기다리고 그래도면 남김), 오류 단계·위치·예외 문서화, 파일 + 네트워크 절차(토큰 없음 `SecretUnavailable`·있음 정상 확인), 출력 교체와 숫자 선택 안내. 격리·쓰기 불가 `TMPDIR` 실행 확인. 제품 코드 변경 없음.
-- **리뷰:** [REV-091](reviews/REV-091_TASK051_STAGE3_S4_REVIEW.md) 조치 → 재확인 요청. **CI:** 리뷰 뒤 push에서 기록.
+- **리뷰:** [REV-091](reviews/REV-091_TASK051_STAGE3_S4_REVIEW.md) 조치 → 재확인 요청. **CI:** main run `47316333532`(`ab617f6`) 19/19(2026-12-04), 브랜치 CI 19/19 선행.

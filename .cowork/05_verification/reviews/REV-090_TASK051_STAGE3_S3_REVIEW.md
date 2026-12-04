@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-04 / Codex |
 | 대상 | [요청서](REV-090_REQUEST.md), 로컬 `main` 기준 `git diff d721560..97e524a`, S3 시험 `4d3dd63`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [MS-013 §5.5](../../04_implementation/milestones/MS-013.md#L273), [EV-157](../verification_evidence.md#ev-157) |
 | 종합 판정 | 최초 **Conditional**, 1차 재확인 **Pass** (`7759c3d..b01850c`) |
-| 상태 | **Resolved** (2026-12-04, RV-329~331 조치 확인, 최종 수락 대기) |
+| 상태 | **Closed**(2026-12-04, 개발 세션 수락 — 2026-10-31 위임에 따라, RV-329~331 3건 조치 확인, 1차 재확인 Pass) |
 
 ## 1. 요약정리 (최초 리뷰)
 

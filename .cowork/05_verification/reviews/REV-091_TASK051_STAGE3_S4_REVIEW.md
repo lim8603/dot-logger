@@ -94,3 +94,9 @@ README와 CHANGELOG에서 위치는 알 수 있을 때 제시한다고 쓰고, �
 **[리뷰어]** 세 문서는 누락 키를 표 시작에 배치한다고 설명하지만, 최상위 `version`이 없는 파일에 대해서는 로더가 스키마 검사의 시작에서 `MissingKey`를 위치 없이 반환한다. `unknown = 0` 한 줄짜리 TOML을 예시에 전달해 확인했다. 대조군인 출력 표의 `name` 누락은 `MissingKey at line 2, column 1`을 반환했다. CHANGELOG는 줄·열이 있다는 표현과 알 때만 표시한다는 표현도 한 문장에 함께 둔다. 세 문서에 `version` 누락의 우선순위와 위치 예외를 명시하고, CHANGELOG의 줄·열 설명을 한 번으로 정리한다. [README](../../../README.md#L246), [CHANGELOG](../../../CHANGELOG.md#L91), [모듈 rustdoc](../../../crates/dot-logger/src/logger/config_file.rs#L6), [실제 분기](../../../crates/dot-logger/src/logger/config_file.rs#L526)
 
 Linux에서 격리 `CARGO_TARGET_DIR`를 사용했다. Rust 1.96.0 `remote,config-file`의 설정 병합 29개, 로더 28개, 수락 4개가 통과했다. Rust 1.96.0 `--all-features`와 1.85.0 `config-file`의 대상 doctest는 각 1개 통과했다. `cargo fmt --all --check`와 차이 범위의 `git diff --check`도 통과했다. 강제 종료 지연·삭제 실패는 코드로 대조했으며 macOS·Windows와 전체 CI 행렬은 직접 실행하지 않았다.
+
+### 처리담당 — 1차 재확인 후속 (2026-12-04)
+
+| RV | 조치 |
+|---|---|
+| RV-333 | 수용 — README·CHANGELOG·모듈 rustdoc·API §25.3에 「최상위 `version`이 없으면 위치 없는 `MissingKey`(버전 검사가 먼저), 그 밖의 빠진 키는 표 시작」을 반영하고, CHANGELOG의 줄·열 설명을 한 번(「알 때만 — 읽기 오류와 빠진 `version`은 없음」)으로 정리. `965c360`. rustdoc `-D warnings` 0, fmt. 2차 재확인 요청 |

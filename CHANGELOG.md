@@ -89,14 +89,15 @@ version.
   paths relative to the file. Secrets are referenced only (`env` or `path`
   tokens, TLS file paths) and read after the whole document passed the
   schema; a literal secret is refused. Errors are `ConfigFileError`, a
-  `ConfigFileErrorKind` with a line and column, and never show the text,
-  values, paths or variable names, with a line and column when known
-  (reading errors have none). Checks run in steps — read, parse, schema,
+  `ConfigFileErrorKind` with a line and column when known (reading errors
+  and a missing `version` have none), and never show the text, values,
+  paths or variable names. Checks run in steps — read, parse, schema,
   secrets — and in the schema step the first problem in the document is
-  reported, except that a wrong `version` comes first and a literal secret
-  key comes first in its table; a missing key is placed at the start of its
-  table, an output with a wrong or unsupported `kind` checks only `name`
-  besides it, and a secret error points at the key of its reference. A `network` output in a file needs the `remote`
+  reported, except that a missing or wrong `version` comes first and a
+  literal secret key comes first in its table; any other missing key is
+  placed at the start of its table, an output with a wrong or unsupported
+  `kind` checks only `name` besides it, and a secret error points at the
+  key of its reference. A `network` output in a file needs the `remote`
   feature (`Unsupported`). New dependency: `toml` 1.2.3 (parser only).
   Example `config_file` with `examples/config/logger.toml` (TASK-051 S4):
   one program whose outputs come from the file; a file output's directory

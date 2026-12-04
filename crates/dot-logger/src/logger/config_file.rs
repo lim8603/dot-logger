@@ -6,8 +6,9 @@
 //! The schema is walked by hand over the spanned document, so the error
 //! reported is the first one in the document (REV-089): every table checks
 //! all of its keys and the error with the smallest position wins, except
-//! that the version comes first and a literal secret key comes first in its
-//! table. A missing key is placed at the start of its table. An output whose
+//! that the version comes first (a missing one has no position) and a
+//! literal secret key comes first in its table. Any other missing key is
+//! placed at the start of its table. An output whose
 //! `kind` is wrong or unsupported checks only `name` besides it (its other
 //! keys depend on the kind). Reading and parsing come before the schema and
 //! the secrets after it; a reading error has no position. A TOML value of

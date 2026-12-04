@@ -247,9 +247,10 @@ minimum = "info"
   column — never the file's text, a value, a path or a variable name.
   Checks run in steps: reading the file (`Io`, `TooLarge`: no position),
   parsing (`Syntax`), the schema, then the secrets. In the schema step the
-  first problem in the document is reported, except that a wrong `version`
-  comes first and a literal secret key comes first in its table; a missing
-  key is placed at the start of its table, and in an output whose `kind` is
+  first problem in the document is reported, except that a missing or wrong
+  `version` comes first (missing: no position) and a literal secret key
+  comes first in its table; any other missing key is placed at the start of
+  its table, and in an output whose `kind` is
   wrong or unsupported only `name` is checked besides it. A secret that
   cannot be read points at its `env`, `path` or `tls_*_path` key.
 

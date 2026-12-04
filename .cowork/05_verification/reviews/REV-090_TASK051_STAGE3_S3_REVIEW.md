@@ -4,10 +4,10 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-04 / Codex |
 | 대상 | [요청서](REV-090_REQUEST.md), 로컬 `main` 기준 `git diff d721560..97e524a`, S3 시험 `4d3dd63`, [API §25.3](../../03_design_artifacts/interface_contract.md#253-설정-타입옵션-파일-task-051-단계-3), [MS-013 §5.5](../../04_implementation/milestones/MS-013.md#L273), [EV-157](../verification_evidence.md#ev-157) |
-| 종합 판정 | **Conditional** |
-| 상태 | **Open** |
+| 종합 판정 | 최초 **Conditional**, 1차 재확인 **Pass** (`7759c3d..b01850c`) |
+| 상태 | **Resolved** (2026-12-04, RV-329~331 조치 확인, 최종 수락 대기) |
 
-## 1. 요약정리
+## 1. 요약정리 (최초 리뷰)
 
 **P1 0건, P2 1건, P3 2건.** 하나의 앱으로 세 구성을 시작·종료하고, 코드 구성과 파일 구성의 `Plan`을 비교한다. 혼합 시험의 합계는 디스크에 기록된 토픽을 구별하지 못하며, 네트워크 출력의 레코드 관측 여부도 검사하지 않는다. 수집 재시도에 시간 상한을 두고 파일 출력 예시에 배포 전제도 명시한다.
 
@@ -42,9 +42,9 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-329 | P2 | [종료 회계](../../../crates/dot-logger/tests/tc_015_config_accept.rs#L129), [네트워크·혼합 시험](../../../crates/dot-logger/tests/tc_015_config_accept.rs#L187), [`Plan`](../../../crates/dot-logger/src/logger/mod.rs#L739) | 디스크에 기록된 토픽과 네트워크 출력의 실제 레코드 관측을 구별하지 못한다 | 닫힌 세그먼트의 토픽별 레코드와 종료 보고서의 네트워크 관측 회계를 검사한다 | 대기 | Open |
-| RV-330 | P3 | [수집 재시도](../../../crates/dot-logger/tests/tc_015_config_accept.rs#L119) | 용량 오류가 계속되면 종료 기한을 적용하는 호출까지 도달하지 못한다 | 단조 시계로 수집 기한을 두고 마지막 오류와 진행 위치를 출력한다 | 대기 | Open |
-| RV-331 | P3 | [fixture 준비](../../../crates/dot-logger/tests/tc_015_config_accept.rs#L51), [파일만 TOML](../../../crates/dot-logger/tests/fixtures/config/file_only.toml#L14), [혼합 TOML](../../../crates/dot-logger/tests/fixtures/config/mixed.toml#L14) | TOML만 가져가면 설정 파일 옆에 `logs`를 미리 만들어야 하는 전제가 드러나지 않는다 | 두 fixture나 S4에서 이를 배포 예시로 옮기는 위치에 디렉터리 준비를 명시한다 | 대기 | Open |
+| RV-329 | P2 | [세그먼트 판독](../../../crates/dot-logger/tests/tc_015_config_accept.rs#L135), [종료 회계](../../../crates/dot-logger/tests/tc_015_config_accept.rs#L193), [`Plan`](../../../crates/dot-logger/src/logger/mod.rs#L739) | 디스크에 기록된 토픽과 네트워크 출력의 실제 레코드 관측을 구별하지 못한다 | 닫힌 세그먼트의 토픽별 레코드와 종료 보고서의 네트워크 관측 회계를 검사한다 | 수용 · 조치 확인 | Resolved |
+| RV-330 | P3 | [수집 재시도](../../../crates/dot-logger/tests/tc_015_config_accept.rs#L160) | 용량 오류가 계속되면 종료 기한을 적용하는 호출까지 도달하지 못한다 | 단조 시계로 수집 기한을 두고 마지막 오류와 진행 위치를 출력한다 | 수용 · 조치 확인 | Resolved |
+| RV-331 | P3 | [파일만 TOML](../../../crates/dot-logger/tests/fixtures/config/file_only.toml#L14), [혼합 TOML](../../../crates/dot-logger/tests/fixtures/config/mixed.toml#L14) | TOML만 가져가면 설정 파일 옆에 `logs`를 미리 만들어야 하는 전제가 드러나지 않는다 | 두 fixture나 S4에서 이를 배포 예시로 옮기는 위치에 디렉터리 준비를 명시한다 | 수용 · 조치 확인 | Resolved |
 
 ### RV-329 — 합계와 리스너 주소만으로는 토픽 라우팅을 검증할 수 없다
 
@@ -69,3 +69,15 @@
 | RV-331 | 수용 | `file_only.toml`·`mixed.toml`의 `directory` 위에 「이 파일 기준 상대 경로, 디렉터리는 미리 있어야 함 — 옆에 `logs`를 먼저 만들 것」 주석. S4 예시 문서에도 같은 안내를 옮긴다(TASK-051 S4) | `d96052d` |
 
 **검사(개발 세션, 2026-12-04):** 대상 시험 `config-file`만 2·`remote,config-file` 4·all-features 4, 1.96.0·1.85.0 모두 Pass. Clippy `-D warnings` 두 Rust × 3조합 경고 0, fmt, 임시 디렉터리 잔여 0. 재확인 요청.
+
+## 5. 1차 재확인 (2026-12-04)
+
+**Pass.** `7759c3d..b01850c`에서 RV-329~331 세 건의 조치를 확인했다. 신규·잔여 모두 **P1 0건 · P2 0건 · P3 0건**이다.
+
+| ID | 판정 | 재확인 근거 |
+|---|---|---|
+| RV-329 | 조치 확인 | 닫힌 `.mcap` 세그먼트 안에서 두 토픽의 고유 페이로드를 세어 파일만은 `(32, 32)`, 혼합은 `(32, 0)`을 확인한다. 네트워크만·혼합은 종료 보고서의 관측 수 64를 확인하고, 네트워크만은 디스크 기록도 없어야 한다. 파일만은 네트워크 보고서가 없어야 한다. 혼합의 출력 목록을 맞바꾸면 저장 수 검사가, `pose`를 디스크 전용으로 바꾸면 관측 수 검사가 실패하는 것을 코드로 대조했다. 변형 3종의 실행 결과는 개발 세션 기록에서 확인했다. [혼합 시험](../../../crates/dot-logger/tests/tc_015_config_accept.rs#L279), [EV-157](../verification_evidence.md#ev-157) |
+| RV-330 | 조치 확인 | `log_all()`은 호출마다 단조 시계로 시작 시각을 잡고, 용량 오류마다 10초 경과 여부를 검사한다. 기한에 도달하면 파일명·토픽·레코드 인덱스·마지막 오류와 함께 실패한다. [수집 재시도](../../../crates/dot-logger/tests/tc_015_config_accept.rs#L160) |
+| RV-331 | 조치 확인 | 파일만·혼합 fixture 모두 `directory` 바로 위에 상대 경로 기준과 `logs`를 미리 만드는 절차를 명시했다. [파일만 TOML](../../../crates/dot-logger/tests/fixtures/config/file_only.toml#L14), [혼합 TOML](../../../crates/dot-logger/tests/fixtures/config/mixed.toml#L14) |
+
+Linux의 격리 `CARGO_TARGET_DIR`에서 두 Rust(1.96.0·1.85.0)로 수락 시험을 실행했다. 각 Rust에서 기능 없음·`remote`는 각각 시험 0개로 정상 종료했고, `config-file`은 2개, `remote,config-file`과 `--all-features`는 각각 4개가 통과했다. `cargo +1.96.0 fmt --all --check`와 `git diff --check 7759c3d..b01850c`도 통과했다. macOS·Windows와 CI 전체 행렬은 직접 실행하지 않았다.

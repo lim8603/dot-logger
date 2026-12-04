@@ -1,0 +1,28 @@
+# TC-015 stage 3 acceptance (TASK-051 S3): file and network outputs.
+# `pose` goes to both, `status` to the network only.
+version = 1
+
+[budget]
+memory = "64 MiB"
+sync_every = "20 ms"
+drop_deadline = "3 s"
+writer_quota = { small_slots = 64, small_slot_bytes = 64 }
+
+[[output]]
+name = "disk"
+kind = "file"
+directory = "logs"
+retention = { ring = "64 MiB" }
+
+[[output]]
+name = "net"
+kind = "network"
+bind = "127.0.0.1:0"
+limits = { connections = 2, subscriptions = 2, commands = 2, message_bytes = "32 KiB", record_bytes = 64, subscription_records = 64, subscription_bytes = 4096, max_age = "10 s", request_timeout = "5 s" }
+
+[channel.pose]
+outputs = ["disk", "net"]
+minimum = "info"
+
+[channel.status]
+outputs = ["net"]

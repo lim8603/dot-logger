@@ -1,0 +1,18 @@
+# TC-015 stage 3 acceptance (TASK-051 S3): file output only.
+# The application code is the same for all three files in this directory.
+version = 1
+
+[budget]
+memory = "64 MiB"
+sync_every = "20 ms"
+drop_deadline = "3 s"
+writer_quota = { small_slots = 64, small_slot_bytes = 64 }
+
+[[output]]
+name = "disk"
+kind = "file"
+directory = "logs"
+retention = { ring = "64 MiB" }
+
+[channel.pose]
+minimum = "info"

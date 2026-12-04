@@ -2701,3 +2701,13 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **912 Pass**·5 ignored(S2 908 + 4).
 - **REV-090 조치(`d96052d`):** RV-329 토픽별 판정 — `status`를 다른 타입·페이로드로, 닫힌 세그먼트 토픽별 수(파일만 32/32, 혼합 32/0)와 네트워크 보고서 observed(네트워크만·혼합 64, 파일만 없음). 혼합 파일 변형 3개(토픽 맞바꿈, `pose` → disk만, `status` → disk + net) 모두 검출. RV-330 용량 재시도 10 s 기한·실패 위치 메시지. RV-331 fixture에 `logs` 사전 생성 안내. 두 Rust 대상 시험 Pass, Clippy 0.
 - **리뷰:** [REV-090](reviews/REV-090_REQUEST.md) Conditional(P2 1·P3 2) → 조치 → 재확인 요청. **CI:** 리뷰 뒤 push에서 기록.
+
+<a id="ev-158"></a>
+### EV-158 — TASK-051 S4: 예시·README·rustdoc·CHANGELOG 마감
+
+- **대상:** 로컬 커밋 `c2a6b55`(2026-12-04 #001, S3 `272083e` 위). 제품 동작 변경 없음(rustdoc·doctest만).
+- **예시:** `examples/config_file.rs`(feature `config-file`, `crates/dot-logger/Cargo.toml` 등록) + `examples/config/logger.toml`(파일 출력·채널 정책·writer quota·예산, 주석으로 네트워크 출력과 비밀 참조, `logs` 사전 생성 안내). 인자 없으면 임시 디렉터리에 복사하고 `logs`를 만들어 실행·정리. 확인: 1.96.0·1.85.0 정상 종료(임시 잔여 0), 잘못된 파일 `InvalidValue at line 3, column 10`(경로는 앱이 붙임), 네트워크 출력 주석 해제 시 `config-file`만 `Unsupported at line 28, column 8`·`remote` 함께면 정상 종료. `check-feature-matrix.py`가 예시를 실행(3 OS CI).
+- **문서:** README 「Option files」 절(병합·값 문법·비밀·오류·예시 실행), feature 표 `config-file`, 예시 표. rustdoc 모듈 설명에 문서 순서 첫 오류 규칙, `LoggerConfig::from_toml_str` doctest(정상 문서 + `UnknownKey` 2행 1열). CHANGELOG Unreleased에 오류 순서·예시.
+- **검사:** Clippy `-D warnings` 워크스페이스 `--all-targets`(all-features·`config-file`, 1.96.0·1.85.0) 경고 0, rustdoc `-D warnings`(all-features·`config-file`) 0, fmt, 통합 표면 47/60·NFR-008 Pass(README recipe 블록 1 그대로).
+- **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **913 Pass**·5 ignored(912 + doctest 1).
+- **리뷰:** [REV-091](reviews/REV-091_REQUEST.md) 요청. **CI:** 리뷰 뒤 push에서 기록.

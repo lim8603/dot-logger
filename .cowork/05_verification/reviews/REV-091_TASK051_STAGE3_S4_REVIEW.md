@@ -71,7 +71,9 @@ README와 CHANGELOG에서 위치는 알 수 있을 때 제시한다고 쓰고, �
 
 | ID | 판정 | 조치 | 검증 근거 |
 |---|---|---|---|
-| RV-332 | — | — | — |
-| RV-333 | — | — | — |
-| RV-334 | — | — | — |
-| RV-335 | — | — | — |
+| RV-332 | 수용 | `Demo` 가드: `create_dir`로 새 디렉터리만 만든다(이미 있으면 PID·시각·순번을 바꿔 다시, 기존 경로 재사용·삭제 없음). 만든 직후부터 모든 반환에서 그 디렉터리만 지우고 삭제 실패를 알린다. `Incomplete`면 `pending.wait(30 s)`로 끝을 기다리고, 그래도 끝나지 않거나 종료 오류면 지우지 않고 경로를 알린다 | `9a4e76c`. 격리 `TMPDIR`에 표식 파일을 둔 실행 → 종료 0·표식만 남음, 쓰기 불가 `TMPDIR` → 실패·잔여 0, 기본 실행 잔여 0(1.96.0·1.85.0) |
+| RV-333 | 수용 | README·CHANGELOG·모듈 rustdoc: 단계(읽기 `Io`·`TooLarge` 위치 없음 → 파싱 → 스키마 → 비밀), 위치는 알 때만, 스키마 단계의 문서 순서와 예외(`version`, 표 안 금지 키, 빠진 키는 표 시작, 틀린·미지원 `kind`는 `name`만, 비밀 오류는 참조 키) | `9a4e76c` |
+| RV-334 | 수용 | `logger.toml` 주석과 README에 파일 + 네트워크 절차: 복사·`logs` 생성, 네트워크 블록과 채널 `outputs` 줄 해제(없으면 파일 출력만), `tokens`를 두면 `ROBOT_LOGGER_TOKEN`(16~256 printable ASCII), `--features remote,config-file -- path` | `9a4e76c`. 절차대로 만든 파일: 토큰 없음 `SecretUnavailable at line 37, column 13`, 토큰 있음 종료 0 |
+| RV-335 | 수용 | README 「Outputs and existing code」: 출력 없는 구성은 목록 유지, 교체 뒤 코드 선언은 뒤에 추가, 교체 뒤 최종 선택은 이름이어야 하고 남은 `outputs(&[0])`은 `InvalidOutputs`(파일이나 코드에서 이름으로 다시 선택하면 유효) | `9a4e76c` |
+
+**검사(개발 세션, 2026-12-04):** Clippy `-D warnings`(워크스페이스 all-features `--all-targets`, `config-file` 예시 — 1.96.0·1.85.0) 경고 0, rustdoc `-D warnings` 0, doctest Pass, fmt, 통합 표면 47/60·NFR-008 Pass. 제품 코드 변경 없음(rustdoc 문장만)이라 전체 회귀는 EV-158(913 Pass)을 유지한다. 재확인 요청.

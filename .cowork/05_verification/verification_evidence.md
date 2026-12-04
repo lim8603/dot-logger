@@ -2710,4 +2710,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **문서:** README 「Option files」 절(병합·값 문법·비밀·오류·예시 실행), feature 표 `config-file`, 예시 표. rustdoc 모듈 설명에 문서 순서 첫 오류 규칙, `LoggerConfig::from_toml_str` doctest(정상 문서 + `UnknownKey` 2행 1열). CHANGELOG Unreleased에 오류 순서·예시.
 - **검사:** Clippy `-D warnings` 워크스페이스 `--all-targets`(all-features·`config-file`, 1.96.0·1.85.0) 경고 0, rustdoc `-D warnings`(all-features·`config-file`) 0, fmt, 통합 표면 47/60·NFR-008 Pass(README recipe 블록 1 그대로).
 - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **913 Pass**·5 ignored(912 + doctest 1).
-- **리뷰:** [REV-091](reviews/REV-091_REQUEST.md) 요청. **CI:** 리뷰 뒤 push에서 기록.
+- **REV-091 조치(`9a4e76c`, Conditional P2 1·P3 3):** 예시가 새 디렉터리만 만들고 그것만 지움(종료 미완료면 기다리고 그래도면 남김), 오류 단계·위치·예외 문서화, 파일 + 네트워크 절차(토큰 없음 `SecretUnavailable`·있음 정상 확인), 출력 교체와 숫자 선택 안내. 격리·쓰기 불가 `TMPDIR` 실행 확인. 제품 코드 변경 없음.
+- **리뷰:** [REV-091](reviews/REV-091_TASK051_STAGE3_S4_REVIEW.md) 조치 → 재확인 요청. **CI:** 리뷰 뒤 push에서 기록.

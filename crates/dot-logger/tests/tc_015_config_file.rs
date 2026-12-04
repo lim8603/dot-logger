@@ -487,9 +487,22 @@ fn the_first_schema_error_in_the_document_is_reported() {
     let text = "version = 1\n[channel.a]\nminimum = \"info\"\n[writer.w]\nquota = 1\n\
                 [channel.b]\nminimum = 1\n";
     assert_eq!(at(text), (Kind::Type, Some(5), Some(9)));
-    // The common `name` before an invalid `kind`.
-    let text = "version = 1\n[[output]]\nname = 5\nkind = \"bad\"\n";
-    assert_eq!(at(text), (Kind::Type, Some(3), Some(8)));
+    // Exclusive keys: each value is still checked (1st recheck).
+    let text = "version = 1\n[[output]]\nname = \"a\"\nkind = \"file\"\ndirectory = \"x\"\n\
+                retention = { ring = false, continuous = 1 }\n";
+    assert_eq!(at(text), (Kind::Type, Some(6), Some(22)));
+    // An invalid `kind` leaves only the common `name` to check with it: a
+    // bad or missing name (missing is at the table start) comes first.
+    let output = |rest: &str| format!("version = 1\n[[output]]\n{rest}");
+    assert_eq!(
+        at(&output("name = 5\nkind = \"bad\"\n")),
+        (Kind::Type, Some(3), Some(8))
+    );
+    assert_eq!(kind(&output("kind = \"bad\"\n")), Kind::MissingKey);
+    assert_eq!(
+        at(&output("name = \"a\"\nkind = \"bad\"\n")),
+        (Kind::InvalidValue, Some(4), Some(8))
+    );
     // A literal secret still comes first in its table.
     let text = "version = 1\n[[output]]\nname = 5\ntoken = \"abc\"\n";
     assert_eq!(at(text), (Kind::SecretValue, Some(4), Some(1)));
@@ -521,6 +534,10 @@ fn a_network_output_is_unsupported_before_any_secret_is_read() {
     let text = "version = 1\n[[output]]\nname = \"net\"\nkind = \"network\"\nbind = \"127.0.0.1:0\"\n\
                 tokens = [{ env = \"DOT_LOGGER_TEST_UNSET_VARIABLE\", permission = \"read\" }]\n";
     assert_eq!(at(text), (Kind::Unsupported, Some(4), Some(8)));
+    // Like an invalid kind: only `name` is checked with it.
+    let net = |name: &str| format!("version = 1\n[[output]]\n{name}kind = \"network\"\n");
+    assert_eq!(at(&net("name = 5\n")), (Kind::Type, Some(3), Some(8)));
+    assert_eq!(kind(&net("")), Kind::MissingKey);
 }
 
 #[cfg(feature = "remote")]
@@ -723,6 +740,24 @@ mod network {
             .unwrap()
     }
 
+    /// RV-325 1st recheck: `env` and `path` together still check each value;
+    /// a bad earlier value comes before the exclusive-key error.
+    #[test]
+    fn exclusive_token_keys_check_their_values_first() {
+        assert_eq!(
+            at(&net(
+                "tokens = [{ env = false, path = \"unused\", permission = \"read\" }]\n"
+            )),
+            (Kind::Type, Some(7), Some(19))
+        );
+        assert_eq!(
+            at(&net(
+                "tokens = [{ env = \"A\", path = \"unused\", permission = \"read\" }]\n"
+            )),
+            (Kind::InvalidValue, Some(7), Some(24))
+        );
+    }
+
     /// RV-326: a secret error points at the key of the reference that
     /// failed — `env`/`path` of a token, `tls_cert_path` or `tls_key_path`.
     #[test]
@@ -818,14 +853,21 @@ mod network {
     }
 
     /// RV-327: a document with a schema error never opens a secret file.
-    /// The token file is a FIFO whose writer only finishes opening when a
-    /// reader opens it, so a load that returns without the writer having
-    /// written has not opened the file.
-    #[cfg(unix)]
+    /// The token file is a FIFO with no writer, so opening it for reading
+    /// blocks: a load that returns has not opened it — even to close it at
+    /// once. The control (a valid document) is seen waiting in that open by a
+    /// non-blocking writer open, which only succeeds once a reader is there.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_schema_error_opens_no_secret_file() {
-        use std::sync::Arc;
-        use std::sync::atomic::AtomicBool;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        use std::sync::mpsc;
+        const O_NONBLOCK: i32 = if cfg!(target_os = "linux") {
+            0o4000
+        } else {
+            0x4
+        };
+        const LIMIT: Duration = Duration::from_secs(10);
         let temp = Temp::new();
         let fifo = temp.0.join("fifo");
         assert!(
@@ -835,30 +877,52 @@ mod network {
                 .unwrap()
                 .success()
         );
-        let opened = Arc::new(AtomicBool::new(false));
-        let writer = |opened: Arc<AtomicBool>| {
-            let fifo = fifo.clone();
+        // A writer end if a reader holds the FIFO open now; `None` otherwise.
+        let writer = || {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(O_NONBLOCK)
+                .open(&fifo)
+                .ok()
+        };
+        let load = |text: String| {
+            let base = temp.0.clone();
+            let (send, receive) = mpsc::channel();
             std::thread::spawn(move || {
-                use std::io::Write as _;
-                let mut file = std::fs::OpenOptions::new().write(true).open(fifo).unwrap();
-                opened.store(true, Ordering::SeqCst);
-                let _ = file.write_all(b"0123456789abcdef\n");
-            })
+                let _ = send.send(LoggerConfig::from_toml_str(&text, Some(&base)).map(|_| ()));
+            });
+            receive
         };
         let token = "tokens = [{ path = \"fifo\", permission = \"read\" }]\n";
-        // A schema error after the reference: no open.
-        let thread = writer(Arc::clone(&opened));
-        let e = LoggerConfig::from_toml_str(&net(&format!("{token}bogus = 1\n")), Some(&temp.0))
-            .unwrap_err();
-        assert_eq!(e.kind, Kind::UnknownKey);
-        assert!(!opened.load(Ordering::SeqCst));
-        // Release the writer, then the control: a valid document opens it.
-        drop(std::fs::File::open(&fifo).unwrap());
-        thread.join().unwrap();
-        opened.store(false, Ordering::SeqCst);
-        let thread = writer(Arc::clone(&opened));
-        LoggerConfig::from_toml_str(&net(token), Some(&temp.0)).unwrap();
-        assert!(opened.load(Ordering::SeqCst));
-        thread.join().unwrap();
+        // A schema error after the reference: the load returns, so no open.
+        let done = load(net(&format!("{token}bogus = 1\n")));
+        match done.recv_timeout(LIMIT) {
+            Ok(result) => assert_eq!(result.unwrap_err().kind, Kind::UnknownKey),
+            Err(_) => {
+                // Blocked in the open: release it, then fail.
+                drop(writer());
+                panic!("the secret file was opened before the schema error");
+            }
+        }
+        assert!(writer().is_none(), "no reader may hold the FIFO");
+        // The control: a valid document waits in the open until a writer comes.
+        let done = load(net(token));
+        let begun = std::time::Instant::now();
+        let mut end = loop {
+            if let Some(end) = writer() {
+                break end;
+            }
+            assert!(
+                begun.elapsed() < LIMIT,
+                "a valid document never opened the file"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        {
+            use std::io::Write as _;
+            end.write_all(b"0123456789abcdef\n").unwrap();
+        }
+        drop(end);
+        done.recv_timeout(LIMIT).unwrap().unwrap();
     }
 }

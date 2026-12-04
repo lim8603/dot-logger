@@ -761,8 +761,10 @@ fn read_output(value: &Value<'_>, base: Option<&Path>) -> Result<Output> {
     let kind = any.need("kind")?;
     // Without a known kind only `name` is checked with it: the other keys
     // depend on the kind.
+    // The common `name` is checked like in any kind: missing is
+    // `MissingKey` at the table start, so it comes before the kind's error.
     let decided = |fail: Fail| -> Result<Output> {
-        Err(match any.get("name").map(name).transpose() {
+        Err(match any.need("name").and_then(name) {
             Err(earlier) if offset(&earlier) < offset(&fail) => earlier,
             _ => fail,
         })
@@ -814,10 +816,16 @@ fn read_retention(value: &Value<'_>) -> Result<Retention> {
         false,
     )?;
     let mode = match (fields.get("ring"), fields.get("continuous")) {
-        (Some(ring), Some(continuous)) => fail(
-            ConfigFileErrorKind::InvalidValue,
-            at(ring).max(at(continuous)),
-        ),
+        // Both values are still checked: an earlier bad value comes first.
+        (Some(ring), Some(continuous)) => all!(
+            size(ring),
+            size(continuous),
+            fail::<()>(
+                ConfigFileErrorKind::InvalidValue,
+                at(ring).max(at(continuous))
+            ),
+        )
+        .map(|_| Retention::ring(0)),
         (Some(ring), None) => size(ring).map(Retention::ring),
         (None, Some(continuous)) => size(continuous).map(Retention::continuous),
         (None, None) => fail(ConfigFileErrorKind::MissingKey, at(value)),
@@ -912,11 +920,17 @@ mod network {
     fn read_token(item: &Value<'_>, base: Option<&Path>) -> Result<(Reference, Permission)> {
         let token = Fields::read(table(item)?, at(item), &["env", "path", "permission"], true)?;
         let source = match (token.get("env"), token.get("path")) {
-            // Both: the later of the two keys.
-            (Some(_), Some(_)) => fail(
-                ConfigFileErrorKind::InvalidValue,
-                token.key_at("env").max(token.key_at("path")),
-            ),
+            // Both: the later of the two keys, after each value's own check
+            // (no secret is read here).
+            (Some(env), Some(file)) => all!(
+                reference(token.key_at("env"), env, base, false),
+                reference(token.key_at("path"), file, base, true),
+                fail::<()>(
+                    ConfigFileErrorKind::InvalidValue,
+                    token.key_at("env").max(token.key_at("path")),
+                ),
+            )
+            .map(|(reference, _)| reference),
             (Some(env), None) => reference(token.key_at("env"), env, base, false),
             (None, Some(file)) => reference(token.key_at("path"), file, base, true),
             (None, None) => fail(ConfigFileErrorKind::MissingKey, at(item)),

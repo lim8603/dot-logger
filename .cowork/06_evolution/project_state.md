@@ -16,7 +16,7 @@
 | 언어 | 대화·작업 문서 한국어. 공식 산출물 언어는 생성 전 확인 |
 | 보고 형식 | 요약정리 → 파일 변경표 → 클래스 변경표 → 리뷰 포인트 — [소통 규칙](../01_cowork_protocol/communication_convention.md) |
 | 갱신 | 2026-12-04 / #001 — yank 해소, TASK-051 S2~S4·REV-089~091 Closed, main push CI 19/19, TASK-051 Done, 리뷰 세션 재사용 규칙 / AI |
-| 세션 상태 | **진행 중 — 2026-12-04 #001, 작업 단위 끝(TASK-051 Done).** 사용량 한도로 여기서 정리. `.cowork/` 문서 커밋 `2c28625`·`fa91998`은 로컬(문서만이라 다음 단계 push에 함께 싣는다). RT 커널(7.0.0-44-realtime). |
+| 세션 상태 | **마감 — 2026-12-04 #001(Human 「세션 마감」).** TASK-051 Done(main CI `ab617f6` 19/19), yank 해소, 리뷰 세션 재사용 규칙. `.cowork/` 문서 커밋은 로컬(문서만 — 다음 단계 push에 함께). 다음 세션은 아래 다음 시작점 0번(TASK-052). 비공개 로그 `session_2026-12-04_001.md`. RT 커널(7.0.0-44-realtime). |
 | 최근 완료 세션 | [최근 작업·이력](#최근-작업이력) 참조 |
 
 ## 현재 결정과 제약
@@ -98,7 +98,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 
 ## 다음 시작점
 
-0. **다음 시작점(2026-12-04 #001):** TASK-051 **Done**(main CI run `47316333532`(`ab617f6`) 19/19). 다음은 **TASK-052**(MS-013 단계 4 — 스위치·표시·heartbeat·End frame, [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록)) S0부터. 리뷰는 상시 리뷰 세션 `f96c79e1`에 보낸다. 이번 세션 로그는 남기지 않음(결정·변경은 이 문서·EV-155~158·REV-089~091에 있음).
+0. **다음 시작점(2026-12-04 #001):** TASK-051 **Done**(main CI run `47316333532`(`ab617f6`) 19/19). 다음은 **TASK-052**(MS-013 단계 4 — 스위치·표시·heartbeat·End frame, [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록)) S0부터. 리뷰는 상시 리뷰 세션 `f96c79e1`에 보낸다. 비공개 로그 `session_2026-12-04_001.md`.
    - 이력 **(2026-12-04 #001):** `pin-project-lite` 0.2.19(`b052dae`), REV-089(S2) 1~2차 재확인 → Closed(RV-325~328), S3 수락 시험(REV-090 Closed, RV-329~331), S4 예시·문서(REV-091 Closed, RV-332~335), 브랜치 CI 3회·main CI 19/19, TASK-051 Done.
    - 이력 **(2026-12-03 #001 마감 시작점):** ① S1 push CI run `47126510520`(`c5782af`) 확인 — 초록이 아니면 실패로 보고하고 원인부터(러너 부족 취소면 실패 작업만 재실행). ② S2 후속 회귀는 두 Rust 각 908 Pass(EV-156). ③ [REV-089](../05_verification/reviews/REV-089_TASK051_STAGE3_S2_REVIEW.md) 2차 재확인 Pass → Human 최종 승인 → S2 push(로컬 커밋 묶음). ④ S3 수락 시험(같은 바이너리 + 파일 3개, feature 조합 4종). yank 해소는 `b052dae`(2026-12-04, REV-089 범위에 추가).
    - 이력 **(2026-12-03 #001 S0):** `toml` 1.2.3(`std`·`serde`·`parse`) MSRV 1.85·audit 0건·라이선스, tech_stack 행, API §25.3 초안 → REV-087 Conditional(9) → r2 → 1차 재확인 Conditional(4) → r3 → 2차 재확인 Pass → **S0 Done**, 결정 1~4 「권고대로」. 새 `ci.yml`의 main push 실행 확인(`c972f68` run `47077680807` — macOS 1개 러너 부족 취소로 실패 → 재실행 19/19). Human: 초록이 아니면 실패, macOS는 지금처럼 운용.

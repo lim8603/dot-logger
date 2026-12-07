@@ -2725,3 +2725,8 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **feature 행렬:** `check-feature-matrix.py`(1.96.0) **23/23 조합 + 독립 core 소비자 Pass**, 프로토콜 대조 10 메시지·89 필드 일치(22:24~22:37 KST).
 - **CI 여유(리뷰 전 조정):** 경합 시험의 기한 분포를 0~3 ms로 넓혀 느린 러너에서도 두 결과가 모두 나오게 했고, facade `Committed` 반환 상한 단언은 기한 + 유예 + 200 ms(350 ms)로 뒀다. 스위치 시험 3회 반복 Pass.
 - **남은 것:** ③ 제어 영역 자리 수는 S2(링 제어 영역 K = 4). 시간 단언(유예 하한 150 ms·상한)과 경합 시험의 Windows·macOS 여유는 브랜치 CI로 확인한다.
+- **REV-092 조치(2026-12-07, Conditional P1 2·P2 6·P3 3 → RV-336~346 모두 수용):** 호출자 경로 잠금 대기 제거(`lock_until`·즉시 반환·큐 정리는 host와 다음 제출), host 한 턴 = 진입 때 큐 길이만, 닫힘·시각은 명령마다, 공개 `(epoch, enabled)` 한 원자 값, 살아 있는 셀 13개 상한을 할당 전에 확보, Apple condvar 48 B 예약, 표면 스냅샷 재생성(원인: fmt 전 `--bless`), 결정적 취소 시험·시험 대기 상한, hub 게시 활성 구독 수, 문서 정정. 새 시험 7개(스위치 6 + client 실제 구독 1).
+  - **돌연변이 12종**(기존 7 + 조치 5: 잠금 대기·턴 무제한·닫힘 한 번 읽기·게시 쌍 분리·입장 없는 할당) — 모두 시험 실패로 검출. 처음에는 8·9가 시험을 멈춰 세워 제한 시간으로만 잡혀서, 결과를 기한 안에 받는 보조 함수와 유한 보충으로 바꿔 실패로 잡히게 했다.
+  - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **942 Pass**·5 ignored. Clippy `-D warnings`(all-features·`remote`·기본 × 두 Rust)·rustdoc 0, 표면 52/60 `--bless` 없이 Pass.
+  - **feature 행렬:** 23/23 조합 + 독립 core 소비자 Pass(23:16~23:28 KST).
+  - **미확인:** macOS condvar 48 B 실측(RV-341) — 브랜치 CI의 macOS 할당 시험으로.

@@ -1767,22 +1767,23 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | `SwitchError` | `#[non_exhaustive]`. `NotFound`(네트워크 출력이 아닌 이름), `Closing`·`Busy`·`Timeout`·`WorkerFailed`(**미적용 보장**), `Committed { id: CommandId, epoch: u64 }`(커밋됨·게시 미확인 — host가 재개하면 효과 정확히 1회), `HostFailed { id: CommandId, epoch: u64 }`(커밋 뒤 host 종료·epoch 미게시 — 부분 효과 가능, 뒤 기록에는 효과 없음). `Display`·`Error` |
 | `CommandId` | 불투명 명령 번호(`Copy`·`Eq`·`Hash`·`Debug`). logger 안에서 유일, 1부터 |
 | `SwitchStatus` | `#[non_exhaustive]` enum: `Committed`·`Applied(SwitchReceipt)`·`HostFailed`·`Unknown`(이력에서 밀려남 — 호출자가 가진 `epoch`로 판별: `output_state().epoch ≥ epoch`이면 게시 완료) |
-| `OutputState { epoch: u64, enabled: bool, subscribers: usize }` | `#[non_exhaustive]`. `epoch`는 0에서 시작해 변경 명령마다 게시의 마지막 단계에서 1 증가. `enabled`는 게시된 상태(시작값은 `NetworkOutput::enabled`). `subscribers`는 그 출력의 활성 구독 수(표시 요청 여부와 무관 — S3에서 표시 요청 구독 수를 따로 둘지 정한다) |
+| `OutputState { epoch: u64, enabled: bool, subscribers: usize }` | `#[non_exhaustive]`. `epoch`는 0에서 시작해 변경 명령마다 게시의 마지막 단계에서 1 증가. `enabled`는 게시된 상태(시작값은 `NetworkOutput::enabled`). `epoch`와 `enabled`는 한 값으로 함께 읽힌다. `subscribers`는 그 출력의 활성 구독 수 — hub가 가입·종결 계수와 함께 게시하는 단일 값(`Health`의 묶음별 스냅샷을 거치지 않음, RV-345). 표시 요청 여부와 무관 — S3에서 표시 요청 구독 수를 따로 둘지 정한다 |
 
 **S1에서 정한 것(승인 결정 범위 안):**
 
 | 항목 | 계약 |
 |---|---|
-| 명령 경로 | 기존 `Command` mpsc가 아니라 상한 있는 명령 자리(큐 4 + 처리 중 1)와 종결 이력 8개. 5개가 모두 미종결이면 새 요청은 명령을 만들지 않고 즉시 `Busy`. 호출자는 깨우기 신호 + 10 ms 재확인으로 기다린다 |
-| host 처리 | host는 매 턴(분배 뒤) 큐의 명령을 하나씩 처리한다(앞 명령 ⑦ 뒤에 다음 명령 커밋). host 쪽 할당 0 — 큐·이력·receipt 버퍼는 시작 때 확보한다 |
+| 명령 경로 | 기존 `Command` mpsc가 아니라 상한 있는 명령 자리(큐 4 + 처리 중 1)와 종결 이력 8개. 5개가 모두 미종결이면 새 요청은 명령을 만들지 않고 즉시 `Busy`. 호출자는 깨우기 신호 + 10 ms 재확인으로 기다린다. **호출자는 스위치 잠금을 기다리지 않는다(REV-092 RV-336):** 제출은 기한까지 `try_lock`만 하고 못 잡으면 `Timeout`(명령 없음), 취소 CAS에 이긴 호출자는 큐 정리 없이 바로 반환한다 — 정리는 host가 꺼낼 때와 다음 제출이 한다. 깨우기 잠금도 `try_lock`이고 못 잡으면 1 ms 뒤 다시 본다 |
+| host 처리 | host는 매 턴(분배 뒤) **그 턴 시작 때 큐에 있던 명령만** 하나씩 처리한다(앞 명령 ⑦ 뒤에 다음 명령 커밋, 처리 중 도착한 명령은 다음 턴 — RV-337). 닫힘 여부와 시각은 명령마다 판정 직전에 새로 읽는다(RV-339). host 쪽 할당 0 — 큐·이력 버퍼는 시작 때, 셀과 receipt 버퍼(생산자 수만큼)는 **호출자가 입장 확인 뒤 제출 때** 확보하고 host는 그 용량 안에서만 쓴다 |
 | ① 종료 중 | shutdown 진행·core 닫힘·`worker_failed` → `Closing`(`set_channel`의 `ConfigError::Closing` 판정과 같음) |
 | 네트워크 출력 실패 뒤 | 스위치는 계속 동작한다(상태·epoch 전진). 실패한 출력은 켜도 복사하지 않고 L1 `output_failed`로 센다 |
 | ③ 제어 영역 자리 | 판정 자리는 S1에 두고, 실제 자리 수는 S2(링 제어 영역 K = 4)에서 채운다. S1의 결과표 시험은 시험 훅으로 자리 없음을 만든다 |
 | `host_exited` | host 스레드가 `run`의 반환 또는 unwind를 마친 직후(`worker_failed`를 세우는 자리와 같은 곳, 정상 종료 포함) 세우고 대기자를 모두 깨운다 |
-| receipt 게시 순서 | ②는 `Applied` CAS 전에, ⑤는 epoch 게시 전에 receipt를 기록한다(잠금 해제가 Release). 호출자·정산자는 `Applied`를 본 뒤에만 receipt를 읽는다 |
+| receipt 게시 순서 | ②는 `Applied` CAS 전에, ⑤는 epoch 게시 전에 receipt를 기록한다(잠금 해제가 Release). 호출자·정산자는 `Applied`를 본 뒤에만 receipt를 읽는다. **receipt 기록은 셀 안의 비공개 준비다(RV-344):** ②에서 호출자 취소가 CAS를 이기면 준비된 receipt는 남지만 셀이 `Cancelled`라 어떤 경로도 읽지 않고 이력에도 넣지 않는다 — 「CAS 패자는 효과 없음」의 효과는 공개 결과·observe 상태·epoch·이력이다 |
+| 게시 상태 | 공개 `(epoch, enabled)`는 원자 값 하나(`epoch << 1 \| enabled`)로 ⑥의 마지막에 함께 게시한다(RV-338). 그래서 `output_state`는 옛 epoch와 새 상태를 섞어 보지 않고, epoch 게시 전 host 종료(`HostFailed`) 뒤에도 마지막으로 게시된 쌍을 보인다(observe 내부 상태는 바뀌었을 수 있음 — §5.6 부분 효과) |
 | 취소된 셀 | 호출자가 취소 CAS에 이기면 큐에서 그 셀을 빼 자리를 비운다. host는 꺼낸 셀이 이미 종결이면 건너뛴다. `Cancelled`·`Rejected`는 이력에 넣지 않는다(조회 대상 아님 — ID를 내보내지 않음) |
 | 결정적 시험 훅 | `cfg(test)` 한정: host의 판정 뒤 자기 CAS 직전·커밋 직후·epoch 게시 직전·직후·이력 이관 중에 멈춤·panic(1회용) |
-| 메모리 | control 구획에 (5 + 8) × (명령 셀 + 8P B) + 현재 상태 머리를 더한다(실제 표현은 생산자당 `u64` — §5.10의 12P는 wire packed 길이). 네트워크 출력이 없으면 0 |
+| 메모리 | control 구획에 13 × (명령 셀 + `Arc` 머리 + 8P B + Apple 셀 잠금) + 스위치 자체·큐·이력 버퍼·잠금 4개·**Apple condvar 48 B**(RV-341)·살아 있는 셀 계수를 더한다(실제 표현은 생산자당 `u64` — §5.10의 12P는 wire packed 길이). **살아 있는 셀은 13개 상한(RV-340):** 제출은 셀을 할당하기 **전에** 계수 하나를 확보하고, 셀이 해제될 때(마지막으로 놓는 스레드) 돌려준다. 이력에서 밀려난 셀을 호출자가 아직 들고 있으면 그 몫이 남아 새 요청은 `Busy`(미적용)다. 네트워크 출력이 없으면 0 |
 | 옵션 파일 | 네트워크 출력 표에 `enabled`(bool, 기본 참) 키를 더한다 — `NetworkOutput::enabled`와 같다(TASK-051 결정 3 A) |
 
 **공개 표면 예상:** 새 항목 5개(`SwitchReceipt`·`SwitchError`·`CommandId`·`SwitchStatus`·`OutputState`) → **47 → 52/60**.

@@ -124,6 +124,16 @@
 
 | ID | 판정 | 조치 | 검증 근거 |
 |---|---|---|---|
-| RV-336~346 | 대기 | — | — |
+| RV-336 | 수용 | 호출자 경로에서 잠금을 기다리지 않는다: 제출은 `lock_until`(기한까지 `try_lock`, 못 잡으면 `Timeout` — 명령 없음), 취소 CAS에 이긴 호출자는 큐 정리 없이 바로 반환(`unqueue` 삭제 — 정리는 host가 꺼낼 때·다음 제출이 `retain`), 깨우기 잠금도 `try_lock`이고 못 잡으면 1 ms 뒤 재확인 | `a_held_lock_does_not_extend_the_callers_bound`(큐 잠금 보유 중 제출, 큐·깨우기 잠금 보유 중 대기 — 둘 다 기한 + 유예 안 `Timeout`). 돌연변이 8(`try_lock` → `lock`) 검출 |
+| RV-337 | 수용 | `serve`는 진입 때 큐 길이만큼만 처리, 그동안 들어온 명령은 다음 턴 | `a_turn_settles_only_the_commands_queued_when_it_began`(판정마다 새 요청 보충 → 2개만 처리, 2개 대기). 돌연변이 9 검출 |
+| RV-338 | 수용 | 공개 `(epoch, enabled)`를 `AtomicU64` 하나(`epoch << 1 \| enabled`)로 ⑥ 마지막에 함께 게시, `state()`는 한 번 읽기 | `the_published_state_is_one_pair`(epoch 게시 직전 정지 → `(0, false)`, 거기서 panic 뒤에도 `(0, false)`, 게시 직후 `(1, true)`). 돌연변이 7·11 검출 |
+| RV-339 | 수용 | host가 닫힘 판정과 시각을 클로저(`switch::Now`)로 넘기고, 명령마다 판정 직전에 읽음 | `each_command_reads_closing_and_the_clock_anew`(첫 명령 뒤 닫힘 → 첫째 `Applied` at_ns 100, 둘째 `Closing`, 시계 2회). 돌연변이 10 검출 |
+| RV-340 | 수용 | 살아 있는 셀 계수(`live`, 상한 13 = 미종결 5 + 이력 8)를 셀 할당 **전에** 확보, 셀 해제 때 반환(`Live` drop). 몫이 없으면 큐의 종결 셀을 정리하고 한 번 더 시도, 그래도 없으면 `Busy`. 예약 산식에 계수 `Arc` 포함 | `live_cells_are_bounded_before_allocation`(호출자가 13개를 쥐면 다음 요청 `Busy`·계수 불변, 놓으면 이력 8만 남고 요청 성공). 돌연변이 12 검출 |
+| RV-341 | 수용 | `sync::CONDVAR_BYTES`(Apple 48 B, 다른 OS 0)를 스위치 예약에 더함. 산식 주석에 근거 | 예약 산식 시험 그대로 Pass. **미확인:** macOS 실측 — 브랜치 CI의 macOS RT 할당 시험으로 확인 예정 |
+| RV-342 | 수용 | 원인: fmt가 `pub use` 순서를 바꾸기 전에 `--bless`했다. 최종 소스로 다시 생성 | `check-integration-surface.py`(`--bless` 없이) 52/60·NFR-008 Pass |
+| RV-343 | 수용 | 취소 경합 결정적 시험은 host를 훅에 먼저 세운 뒤 호출자 취소 CAS(`Switch::cancel`)를 직접 실행, host가 이기는 반대 순서 시험 추가. 무작위 3,000회 시험은 양쪽 승리를 강제하지 않고 일관성만 단언. 훅 대기·정지 10 s 상한, 적용 폴링 상한, `Busy` 시간 단언 1 s | `caller_cancel_inside_the_host_decision_window_wins_cleanly`·`the_host_wins_when_it_commits_before_the_caller_cancels`. 돌연변이 1·2 검출 |
+| RV-344 | 수용 | 코드 주석·§25.4 「receipt 게시 순서」 행: receipt는 셀 안 비공개 준비, CAS 패자의 receipt는 어떤 경로도 읽지 않고 이력에 없음 | 결정적 취소 시험(같은 상태)에서 `switch_status` `Unknown`·이력 비어 있음·효과 0 |
+| RV-345 | 수용 | hub `Published.active`(ledger 게시 때 활성 칸 수를 같이 저장), `RemoteHub::active_subscriptions`. `output_state`는 이 값 하나만 읽음(`Health`·Vec 생성 없음) | client 시험 `the_switch_gates_a_real_subscriber_and_counts_it`(가입 1 → 해지 0, 끈 동안 기록 미수신·켠 뒤 첫 수신 = 경계 이후 기록) |
+| RV-346 | 수용 | rustdoc: `output_state(name)`의 `epoch`, OFF 판정은 dispatcher 스레드 소유 플래그 + `switched_off` 계수. CHANGELOG에 알 수 없는 이름 `None`. §25.4: receipt 버퍼는 입장 뒤 제출 때 호출자가 확보, 명령 경로·host 처리·게시 상태·메모리 행 갱신 | rustdoc `-D warnings` |
 
 후속 재확인은 RV-336~346의 조치와 통합 가드 성공을 확인한다. 링 제어 영역·hub fence(S2), wire(S3), client(S4)는 각 단계의 리뷰에서 다룬다. 승인 재검토 의견은 없다.

@@ -15,6 +15,12 @@ use std::sync::Mutex;
 /// fail if a warmed lock or its accounting falls short.
 pub(crate) const MUTEX_BYTES: usize = if cfg!(target_vendor = "apple") { 64 } else { 0 };
 
+/// Heap bytes a std `Condvar` allocates on first use: the Apple
+/// `pthread_cond_t` (8-byte signature + 40-byte body on 64-bit Darwin),
+/// nothing elsewhere (REV-092 RV-341). Same assumption and check as
+/// `MUTEX_BYTES`.
+pub(crate) const CONDVAR_BYTES: usize = if cfg!(target_vendor = "apple") { 48 } else { 0 };
+
 /// A std `Mutex` already locked once, so later locks never allocate.
 pub(crate) fn warm_mutex<T>(value: T) -> Mutex<T> {
     let mutex = Mutex::new(value);

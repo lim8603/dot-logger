@@ -16,7 +16,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -64,7 +64,8 @@ pub struct SwitchReceipt {
 /// had no effect. `Committed` and `HostFailed` carry the command's ID and
 /// the epoch it publishes; [`Logger::switch_status`](super::Logger::switch_status)
 /// and [`Logger::output_state`](super::Logger::output_state) resolve them
-/// later (`output_state().epoch >= epoch` means it was published).
+/// later: an `epoch` from `output_state(name)` at least the command's
+/// epoch means it was published.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum SwitchError {
@@ -163,12 +164,25 @@ struct Stored {
     boundary: Vec<u64>,
 }
 
+/// One live cell's share of the reservation; returned when the cell is
+/// freed, whichever thread drops it last (RV-340).
+struct Live(Arc<AtomicUsize>);
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 struct Cell {
     id: u64,
     enabled: bool,
     deadline: Instant,
     state: AtomicU64,
+    /// Written by the host before the outcome CAS; read only after
+    /// `Applied` was observed. A host that loses the CAS leaves it unread
+    /// (RV-344): a cell that is not `Applied` never exposes it.
     receipt: Mutex<Stored>,
+    _live: Live,
 }
 impl Cell {
     fn cas(&self, from: u64, to: u64) -> bool {
@@ -206,6 +220,34 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// A caller-side lock that gives up at `deadline`: another thread holding
+/// the lock never extends a caller's bound (RV-336).
+fn lock_until<T>(m: &Mutex<T>, deadline: Instant) -> Option<MutexGuard<'_, T>> {
+    loop {
+        match m.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(LOCK_RETRY);
+    }
+}
+
+/// Pause between caller lock attempts.
+const LOCK_RETRY: Duration = Duration::from_micros(50);
+
+/// Published `(epoch, enabled)` as one word, so a reader never pairs an
+/// old epoch with a new state (RV-338).
+fn pack(epoch: u64, enabled: bool) -> u64 {
+    (epoch << 1) | u64::from(enabled)
+}
+fn unpack(w: u64) -> (u64, bool) {
+    (w >> 1, w & 1 == 1)
+}
+
 /// What the host gives a command: the dispatcher's copy observer.
 pub(crate) trait Target {
     /// The observer currently copies.
@@ -217,6 +259,14 @@ pub(crate) trait Target {
     fn cursors(&self, out: &mut [u64]);
     /// The ring's control area has room for one switch marker (③).
     fn marker_room(&self) -> bool;
+}
+
+/// What the host reads anew for each command (RV-339).
+pub(crate) struct Now<'a> {
+    /// Shutdown started, admission closed or a worker failed.
+    pub(crate) closing: &'a dyn Fn() -> bool,
+    /// The monotonic time and its nanoseconds since the logger started.
+    pub(crate) clock: &'a dyn Fn() -> (Instant, u64),
 }
 
 /// Test-only host hook points (EV-140: random races alone missed a CAS).
@@ -255,6 +305,9 @@ pub(crate) struct Hooks {
     /// ③ reports no room while set (S2 fills the real control area).
     pub(crate) no_marker_room: AtomicBool,
 }
+/// Bound of every test-hook wait, so a failing test ends instead of hanging.
+#[cfg(test)]
+const HOOK_WAIT: Duration = Duration::from_secs(10);
 
 /// Switch state of the logger's network output, shared by the host and the
 /// `Logger` handle.
@@ -263,32 +316,41 @@ pub(crate) struct Switch {
     processing: Mutex<Option<Arc<Cell>>>,
     history: Mutex<VecDeque<Arc<Cell>>>,
     next_id: AtomicU64,
-    /// Published epoch: advanced last (⑥), so `epoch >= e` means published.
-    epoch: AtomicU64,
-    /// Published switch state.
-    enabled: AtomicBool,
+    /// Published `pack(epoch, enabled)`. The epoch advances only as the last
+    /// step of a change (⑥), so `epoch >= e` means published.
+    published: AtomicU64,
     /// Set by the host thread once `run` returned or unwound.
     host_exited: AtomicBool,
     wake: (Mutex<u64>, Condvar),
+    /// Live cells: admitted before a cell is allocated (RV-340).
+    live: Arc<AtomicUsize>,
     producers: usize,
     #[cfg(test)]
     pub(crate) hooks: Hooks,
 }
 
-/// Bytes the switch keeps in the control partition (API §25.4): the
-/// unterminated slots and the history, each a cell with its receipt
-/// buffer, plus the switch itself.
+/// Cells that can be alive at once: the unterminated slots and the history.
+/// A caller still holding a cell evicted from the history keeps its share,
+/// so a new request is `Busy` until it lets go.
+const CELLS: usize = UNTERMINATED + HISTORY;
+
+/// Bytes the switch keeps in the control partition (API §25.4): every live
+/// cell with its receipt buffer and lock, the queue and history buffers,
+/// the switch's locks and condvar, and the live counter.
 pub(crate) fn control_bytes(producers: usize) -> Option<usize> {
     let receipt = producers.checked_mul(size_of::<u64>())?;
+    let arc = 2 * size_of::<usize>(); // strong and weak counts
     let cell = size_of::<Cell>()
-        .checked_add(2 * size_of::<usize>())? // Arc counts
+        .checked_add(arc)?
         .checked_add(receipt)?
         .checked_add(crate::sync::MUTEX_BYTES)?;
-    (UNTERMINATED + HISTORY)
+    CELLS
         .checked_mul(cell)?
         .checked_add(size_of::<Switch>())?
         .checked_add((QUEUE + HISTORY) * size_of::<Arc<Cell>>())?
-        .checked_add(4 * crate::sync::MUTEX_BYTES)
+        .checked_add(4 * crate::sync::MUTEX_BYTES)?
+        .checked_add(crate::sync::CONDVAR_BYTES)?
+        .checked_add(arc + size_of::<AtomicUsize>())
 }
 
 impl Switch {
@@ -301,20 +363,23 @@ impl Switch {
             processing: warm_mutex(None),
             history: warm_mutex(VecDeque::with_capacity(HISTORY)),
             next_id: AtomicU64::new(1),
-            epoch: AtomicU64::new(0),
-            enabled: AtomicBool::new(enabled),
+            published: AtomicU64::new(pack(0, enabled)),
             host_exited: AtomicBool::new(false),
             wake,
+            live: Arc::new(AtomicUsize::new(0)),
             producers,
             #[cfg(test)]
             hooks: Hooks::default(),
         }
     }
 
+    /// Published `(epoch, enabled)`, as one value.
     pub(crate) fn state(&self) -> (u64, bool) {
-        // Epoch first: the state it reads is at least as new.
-        let epoch = self.epoch.load(Ordering::Acquire);
-        (epoch, self.enabled.load(Ordering::Acquire))
+        unpack(self.published.load(Ordering::Acquire))
+    }
+
+    fn epoch(&self) -> u64 {
+        self.state().0
     }
 
     fn notify(&self) {
@@ -335,14 +400,21 @@ impl Switch {
         let mut g = lock(&self.hooks.gate.0);
         *g = Gate::default();
     }
+    /// Wait until the host paused at the armed hook (bounded).
     #[cfg(test)]
     pub(crate) fn wait_paused(&self) {
         let (m, cv) = &self.hooks.gate;
         let mut g = lock(m);
+        let begun = Instant::now();
         while !g.paused {
+            assert!(
+                begun.elapsed() < HOOK_WAIT,
+                "the host never reached the hook"
+            );
             g = cv
-                .wait(g)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                .wait_timeout(g, Duration::from_millis(10))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
         }
     }
     #[cfg(test)]
@@ -372,10 +444,13 @@ impl Switch {
                 let mut g = lock(m);
                 g.paused = true;
                 cv.notify_all();
-                while !g.released {
+                let begun = Instant::now();
+                // A test that never releases still ends: the host resumes.
+                while !g.released && begun.elapsed() < HOOK_WAIT {
                     g = cv
-                        .wait(g)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        .wait_timeout(g, Duration::from_millis(10))
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .0;
                 }
                 if g.die {
                     drop(g);
@@ -385,57 +460,77 @@ impl Switch {
             None => {}
         }
     }
+
     // ------------------------------------------------------------- host side
 
-    /// Settle every queued command, one at a time (host thread only).
-    /// `closing`: shutdown started, admission closed or a worker failed.
-    pub(crate) fn serve(&self, target: &mut dyn Target, closing: bool, now: Instant, at_ns: u64) {
-        while self.step(target, closing, now, at_ns) {}
+    /// Settle the commands queued when the call began, one at a time (host
+    /// thread only). Commands arriving meanwhile wait for the next turn, so
+    /// a steady stream of requests cannot hold up dispatch or shutdown
+    /// (RV-337).
+    pub(crate) fn serve(&self, target: &mut dyn Target, now: &Now<'_>) {
+        let queued = lock(&self.queue).len();
+        for _ in 0..queued {
+            if !self.step(target, now) {
+                break;
+            }
+        }
     }
 
-    fn step(&self, target: &mut dyn Target, closing: bool, now: Instant, at_ns: u64) -> bool {
+    fn step(&self, target: &mut dyn Target, now: &Now<'_>) -> bool {
         let cell = {
             let mut queue = lock(&self.queue);
-            let Some(cell) = queue.pop_front() else {
-                return false;
+            // Cells their callers already settled are dropped here.
+            let cell = loop {
+                let Some(cell) = queue.pop_front() else {
+                    return false;
+                };
+                if tag(cell.load()) == PENDING {
+                    break cell;
+                }
             };
             *lock(&self.processing) = Some(Arc::clone(&cell));
             cell
         };
         let pending = word(PENDING, 0);
-        // A cell the caller already cancelled is skipped.
+        // The caller can still cancel up to the host's own CAS.
         if cell.load() == pending {
             #[cfg(test)]
             self.hook(At::BeforeDecision);
+            // Read for this command, not for the whole turn (RV-339).
+            let closing = (now.closing)();
+            let (at, at_ns) = (now.clock)();
             if closing {
                 // ①
                 cell.cas(pending, word(CLOSING, 0));
             } else if cell.enabled == target.enabled() {
-                // ② Same state: a no-effect answer, still one CAS.
-                let epoch = self.epoch.load(Ordering::Acquire);
+                // ② Same state: a no-effect answer, still one CAS. The
+                // receipt is prepared first; if the caller's cancel wins,
+                // nothing reads it (RV-344).
+                let epoch = self.epoch();
                 cell.write_receipt(epoch, false, at_ns, target);
                 cell.cas(pending, word(APPLIED, epoch));
             } else if !self.marker_room(target) {
                 // ③
                 cell.cas(pending, word(BUSY, 0));
-            } else if now >= cell.deadline {
+            } else if at >= cell.deadline {
                 // ④
                 cell.cas(pending, word(CANCELLED, 0));
             } else {
-                // ⑤ The host is the only writer of the epoch.
-                let e = self.epoch.load(Ordering::Acquire) + 1;
+                // ⑤ The host is the only writer of the published word.
+                let e = self.epoch() + 1;
                 #[cfg(test)]
                 self.hook(At::BeforeCommitCas);
                 if cell.cas(pending, word(COMMITTED, e)) {
                     #[cfg(test)]
                     self.hook(At::AfterCommit);
-                    // ⑥ observe state, (S2: marker), receipt, epoch last.
+                    // ⑥ observe state, (S2: marker), receipt, then the
+                    // epoch and state together as the last step.
                     target.set_enabled(cell.enabled);
                     cell.write_receipt(e, true, at_ns, target);
-                    self.enabled.store(cell.enabled, Ordering::Release);
                     #[cfg(test)]
                     self.hook(At::BeforeEpoch);
-                    self.epoch.store(e, Ordering::Release);
+                    self.published
+                        .store(pack(e, cell.enabled), Ordering::Release);
                     #[cfg(test)]
                     self.hook(At::AfterEpoch);
                     // ⑦ Only the living host leaves Committed this way.
@@ -469,7 +564,8 @@ impl Switch {
 
     // ----------------------------------------------------------- caller side
 
-    /// Submit and wait (management threads only).
+    /// Submit and wait (management threads only). Returns by the deadline
+    /// plus `GRACE`, whoever holds the switch's locks (RV-336).
     pub(crate) fn set(
         &self,
         enabled: bool,
@@ -480,9 +576,28 @@ impl Switch {
         self.wait(&cell)
     }
 
+    /// Take one live-cell share, or `None` when every share is in use.
+    fn admit(&self) -> Option<Live> {
+        self.live
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < CELLS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Live(Arc::clone(&self.live)))
+    }
+
     fn submit(&self, enabled: bool, deadline: Instant) -> Result<Arc<Cell>, SwitchError> {
-        // Built before taking the lock; dropped unused if the slots are full.
-        let cell = Arc::new(Cell {
+        let mut live = self.admit();
+        if live.is_none() {
+            // Settled cells still queued hold shares: drop them and retry.
+            let mut queue = lock_until(&self.queue, deadline).ok_or(SwitchError::Timeout)?;
+            queue.retain(|c| tag(c.load()) == PENDING);
+            drop(queue);
+            live = self.admit();
+        }
+        let live = live.ok_or(SwitchError::Busy)?;
+        // Allocated after admission and outside the locks the host takes.
+        let mut cell = Arc::new(Cell {
             id: 0,
             enabled,
             deadline,
@@ -493,15 +608,17 @@ impl Switch {
                 at_ns: 0,
                 boundary: Vec::with_capacity(self.producers),
             }),
+            _live: live,
         });
-        let mut queue = lock(&self.queue);
+        let mut queue = lock_until(&self.queue, deadline).ok_or(SwitchError::Timeout)?;
+        queue.retain(|c| tag(c.load()) == PENDING);
+        let processing = lock_until(&self.processing, deadline).ok_or(SwitchError::Timeout)?;
         let unterminated = |c: &Arc<Cell>| matches!(tag(c.load()), PENDING | COMMITTED);
-        let busy = queue.iter().filter(|c| unterminated(c)).count()
-            + usize::from(lock(&self.processing).as_ref().is_some_and(unterminated));
+        let busy = queue.len() + usize::from(processing.as_ref().is_some_and(unterminated));
+        drop(processing);
         if queue.len() >= QUEUE || busy >= UNTERMINATED {
             return Err(SwitchError::Busy);
         }
-        let mut cell = cell;
         // Not shared yet: set the ID in place.
         if let Some(c) = Arc::get_mut(&mut cell) {
             c.id = self.next_id.fetch_add(1, Ordering::AcqRel);
@@ -512,11 +629,18 @@ impl Switch {
 
     /// `host_exited` settlement of a Committed cell (⑦ on the host's behalf).
     fn settle_exited(&self, cell: &Cell, e: u64) {
-        if self.epoch.load(Ordering::Acquire) >= e {
+        if self.epoch() >= e {
             cell.cas(word(COMMITTED, e), word(APPLIED, e));
         } else {
             cell.cas(word(COMMITTED, e), word(HOST_FAILED, e));
         }
+    }
+
+    /// The caller's cancel CAS out of `Pending` (deadline or `host_exited`).
+    /// The queue slot is reclaimed by the host or the next submit, never
+    /// here: a settled caller returns at once (RV-336).
+    fn cancel(&self, cell: &Cell, to: u64) -> bool {
+        cell.cas(word(PENDING, 0), word(to, 0))
     }
 
     fn wait(&self, cell: &Cell) -> Result<SwitchReceipt, SwitchError> {
@@ -540,15 +664,11 @@ impl Switch {
                 PENDING => {
                     if self.host_exited.load(Ordering::Acquire) {
                         // A dead host commits nothing: not applied.
-                        if cell.cas(w, word(EXITED, 0)) {
-                            self.unqueue(cell.id);
-                        }
+                        self.cancel(cell, EXITED);
                         continue;
                     }
                     if now >= cell.deadline {
-                        if cell.cas(w, word(CANCELLED, 0)) {
-                            self.unqueue(cell.id);
-                        }
+                        self.cancel(cell, CANCELLED);
                         continue;
                     }
                     cell.deadline
@@ -568,20 +688,21 @@ impl Switch {
                 }
                 _ => return Err(SwitchError::WorkerFailed),
             };
-            let g = lock(&self.wake.0);
-            // Recheck under the lock: a notify between the load and here
-            // would otherwise be missed until the recheck period.
-            if cell.load() != w || (self.host_exited.load(Ordering::Acquire) && tag(w) != APPLIED) {
-                continue;
-            }
             let wait = RECHECK.min(until.saturating_duration_since(now));
-            let _ = self.wake.1.wait_timeout(g, wait);
+            match self.wake.0.try_lock() {
+                Ok(g) => {
+                    // Recheck under the lock: a notify between the load and
+                    // here would otherwise wait for the recheck period.
+                    if cell.load() != w || self.host_exited.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let _ = self.wake.1.wait_timeout(g, wait);
+                }
+                // The host is notifying (or the lock is poisoned): look again
+                // shortly instead of waiting for the lock.
+                Err(_) => std::thread::sleep(wait.min(Duration::from_millis(1))),
+            }
         }
-    }
-
-    /// Free the queue slot of a command its caller settled.
-    fn unqueue(&self, id: u64) {
-        lock(&self.queue).retain(|c| c.id != id);
     }
 
     fn find(&self, id: u64) -> Option<Arc<Cell>> {

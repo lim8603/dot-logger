@@ -787,6 +787,10 @@ impl RemoteHub {
     pub(crate) fn pending(&self) -> Option<(bool, u64, u64)> {
         self.shared.published.pending()
     }
+    /// Active subscriptions, published with the ledger's other counts.
+    pub(crate) fn active_subscriptions(&self) -> u64 {
+        self.shared.published.active()
+    }
     /// Keep a real routing guard until receiver ACK/Unknown can be published.
     /// Failure returns the unchanged delivery for explicit host handling.
     pub fn offer_delivery<'owner>(

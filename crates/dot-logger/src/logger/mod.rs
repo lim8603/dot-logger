@@ -1742,8 +1742,9 @@ impl Logger {
     ///
     /// The cutoff is the moment the dispatcher copies a record: from the
     /// turn the change takes effect, records it takes are copied or not.
-    /// While off, the dispatcher reads one atomic per observed record and
-    /// copies no payload (`switched_off` in [`NetworkHealth`]). A failed
+    /// While off, the dispatcher checks the observer's switch flag (owned by
+    /// the dispatching thread) per observed record, counts it
+    /// `switched_off` in [`NetworkHealth`] and copies no payload. A failed
     /// network output stays failed: switching it on copies nothing.
     ///
     /// General path: the call blocks until the default worker settles the
@@ -1784,10 +1785,9 @@ impl Logger {
     #[cfg(feature = "remote")]
     pub fn output_state(&self, name: &str) -> Option<OutputState> {
         let (epoch, enabled) = self.switch_named(name)?.state();
-        let subscribers = self
-            .shared
-            .network_health()
-            .map_or(0, |h| h.recent.iter().filter(|r| !r.ended).count());
+        let subscribers = self.shared.network.get().map_or(0, |n| {
+            usize::try_from(n.hub.active_subscriptions()).unwrap_or(usize::MAX)
+        });
         Some(OutputState {
             epoch,
             enabled,
@@ -1798,8 +1798,9 @@ impl Logger {
     /// Current result of a command [`set_output_enabled`](Self::set_output_enabled)
     /// returned as [`SwitchError::Committed`] or [`SwitchError::HostFailed`].
     /// The eight most recently settled commands are kept; an older one is
-    /// [`SwitchStatus::Unknown`] — then `output_state().epoch` at least the
-    /// command's epoch means it was published.
+    /// [`SwitchStatus::Unknown`] — then an `epoch` from
+    /// [`output_state`](Self::output_state)`(name)` at least the command's
+    /// epoch means it was published.
     #[cfg(feature = "remote")]
     pub fn switch_status(&self, id: CommandId) -> SwitchStatus {
         self.shared

@@ -289,6 +289,30 @@ struct logger::NetworkOutput
   fn enabled(self, on: bool) -> Self
   fn loss_file(self, path: impl Into<std::path::PathBuf>, max_bytes: u64) -> Self
   impl Debug for NetworkOutput
+enum logger::Preset
+  fn control(hz: u32) -> Sizing
+  fn sensor(hz: u32, bytes: usize) -> Sizing
+  fn black_box(hz: u32) -> Sizing
+struct logger::Sizing
+  field .. (private)
+  fn new(sync_every: Duration, drop_deadline: Duration) -> Self
+  fn small(self, hz: u32, bytes: usize) -> Self
+  fn raw(self, hz: u32, bytes: usize) -> Self
+  fn absorb(self, absorb: Duration) -> Self
+  fn profile(self, profile: &crate::calibrate::Profile) -> Self
+  fn sync_every(self, period: Duration) -> Self
+  fn drop_deadline(self, deadline: Duration) -> Self
+  impl Clone for Sizing
+  impl Debug for Sizing
+  impl Eq for Sizing
+  impl StructuralPartialEq for Sizing
+  impl PartialEq for Sizing
+struct logger::TracingSink
+  field .. (private)
+  impl Clone for TracingSink
+  impl Debug for TracingSink
+  impl Subscriber for TracingSink
+  impl Log for TracingSink
 struct logger::CommandId
   field .. (private)
   impl Clone for CommandId
@@ -344,30 +368,6 @@ struct logger::CommandId
   impl Eq for SwitchStatus
   impl StructuralPartialEq for SwitchStatus
   impl PartialEq for SwitchStatus
-enum logger::Preset
-  fn control(hz: u32) -> Sizing
-  fn sensor(hz: u32, bytes: usize) -> Sizing
-  fn black_box(hz: u32) -> Sizing
-struct logger::Sizing
-  field .. (private)
-  fn new(sync_every: Duration, drop_deadline: Duration) -> Self
-  fn small(self, hz: u32, bytes: usize) -> Self
-  fn raw(self, hz: u32, bytes: usize) -> Self
-  fn absorb(self, absorb: Duration) -> Self
-  fn profile(self, profile: &crate::calibrate::Profile) -> Self
-  fn sync_every(self, period: Duration) -> Self
-  fn drop_deadline(self, deadline: Duration) -> Self
-  impl Clone for Sizing
-  impl Debug for Sizing
-  impl Eq for Sizing
-  impl StructuralPartialEq for Sizing
-  impl PartialEq for Sizing
-struct logger::TracingSink
-  field .. (private)
-  impl Clone for TracingSink
-  impl Debug for TracingSink
-  impl Subscriber for TracingSink
-  impl Log for TracingSink
 struct logger::Channel<T: ?Sized>
   field .. (private)
   impl<T: ?Sized> Channel<T>

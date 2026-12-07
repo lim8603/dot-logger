@@ -683,3 +683,60 @@ fn a_lingering_tap_client_delays_closed_but_not_the_file_verdict() {
     assert!(last.is_success() && last.network.is_none(), "{last:?}");
     drop(subscriber);
 }
+
+/// TASK-052 S1 (API §25.4, REV-092 RV-345): `output_state` counts active
+/// subscriptions as one published value — 1 after a join, 0 after the
+/// subscriber leaves — and the switch decides what a subscriber receives:
+/// records logged while off never arrive, the first one after switching on
+/// is at least the receipt's boundary.
+#[test]
+fn the_switch_gates_a_real_subscriber_and_counts_it() {
+    let temp = Temp::new();
+    let logger = logger(&temp);
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let budget = client_budget();
+    let state = |logger: &Logger| logger.output_state("n").unwrap();
+    assert_eq!(state(&logger).subscribers, 0);
+    let mut subscriber = Subscriber::connect(&logger, &budget, 64);
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    assert_eq!(state(&logger).subscribers, 1);
+
+    let off = logger
+        .set_output_enabled("n", false, Duration::from_secs(1))
+        .unwrap();
+    assert_eq!((off.epoch, off.changed), (1, true));
+    for i in 0..3_u8 {
+        send(&mut writer, net, &[i; 4]);
+    }
+    until(&logger, "off", |n| n.observed.switched_off.records == 3);
+    let on = logger
+        .set_output_enabled("n", true, Duration::from_secs(1))
+        .unwrap();
+    let after = match writer.try_log(net, &[9_u8; 4][..]) {
+        Ok(dot_logger::logger::Logged::Accepted(receipt)) => receipt,
+        other => panic!("{other:?}"),
+    };
+    assert!(after.accepted_seq >= on.boundary[after.producer_id as usize]);
+    let begun = Instant::now();
+    let first = loop {
+        if let Some(record) = subscriber.next() {
+            break record;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(5), "nothing arrived");
+    };
+    assert_eq!(
+        first.1,
+        vec![9_u8; 4],
+        "records logged while off never arrive"
+    );
+    subscriber.flush();
+
+    drop(subscriber);
+    until(&logger, "left", |n| {
+        n.recent.first().is_some_and(|r| r.ended)
+    });
+    assert_eq!(state(&logger).subscribers, 0);
+    drop(writer);
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}

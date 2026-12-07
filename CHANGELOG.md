@@ -107,7 +107,8 @@ version.
   deadline)` returns a `SwitchReceipt { epoch, changed, at_ns, boundary }`
   within the deadline plus 100 ms; `boundary` gives, per producer, the
   lowest `accepted_seq` the change applies to. `Logger::output_state(name)`
-  (`OutputState { epoch, enabled, subscribers }`) and
+  (`OutputState { epoch, enabled, subscribers }`, `None` for a name that is
+  not the network output) and
   `Logger::switch_status(CommandId)` (`SwitchStatus`). Each command has
   exactly one result: `SwitchError::Closing`, `Busy`, `Timeout` and
   `WorkerFailed` guarantee no effect; `Committed { id, epoch }` takes

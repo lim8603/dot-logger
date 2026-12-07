@@ -87,9 +87,21 @@ impl World {
             .unwrap()
     }
     fn step(&self) -> bool {
-        let closing = self.closing.load(Ordering::Acquire);
-        self.switch
-            .step(&mut Model(self), closing, Instant::now(), 42)
+        let closing = || self.closing.load(Ordering::Acquire);
+        let clock = || (Instant::now(), 42);
+        self.switch.step(
+            &mut Model(self),
+            &Now {
+                closing: &closing,
+                clock: &clock,
+            },
+        )
+    }
+    fn queued(&self) -> Vec<u64> {
+        lock(&self.switch.queue)
+            .iter()
+            .map(|c| tag(c.load()))
+            .collect()
     }
 }
 
@@ -182,7 +194,11 @@ fn deadline_paths_on_the_host_side_and_the_caller_side_are_not_applied() {
         w.set(true, Duration::from_millis(30)),
         Err(SwitchError::Timeout)
     );
-    assert_eq!(lock(&w.switch.queue).len(), 0, "the caller freed its slot");
+    // The caller returned without touching the queue (RV-336); the host
+    // drops the settled cell when it reaches it.
+    assert_eq!(w.queued(), vec![CANCELLED]);
+    assert!(!w.step(), "nothing pending");
+    assert!(w.queued().is_empty());
     let host = spawn_host(&w);
     thread::sleep(Duration::from_millis(20));
     stop(&w, host);
@@ -209,7 +225,9 @@ fn host_stalls_right_after_the_commit_cas_caller_returns_committed_then_one_effe
     assert_eq!(w.effects.load(Ordering::Acquire), 0);
     assert_eq!(w.switch.status(id), SwitchStatus::Committed);
     w.switch.release(false);
+    let begun = Instant::now();
     while w.switch.status(id) == SwitchStatus::Committed {
+        assert!(begun.elapsed() < LONG, "never applied");
         thread::sleep(Duration::from_millis(1));
     }
     let SwitchStatus::Applied(receipt) = w.switch.status(id) else {
@@ -228,7 +246,6 @@ fn host_stalls_right_after_the_commit_cas_caller_returns_committed_then_one_effe
 
 // --------------------------------------------- races: one result per command
 
-/// Deadlines spread over 0–3 ms so both sides win on slow runners too.
 #[test]
 fn same_state_answer_and_caller_cancel_race_has_one_result() {
     let (mut ok, mut timeout) = (0, 0);
@@ -251,10 +268,9 @@ fn same_state_answer_and_caller_cancel_race_has_one_result() {
         }
         assert_eq!(w.effects.load(Ordering::Acquire), 0);
     }
-    assert!(
-        ok > 0 && timeout > 0,
-        "both sides win sometimes: {ok}/{timeout}"
-    );
+    // Which side wins depends on scheduling; the deterministic tests fix
+    // each winner (RV-343).
+    assert_eq!(ok + timeout, 3000);
 }
 
 #[test]
@@ -285,40 +301,59 @@ fn change_and_caller_cancel_race_has_an_effect_iff_applied() {
             other => panic!("{other:?}"),
         }
     }
-    assert!(
-        ok > 0 && timeout > 0,
-        "both sides win sometimes: {ok}/{timeout}"
-    );
+    // Which side wins depends on scheduling; the deterministic tests fix
+    // each winner (RV-343).
+    assert_eq!(ok + timeout, 3000);
 }
 
 /// The caller's cancel CAS lands after the host decided and before its own
-/// CAS. The loser has no effect: a host that stores instead of CAS fails
-/// here (EV-140 mutations ①②).
+/// CAS: the host is held at the hook first, so the order is fixed (RV-343).
+/// The loser has no effect: a host that stores instead of CAS fails here
+/// (EV-140 mutations ①②). For the same-state answer the host prepared the
+/// receipt, which nothing exposes (RV-344).
 #[test]
 fn caller_cancel_inside_the_host_decision_window_wins_cleanly() {
     for (observe, at) in [(false, At::BeforeCommitCas), (true, At::BeforeDecision)] {
         let w = world(observe);
         w.switch.arm(at, Act::Pause);
         let host = spawn_host(&w);
-        assert_eq!(
-            w.set(true, Duration::from_millis(30)),
-            Err(SwitchError::Timeout)
-        );
+        let cell = w.submit(true, LONG);
         w.switch.wait_paused();
-        let cell = lock(&w.switch.processing).clone().expect("paused cell");
-        w.switch.release(false);
-        thread::sleep(Duration::from_millis(20));
-        stop(&w, host);
-        assert_eq!(
-            state(&cell),
-            CANCELLED,
-            "the caller's Timeout stands ({at:?})"
+        assert!(
+            w.switch.cancel(&cell, CANCELLED),
+            "the caller wins ({at:?})"
         );
+        w.switch.release(false);
+        assert_eq!(w.switch.wait(&cell), Err(SwitchError::Timeout));
+        let begun = Instant::now();
+        while lock(&w.switch.processing).is_some() {
+            assert!(begun.elapsed() < LONG);
+            thread::sleep(Duration::from_millis(1));
+        }
+        stop(&w, host);
+        assert_eq!(state(&cell), CANCELLED, "one result ({at:?})");
         assert_eq!(w.effects.load(Ordering::Acquire), 0, "{at:?}");
         assert_eq!(w.observe.load(Ordering::Acquire), observe, "{at:?}");
         assert_eq!(w.switch.state(), (0, observe));
         assert!(lock(&w.switch.history).is_empty(), "Cancelled is not kept");
+        assert_eq!(w.switch.status(CommandId(cell.id)), SwitchStatus::Unknown);
     }
+}
+
+/// The host wins the same window: the caller's later cancel CAS fails and
+/// the caller gets the host's result.
+#[test]
+fn the_host_wins_when_it_commits_before_the_caller_cancels() {
+    let w = world(false);
+    w.switch.arm(At::AfterCommit, Act::Pause);
+    let host = spawn_host(&w);
+    let cell = w.submit(true, LONG);
+    w.switch.wait_paused();
+    assert!(!w.switch.cancel(&cell, CANCELLED));
+    w.switch.release(false);
+    assert!(changed(1)(&w.switch.wait(&cell)));
+    stop(&w, host);
+    assert_eq!(w.effects.load(Ordering::Acquire), 1);
 }
 
 // ---------------------------------------------------------- host termination
@@ -343,10 +378,7 @@ fn host_exit_before_the_commit_returns_worker_failed_early_without_effect() {
     assert!(start.elapsed() < Duration::from_millis(50));
     assert_eq!(w.effects.load(Ordering::Acquire), 0);
     assert_eq!(w.switch.state(), (0, false));
-    assert!(
-        lock(&w.switch.queue).is_empty(),
-        "callers freed their slots"
-    );
+    assert!(w.queued().iter().all(|t| *t == EXITED), "{:?}", w.queued());
 }
 
 #[test]
@@ -438,7 +470,8 @@ fn five_unterminated_commands_make_the_sixth_busy_at_once() {
         w.switch.submit(true, Instant::now() + LONG).err(),
         Some(SwitchError::Busy)
     );
-    assert!(start.elapsed() < Duration::from_millis(5));
+    // At once, not at the 5 s deadline (scheduling slack only).
+    assert!(start.elapsed() < Duration::from_secs(1));
     w.switch.release(false);
     assert!(w.switch.wait(&first).is_ok());
     for c in &queued {
@@ -506,4 +539,173 @@ fn the_reservation_covers_every_slot_and_grows_with_producers() {
     assert_eq!(two - one, (UNTERMINATED + HISTORY) * size_of::<u64>());
     assert!(one >= (UNTERMINATED + HISTORY) * size_of::<Cell>());
     assert!(control_bytes(usize::MAX).is_none());
+}
+
+// ------------------------------------------------------------- REV-092
+
+/// The caller's call on its own thread, with the result received by
+/// `bound`; `None` if it did not return (the test then fails instead of
+/// hanging on a lock it holds itself).
+fn returns_within<T: Send + 'static>(
+    bound: Duration,
+    call: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (send, receive) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = send.send(call());
+    });
+    receive.recv_timeout(bound).ok()
+}
+
+/// RV-336: another thread holding the switch's locks never extends a
+/// caller's bound — neither at submit nor while waiting.
+#[test]
+fn a_held_lock_does_not_extend_the_callers_bound() {
+    let bound = Duration::from_millis(30) + GRACE + SLACK;
+    let w = world(false);
+    // Submit: the queue lock is held past the deadline.
+    let held = lock(&w.switch.queue);
+    let caller = Arc::clone(&w);
+    let r = returns_within(bound, move || {
+        caller.switch.set(true, Duration::from_millis(30))
+    });
+    drop(held);
+    assert_eq!(r, Some(Err(SwitchError::Timeout)), "returned by the bound");
+    assert!(w.queued().is_empty(), "no command was created");
+    // Wait: queued, then the queue and wake locks are held; the cancel
+    // needs neither.
+    let cell = w.submit(true, Duration::from_millis(30));
+    let queue = lock(&w.switch.queue);
+    let wake = lock(&w.switch.wake.0);
+    let caller = Arc::clone(&w);
+    let r = returns_within(bound, move || caller.switch.wait(&cell));
+    drop((queue, wake));
+    assert_eq!(r, Some(Err(SwitchError::Timeout)), "returned by the bound");
+    assert_eq!(
+        w.queued(),
+        vec![CANCELLED],
+        "reclaimed later, not by the caller"
+    );
+}
+
+/// RV-337: one `serve` settles only what was queued when it began; requests
+/// that keep arriving wait for the next turn.
+#[test]
+fn a_turn_settles_only_the_commands_queued_when_it_began() {
+    let w = world(false);
+    let _a = w.submit(true, LONG);
+    let _b = w.submit(false, LONG);
+    let decisions = AtomicUsize::new(0);
+    let closing = || {
+        // Each decision brings a new request (a caller resubmitting); the
+        // supply is finite so a broken bound fails instead of spinning.
+        if decisions.fetch_add(1, Ordering::AcqRel) < 10 {
+            let _ = w.switch.submit(true, Instant::now() + LONG);
+        }
+        false
+    };
+    let clock = || (Instant::now(), 7);
+    w.switch.serve(
+        &mut Model(&w),
+        &Now {
+            closing: &closing,
+            clock: &clock,
+        },
+    );
+    assert_eq!(decisions.load(Ordering::Acquire), 2);
+    assert_eq!(w.queued(), vec![PENDING, PENDING], "the new ones wait");
+}
+
+/// RV-339: closing and the clock are read for each command, not once per
+/// turn: an IO failure between two queued commands closes the second.
+#[test]
+fn each_command_reads_closing_and_the_clock_anew() {
+    let w = world(false);
+    let a = w.submit(true, LONG);
+    let b = w.submit(false, LONG);
+    let calls = AtomicU64::new(0);
+    let closing = || calls.load(Ordering::Acquire) > 0;
+    let clock = || (Instant::now(), 100 + calls.fetch_add(1, Ordering::AcqRel));
+    w.switch.serve(
+        &mut Model(&w),
+        &Now {
+            closing: &closing,
+            clock: &clock,
+        },
+    );
+    let ra = w.switch.wait(&a).unwrap();
+    assert_eq!((ra.epoch, ra.at_ns), (1, 100));
+    assert_eq!(w.switch.wait(&b), Err(SwitchError::Closing));
+    assert_eq!(
+        calls.load(Ordering::Acquire),
+        2,
+        "one clock read per command"
+    );
+}
+
+/// RV-338: the published `(epoch, enabled)` changes as one value: before
+/// the epoch step and after a panic there, the old pair; after it, the new.
+#[test]
+fn the_published_state_is_one_pair() {
+    quiet_panics();
+    let w = world(false);
+    w.switch.arm(At::BeforeEpoch, Act::Pause);
+    let host = spawn_host(&w);
+    let cell = w.submit(true, LONG);
+    w.switch.wait_paused();
+    assert!(w.observe.load(Ordering::Acquire), "observe already changed");
+    assert_eq!(w.switch.state(), (0, false), "not published yet");
+    w.switch.release(true);
+    let _ = host.join();
+    assert!(matches!(
+        w.switch.wait(&cell),
+        Err(SwitchError::HostFailed { epoch: 1, .. })
+    ));
+    assert_eq!(
+        w.switch.state(),
+        (0, false),
+        "the last published pair stays"
+    );
+
+    let w = world(false);
+    w.switch.arm(At::AfterEpoch, Act::Pause);
+    let host = spawn_host(&w);
+    let cell = w.submit(true, LONG);
+    w.switch.wait_paused();
+    assert_eq!(w.switch.state(), (1, true));
+    w.switch.release(false);
+    assert!(changed(1)(&w.switch.wait(&cell)));
+    stop(&w, host);
+}
+
+/// RV-340: at most `CELLS` cells live at once. Callers that keep cells the
+/// history already evicted hold their shares, so the next request is
+/// `Busy` before anything is allocated; letting go frees the shares.
+#[test]
+fn live_cells_are_bounded_before_allocation() {
+    let w = world(false);
+    let host = spawn_host(&w);
+    let mut kept = Vec::new();
+    for i in 0..CELLS {
+        let cell = w.submit(i % 2 == 0, LONG);
+        w.net_consume();
+        assert!(w.switch.wait(&cell).is_ok());
+        w.net_consume();
+        kept.push(cell);
+    }
+    assert_eq!(lock(&w.switch.history).len(), HISTORY);
+    assert_eq!(w.switch.live.load(Ordering::Acquire), CELLS);
+    assert_eq!(
+        w.switch.submit(true, Instant::now() + LONG).err(),
+        Some(SwitchError::Busy)
+    );
+    assert_eq!(
+        w.switch.live.load(Ordering::Acquire),
+        CELLS,
+        "nothing allocated"
+    );
+    kept.clear();
+    assert_eq!(w.switch.live.load(Ordering::Acquire), HISTORY);
+    assert!(w.set(true, LONG).is_ok());
+    stop(&w, host);
 }

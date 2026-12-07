@@ -176,6 +176,9 @@ pub(crate) struct Published {
     /// group from one moment (the loss file, RV-296) checks it around its
     /// copy. `Health` readers use the per-group sequences only.
     epoch: AtomicU64,
+    /// Active subscriptions as of the last publication, one value
+    /// (`Logger::output_state`, REV-092 RV-345).
+    active: AtomicU64,
     totals: Group,
     slots: Box<[Group]>,
     /// Last consistent values per group, for the stale fallback.
@@ -561,6 +564,7 @@ impl Ledger {
         }
         out.epoch.fetch_add(1, Ordering::Relaxed);
         fence(Ordering::Release);
+        out.active.store(self.active() as u64, Ordering::Relaxed);
         out.totals.write(|v| {
             v[0].store(self.saturated as u64, Ordering::Relaxed);
             v[1].store(self.retired, Ordering::Relaxed);
@@ -708,6 +712,7 @@ impl Published {
         };
         Self {
             epoch: AtomicU64::new(0),
+            active: AtomicU64::new(0),
             totals: Group::new(if accounting { TOTALS_WIDTH } else { 0 }),
             slots: (0..slots).map(|_| Group::new(SLOT_WIDTH)).collect(),
             last: crate::sync::warm_mutex(Last {
@@ -841,6 +846,10 @@ impl Published {
     /// Sealed, and the copies still queued and awaiting ACK (records),
     /// from the totals group without allocating. `None` when every attempt
     /// met the writer.
+    /// Active subscriptions at the last publication.
+    pub(crate) fn active(&self) -> u64 {
+        self.active.load(Ordering::Relaxed)
+    }
     pub(crate) fn pending(&self) -> Option<(bool, u64, u64)> {
         if self.totals.values.is_empty() {
             return Some((false, 0, 0));

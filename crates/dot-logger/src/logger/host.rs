@@ -708,15 +708,22 @@ fn run(
                 // boundary is exact (MS-013 §5.6).
                 #[cfg(feature = "remote")]
                 if let Some(switch) = config.flags.switch.get() {
-                    let closing = shutdown.is_some()
-                        || core.is_closing()
-                        || config.flags.worker_failed.load(Ordering::Acquire);
-                    let at = Instant::now();
+                    let stopping = shutdown.is_some();
+                    let closing = || {
+                        stopping
+                            || core.is_closing()
+                            || config.flags.worker_failed.load(Ordering::Acquire)
+                    };
+                    let clock = || {
+                        let at = Instant::now();
+                        (at, ns(config.origin, at))
+                    };
                     switch.serve(
                         &mut Switching(&mut dispatcher),
-                        closing,
-                        at,
-                        ns(config.origin, at),
+                        &super::switch::Now {
+                            closing: &closing,
+                            clock: &clock,
+                        },
                     );
                 }
                 if let Some(state) = shutdown.as_mut() {

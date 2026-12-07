@@ -573,6 +573,33 @@ mod network {
         plan(load(&net("ring = { records = 64, bytes = 4096 }\ncopy_bytes_per_turn = \"1 MiB\"\nanonymous_loopback_read = false\n")).unwrap()).unwrap();
     }
 
+    /// TASK-052 S1 (API §25.4): `enabled` sets the initial transmit switch,
+    /// like `NetworkOutput::enabled`; it must be a bool.
+    #[test]
+    fn the_enabled_key_sets_the_initial_switch() {
+        use dot_logger::logger::Logger;
+        for (extra, on) in [
+            ("", true),
+            ("enabled = true\n", true),
+            ("enabled = false\n", false),
+        ] {
+            let logger = code()
+                .budget(
+                    Budget::new()
+                        .memory_bytes(64 * MIB)
+                        .drop_deadline(Duration::from_secs(3))
+                        .writer_quota(WriterQuota::small(64, 64)),
+                )
+                .config(load(&net(extra)).unwrap())
+                .start()
+                .unwrap();
+            let state = logger.output_state("net").unwrap();
+            assert_eq!((state.epoch, state.enabled), (0, on), "{extra:?}");
+            let _: Logger = logger;
+        }
+        assert_eq!(kind(&net("enabled = \"no\"\n")), Kind::Type);
+    }
+
     #[test]
     fn network_keys_follow_their_rules() {
         assert_eq!(

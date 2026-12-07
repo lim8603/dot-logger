@@ -1457,3 +1457,297 @@ fn the_loss_file_is_planned_and_validated() {
     ));
     assert!(!path.exists(), "plan() writes nothing");
 }
+
+// ---- TASK-052 S1 (MS-013 §5.6, API §25.4): the transmit switch on the real
+// host. The command table itself is covered in `switch_tests.rs`.
+
+#[cfg(feature = "remote")]
+fn switched(enabled: bool, file: Option<&Temp>) -> Logger {
+    use super::{ChannelOptions, NetworkOutput};
+    use crate::adapters::remote::ServerConfig;
+    let mut builder = Logger::builder().budget(
+        Budget::new()
+            .memory_bytes(64 * MIB)
+            .sync_every(Duration::from_millis(20))
+            .drop_deadline(Duration::from_secs(3))
+            .writer_quota(WriterQuota::small(64, 64)),
+    );
+    if let Some(temp) = file {
+        builder = builder.file_output_named("f", &temp.0, Retention::ring(256 * MIB as u64));
+    }
+    builder
+        .network_output(
+            "n",
+            NetworkOutput::new(ServerConfig {
+                enabled: true,
+                ..Default::default()
+            })
+            .enabled(enabled),
+        )
+        .channel_with::<[u8]>("blob", ChannelOptions::new().outputs_named(&["n"]))
+        .writer("control")
+        .start()
+        .unwrap()
+}
+
+#[cfg(feature = "remote")]
+fn until_health(logger: &Logger, what: &str, ok: impl Fn(&super::Health) -> bool) {
+    let begun = Instant::now();
+    loop {
+        let health = logger.health();
+        if ok(&health) {
+            return;
+        }
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{what}: {health:?}"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[cfg(feature = "remote")]
+fn quiet_switch_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !info.to_string().contains("injected switch host panic") {
+                previous(info);
+            }
+        }));
+    });
+}
+
+/// Off copies nothing (`switched_off`); on copies from the receipt's
+/// boundary: the records taken before it were all switched off, the first
+/// record after it is at least the boundary. Same-state requests answer
+/// with the current epoch and change nothing.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn the_switch_copies_from_its_boundary_and_counts_switched_off() {
+    use super::{Logged, OutputState};
+    let logger = switched(false, None);
+    let start = OutputState {
+        epoch: 0,
+        enabled: false,
+        subscribers: 0,
+    };
+    assert_eq!(logger.output_state("n"), Some(start));
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("control").unwrap();
+    let mut log = || loop {
+        if let Ok(Logged::Accepted(receipt)) = writer.try_log(blob, &[3u8; 8][..]) {
+            return receipt;
+        }
+        std::thread::yield_now();
+    };
+    for _ in 0..5 {
+        log();
+    }
+    let observed = |h: &super::Health| h.network.as_ref().unwrap().observed;
+    until_health(&logger, "five off", |h| {
+        observed(h).switched_off.records == 5
+    });
+
+    let on = logger
+        .set_output_enabled("n", true, Duration::from_secs(1))
+        .unwrap();
+    assert_eq!((on.epoch, on.changed), (1, true));
+    let producer = log();
+    let p = producer.producer_id as usize;
+    assert_eq!(on.boundary.len(), 1, "one writer, one producer");
+    assert_eq!(on.boundary[p], 6, "records 1..=5 were taken while off");
+    assert!(producer.accepted_seq >= on.boundary[p]);
+    for _ in 0..2 {
+        log();
+    }
+    until_health(&logger, "three copied", |h| observed(h).copied.records == 3);
+
+    let same = logger
+        .set_output_enabled("n", true, Duration::from_secs(1))
+        .unwrap();
+    assert_eq!((same.epoch, same.changed), (1, false));
+    let off = logger
+        .set_output_enabled("n", false, Duration::from_secs(1))
+        .unwrap();
+    assert_eq!((off.epoch, off.changed), (2, true));
+    assert!(off.at_ns > on.at_ns, "monotonic since the logger started");
+    assert_eq!(off.boundary[p], 9);
+    for _ in 0..2 {
+        log();
+    }
+    until_health(&logger, "two more off", |h| {
+        let o = observed(h);
+        o.switched_off.records == 7 && o.copied.records == 3 && o.is_conserved()
+    });
+    let state = logger.output_state("n").unwrap();
+    assert_eq!((state.epoch, state.enabled), (2, false));
+    drop(writer);
+    logger.shutdown(Duration::from_secs(5)).unwrap();
+}
+
+/// Only the network output has a switch: file output names, unknown names,
+/// file-only loggers and the `remote()` tap answer `NotFound` / `None`.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn names_other_than_the_network_output_have_no_switch() {
+    use super::SwitchError;
+    use crate::adapters::remote::ServerConfig;
+    let temp = Temp::new();
+    let mixed = switched(true, Some(&temp));
+    for name in ["f", "x", ""] {
+        assert_eq!(
+            mixed.set_output_enabled(name, false, Duration::from_secs(1)),
+            Err(SwitchError::NotFound),
+            "{name:?}"
+        );
+        assert_eq!(mixed.output_state(name), None);
+    }
+    assert!(mixed.output_state("n").is_some_and(|s| s.enabled));
+    mixed.shutdown(Duration::from_secs(5)).unwrap();
+
+    let files = Temp::new();
+    let tap = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&files.0, Retention::ring(256 * MIB as u64))
+        .remote(ServerConfig {
+            enabled: true,
+            ..Default::default()
+        })
+        .channel::<[u8]>("blob")
+        .writer("control")
+        .start()
+        .unwrap();
+    for logger in [tap, start(&files)] {
+        assert_eq!(
+            logger.set_output_enabled("file#1", false, Duration::from_secs(1)),
+            Err(SwitchError::NotFound)
+        );
+        assert_eq!(logger.output_state("file#1"), None);
+        logger.shutdown(Duration::from_secs(5)).unwrap();
+    }
+}
+
+/// A host stalled right after committing: the caller gets `Committed` at
+/// the deadline plus the grace, the host resumes and applies it once, and
+/// `switch_status` reports the receipt.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_committed_command_is_applied_once_when_the_host_resumes() {
+    use super::switch::{Act, At};
+    use super::{SwitchError, SwitchStatus};
+    let logger = switched(true, None);
+    let switch = logger.shared.switch.get().unwrap();
+    switch.arm(At::AfterCommit, Act::Pause);
+    let begun = Instant::now();
+    let result = logger.set_output_enabled("n", false, Duration::from_millis(50));
+    let elapsed = begun.elapsed();
+    let Err(SwitchError::Committed { id, epoch: 1 }) = result else {
+        panic!("{result:?}")
+    };
+    assert!(elapsed >= Duration::from_millis(150), "{elapsed:?}");
+    // Deadline + grace, plus scheduling slack for loaded CI runners.
+    assert!(elapsed <= Duration::from_millis(350), "{elapsed:?}");
+    assert_eq!(logger.switch_status(id), SwitchStatus::Committed);
+    assert_eq!(logger.output_state("n").unwrap().epoch, 0);
+    switch.release(false);
+    let begun = Instant::now();
+    let receipt = loop {
+        if let SwitchStatus::Applied(r) = logger.switch_status(id) {
+            break r;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!((receipt.epoch, receipt.changed), (1, true));
+    let state = logger.output_state("n").unwrap();
+    assert_eq!((state.epoch, state.enabled), (1, false));
+    logger.shutdown(Duration::from_secs(5)).unwrap();
+}
+
+/// The host dies after committing and before publishing the epoch:
+/// `HostFailed { id, epoch }`, the epoch stays below it, the logger reports
+/// the worker failure, and later commands fail without effect.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_host_that_dies_before_publishing_reports_host_failed() {
+    use super::switch::{Act, At};
+    use super::{SwitchError, SwitchStatus};
+    quiet_switch_panics();
+    let logger = switched(true, None);
+    logger
+        .shared
+        .switch
+        .get()
+        .unwrap()
+        .arm(At::BeforeEpoch, Act::Panic);
+    let begun = Instant::now();
+    let result = logger.set_output_enabled("n", false, Duration::from_secs(5));
+    let Err(SwitchError::HostFailed { id, epoch: 1 }) = result else {
+        panic!("{result:?}")
+    };
+    assert!(
+        begun.elapsed() < Duration::from_secs(1),
+        "no wait for the deadline"
+    );
+    assert!(logger.worker_failed());
+    assert_eq!(logger.switch_status(id), SwitchStatus::HostFailed);
+    assert_eq!(logger.output_state("n").unwrap().epoch, 0);
+    let begun = Instant::now();
+    assert_eq!(
+        logger.set_output_enabled("n", true, Duration::from_secs(5)),
+        Err(SwitchError::WorkerFailed)
+    );
+    assert!(begun.elapsed() < Duration::from_millis(200));
+    assert!(matches!(
+        logger.shutdown(Duration::from_secs(5)),
+        Err(ShutdownError::WorkerFailed)
+    ));
+}
+
+/// An IO thread panic sets only `worker_failed`; the host lives on, so a
+/// command the host already committed is applied, and new ones are
+/// `Closing` (RV-261).
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn after_an_io_failure_new_commands_are_closing_and_a_committed_one_applies() {
+    use super::SwitchError;
+    use super::switch::{Act, At};
+    let temp = Temp::new();
+    let logger = switched(true, Some(&temp));
+    let switch = logger.shared.switch.get().unwrap();
+    switch.arm(At::AfterCommit, Act::Pause);
+    std::thread::scope(|scope| {
+        let caller =
+            scope.spawn(|| logger.set_output_enabled("n", false, Duration::from_millis(500)));
+        switch.wait_paused();
+        logger.shared.inject.store(2, Ordering::Release);
+        let begun = Instant::now();
+        while !logger.worker_failed() {
+            assert!(begun.elapsed() < Duration::from_secs(5), "IO thread panic");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(30));
+        switch.release(false);
+        let receipt = caller.join().unwrap().unwrap();
+        assert_eq!((receipt.epoch, receipt.changed), (1, true));
+    });
+    assert_eq!(
+        logger.set_output_enabled("n", true, Duration::from_secs(1)),
+        Err(SwitchError::Closing)
+    );
+    assert_eq!(logger.output_state("n").unwrap().epoch, 1);
+    drop(logger);
+}

@@ -119,6 +119,14 @@ impl Outputs {
             OutputKind::File { .. } => None,
         })
     }
+    /// Name and initial switch state of the network output.
+    #[cfg(feature = "remote")]
+    pub(crate) fn network_switch(&self) -> Option<(String, bool)> {
+        self.0.iter().find_map(|o| match (&o.kind, &o.name) {
+            (OutputKind::Network(n), Some(name)) => Some((name.clone(), n.enabled)),
+            _ => None,
+        })
+    }
     #[cfg(feature = "remote")]
     pub(crate) fn take_network(&mut self) -> Option<NetworkOutput> {
         let at = self

@@ -102,6 +102,19 @@ version.
   Example `config_file` with `examples/config/logger.toml` (TASK-051 S4):
   one program whose outputs come from the file; a file output's directory
   must already exist.
+- Runtime transmit switch of the network output (MS-013 stage 4, TASK-052
+  S1, `remote` feature): `Logger::set_output_enabled(name, enabled,
+  deadline)` returns a `SwitchReceipt { epoch, changed, at_ns, boundary }`
+  within the deadline plus 100 ms; `boundary` gives, per producer, the
+  lowest `accepted_seq` the change applies to. `Logger::output_state(name)`
+  (`OutputState { epoch, enabled, subscribers }`) and
+  `Logger::switch_status(CommandId)` (`SwitchStatus`). Each command has
+  exactly one result: `SwitchError::Closing`, `Busy`, `Timeout` and
+  `WorkerFailed` guarantee no effect; `Committed { id, epoch }` takes
+  effect exactly once if the worker resumes, and `HostFailed { id, epoch }`
+  means the worker ended before publishing the epoch. File outputs and the
+  `remote()` tap have no switch (`NotFound`). Option files accept
+  `enabled = false` on a network output.
 
 ### Changed (breaking for direct users of the core routing types)
 

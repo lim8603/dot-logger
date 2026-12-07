@@ -213,6 +213,10 @@ impl Observer {
     pub(crate) fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
+    #[cfg(feature = "remote")]
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled
+    }
     /// The observing output failed for good (MS-013 §5.4 감독 정산 ①):
     /// nothing more is copied.
     pub(crate) fn set_failed(&mut self) {

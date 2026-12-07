@@ -1,0 +1,619 @@
+//! Transmit switch of the network output (MS-013 §5.6, API §25.4, ADR-019,
+//! TASK-052 S1).
+//!
+//! One state cell per command. Every outcome is decided by exactly one CAS
+//! out of `Pending` (or `Committed`); the side that loses a CAS has no
+//! effect, so a command never has two results. The host commits, changes
+//! the observe state, writes the receipt and publishes the logger epoch as
+//! its last step, then moves `Committed → Applied`. Outside the host a cell
+//! is settled only on the host-only exit mark `host_exited`, never on
+//! `worker_failed` (RV-261). Commands wait in five slots (queue 4 +
+//! processing 1); settled ones go to an eight-entry history first and only
+//! then leave their slot (RV-272).
+//!
+//! The host side allocates nothing: the queue and history keep their
+//! capacity, and each cell's receipt buffer is sized by the caller.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use crate::sync::warm_mutex;
+
+/// Wait for a `Committed` command to become `Applied` beyond the deadline.
+pub(crate) const GRACE: Duration = Duration::from_millis(100);
+/// Backup recheck period of a waiting caller.
+const RECHECK: Duration = Duration::from_millis(10);
+/// Queued commands.
+const QUEUE: usize = 4;
+/// Unterminated commands: the queue and the one being processed.
+const UNTERMINATED: usize = QUEUE + 1;
+/// Settled commands kept for `switch_status`.
+const HISTORY: usize = 8;
+
+/// Opaque number of one switch command, unique within a logger, from 1.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct CommandId(u64);
+
+/// What a switch command did (API §25.4). Only values the host owns.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct SwitchReceipt {
+    /// The switch epoch after this command (the current one if it changed
+    /// nothing).
+    pub epoch: u64,
+    /// The command changed the switch.
+    pub changed: bool,
+    /// When it took effect: monotonic nanoseconds since the logger started,
+    /// the base [`Writer::try_log`](super::Writer::try_log) stamps records
+    /// with.
+    pub at_ns: u64,
+    /// Per producer (index = `producer_id`): the lowest `accepted_seq` this
+    /// decision applies to — the next sequence the dispatcher takes from that
+    /// producer when it took effect. A lower bound: the first record actually
+    /// copied after switching on can be later.
+    pub boundary: Vec<u64>,
+}
+
+/// Why [`Logger::set_output_enabled`](super::Logger::set_output_enabled)
+/// returned without a confirmed receipt (API §25.4).
+///
+/// `Closing`, `Busy`, `Timeout` and `WorkerFailed` guarantee the command
+/// had no effect. `Committed` and `HostFailed` carry the command's ID and
+/// the epoch it publishes; [`Logger::switch_status`](super::Logger::switch_status)
+/// and [`Logger::output_state`](super::Logger::output_state) resolve them
+/// later (`output_state().epoch >= epoch` means it was published).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum SwitchError {
+    /// No network output has this name (file outputs and the `remote()` tap
+    /// have no switch).
+    NotFound,
+    /// Shutdown started, admission closed, or a worker failed. Not applied.
+    Closing,
+    /// Five commands are still unsettled, or the ring has no room for the
+    /// switch marker. Not applied.
+    Busy,
+    /// The deadline passed before the command was committed. Not applied.
+    Timeout,
+    /// The default worker ended before committing the command. Not applied.
+    WorkerFailed,
+    /// Committed, but its publication was not confirmed within the deadline
+    /// plus 100 ms. If the worker resumes, the change takes effect exactly
+    /// once; if it ends first, the command becomes `HostFailed`.
+    Committed {
+        /// The command.
+        id: CommandId,
+        /// Epoch the command publishes.
+        epoch: u64,
+    },
+    /// Committed, then the worker ended before publishing the epoch. Part of
+    /// the change (the observe state, a marker) may have happened; no later
+    /// record is affected, because the logger distributes nothing more.
+    HostFailed {
+        /// The command.
+        id: CommandId,
+        /// Epoch the command would have published.
+        epoch: u64,
+    },
+}
+impl fmt::Display for SwitchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "output switch failed: {self:?}")
+    }
+}
+impl std::error::Error for SwitchError {}
+
+/// Current result of a command returned as `Committed` or `HostFailed`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum SwitchStatus {
+    /// Committed; publication not confirmed yet.
+    Committed,
+    /// Published.
+    Applied(SwitchReceipt),
+    /// The worker ended after committing and before publishing.
+    HostFailed,
+    /// No longer kept (eight later commands settled). Compare the command's
+    /// epoch with [`OutputState::epoch`]: at least that epoch means it was
+    /// published.
+    Unknown,
+}
+
+/// Published switch state of one network output.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct OutputState {
+    /// Starts at 0; each change advances it by one as its last step.
+    pub epoch: u64,
+    /// Whether records are copied to the network output.
+    pub enabled: bool,
+    /// Active subscriptions of the output.
+    pub subscribers: usize,
+}
+
+// Cell word: tag in the top byte, the committed epoch below.
+const PENDING: u64 = 0;
+const CANCELLED: u64 = 1;
+const CLOSING: u64 = 2;
+const BUSY: u64 = 3;
+/// `host_exited` seen before the commit: the caller's `WorkerFailed`.
+const EXITED: u64 = 4;
+const COMMITTED: u64 = 5;
+const APPLIED: u64 = 6;
+const HOST_FAILED: u64 = 7;
+const EPOCH_MASK: u64 = (1 << 56) - 1;
+fn word(tag: u64, epoch: u64) -> u64 {
+    (tag << 56) | (epoch & EPOCH_MASK)
+}
+fn tag(w: u64) -> u64 {
+    w >> 56
+}
+fn epoch_of(w: u64) -> u64 {
+    w & EPOCH_MASK
+}
+
+/// Receipt storage; its `boundary` keeps the capacity the caller gave it.
+struct Stored {
+    epoch: u64,
+    changed: bool,
+    at_ns: u64,
+    boundary: Vec<u64>,
+}
+
+struct Cell {
+    id: u64,
+    enabled: bool,
+    deadline: Instant,
+    state: AtomicU64,
+    receipt: Mutex<Stored>,
+}
+impl Cell {
+    fn cas(&self, from: u64, to: u64) -> bool {
+        self.state
+            .compare_exchange(from, to, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+    fn load(&self) -> u64 {
+        self.state.load(Ordering::Acquire)
+    }
+    /// Read only after `Applied` was observed.
+    fn receipt(&self) -> SwitchReceipt {
+        let r = lock(&self.receipt);
+        SwitchReceipt {
+            epoch: r.epoch,
+            changed: r.changed,
+            at_ns: r.at_ns,
+            boundary: r.boundary.clone(),
+        }
+    }
+    fn write_receipt(&self, epoch: u64, changed: bool, at_ns: u64, target: &dyn Target) {
+        let mut r = lock(&self.receipt);
+        r.epoch = epoch;
+        r.changed = changed;
+        r.at_ns = at_ns;
+        // Within the capacity the caller reserved: no allocation here.
+        let len = r.boundary.capacity();
+        r.boundary.clear();
+        r.boundary.resize(len, 0);
+        target.cursors(&mut r.boundary);
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What the host gives a command: the dispatcher's copy observer.
+pub(crate) trait Target {
+    /// The observer currently copies.
+    fn enabled(&self) -> bool;
+    /// Change the observer's switch (⑥).
+    fn set_enabled(&mut self, enabled: bool);
+    /// Next `accepted_seq` per producer the dispatcher takes; `out` has one
+    /// entry per producer.
+    fn cursors(&self, out: &mut [u64]);
+    /// The ring's control area has room for one switch marker (③).
+    fn marker_room(&self) -> bool;
+}
+
+/// Test-only host hook points (EV-140: random races alone missed a CAS).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum At {
+    /// The host saw the cell `Pending` and has not decided yet; every
+    /// outcome CAS (①–⑤) follows.
+    BeforeDecision,
+    /// The host decided ⑤ and is about to CAS `Pending → Committed`.
+    BeforeCommitCas,
+    AfterCommit,
+    BeforeEpoch,
+    AfterEpoch,
+    /// The settled command is in the history; its slot is not freed yet.
+    Relocating,
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Act {
+    Pause,
+    Panic,
+}
+#[cfg(test)]
+#[derive(Default)]
+struct Gate {
+    paused: bool,
+    released: bool,
+    die: bool,
+}
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Hooks {
+    armed: Mutex<Option<(At, Act)>>,
+    gate: (Mutex<Gate>, Condvar),
+    /// ③ reports no room while set (S2 fills the real control area).
+    pub(crate) no_marker_room: AtomicBool,
+}
+
+/// Switch state of the logger's network output, shared by the host and the
+/// `Logger` handle.
+pub(crate) struct Switch {
+    queue: Mutex<VecDeque<Arc<Cell>>>,
+    processing: Mutex<Option<Arc<Cell>>>,
+    history: Mutex<VecDeque<Arc<Cell>>>,
+    next_id: AtomicU64,
+    /// Published epoch: advanced last (⑥), so `epoch >= e` means published.
+    epoch: AtomicU64,
+    /// Published switch state.
+    enabled: AtomicBool,
+    /// Set by the host thread once `run` returned or unwound.
+    host_exited: AtomicBool,
+    wake: (Mutex<u64>, Condvar),
+    producers: usize,
+    #[cfg(test)]
+    pub(crate) hooks: Hooks,
+}
+
+/// Bytes the switch keeps in the control partition (API §25.4): the
+/// unterminated slots and the history, each a cell with its receipt
+/// buffer, plus the switch itself.
+pub(crate) fn control_bytes(producers: usize) -> Option<usize> {
+    let receipt = producers.checked_mul(size_of::<u64>())?;
+    let cell = size_of::<Cell>()
+        .checked_add(2 * size_of::<usize>())? // Arc counts
+        .checked_add(receipt)?
+        .checked_add(crate::sync::MUTEX_BYTES)?;
+    (UNTERMINATED + HISTORY)
+        .checked_mul(cell)?
+        .checked_add(size_of::<Switch>())?
+        .checked_add((QUEUE + HISTORY) * size_of::<Arc<Cell>>())?
+        .checked_add(4 * crate::sync::MUTEX_BYTES)
+}
+
+impl Switch {
+    pub(crate) fn new(producers: usize, enabled: bool) -> Self {
+        let wake = (warm_mutex(0), Condvar::new());
+        // Apple condvars allocate on first use: do it here, not in the host.
+        wake.1.notify_all();
+        Self {
+            queue: warm_mutex(VecDeque::with_capacity(QUEUE)),
+            processing: warm_mutex(None),
+            history: warm_mutex(VecDeque::with_capacity(HISTORY)),
+            next_id: AtomicU64::new(1),
+            epoch: AtomicU64::new(0),
+            enabled: AtomicBool::new(enabled),
+            host_exited: AtomicBool::new(false),
+            wake,
+            producers,
+            #[cfg(test)]
+            hooks: Hooks::default(),
+        }
+    }
+
+    pub(crate) fn state(&self) -> (u64, bool) {
+        // Epoch first: the state it reads is at least as new.
+        let epoch = self.epoch.load(Ordering::Acquire);
+        (epoch, self.enabled.load(Ordering::Acquire))
+    }
+
+    fn notify(&self) {
+        *lock(&self.wake.0) += 1;
+        self.wake.1.notify_all();
+    }
+
+    /// The host thread ended: no host code touches cells, the observe
+    /// state or the epoch any more.
+    pub(crate) fn host_exited(&self) {
+        self.host_exited.store(true, Ordering::Release);
+        self.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn arm(&self, at: At, act: Act) {
+        *lock(&self.hooks.armed) = Some((at, act));
+        let mut g = lock(&self.hooks.gate.0);
+        *g = Gate::default();
+    }
+    #[cfg(test)]
+    pub(crate) fn wait_paused(&self) {
+        let (m, cv) = &self.hooks.gate;
+        let mut g = lock(m);
+        while !g.paused {
+            g = cv
+                .wait(g)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn release(&self, die: bool) {
+        let (m, cv) = &self.hooks.gate;
+        let mut g = lock(m);
+        g.released = true;
+        g.die = die;
+        cv.notify_all();
+    }
+    #[cfg(test)]
+    fn hook(&self, at: At) {
+        let armed = {
+            let mut armed = lock(&self.hooks.armed);
+            match *armed {
+                Some((h, act)) if h == at => {
+                    *armed = None;
+                    Some(act)
+                }
+                _ => None,
+            }
+        };
+        match armed {
+            Some(Act::Panic) => panic!("injected switch host panic at {at:?}"),
+            Some(Act::Pause) => {
+                let (m, cv) = &self.hooks.gate;
+                let mut g = lock(m);
+                g.paused = true;
+                cv.notify_all();
+                while !g.released {
+                    g = cv
+                        .wait(g)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+                if g.die {
+                    drop(g);
+                    panic!("injected switch host panic after pause at {at:?}");
+                }
+            }
+            None => {}
+        }
+    }
+    // ------------------------------------------------------------- host side
+
+    /// Settle every queued command, one at a time (host thread only).
+    /// `closing`: shutdown started, admission closed or a worker failed.
+    pub(crate) fn serve(&self, target: &mut dyn Target, closing: bool, now: Instant, at_ns: u64) {
+        while self.step(target, closing, now, at_ns) {}
+    }
+
+    fn step(&self, target: &mut dyn Target, closing: bool, now: Instant, at_ns: u64) -> bool {
+        let cell = {
+            let mut queue = lock(&self.queue);
+            let Some(cell) = queue.pop_front() else {
+                return false;
+            };
+            *lock(&self.processing) = Some(Arc::clone(&cell));
+            cell
+        };
+        let pending = word(PENDING, 0);
+        // A cell the caller already cancelled is skipped.
+        if cell.load() == pending {
+            #[cfg(test)]
+            self.hook(At::BeforeDecision);
+            if closing {
+                // ①
+                cell.cas(pending, word(CLOSING, 0));
+            } else if cell.enabled == target.enabled() {
+                // ② Same state: a no-effect answer, still one CAS.
+                let epoch = self.epoch.load(Ordering::Acquire);
+                cell.write_receipt(epoch, false, at_ns, target);
+                cell.cas(pending, word(APPLIED, epoch));
+            } else if !self.marker_room(target) {
+                // ③
+                cell.cas(pending, word(BUSY, 0));
+            } else if now >= cell.deadline {
+                // ④
+                cell.cas(pending, word(CANCELLED, 0));
+            } else {
+                // ⑤ The host is the only writer of the epoch.
+                let e = self.epoch.load(Ordering::Acquire) + 1;
+                #[cfg(test)]
+                self.hook(At::BeforeCommitCas);
+                if cell.cas(pending, word(COMMITTED, e)) {
+                    #[cfg(test)]
+                    self.hook(At::AfterCommit);
+                    // ⑥ observe state, (S2: marker), receipt, epoch last.
+                    target.set_enabled(cell.enabled);
+                    cell.write_receipt(e, true, at_ns, target);
+                    self.enabled.store(cell.enabled, Ordering::Release);
+                    #[cfg(test)]
+                    self.hook(At::BeforeEpoch);
+                    self.epoch.store(e, Ordering::Release);
+                    #[cfg(test)]
+                    self.hook(At::AfterEpoch);
+                    // ⑦ Only the living host leaves Committed this way.
+                    cell.cas(word(COMMITTED, e), word(APPLIED, e));
+                }
+            }
+        }
+        // RV-272: into the history first, then free the slot, so a lookup
+        // never misses the command. Only IDs handed out are kept.
+        if matches!(tag(cell.load()), APPLIED | HOST_FAILED | COMMITTED) {
+            let mut history = lock(&self.history);
+            if history.len() == HISTORY {
+                history.pop_front();
+            }
+            history.push_back(Arc::clone(&cell));
+        }
+        #[cfg(test)]
+        self.hook(At::Relocating);
+        *lock(&self.processing) = None;
+        self.notify();
+        true
+    }
+
+    fn marker_room(&self, target: &dyn Target) -> bool {
+        #[cfg(test)]
+        if self.hooks.no_marker_room.load(Ordering::Acquire) {
+            return false;
+        }
+        target.marker_room()
+    }
+
+    // ----------------------------------------------------------- caller side
+
+    /// Submit and wait (management threads only).
+    pub(crate) fn set(
+        &self,
+        enabled: bool,
+        timeout: Duration,
+    ) -> Result<SwitchReceipt, SwitchError> {
+        let deadline = super::budget::later(Instant::now(), timeout);
+        let cell = self.submit(enabled, deadline)?;
+        self.wait(&cell)
+    }
+
+    fn submit(&self, enabled: bool, deadline: Instant) -> Result<Arc<Cell>, SwitchError> {
+        // Built before taking the lock; dropped unused if the slots are full.
+        let cell = Arc::new(Cell {
+            id: 0,
+            enabled,
+            deadline,
+            state: AtomicU64::new(word(PENDING, 0)),
+            receipt: warm_mutex(Stored {
+                epoch: 0,
+                changed: false,
+                at_ns: 0,
+                boundary: Vec::with_capacity(self.producers),
+            }),
+        });
+        let mut queue = lock(&self.queue);
+        let unterminated = |c: &Arc<Cell>| matches!(tag(c.load()), PENDING | COMMITTED);
+        let busy = queue.iter().filter(|c| unterminated(c)).count()
+            + usize::from(lock(&self.processing).as_ref().is_some_and(unterminated));
+        if queue.len() >= QUEUE || busy >= UNTERMINATED {
+            return Err(SwitchError::Busy);
+        }
+        let mut cell = cell;
+        // Not shared yet: set the ID in place.
+        if let Some(c) = Arc::get_mut(&mut cell) {
+            c.id = self.next_id.fetch_add(1, Ordering::AcqRel);
+        }
+        queue.push_back(Arc::clone(&cell));
+        Ok(cell)
+    }
+
+    /// `host_exited` settlement of a Committed cell (⑦ on the host's behalf).
+    fn settle_exited(&self, cell: &Cell, e: u64) {
+        if self.epoch.load(Ordering::Acquire) >= e {
+            cell.cas(word(COMMITTED, e), word(APPLIED, e));
+        } else {
+            cell.cas(word(COMMITTED, e), word(HOST_FAILED, e));
+        }
+    }
+
+    fn wait(&self, cell: &Cell) -> Result<SwitchReceipt, SwitchError> {
+        let grace_end = cell.deadline.checked_add(GRACE).unwrap_or(cell.deadline);
+        let id = CommandId(cell.id);
+        loop {
+            let w = cell.load();
+            let now = Instant::now();
+            let until = match tag(w) {
+                APPLIED => return Ok(cell.receipt()),
+                CLOSING => return Err(SwitchError::Closing),
+                BUSY => return Err(SwitchError::Busy),
+                CANCELLED => return Err(SwitchError::Timeout),
+                EXITED => return Err(SwitchError::WorkerFailed),
+                HOST_FAILED => {
+                    return Err(SwitchError::HostFailed {
+                        id,
+                        epoch: epoch_of(w),
+                    });
+                }
+                PENDING => {
+                    if self.host_exited.load(Ordering::Acquire) {
+                        // A dead host commits nothing: not applied.
+                        if cell.cas(w, word(EXITED, 0)) {
+                            self.unqueue(cell.id);
+                        }
+                        continue;
+                    }
+                    if now >= cell.deadline {
+                        if cell.cas(w, word(CANCELLED, 0)) {
+                            self.unqueue(cell.id);
+                        }
+                        continue;
+                    }
+                    cell.deadline
+                }
+                COMMITTED => {
+                    if self.host_exited.load(Ordering::Acquire) {
+                        self.settle_exited(cell, epoch_of(w));
+                        continue;
+                    }
+                    if now >= grace_end {
+                        return Err(SwitchError::Committed {
+                            id,
+                            epoch: epoch_of(w),
+                        });
+                    }
+                    grace_end
+                }
+                _ => return Err(SwitchError::WorkerFailed),
+            };
+            let g = lock(&self.wake.0);
+            // Recheck under the lock: a notify between the load and here
+            // would otherwise be missed until the recheck period.
+            if cell.load() != w || (self.host_exited.load(Ordering::Acquire) && tag(w) != APPLIED) {
+                continue;
+            }
+            let wait = RECHECK.min(until.saturating_duration_since(now));
+            let _ = self.wake.1.wait_timeout(g, wait);
+        }
+    }
+
+    /// Free the queue slot of a command its caller settled.
+    fn unqueue(&self, id: u64) {
+        lock(&self.queue).retain(|c| c.id != id);
+    }
+
+    fn find(&self, id: u64) -> Option<Arc<Cell>> {
+        let pick = |c: &Arc<Cell>| (c.id == id).then(|| Arc::clone(c));
+        // Processing before history: a command moves history-first, so one
+        // of the two always holds it (RV-272).
+        if let Some(c) = lock(&self.processing).as_ref().and_then(pick) {
+            return Some(c);
+        }
+        if let Some(c) = lock(&self.history).iter().find_map(pick) {
+            return Some(c);
+        }
+        lock(&self.queue).iter().find_map(pick)
+    }
+
+    pub(crate) fn status(&self, id: CommandId) -> SwitchStatus {
+        let Some(cell) = self.find(id.0) else {
+            return SwitchStatus::Unknown;
+        };
+        let w = cell.load();
+        if tag(w) == COMMITTED && self.host_exited.load(Ordering::Acquire) {
+            self.settle_exited(&cell, epoch_of(w));
+        }
+        match tag(cell.load()) {
+            COMMITTED => SwitchStatus::Committed,
+            APPLIED => SwitchStatus::Applied(cell.receipt()),
+            HOST_FAILED => SwitchStatus::HostFailed,
+            _ => SwitchStatus::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "switch_tests.rs"]
+mod tests;

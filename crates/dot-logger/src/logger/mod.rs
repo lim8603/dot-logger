@@ -87,6 +87,8 @@ mod preset;
 mod remote;
 #[cfg(feature = "tracing-adapter")]
 mod sink;
+#[cfg(feature = "remote")]
+mod switch;
 #[cfg(all(test, any(unix, windows)))]
 mod tests;
 mod writer;
@@ -115,6 +117,8 @@ pub use output::NetworkOutput;
 pub use preset::{Preset, Sizing};
 #[cfg(feature = "tracing-adapter")]
 pub use sink::TracingSink;
+#[cfg(feature = "remote")]
+pub use switch::{CommandId, OutputState, SwitchError, SwitchReceipt, SwitchStatus};
 pub use writer::{Channel, EncodeError, LogError, Logged, Record, Schema, Writer};
 
 use crate::capture::{
@@ -1256,6 +1260,7 @@ impl LoggerBuilder {
                 extra.control_bytes = loss_file::control_bytes(limits.subscriptions)
                     .ok_or(StartError::InvalidBudget)?;
             }
+            extra.switch = network.is_some();
             extra.observer = network.map(|n| budget::RingSpec {
                 records: n.ring.map_or(limits.subscription_records, |r| r.0),
                 bytes: n.ring.map_or(limits.subscription_bytes, |r| r.1),
@@ -1397,6 +1402,8 @@ impl LoggerBuilder {
             }
         }
         #[cfg(feature = "remote")]
+        let network_switch = self.outputs.network_switch();
+        #[cfg(feature = "remote")]
         let mut network = self.outputs.take_network();
         #[cfg(feature = "remote")]
         let loss_file = network.as_mut().and_then(|n| n.loss_file.take());
@@ -1458,6 +1465,8 @@ impl LoggerBuilder {
                 // The routing is the one the registry was built from.
                 _ => StartError::InvalidBudget,
             })?;
+        #[cfg(feature = "remote")]
+        let producer_count = plan.config().producers.len();
         let slot_bytes: Vec<usize> = plan
             .config()
             .producers
@@ -1508,6 +1517,12 @@ impl LoggerBuilder {
         ));
         #[cfg(feature = "remote")]
         shared.placed(remote_placed);
+        #[cfg(feature = "remote")]
+        if let Some((_, enabled)) = &network_switch {
+            let _ = shared
+                .switch
+                .set(switch::Switch::new(producer_count, *enabled));
+        }
         #[cfg(all(test, feature = "remote"))]
         if let Some(runtime) = running.runtime.as_ref() {
             let _ = shared.listener_hub.set(runtime.hub.clone());
@@ -1573,6 +1588,8 @@ impl LoggerBuilder {
             overdue,
             #[cfg(feature = "remote")]
             remote_addr,
+            #[cfg(feature = "remote")]
+            network_name: network_switch.map(|(name, _)| name),
         })
     }
 }
@@ -1650,6 +1667,9 @@ pub struct Logger {
     overdue: Duration,
     #[cfg(feature = "remote")]
     remote_addr: Option<std::net::SocketAddr>,
+    /// Name of the network output, whose switch the handle drives.
+    #[cfg(feature = "remote")]
+    network_name: Option<String>,
 }
 
 impl Logger {
@@ -1714,6 +1734,86 @@ impl Logger {
     #[cfg(feature = "remote")]
     pub fn remote_addr(&self) -> Option<std::net::SocketAddr> {
         self.remote_addr
+    }
+
+    /// Switch the network output `name` on or off while running (API §25.4,
+    /// ADR-019). Subscribe first, then switch on: the receipt's `boundary`
+    /// tells, per producer, the lowest `accepted_seq` the change applies to.
+    ///
+    /// The cutoff is the moment the dispatcher copies a record: from the
+    /// turn the change takes effect, records it takes are copied or not.
+    /// While off, the dispatcher reads one atomic per observed record and
+    /// copies no payload (`switched_off` in [`NetworkHealth`]). A failed
+    /// network output stays failed: switching it on copies nothing.
+    ///
+    /// General path: the call blocks until the default worker settles the
+    /// command, at most `deadline` plus 100 ms. Do not call it from an RT
+    /// thread. Asking for the state already in effect returns a receipt
+    /// with `changed: false` and the current epoch.
+    ///
+    /// ```no_run
+    /// # use dot_logger::logger::{Logger, SwitchError};
+    /// # use std::time::Duration;
+    /// # fn toggle(logger: &Logger) -> Result<(), SwitchError> {
+    /// let receipt = logger.set_output_enabled("net", true, Duration::from_millis(200))?;
+    /// assert!(logger.output_state("net").is_some_and(|s| s.epoch >= receipt.epoch));
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`SwitchError::NotFound`] when `name` is not the network output;
+    /// the others as documented on [`SwitchError`]. `Closing`, `Busy`,
+    /// `Timeout` and `WorkerFailed` guarantee the command had no effect.
+    #[cfg(feature = "remote")]
+    pub fn set_output_enabled(
+        &self,
+        name: &str,
+        enabled: bool,
+        deadline: Duration,
+    ) -> Result<SwitchReceipt, SwitchError> {
+        self.switch_named(name)
+            .ok_or(SwitchError::NotFound)?
+            .set(enabled, deadline)
+    }
+
+    /// Published switch state of the network output `name`; `None` when
+    /// `name` is not the network output (file outputs and the `remote()` tap
+    /// have no switch). General path.
+    #[cfg(feature = "remote")]
+    pub fn output_state(&self, name: &str) -> Option<OutputState> {
+        let (epoch, enabled) = self.switch_named(name)?.state();
+        let subscribers = self
+            .shared
+            .network_health()
+            .map_or(0, |h| h.recent.iter().filter(|r| !r.ended).count());
+        Some(OutputState {
+            epoch,
+            enabled,
+            subscribers,
+        })
+    }
+
+    /// Current result of a command [`set_output_enabled`](Self::set_output_enabled)
+    /// returned as [`SwitchError::Committed`] or [`SwitchError::HostFailed`].
+    /// The eight most recently settled commands are kept; an older one is
+    /// [`SwitchStatus::Unknown`] — then `output_state().epoch` at least the
+    /// command's epoch means it was published.
+    #[cfg(feature = "remote")]
+    pub fn switch_status(&self, id: CommandId) -> SwitchStatus {
+        self.shared
+            .switch
+            .get()
+            .map_or(SwitchStatus::Unknown, |s| s.status(id))
+    }
+
+    #[cfg(feature = "remote")]
+    fn switch_named(&self, name: &str) -> Option<&switch::Switch> {
+        if self.network_name.as_deref() != Some(name) {
+            return None;
+        }
+        self.shared.switch.get()
     }
 
     /// The tracing/`log` sink declared with [`LoggerBuilder::tracing`].

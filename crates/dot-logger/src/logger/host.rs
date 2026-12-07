@@ -230,6 +230,12 @@ fn host_main(
             }
             Err(_) => flags.worker_failed.store(true, Ordering::Release),
         }
+        // `run` returned or unwound: no host code touches switch commands,
+        // the observe state or the epoch any more (MS-013 §5.6, RV-261).
+        #[cfg(feature = "remote")]
+        if let Some(switch) = flags.switch.get() {
+            switch.host_exited();
+        }
         if let Some(ready) = ready.take() {
             let _ = ready.send(Err(StartError::WorkerFailed));
         }
@@ -698,6 +704,21 @@ fn run(
                         }
                     }
                 }
+                // Transmit switch commands, between dispatch turns so the
+                // boundary is exact (MS-013 §5.6).
+                #[cfg(feature = "remote")]
+                if let Some(switch) = config.flags.switch.get() {
+                    let closing = shutdown.is_some()
+                        || core.is_closing()
+                        || config.flags.worker_failed.load(Ordering::Acquire);
+                    let at = Instant::now();
+                    switch.serve(
+                        &mut Switching(&mut dispatcher),
+                        closing,
+                        at,
+                        ns(config.origin, at),
+                    );
+                }
                 if let Some(state) = shutdown.as_mut() {
                     if state.token.is_none() {
                         state.token = control.shutdown_sync();
@@ -839,6 +860,26 @@ fn run(
         remove_created(&directories);
     }
     result
+}
+
+/// The dispatcher's copy observer as a switch command target.
+#[cfg(feature = "remote")]
+struct Switching<'d, 's, 'o>(&'d mut crate::routing::Dispatcher<'s, 'o>);
+#[cfg(feature = "remote")]
+impl super::switch::Target for Switching<'_, '_, '_> {
+    fn enabled(&self) -> bool {
+        self.0.observer_enabled()
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        self.0.set_observer_enabled(enabled);
+    }
+    fn cursors(&self, out: &mut [u64]) {
+        self.0.next_sequences(out);
+    }
+    fn marker_room(&self) -> bool {
+        // S2 counts the ring's control area (K = 4).
+        true
+    }
 }
 
 /// IO thread publication cell values (MS-013 §5.9 2): pending, failed, or

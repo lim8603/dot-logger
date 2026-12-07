@@ -771,7 +771,7 @@ fn read_names(value: &Value<'_>) -> Result<Vec<String>> {
 
 const FILE_KEYS: [&str; 4] = ["name", "kind", "directory", "retention"];
 #[cfg(feature = "remote")]
-const NETWORK_KEYS: [&str; 11] = [
+const NETWORK_KEYS: [&str; 12] = [
     "name",
     "kind",
     "bind",
@@ -783,6 +783,7 @@ const NETWORK_KEYS: [&str; 11] = [
     "ring",
     "copy_bytes_per_turn",
     "loss_file",
+    "enabled",
 ];
 
 fn read_output(value: &Value<'_>, base: Option<&Path>) -> Result<Output> {
@@ -930,6 +931,8 @@ mod network {
         ring: Option<(usize, usize)>,
         copy_bytes_per_turn: Option<usize>,
         loss_file: Option<(PathBuf, u64)>,
+        /// Initial transmit switch (API §25.4); default on.
+        enabled: bool,
     }
 
     /// A reference whose errors point at its key (`key_at`, RV-326); a
@@ -1031,11 +1034,16 @@ mod network {
                     ))
                 })
                 .transpose();
+            let enabled = fields
+                .get("enabled")
+                .map(boolean)
+                .transpose()
+                .map(|v| v.unwrap_or(true));
             let (
                 address,
                 (
                     anonymous_loopback_read,
-                    (tls, (tokens, (limits, (ring, (copy_bytes_per_turn, loss_file))))),
+                    (tls, (tokens, (limits, (ring, (copy_bytes_per_turn, (loss_file, enabled)))))),
                 ),
             ) = all!(
                 address,
@@ -1049,6 +1057,7 @@ mod network {
                     .map(size_usize)
                     .transpose(),
                 loss_file,
+                enabled,
             )?;
             Ok(Self {
                 address,
@@ -1059,6 +1068,7 @@ mod network {
                 ring,
                 copy_bytes_per_turn,
                 loss_file,
+                enabled,
             })
         }
 
@@ -1115,7 +1125,7 @@ mod network {
                 tokens,
                 tls,
             };
-            let mut output = NetworkOutput::new(server);
+            let mut output = NetworkOutput::new(server).enabled(self.enabled);
             if let Some(limits) = self.limits {
                 output = output.limits(limits);
             }

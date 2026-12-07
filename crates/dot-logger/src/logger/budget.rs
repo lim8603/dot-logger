@@ -603,6 +603,22 @@ pub(crate) fn missing(
     missing
 }
 
+/// Control bytes of the switch commands; 0 without a network output.
+fn switch_bytes(switch: bool, producers: usize) -> Option<usize> {
+    if !switch {
+        return Some(0);
+    }
+    #[cfg(feature = "remote")]
+    {
+        super::switch::control_bytes(producers)
+    }
+    #[cfg(not(feature = "remote"))]
+    {
+        let _ = producers;
+        Some(0)
+    }
+}
+
 fn budget_error(resource: Resource, required: usize, available: usize) -> StartError {
     StartError::Budget {
         resource,
@@ -624,6 +640,8 @@ pub(crate) struct Extra {
     pub(crate) control_bytes: usize,
     /// The network output's copy ring (API §25.2), charged to external.
     pub(crate) observer: Option<RingSpec>,
+    /// The network output's switch commands (API §25.4), charged to control.
+    pub(crate) switch: bool,
 }
 
 /// Copy ring of the network output before the defaults that depend on the
@@ -996,6 +1014,7 @@ pub(crate) fn derive(
         // Runtime channel policy banks; `start()` always enables them (§22.2).
         UpdateState::required(channels.len(), producer_count, target_count).ok_or_else(overflow)?,
         extra.control_bytes,
+        switch_bytes(extra.switch, producer_count).ok_or_else(overflow)?,
     ];
     for part in parts {
         control_need = control_need.checked_add(part).ok_or_else(overflow)?;

@@ -163,6 +163,9 @@ pub(crate) struct Shared {
     pub(crate) listener_hub: std::sync::OnceLock<crate::adapters::remote::RemoteHub>,
     /// The network output thread failed; only that output stopped.
     pub(crate) network_failed: AtomicBool,
+    /// The network output's transmit switch (API §25.4).
+    #[cfg(feature = "remote")]
+    pub(crate) switch: std::sync::OnceLock<super::switch::Switch>,
     /// The loss file's counters, set when its writer starts.
     #[cfg(feature = "remote")]
     pub(crate) loss: std::sync::OnceLock<std::sync::Arc<super::loss_file::Stats>>,
@@ -219,6 +222,8 @@ impl Shared {
             #[cfg(all(test, feature = "remote"))]
             listener_hub: std::sync::OnceLock::new(),
             network_failed: AtomicBool::new(false),
+            #[cfg(feature = "remote")]
+            switch: std::sync::OnceLock::new(),
             #[cfg(feature = "remote")]
             loss: std::sync::OnceLock::new(),
             #[cfg(feature = "remote")]

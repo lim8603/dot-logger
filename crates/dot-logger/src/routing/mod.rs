@@ -848,6 +848,23 @@ impl Dispatcher<'_, '_> {
             observer.set_enabled(enabled);
         }
     }
+    /// Whether the copy observer copies; `false` without an observer.
+    #[cfg(feature = "remote")]
+    pub(crate) fn observer_enabled(&self) -> bool {
+        self.observer
+            .as_deref()
+            .is_some_and(observer::Observer::enabled)
+    }
+    /// Per producer, the next `accepted_seq` this dispatcher takes from its
+    /// ingress (the transmit switch boundary, MS-013 §5.6). Records are
+    /// observed in the dispatch that takes them, so a switch applied between
+    /// turns affects exactly the records from here on.
+    #[cfg(feature = "remote")]
+    pub(crate) fn next_sequences(&self, out: &mut [u64]) {
+        for (slot, input) in out.iter_mut().zip(self.inputs.iter()) {
+            *slot = input.taken.saturating_add(1);
+        }
+    }
     /// The observing output failed: stop copying; later observed records
     /// count `output_failed` (MS-013 §5.4).
     pub(crate) fn set_observer_failed(&mut self) {

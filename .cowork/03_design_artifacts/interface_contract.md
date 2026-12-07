@@ -1699,6 +1699,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | | `ring` | `{ records = 정수, bytes = 크기 }` 둘 다 필수 | 선택 | `ring(records, bytes)` |
 | | `copy_bytes_per_turn` | 크기 | 선택 | 같은 이름 |
 | | `loss_file` | `{ path = 경로, max_bytes = 크기 }` 둘 다 필수 | 선택 | `loss_file(path, max_bytes)` |
+| | `enabled` | bool | 기본 true(TASK-052 S1, §25.4) | `NetworkOutput::enabled` — 시작 때 전송 스위치 |
 | `[channel."<topic>"]` | `outputs` | 이름 문자열 배열(비지 않음, 이름에 `#` 금지) | 선택 | `outputs_named` |
 | | `minimum`·`important_from` | `"trace"\|"debug"\|"info"\|"warn"\|"error"\|"fatal"` | 선택 | 같은 이름 |
 | `[writer."<name>"]` | `quota` | quota 표 | 필수 | `writer_quota(name, ..)` |
@@ -1750,3 +1751,40 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | RV-318(r3) | 병합 오류(`Duplicate` → `Undeclared` → `InvalidOutputs`) → 기존 시작 검증(`Missing` → `Conflict` → 예산·보존) 순서 복구, 공통 구간·`start()` 전용 실패 구분, 코드만 쓴 구성의 순서 변화를 CHANGELOG에. 동시 오류 시험 |
 | RV-319(r3) | UTF-8 아님 → `Syntax`(위치), `Type`(TOML 값 종류)과 `InvalidValue`(문자열 내용) 구분, 시험 |
 | RV-320(r3) | `file#<N>`의 `N` = 최종 목록 파일 순번(이름 있는 파일 포함, 네트워크 제외), 예시, 이름 이스케이프 없음·`.` 든 이름 시험 |
+
+### 25.4 전송 스위치 (TASK-052, 단계 4)
+
+**상태:** S1 계약 초안(2026-12-07). 설계 원본은 MS-013 §5.6·[ADR-019](adrs/ADR-019_transmission_switch_wire.md)이고, 이 절은 승인된 결정을 facade 공개 표면으로 옮기며 S1에서 정한 세부만 더한다. 링 표시·hub fence(S2), wire(S3), client(S4)는 각 단계에서 이 절에 덧붙인다.
+
+**공개 추가(facade, 0.2, feature `remote`):**
+
+| 항목 | 계약 |
+|---|---|
+| `Logger::set_output_enabled(&self, name: &str, enabled: bool, deadline: Duration) -> Result<SwitchReceipt, SwitchError>` | 네트워크 출력 `name`의 전송 스위치를 바꾼다. `deadline`은 호출 시점부터의 상대 시간(`shutdown(deadline)`과 같은 방식). 반환 상한은 **기한 + 100 ms**(`Committed` 유예). 관리 경로 — 호출자는 막혀서 기다린다. RT 스레드에서 부르지 않는다 |
+| `Logger::output_state(&self, name: &str) -> Option<OutputState>` | 게시된 스위치 상태. 네트워크 출력 이름이 아니면 `None`(파일 출력 이름·legacy tap 구성·이름 없음) |
+| `Logger::switch_status(&self, id: CommandId) -> SwitchStatus` | `Committed`·`HostFailed` 반환으로 받은 명령의 현재 결과(§5.6 epoch 판별) |
+| `SwitchReceipt { epoch: u64, changed: bool, at_ns: u64, boundary: Vec<u64> }` | `#[non_exhaustive]`, host가 소유한 값만. `epoch`: 이 명령 뒤의 스위치 epoch(무효과면 그때의 현재 epoch). `at_ns`: 적용 시각, logger 시작 기준 단조 ns(`Writer::try_log`가 기록에 넣는 `mono_ns`와 같은 기준). `boundary[p]`: 생산자 `p`(`CaptureReceipt.producer_id`)에서 이 결정이 처음 적용되는 `accepted_seq`의 **하한** — 적용 시점 dispatcher가 그 생산자에서 다음에 꺼낼 번호. 길이 = 생산자 수(writer 수 + tracing writer) |
+| `SwitchError` | `#[non_exhaustive]`. `NotFound`(네트워크 출력이 아닌 이름), `Closing`·`Busy`·`Timeout`·`WorkerFailed`(**미적용 보장**), `Committed { id: CommandId, epoch: u64 }`(커밋됨·게시 미확인 — host가 재개하면 효과 정확히 1회), `HostFailed { id: CommandId, epoch: u64 }`(커밋 뒤 host 종료·epoch 미게시 — 부분 효과 가능, 뒤 기록에는 효과 없음). `Display`·`Error` |
+| `CommandId` | 불투명 명령 번호(`Copy`·`Eq`·`Hash`·`Debug`). logger 안에서 유일, 1부터 |
+| `SwitchStatus` | `#[non_exhaustive]` enum: `Committed`·`Applied(SwitchReceipt)`·`HostFailed`·`Unknown`(이력에서 밀려남 — 호출자가 가진 `epoch`로 판별: `output_state().epoch ≥ epoch`이면 게시 완료) |
+| `OutputState { epoch: u64, enabled: bool, subscribers: usize }` | `#[non_exhaustive]`. `epoch`는 0에서 시작해 변경 명령마다 게시의 마지막 단계에서 1 증가. `enabled`는 게시된 상태(시작값은 `NetworkOutput::enabled`). `subscribers`는 그 출력의 활성 구독 수(표시 요청 여부와 무관 — S3에서 표시 요청 구독 수를 따로 둘지 정한다) |
+
+**S1에서 정한 것(승인 결정 범위 안):**
+
+| 항목 | 계약 |
+|---|---|
+| 명령 경로 | 기존 `Command` mpsc가 아니라 상한 있는 명령 자리(큐 4 + 처리 중 1)와 종결 이력 8개. 5개가 모두 미종결이면 새 요청은 명령을 만들지 않고 즉시 `Busy`. 호출자는 깨우기 신호 + 10 ms 재확인으로 기다린다 |
+| host 처리 | host는 매 턴(분배 뒤) 큐의 명령을 하나씩 처리한다(앞 명령 ⑦ 뒤에 다음 명령 커밋). host 쪽 할당 0 — 큐·이력·receipt 버퍼는 시작 때 확보한다 |
+| ① 종료 중 | shutdown 진행·core 닫힘·`worker_failed` → `Closing`(`set_channel`의 `ConfigError::Closing` 판정과 같음) |
+| 네트워크 출력 실패 뒤 | 스위치는 계속 동작한다(상태·epoch 전진). 실패한 출력은 켜도 복사하지 않고 L1 `output_failed`로 센다 |
+| ③ 제어 영역 자리 | 판정 자리는 S1에 두고, 실제 자리 수는 S2(링 제어 영역 K = 4)에서 채운다. S1의 결과표 시험은 시험 훅으로 자리 없음을 만든다 |
+| `host_exited` | host 스레드가 `run`의 반환 또는 unwind를 마친 직후(`worker_failed`를 세우는 자리와 같은 곳, 정상 종료 포함) 세우고 대기자를 모두 깨운다 |
+| receipt 게시 순서 | ②는 `Applied` CAS 전에, ⑤는 epoch 게시 전에 receipt를 기록한다(잠금 해제가 Release). 호출자·정산자는 `Applied`를 본 뒤에만 receipt를 읽는다 |
+| 취소된 셀 | 호출자가 취소 CAS에 이기면 큐에서 그 셀을 빼 자리를 비운다. host는 꺼낸 셀이 이미 종결이면 건너뛴다. `Cancelled`·`Rejected`는 이력에 넣지 않는다(조회 대상 아님 — ID를 내보내지 않음) |
+| 결정적 시험 훅 | `cfg(test)` 한정: host의 판정 뒤 자기 CAS 직전·커밋 직후·epoch 게시 직전·직후·이력 이관 중에 멈춤·panic(1회용) |
+| 메모리 | control 구획에 (5 + 8) × (명령 셀 + 8P B) + 현재 상태 머리를 더한다(실제 표현은 생산자당 `u64` — §5.10의 12P는 wire packed 길이). 네트워크 출력이 없으면 0 |
+| 옵션 파일 | 네트워크 출력 표에 `enabled`(bool, 기본 참) 키를 더한다 — `NetworkOutput::enabled`와 같다(TASK-051 결정 3 A) |
+
+**공개 표면 예상:** 새 항목 5개(`SwitchReceipt`·`SwitchError`·`CommandId`·`SwitchStatus`·`OutputState`) → **47 → 52/60**.
+
+**S1 시험(명령 결과표 경로별 결과 하나):** ⑤ 변경 → `Applied{epoch 1, changed}`·복사 상태 바뀜, ② 같은 상태 → `changed: false`·epoch 불변, ③ 자리 없음(훅) → `Busy`·미적용, ① 종료 중·`worker_failed` → `Closing`, ④ host가 먼저 기한 초과 → `Timeout`·미적용, 호출자 기한 → `Timeout`·뒤에 host 재개해도 효과 0, 결정적 경합(판정 뒤 자기 CAS 직전 host 정지 중 호출자 취소), 커밋 직후 host 정지 → 기한 + 100 ms 안 `Committed`·재개 뒤 효과 1회·`switch_status` `Applied`, 커밋 전 host 종료 → 기한 전 `WorkerFailed`, epoch 게시 전 host 종료 → `HostFailed{id, e}`, 게시 뒤 ⑦ 전 종료 → `Applied`, `Committed` 반환 뒤 host 종료 → `switch_status` 판별, IO 스레드 panic 중 `Committed` → host가 `Applied`, 이어 새 명령 `Closing`, 미종결 5개 → `Busy`, 이력 9번째 → `Unknown` + epoch 판별, 이력 이관 중 조회 공백 없음(RV-272), 꺼진 동안 `switched_off`·`boundary` 하한(OFF backlog ON 뒤 첫 복사 기록 `accepted_seq ≥ boundary`), `NotFound`(파일 출력 이름·legacy tap), 옵션 파일 `enabled = false`.

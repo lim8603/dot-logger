@@ -336,7 +336,7 @@ fn caller_cancel_inside_the_host_decision_window_wins_cleanly() {
         assert_eq!(w.observe.load(Ordering::Acquire), observe, "{at:?}");
         assert_eq!(w.switch.state(), (0, observe));
         assert!(lock(&w.switch.history).is_empty(), "Cancelled is not kept");
-        assert_eq!(w.switch.status(CommandId(cell.id)), SwitchStatus::Unknown);
+        assert_eq!(w.switch.status(CommandId(cell.id())), SwitchStatus::Unknown);
     }
 }
 
@@ -494,7 +494,10 @@ fn history_eviction_is_unknown_and_the_epoch_decides() {
         w.set(i % 2 == 0, LONG).unwrap();
         w.net_consume();
     }
-    assert_eq!(w.switch.status(CommandId(first.id)), SwitchStatus::Unknown);
+    assert_eq!(
+        w.switch.status(CommandId(first.id())),
+        SwitchStatus::Unknown
+    );
     assert!(w.switch.state().0 >= r1.epoch, "epoch ≥ e ⇒ published");
     stop(&w, host);
 }
@@ -508,7 +511,7 @@ fn status_has_no_gap_while_a_command_moves_to_the_history() {
     let host = spawn_host(&w);
     let cell = w.submit(true, LONG);
     w.switch.wait_paused();
-    let id = CommandId(cell.id);
+    let id = CommandId(cell.id());
     assert!(matches!(w.switch.status(id), SwitchStatus::Applied(r) if r.epoch == 1));
     w.switch.release(false);
     assert!(changed(1)(&w.switch.wait(&cell)));
@@ -521,7 +524,7 @@ fn ids_are_unique_from_one_and_busy_requests_create_no_command() {
     let w = world(false);
     let a = w.submit(true, LONG);
     let b = w.submit(false, LONG);
-    assert_eq!((a.id, b.id), (1, 2));
+    assert_eq!((a.id(), b.id()), (1, 2));
     for _ in 0..2 {
         let _ = w.submit(true, LONG);
     }
@@ -536,7 +539,8 @@ fn ids_are_unique_from_one_and_busy_requests_create_no_command() {
 fn the_reservation_covers_every_slot_and_grows_with_producers() {
     let one = control_bytes(1).unwrap();
     let two = control_bytes(2).unwrap();
-    assert_eq!(two - one, (UNTERMINATED + HISTORY) * size_of::<u64>());
+    // Every cell's boundary plus the host's scratch.
+    assert_eq!(two - one, (CELLS + 1) * size_of::<u64>());
     assert!(one >= (UNTERMINATED + HISTORY) * size_of::<Cell>());
     assert!(control_bytes(usize::MAX).is_none());
 }
@@ -581,11 +585,8 @@ fn a_held_lock_does_not_extend_the_callers_bound() {
     thread::spawn(move || {
         let _ = send.send(caller.switch.wait(&waiting));
     });
-    let begun = Instant::now();
-    while cell.waiter.get().is_none() {
-        assert!(begun.elapsed() < LONG, "the caller never waited");
-        thread::sleep(Duration::from_millis(1));
-    }
+    // Let the caller enter its wait loop before taking the locks.
+    thread::sleep(Duration::from_millis(10));
     let held = (
         lock(&w.switch.queue),
         lock(&w.switch.processing),
@@ -694,7 +695,7 @@ fn the_published_state_is_one_pair() {
     stop(&w, host);
 }
 
-/// RV-340: at most `CELLS` cells live at once. Callers that keep cells the
+/// RV-340: at most `CELLS` cells exist; all are built at start. Callers that keep cells the
 /// history already evicted hold their shares, so the next request is
 /// `Busy` before anything is allocated; letting go frees the shares.
 #[test]
@@ -710,18 +711,14 @@ fn live_cells_are_bounded_before_allocation() {
         kept.push(cell);
     }
     assert_eq!(lock(&w.switch.history).len(), HISTORY);
-    assert_eq!(w.switch.live.load(Ordering::Acquire), CELLS);
+    assert_eq!(w.switch.in_use(), CELLS);
     assert_eq!(
         w.switch.submit(true, Instant::now() + LONG).err(),
         Some(SwitchError::Busy)
     );
-    assert_eq!(
-        w.switch.live.load(Ordering::Acquire),
-        CELLS,
-        "nothing allocated"
-    );
+    assert_eq!(w.switch.in_use(), CELLS, "nothing allocated");
     kept.clear();
-    assert_eq!(w.switch.live.load(Ordering::Acquire), HISTORY);
+    assert_eq!(w.switch.in_use(), HISTORY);
     assert!(w.set(true, LONG).is_ok());
     stop(&w, host);
 }
@@ -736,10 +733,7 @@ fn a_full_queue_is_busy_without_allocating() {
     let first = w.submit(true, LONG);
     w.switch.wait_paused();
     let queued: Vec<_> = (0..QUEUE).map(|i| w.submit(i % 2 == 0, LONG)).collect();
-    assert!(
-        w.switch.live.load(Ordering::Acquire) < CELLS,
-        "shares are free"
-    );
+    assert!(w.switch.in_use() < CELLS, "shares are free");
     let (r, allocations) =
         crate::test_alloc::allocations(|| w.switch.submit(true, Instant::now() + LONG));
     assert_eq!(r.err(), Some(SwitchError::Busy));
@@ -761,4 +755,39 @@ fn the_host_side_settles_a_change_without_allocating() {
     assert!(stepped);
     assert_eq!(allocations, 0);
     assert!(changed(1)(&w.switch.wait(&cell)));
+}
+
+/// RV-336·340 (2nd recheck): a successful submit allocates nothing — the
+/// cell comes from the pool built at start, so no allocator stall can hold
+/// the queue lock the host needs.
+#[test]
+fn a_submit_takes_a_prebuilt_cell_without_allocating() {
+    let w = world(false);
+    let (r, allocations) =
+        crate::test_alloc::allocations(|| w.switch.submit(true, Instant::now() + LONG));
+    assert!(r.is_ok());
+    assert_eq!(allocations, 0);
+    assert_eq!(w.switch.in_use(), 1);
+    drop(r);
+    w.step();
+    assert_eq!(w.switch.in_use(), 1, "kept in the history");
+}
+
+/// RV-348: waiting does not use the caller thread's park token, so an
+/// application's pending `unpark` survives a switch call.
+#[test]
+fn a_switch_call_keeps_the_callers_park_token() {
+    let w = world(false);
+    thread::current().unpark();
+    assert_eq!(
+        w.switch.set(true, Duration::from_millis(30)),
+        Err(SwitchError::Timeout)
+    );
+    let begun = Instant::now();
+    thread::park_timeout(Duration::from_secs(2));
+    assert!(
+        begun.elapsed() < Duration::from_millis(500),
+        "the application's token was consumed: {:?}",
+        begun.elapsed()
+    );
 }

@@ -182,3 +182,14 @@
 ### 독립 검증
 
 Linux Rust 1.96.0에서 `remote,config-file`의 logger 시험 78개·옵션 파일 시험 29개와 `remote`의 실제 client 구독 시험 1개가 통과했다. fmt 및 범위 diff 공백 검사와 공개 표면 통합 가드도 통과했다. 고정 커밋의 스위치 코드를 저장소 밖에서 실행해 condvar 재획득, 적용 시각 지연, 큐 포화 할당, 취소 후 같은 턴 보충을 각각 재현했다. **미확인** macOS·Windows 실기, 전체 feature 행렬 및 돌연변이 12종의 개별 재실행. [개발 검증 기록](../verification_evidence.md#ev-159)
+
+### 처리담당 (개발 세션) — 1차 재확인 조치
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-336 | 수용 | condvar·깨우기 잠금 삭제. 호출자는 셀에 자기 스레드를 등록하고 `park_timeout`(10 ms 재확인), host는 셀 종결·`host_exited` 때 `unpark` — 대기 중 재획득할 공유 잠금이 없다. 제출은 큐 잠금만 `lock_until`로 잡고 처리 중 자리를 읽지 않는다(큐 ≤ 4 ⇒ 미종결 ≤ 5) | `a_held_lock_does_not_extend_the_callers_bound` 둘째 부분: 호출자가 대기에 들어간 것을 확인한 **뒤** 큐·처리 중·이력 잠금을 모두 쥠 → 기한 60 ms + 유예 안 `Timeout`. 돌연변이 13(대기 중 이력 잠금) 검출 |
+| RV-339 | 수용 | ⑤에서 커밋(·`AfterCommit` 훅) 뒤 실제 적용 직전에 시계를 다시 읽어 receipt `at_ns`로 쓴다. 판정 시각은 기한 판정에만 | 모델 `each_command_reads_closing_and_the_clock_anew`(판정 100 → `at_ns` 101, 시계 3회), facade `a_committed_command_is_applied_once_when_the_host_resumes`(`at_ns ≥` 풀어 준 시각). 돌연변이 14 검출 |
+| RV-340 | 수용 | 제출 순서: 큐 잠금 → 종결 셀 정리 → 큐 4면 `Busy` → 셀 몫 확보(없으면 `Busy`) → 큐 잠금 아래에서 셀 생성(할당 2회) → 넣기 | `a_full_queue_is_busy_without_allocating`(큐 4 + 처리 중 1, 몫 여유 → `Busy`·할당 0), `the_host_side_settles_a_change_without_allocating`(host 할당 0). 돌연변이 15 검출 |
+| RV-346 | 수용 | §25.4 `SwitchStatus` 행(`output_state(name)`의 `Some(state).epoch`), 명령 경로 행(대기 방식·`Busy` 조건), host 처리 행(상한 = 시작 길이 개수 — 건너뛴 종결 셀 자리만큼 새 요청이 같은 턴에 처리될 수 있음을 명시), 취소된 셀 행(host·다음 제출이 치움), 메모리 행. `serve` rustdoc 같은 내용 | 문서 대조 |
+| RV-347 | 수용 | condvar를 없애 `CONDVAR_BYTES` 자체를 삭제(RV-341의 condvar 몫도 함께 해소) | `cargo clippy --locked -p dot-logger --all-targets -- -D warnings`(기능 없음·`remote`) 1.85.0·1.96.0 경고 0. 두 Rust 워크스페이스 각 944 Pass |
+

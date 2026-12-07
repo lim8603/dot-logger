@@ -2729,4 +2729,13 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **돌연변이 12종**(기존 7 + 조치 5: 잠금 대기·턴 무제한·닫힘 한 번 읽기·게시 쌍 분리·입장 없는 할당) — 모두 시험 실패로 검출. 처음에는 8·9가 시험을 멈춰 세워 제한 시간으로만 잡혀서, 결과를 기한 안에 받는 보조 함수와 유한 보충으로 바꿔 실패로 잡히게 했다.
   - **회귀:** 1.96.0·1.85.0 워크스페이스 all-features 각 **942 Pass**·5 ignored. Clippy `-D warnings`(all-features·`remote`·기본 × 두 Rust)·rustdoc 0, 표면 52/60 `--bless` 없이 Pass.
   - **feature 행렬:** 23/23 조합 + 독립 core 소비자 Pass(23:16~23:28 KST).
-  - **미확인:** macOS condvar 48 B 실측(RV-341) — 브랜치 CI의 macOS 할당 시험으로.
+  - ~~미확인: macOS condvar 48 B 실측~~ → 1차 재확인 조치에서 condvar 자체를 없앴다(아래).
+- **REV-092 1차 재확인 조치(2026-12-07, Conditional — 잔여 RV-336·339·340·346 + 신규 RV-347):**
+  - RV-336: 호출자 대기를 `park_timeout`(10 ms 재확인)으로 바꾸고 host가 셀 종결·`host_exited` 때 그 셀의 대기 스레드를 `unpark` — 공유 잠금 재획득 경로 없음(condvar·깨우기 잠금 삭제). 제출은 처리 중 자리를 읽지 않는다(큐 ≤ 4면 미종결 ≤ 5). 시험: 호출자가 대기에 들어간 **뒤** 큐·처리 중·이력 잠금을 모두 쥐어도 기한 + 유예 안 `Timeout`.
+  - RV-339: ⑤의 receipt `at_ns`를 커밋 뒤 실제 적용 직전에 다시 읽음. 시험: 모델(판정 100 → 적용 101), 실제 host `AfterCommit` 정지 뒤 `at_ns ≥ 풀어 준 시각`.
+  - RV-340: 큐 용량과 셀 몫을 할당 전에 판정, 셀은 큐 잠금 아래에서 생성. 시험: 큐 4 + 처리 중 1에서 몫이 남아도 `Busy`·할당 0(`test_alloc`), host 쪽 변경 처리 할당 0.
+  - RV-346: §25.4 `SwitchStatus` 판별식(`output_state(name)`의 `Some`), 명령 경로·host 처리(상한은 시작 길이 = 개수)·취소된 셀(host·다음 제출이 치움)·메모리 행.
+  - RV-347: `CONDVAR_BYTES` 삭제(condvar 없음). **검증 빈틈 기록:** 앞선 Clippy를 `--workspace`로만 돌려 다른 멤버가 켠 `dot-logger/remote` 때문에 기본 feature 빌드가 검사되지 않았다. 이번에는 `-p dot-logger`(기능 없음·`remote`)도 1.85.0·1.96.0에서 0.
+  - **돌연변이 15종**(기존 12 + 대기 중 공유 잠금·판정 시각을 적용 시각으로·입장 판정 전 할당) 모두 시험 실패로 검출.
+  - **회귀:** 1.96.0·1.85.0 각 **944 Pass**·5 ignored. 통합 가드 52/60 Pass.
+  - **feature 행렬:** 23/23 조합 + 독립 core 소비자 Pass(23:41~23:55 KST).

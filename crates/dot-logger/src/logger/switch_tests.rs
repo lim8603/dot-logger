@@ -572,14 +572,29 @@ fn a_held_lock_does_not_extend_the_callers_bound() {
     drop(held);
     assert_eq!(r, Some(Err(SwitchError::Timeout)), "returned by the bound");
     assert!(w.queued().is_empty(), "no command was created");
-    // Wait: queued, then the queue and wake locks are held; the cancel
-    // needs neither.
-    let cell = w.submit(true, Duration::from_millis(30));
-    let queue = lock(&w.switch.queue);
-    let wake = lock(&w.switch.wake.0);
+    // Wait: queued, then every switch lock is taken after the caller
+    // started waiting; parking needs none of them (RV-336 follow-up).
+    let cell = w.submit(true, Duration::from_millis(60));
     let caller = Arc::clone(&w);
-    let r = returns_within(bound, move || caller.switch.wait(&cell));
-    drop((queue, wake));
+    let waiting = Arc::clone(&cell);
+    let (send, receive) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = send.send(caller.switch.wait(&waiting));
+    });
+    let begun = Instant::now();
+    while cell.waiter.get().is_none() {
+        assert!(begun.elapsed() < LONG, "the caller never waited");
+        thread::sleep(Duration::from_millis(1));
+    }
+    let held = (
+        lock(&w.switch.queue),
+        lock(&w.switch.processing),
+        lock(&w.switch.history),
+    );
+    let r = receive
+        .recv_timeout(Duration::from_millis(60) + GRACE + SLACK)
+        .ok();
+    drop(held);
     assert_eq!(r, Some(Err(SwitchError::Timeout)), "returned by the bound");
     assert_eq!(
         w.queued(),
@@ -634,12 +649,13 @@ fn each_command_reads_closing_and_the_clock_anew() {
         },
     );
     let ra = w.switch.wait(&a).unwrap();
-    assert_eq!((ra.epoch, ra.at_ns), (1, 100));
+    // The decision read 100; the change took effect at the second read.
+    assert_eq!((ra.epoch, ra.at_ns), (1, 101));
     assert_eq!(w.switch.wait(&b), Err(SwitchError::Closing));
     assert_eq!(
         calls.load(Ordering::Acquire),
-        2,
-        "one clock read per command"
+        3,
+        "decision, application, decision"
     );
 }
 
@@ -708,4 +724,41 @@ fn live_cells_are_bounded_before_allocation() {
     assert_eq!(w.switch.live.load(Ordering::Acquire), HISTORY);
     assert!(w.set(true, LONG).is_ok());
     stop(&w, host);
+}
+
+/// RV-340 follow-up: a full queue (four queued plus one being processed) is
+/// `Busy` before anything is allocated, even with live-cell shares free.
+#[test]
+fn a_full_queue_is_busy_without_allocating() {
+    let w = world(false);
+    w.switch.arm(At::AfterCommit, Act::Pause);
+    let host = spawn_host(&w);
+    let first = w.submit(true, LONG);
+    w.switch.wait_paused();
+    let queued: Vec<_> = (0..QUEUE).map(|i| w.submit(i % 2 == 0, LONG)).collect();
+    assert!(
+        w.switch.live.load(Ordering::Acquire) < CELLS,
+        "shares are free"
+    );
+    let (r, allocations) =
+        crate::test_alloc::allocations(|| w.switch.submit(true, Instant::now() + LONG));
+    assert_eq!(r.err(), Some(SwitchError::Busy));
+    assert_eq!(allocations, 0, "decided before allocating");
+    w.switch.release(false);
+    for c in std::iter::once(&first).chain(&queued) {
+        let _ = w.switch.wait(c);
+    }
+    stop(&w, host);
+}
+
+/// The host side allocates nothing: settling a change writes the receipt
+/// into the buffer the caller reserved (API §25.4).
+#[test]
+fn the_host_side_settles_a_change_without_allocating() {
+    let w = world(false);
+    let cell = w.submit(true, LONG);
+    let (stepped, allocations) = crate::test_alloc::allocations(|| w.step());
+    assert!(stepped);
+    assert_eq!(allocations, 0);
+    assert!(changed(1)(&w.switch.wait(&cell)));
 }

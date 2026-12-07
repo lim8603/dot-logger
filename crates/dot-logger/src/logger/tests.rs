@@ -1660,6 +1660,9 @@ fn a_committed_command_is_applied_once_when_the_host_resumes() {
     assert!(elapsed <= Duration::from_millis(350), "{elapsed:?}");
     assert_eq!(logger.switch_status(id), SwitchStatus::Committed);
     assert_eq!(logger.output_state("n").unwrap().epoch, 0);
+    // RV-339: the receipt's time is when the change took effect, after the
+    // stall, not when the host decided.
+    let released_ns = logger.take_writer("control").unwrap().now_ns();
     switch.release(false);
     let begun = Instant::now();
     let receipt = loop {
@@ -1670,6 +1673,11 @@ fn a_committed_command_is_applied_once_when_the_host_resumes() {
         std::thread::sleep(Duration::from_millis(1));
     };
     assert_eq!((receipt.epoch, receipt.changed), (1, true));
+    assert!(
+        receipt.at_ns >= released_ns,
+        "{} < {released_ns}",
+        receipt.at_ns
+    );
     let state = logger.output_state("n").unwrap();
     assert_eq!((state.epoch, state.enabled), (1, false));
     logger.shutdown(Duration::from_secs(5)).unwrap();

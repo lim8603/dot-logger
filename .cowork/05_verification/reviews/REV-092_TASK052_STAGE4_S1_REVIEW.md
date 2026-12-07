@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-07 / Codex |
 | 대상 | [요청서](REV-092_REQUEST.md), 로컬 `main` 기준 `f4d974e..e503203`, S1 구현 `05e2dfc`, [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L328), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4](../../03_design_artifacts/interface_contract.md#L1755), [EV-140](../verification_evidence.md#ev-140)·[EV-159](../verification_evidence.md#ev-159) |
-| 종합 판정 | **Conditional** |
-| 상태 | **Open** |
+| 종합 판정 | 최초·1차 재확인 **Conditional** |
+| 상태 | **In Progress** — 1차 재확인, 잔여 RV-336·339·340·346 및 신규 RV-347 |
 
 ## 1. 요약정리
 
@@ -49,15 +49,15 @@
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
 | RV-336 | P1 | [`wait`·`unqueue`](../../../crates/dot-logger/src/logger/switch.rs#L522) | 취소 확정 뒤에도 큐 잠금에서 기한을 넘긴다 | 취소 이후 큐 회수를 반환 경로에서 분리하고 나머지 잠금 대기 점검 | — | Open |
-| RV-337 | P1 | [`serve`](../../../crates/dot-logger/src/logger/switch.rs#L390) | 명령 보충이 이어지면 분배·종료 단계가 밀린다 | 한 턴에서 처리하는 개수 또는 시작 시점의 대상 범위를 제한 | — | Open |
-| RV-338 | P2 | [`state`](../../../crates/dot-logger/src/logger/switch.rs#L314), [게시](../../../crates/dot-logger/src/logger/switch.rs#L432) | 이전 epoch와 미게시 `enabled`가 함께 보이고 host 실패 뒤에도 남는다 | 공개 epoch와 enabled를 같은 게시 단위로 읽고 쓰기 | — | Open |
+| RV-337 | P1 | [`serve`](../../../crates/dot-logger/src/logger/switch.rs#L390) | 명령 보충이 이어지면 분배·종료 단계가 밀린다 | 한 턴에서 처리하는 개수 또는 시작 시점의 대상 범위를 제한 | 수용 · 조치 확인 | Resolved |
+| RV-338 | P2 | [`state`](../../../crates/dot-logger/src/logger/switch.rs#L314), [게시](../../../crates/dot-logger/src/logger/switch.rs#L432) | 이전 epoch와 미게시 `enabled`가 함께 보이고 host 실패 뒤에도 남는다 | 공개 epoch와 enabled를 같은 게시 단위로 읽고 쓰기 | 수용 · 조치 확인 | Resolved |
 | RV-339 | P2 | [host 명령 처리](../../../crates/dot-logger/src/logger/host.rs#L707) | 큐 전체에 과거 종료 상태와 시각을 재사용한다 | 셀별로 판정 자료와 적용 시각을 갱신 | — | Open |
 | RV-340 | P2 | [`control_bytes`](../../../crates/dot-logger/src/logger/switch.rs#L281), [`submit`](../../../crates/dot-logger/src/logger/switch.rs#L483) | 저장소 상한이 실행 중 셀 할당 상한을 보장하지 않는다 | 실제 셀 소유권을 예약에 맞추고 초과 요청은 할당 전에 거절 | — | Open |
-| RV-341 | P2 | [스위치 예약·예열](../../../crates/dot-logger/src/logger/switch.rs#L281) | macOS condvar가 예열 시 할당하는 메모리가 예약에서 빠졌다 | 잠금 4개에 condvar 저장 공간을 더하고 경계 시험 | — | Open |
-| RV-342 | P2 | [표면 스냅샷](../../../tests/api-surface/logger.txt#L294) | 공개 항목 순서가 CI 가드의 생성 결과와 다르다 | 최종 소스 기준 스냅샷과 검사 결과를 일치시킴 | — | Open |
-| RV-343 | P2 | [시험 훅 대기](../../../crates/dot-logger/src/logger/switch.rs#L339), [경합 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L229) | host가 훅에 닿기 전 취소되면 시험이 무기한 대기할 수 있다 | 훅 도달을 먼저 동기화하고 대기·정리 상한 지정 | — | Open |
-| RV-344 | P3 | [같은 상태 응답](../../../crates/dot-logger/src/logger/switch.rs#L413) | CAS 패자가 비공개 셀 receipt를 쓰며 계약의 무효과 범위가 모호하다 | 준비와 게시를 명시하고 취소 경계 시험에 포함 | — | Open |
-| RV-345 | P3 | [`output_state`](../../../crates/dot-logger/src/logger/mod.rs#L1785) | 활성 구독 수에 stale 보고의 이전 값이 들어갈 수 있다 | 활성 수를 단일 값으로 게시하고 가입·해지 시험 추가 | — | Open |
+| RV-341 | P2 | [스위치 예약·예열](../../../crates/dot-logger/src/logger/switch.rs#L281) | macOS condvar가 예열 시 할당하는 메모리가 예약에서 빠졌다 | 잠금 4개에 condvar 저장 공간을 더하고 경계 시험 | 수용 · 조치 확인 | Resolved |
+| RV-342 | P2 | [표면 스냅샷](../../../tests/api-surface/logger.txt#L294) | 공개 항목 순서가 CI 가드의 생성 결과와 다르다 | 최종 소스 기준 스냅샷과 검사 결과를 일치시킴 | 수용 · 조치 확인 | Resolved |
+| RV-343 | P2 | [시험 훅 대기](../../../crates/dot-logger/src/logger/switch.rs#L339), [경합 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L229) | host가 훅에 닿기 전 취소되면 시험이 무기한 대기할 수 있다 | 훅 도달을 먼저 동기화하고 대기·정리 상한 지정 | 수용 · 조치 확인 | Resolved |
+| RV-344 | P3 | [같은 상태 응답](../../../crates/dot-logger/src/logger/switch.rs#L413) | CAS 패자가 비공개 셀 receipt를 쓰며 계약의 무효과 범위가 모호하다 | 준비와 게시를 명시하고 취소 경계 시험에 포함 | 수용 · 조치 확인 | Resolved |
+| RV-345 | P3 | [`output_state`](../../../crates/dot-logger/src/logger/mod.rs#L1785) | 활성 구독 수에 stale 보고의 이전 값이 들어갈 수 있다 | 활성 수를 단일 값으로 게시하고 가입·해지 시험 추가 | 수용 · 조치 확인 | Resolved |
 | RV-346 | P3 | [`SwitchError` rustdoc](../../../crates/dot-logger/src/logger/switch.rs#L60), [스위치 계약](../../03_design_artifacts/interface_contract.md#L1779) | 반환 타입과 버퍼 확보 시점 설명이 코드와 다르다 | 실제 `Option`·버퍼 수명·스위치 읽기를 문서에 반영 | — | Open |
 
 ### RV-336 — 취소가 끝난 호출자가 큐 회수를 기다리며 반환 상한을 넘긴다
@@ -137,3 +137,48 @@
 | RV-346 | 수용 | rustdoc: `output_state(name)`의 `epoch`, OFF 판정은 dispatcher 스레드 소유 플래그 + `switched_off` 계수. CHANGELOG에 알 수 없는 이름 `None`. §25.4: receipt 버퍼는 입장 뒤 제출 때 호출자가 확보, 명령 경로·host 처리·게시 상태·메모리 행 갱신 | rustdoc `-D warnings` |
 
 후속 재확인은 RV-336~346의 조치와 통합 가드 성공을 확인한다. 링 제어 영역·hub fence(S2), wire(S3), client(S4)는 각 단계의 리뷰에서 다룬다. 승인 재검토 의견은 없다.
+
+## 5. 1차 재확인 (2026-12-07)
+
+**Conditional.** 로컬 `main`의 `a41628b..b5e90d8`(코드 `9e8e764`)에서 기존 11건 중 7건의 조치를 확인했다. 기존 잔여 4건에 신규 RV-347 1건을 더해 **P1 1건 · P2 3건 · P3 1건**이다. 반환 상한은 condvar가 깨우기 잠금을 다시 잡는 곳에서 여전히 깨진다.
+
+| ID | 중요도 | 판정 | 재확인 근거 |
+|---|---|---|---|
+| RV-336 | P1 | 일부 조치 · Open | 제출은 기한을 두고 잠금을 시도하며, 취소 CAS 승자는 큐 회수를 기다리지 않는다. 이미 condvar에서 기다리던 호출자는 타임아웃 뒤 깨우기 잠금을 다시 잡을 때 막힌다. 아래 재현 참조. |
+| RV-337 | P1 | 조치 확인 | `serve`의 호출 횟수는 진입 때 큐 길이(최대 4)로 제한된다. 명령을 보충하는 회귀 시험을 통과했다. 취소와 보충이 섞일 때 명령의 범위를 설명한 문구는 RV-346에 남긴다. [host 반복](../../../crates/dot-logger/src/logger/switch.rs#L466), [보충 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L594) |
+| RV-338 | P2 | 조치 확인 | 게시 쌍을 한 번에 저장·조회한다. 게시 직전 및 그 자리에서 panic한 뒤에는 이전 값, 게시 뒤에는 새 값이 보이는 시험을 통과했다. [게시](../../../crates/dot-logger/src/logger/switch.rs#L523), [시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L649) |
+| RV-339 | P2 | 일부 조치 · Open | 다음 셀에서 종료 상태와 기한 판정을 새로 읽는다. 변경 receipt의 적용 시각은 여전히 커밋 전 시계값을 사용한다. 아래 재현 참조. |
+| RV-340 | P2 | 일부 조치 · Open | 13개 몫은 할당 전에 확보한다. 이력 밖 셀을 호출자가 쥔 경우도 계수에 남는다. 실제 명령 자리가 가득 차고 13개 몫에는 여유가 있으면 새 셀과 영수증 버퍼를 할당한 뒤 `Busy`를 반환한다. 아래 재현 참조. |
+| RV-341 | P2 | 조치 확인 | Apple의 48 B condvar와 계수 `Arc`가 산식에 들어갔다. **미확인** macOS 실제 할당량. 상수의 기본 feature 빌드 문제는 신규 RV-347이다. [예약](../../../crates/dot-logger/src/logger/switch.rs#L340), [상수](../../../crates/dot-logger/src/sync.rs#L18) |
+| RV-342 | P2 | 조치 확인 | `--bless` 없이 52/60·스냅샷·레시피·README 비교를 모두 통과했다. [표면 스냅샷](../../../tests/api-surface/logger.txt#L294) |
+| RV-343 | P2 | 조치 확인 | 경합 훅의 도달과 정지에 10 s 상한이 있고, 취소 승리와 host 승리를 각기 통제한다. 무작위 경쟁은 승자 분포 대신 결과 일관성을 검사한다. 관련 Linux 시험이 통과했다. [훅 대기](../../../crates/dot-logger/src/logger/switch.rs#L403), [경합 시험](../../../crates/dot-logger/src/logger/switch_tests.rs) |
+| RV-344 | P3 | 조치 확인 | CAS 전에 만든 receipt는 비공개 준비이며, 취소 시 읽히거나 이력에 들어가지 않는다는 코드·계약·결정적 시험을 확인했다. [계약](../../03_design_artifacts/interface_contract.md#L1782), [같은 상태 분기](../../../crates/dot-logger/src/logger/switch.rs#L505) |
+| RV-345 | P3 | 조치 확인 | 단일 활성 구독 수를 읽는다. 실제 client 시험에서 가입 1, 해지 0 및 재개 경계를 검증했다. [활성 계수](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L561), [실제 구독 시험](../../../crates/dot-logger-client/tests/tc_015_network.rs#L693) |
+| RV-346 | P3 | 일부 조치 · Open | rustdoc·CHANGELOG의 반환형·OFF 및 버퍼 설명은 고쳤다. API §25.4에 남은 상태 접근 예시와 취소·턴 처리 문구는 아래 참조. |
+| RV-347 | P2 | 신규 · Open | `CONDVAR_BYTES`가 `remote` 없는 기본 feature에서 미사용이라 Clippy `-D warnings`가 실패한다. 아래 실행 근거 참조. |
+
+### RV-336 후속 — condvar가 잠금을 다시 잡을 때 반환 상한을 넘긴다
+
+**[리뷰어]** `try_lock`에 성공하면 호출자는 `Condvar::wait_timeout(g, wait)`로 들어간다. condvar는 잠금을 놓고 기다린 뒤, 대기 시간이 끝났더라도 같은 Mutex를 다시 잡아야 반환한다. Linux 독립 재현에서 기한 60 ms인 셀을 기다리는 스레드가 condvar에 들어간 것을 확인한 뒤 다른 스레드가 깨우기 Mutex를 잡았다. 180 ms 동안 셀은 `Pending`이고 호출자는 반환하지 않았다. 잠금을 놓자 `Timeout`이 반환됐다. 기존 시험은 호출자가 시작되기 전에 깨우기 잠금을 잡으므로 `try_lock` 실패 후 재확인만 검사한다. [호출자 대기](../../../crates/dot-logger/src/logger/switch.rs#L646), [기존 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L563), [Rust Condvar 계약](https://doc.rust-lang.org/std/sync/struct.Condvar.html#method.wait_timeout)
+
+제출에서 큐를 잡은 채 `processing`을 기한까지 반복 시도하는 경로도 host의 큐 진입을 막는다. 큐가 4개 미만이면 처리 중 셀을 더해도 5개 미만이므로 현재 용량 검사에서 `processing`을 읽을 이유가 없다. 깨우기는 타임아웃 뒤에 공유 Mutex 재획득이 필요 없는 방식으로 바꾸고, 대기 진입 **뒤** 잠금이 점유되는 시험을 추가한다. [제출](../../../crates/dot-logger/src/logger/switch.rs#L613), [host 진입](../../../crates/dot-logger/src/logger/switch.rs#L470)
+
+### RV-339 후속 — 커밋 직후 host가 멈추면 at_ns가 실제 적용보다 앞선다
+
+**[리뷰어]** 판정용 시계를 읽은 뒤 커밋 CAS를 하고 observe를 바꿀 때 같은 `at_ns`를 쓴다. `AfterCommit` 훅에서 정지시킨 독립 재현에서 호출자는 `Committed`를 받았고, 그때 공개 상태와 실제 observe는 아직 OFF였다. 초기 시각에서 약 160.46 ms에 host를 풀었지만 반환된 영수증의 `at_ns`는 약 0.084 ms였다. §25.4는 적용 시각으로 정의한다. 기한 판정용 시각과 ⑥의 실제 적용 시각을 따로 채취하고, 커밋 직후 정지 시험에서 그 차이를 확인한다. [판정 시각](../../../crates/dot-logger/src/logger/switch.rs#L499), [커밋·적용](../../../crates/dot-logger/src/logger/switch.rs#L519), [receipt 계약](../../03_design_artifacts/interface_contract.md#L1766)
+
+### RV-340 후속 — 명령 자리 5개가 꽉 차도 임시 셀을 할당한다
+
+**[리뷰어]** 13개 계수 몫을 받으면 제출은 `Arc<Cell>`과 `Vec`을 먼저 만든다. 이후에야 큐 용량을 검사한다. 빈 이력으로 시작해 커밋한 셀 한 개를 정지시키고 큐 네 개를 채운 뒤, 생산자 2개인 스위치에 여섯 번째 명령을 냈다. 스레드별 할당 계수는 `Err(Busy)`를 반환하기 전에 할당 2회를 기록했다. 기존 13개 포화 시험은 이 경로를 지나지 않는다. 13개 상한 조치는 유지하고, 명령 자리의 입장 실패도 셀과 버퍼 확보 전에 판정한다. 큐 4 + 처리 중 1에 이력 여유가 있는 경우 할당 0을 단언한다. [할당과 큐 검사](../../../crates/dot-logger/src/logger/switch.rs#L589), [13개 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L685), [Busy 계약](../../03_design_artifacts/interface_contract.md#L1776)
+
+### RV-346 후속 — 상태 조회와 큐 처리 설명을 실제 계약에 맞춘다
+
+**[리뷰어]** §25.4의 `SwitchStatus` 행은 여전히 이름과 `Option`을 생략한 `output_state().epoch`를 쓴다. 같은 절의 「취소된 셀」 행은 호출자가 큐에서 제거한다고 설명하는 것으로 읽힌다. 수정된 명령 경로에 맞춰 host 또는 다음 제출이 제거한다고 명시한다. `serve`에서 제한하는 것은 시작 큐 **길이**다. 취소 한 개와 유효 요청 한 개로 길이가 2일 때 첫 `step`이 취소 셀을 건너뛰고 유효 요청을 처리했다. 그 사이 보충한 명령을 두 번째 `step`이 같은 호출에서 적용하는 것을 재현했다. 진입 시점의 명령 집합이 계약이면 이를 식별해 제한하고, 처리 개수만 계약이면 API와 코드 주석을 그에 맞춘다. [API 표](../../03_design_artifacts/interface_contract.md#L1769), [취소 셀 설명](../../03_design_artifacts/interface_contract.md#L1784), [`serve`와 `step`](../../../crates/dot-logger/src/logger/switch.rs#L466)
+
+### RV-347 신규 — 기본 feature Clippy에서 CONDVAR_BYTES가 미사용이다
+
+**[리뷰어]** 상수는 항상 컴파일되고, 유일한 사용처인 스위치는 `remote`에서만 컴파일된다. Linux에서 Rust 1.96.0과 1.85.0의 `clippy --locked -p dot-logger --all-targets -- -D warnings`가 모두 `sync.rs:22`의 `dead_code`로 종료 코드 101을 반환했다. `remote`를 쓰지 않는 레시피에서도 동일 경고가 출력됐다. 상수의 feature 조건을 사용처와 일치시키고 두 Rust의 기본 feature Clippy를 다시 실행한다. [상수](../../../crates/dot-logger/src/sync.rs#L18), [스위치 feature](../../../crates/dot-logger/src/logger/mod.rs#L90)
+
+### 독립 검증
+
+Linux Rust 1.96.0에서 `remote,config-file`의 logger 시험 78개·옵션 파일 시험 29개와 `remote`의 실제 client 구독 시험 1개가 통과했다. fmt 및 범위 diff 공백 검사와 공개 표면 통합 가드도 통과했다. 고정 커밋의 스위치 코드를 저장소 밖에서 실행해 condvar 재획득, 적용 시각 지연, 큐 포화 할당, 취소 후 같은 턴 보충을 각각 재현했다. **미확인** macOS·Windows 실기, 전체 feature 행렬 및 돌연변이 12종의 개별 재실행. [개발 검증 기록](../verification_evidence.md#ev-159)

@@ -2739,3 +2739,9 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **돌연변이 15종**(기존 12 + 대기 중 공유 잠금·판정 시각을 적용 시각으로·입장 판정 전 할당) 모두 시험 실패로 검출.
   - **회귀:** 1.96.0·1.85.0 각 **944 Pass**·5 ignored. 통합 가드 52/60 Pass.
   - **feature 행렬:** 23/23 조합 + 독립 core 소비자 Pass(23:41~23:55 KST).
+- **REV-092 2차 재확인 조치(2026-12-08, Conditional — 잔여 RV-336 + 신규 RV-348):**
+  - RV-336: 셀 13개를 시작 때 만들어 두고 제출은 빈 셀(`Arc::strong_count == 1`)을 재사용 — 큐 잠금 아래 할당이 없어 할당 지연이 호출자·host로 번지지 않는다. receipt는 원자 필드라 읽기도 잠금 없음. 시험: 성공 제출 할당 0(`a_submit_takes_a_prebuilt_cell_without_allocating`), 기존 `Busy`·host 할당 0, 13개 상한.
+  - RV-348: 대기를 `park_timeout`에서 1 ms 재확인(`sleep`)으로 — 호출 스레드의 park 토큰을 쓰지 않는다. 시험: 앱이 미리 `unpark`한 뒤 스위치 호출(`Timeout`) → 앱의 `park_timeout(2 s)`가 즉시 반환(`a_switch_call_keeps_the_callers_park_token`). 돌연변이(대기를 다시 `park_timeout`으로) 검출.
+  - **회귀:** 1.96.0·1.85.0 각 **946 Pass**·5 ignored. Clippy `-D warnings`(워크스페이스 all-features, `-p dot-logger` 기능 없음·`remote`, 두 Rust)·rustdoc 0, 통합 가드 52/60 Pass.
+  - **feature 행렬:** 23/23 조합 + 독립 core 소비자 Pass(00:03~00:16 KST).
+  - **재확인:** 3차 재확인은 Human 지시(2026-12-08 「재리뷰는 다음 세션에서」)로 다음 세션에 요청한다. 이 조치는 재확인 전에 push했다.

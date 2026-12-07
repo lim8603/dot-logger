@@ -219,3 +219,12 @@ Linux Rust 1.96.0에서 `remote,config-file`의 logger 시험 78개·옵션 파�
 ### 독립 검증
 
 Linux Rust 1.96.0의 `remote,config-file` logger 시험 80개, Rust 1.85.0의 `remote` 스위치 필터 25개, 두 Rust의 패키지 기본 feature Clippy(`--all-targets -- -D warnings`)와 공개 표면 52/60 통합 가드가 통과했다. 저장소 밖에서 고정 커밋의 스위치 코드를 실행해 할당 지연과 깨우기 토큰 소실을 재현했다. **미확인** macOS·Windows 실기, 전체 feature 행렬 및 돌연변이 15종의 개별 재실행. [개발 검증 기록](../verification_evidence.md#ev-159)
+
+### 처리담당 (개발 세션) — 2차 재확인 조치
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-336 | 수용 | 셀 13개·receipt(원자 필드)·경계 버퍼를 시작 때 만들고, 제출은 큐 잠금 아래에서 빈 셀(`Arc::strong_count == 1`, 재사용 전 Acquire fence)을 골라 필드만 다시 쓴다. 제출·host·조회 모두 실행 중 할당 0, receipt 읽기 잠금 없음 | `a_submit_takes_a_prebuilt_cell_without_allocating`(성공 제출 할당 0), `a_full_queue_is_busy_without_allocating`, `the_host_side_settles_a_change_without_allocating`, `live_cells_are_bounded_before_allocation`(13개 상한) |
+| RV-348 | 수용 | 대기는 1 ms마다 셀 상태를 다시 읽는 `sleep` 재확인 — 잠금·park 토큰을 쓰지 않는다(host의 `unpark`도 삭제) | `a_switch_call_keeps_the_callers_park_token`(앱이 먼저 `unpark` → 스위치 `Timeout` → 앱의 `park_timeout(2 s)` 즉시 반환). 대기를 `park_timeout`으로 되돌린 돌연변이 검출 |
+
+두 Rust 워크스페이스 각 946 Pass, Clippy(`-p dot-logger` 기능 없음 포함)·rustdoc 0, 통합 가드 52/60. 3차 재확인은 Human 지시로 다음 세션에 요청한다(이 조치는 재확인 전 push).

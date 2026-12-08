@@ -291,3 +291,16 @@ Linux에서 host 없는 1초 대기 네 건에 대해 별도 `strace` 실행으�
 | `rustc +1.96.0 --edition=2024`로 임시 검증 프로그램 빌드·실행, `/usr/bin/time` · `strace -f -c -e clock_nanosleep,nanosleep` | 저장소 밖에서 `635be49`의 제품 `switch.rs`·`sync.rs`와 `budget::later`를 사용했다. RV-349의 할당 지연과 RV-350의 Linux sleep·호출자 대기 표본을 확인했다. |
 
 **미확인** macOS·Windows에서 현재 코드의 대기 시간 및 Apple 잠금 할당 실측, 전체 feature 행렬과 돌연변이 개별 재실행. 18:30 KST에 `gh run view 48029274274`로 `6c33e33`의 브랜치 CI를 확인했다. audit와 macOS exchange 읽기·쓰기는 성공, macOS contracts 두 건은 대기열에 있었다. [브랜치 CI run 48029274274](https://github.com/lim8603/dot-logger/actions/runs/48029274274), [개발 검증 EV-159](../verification_evidence.md#ev-159)
+
+### 처리담당 (개발 세션) — 3차 재확인 조치 (2026-12-08)
+
+Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반환 상한을 계약에서 「제외」하지 않는다. 라이브러리가 고칠 수 있는 것은 고치고, 고칠 수 없는 것(OS가 늦게 깨우는 시간)은 센다. 지연이 누적되지 않는다는 것은 시험으로 보인다.
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-349 | 수용 | `set_output_enabled(name, enabled, deadline, boundary: &mut [u64])`·`switch_status(id, boundary: &mut [u64]) -> Result<SwitchStatus, SwitchError>`. 버퍼는 비어 있으면(받지 않음) 쓰지 않고, 길이가 `OutputState::producers`면 `Ok`/`Applied`일 때만 채운다. 그 밖의 길이는 명령을 만들기 전에 `SwitchError::BoundaryLength { producers }`를 낸다. `SwitchReceipt`에서 `boundary`를 빼고 `Copy`로 했다. 성공 반환·조회까지 호출 전체에서 할당 0. API §25.4 「호출자가 제출 때 버퍼 확보」 문구를 실제와 맞췄다 | `a_successful_call_and_its_status_allocate_nothing`(스레드 첫 호출, 예열 없이 제출·대기·영수증 할당 0, 조회 할당 0), `a_wrong_boundary_length_is_refused_before_anything`. 돌연변이: 영수증에서 Vec 복사 부활 → 검출, 길이 검사 제거 → 검출 |
+| RV-350 | 수용(계측·공개) | 반환이 기한 + 100 ms를 넘으면 `OutputState::late_returns`(횟수)·`max_late`(최대 초과)에 센다. `Committed` 반환은 유예 끝을 확인한 직후라 보통 수 µs로 세어진다는 점을 rustdoc·API에 적었다. API·rustdoc의 「host가 대기자를 깨운다」를 「다음 1 ms 재확인에서 본다」로 고쳤다(RV-348 뒤 실제 동작). 대기 루프 주석의 「지연은 최대 재확인 1회」도 OS 지연이 빠진 표현이라 고쳤다. **누적 없음:** 호출마다 기한은 절대 시각 하나이고 마지막 sleep은 남은 시간만큼만이라, 넘치는 양은 마지막 sleep 한 번의 OS 지연이다. 멈춘 호출자는 셀 하나만 쥐고 잠금은 쥐지 않는다 | `late_returns_count_only_overruns_and_keep_the_largest`(주어진 시각으로 계수·최댓값), `a_return_after_the_grace_is_counted`(`Committed` 경로 ≤ 1회·< 60 ms — 거친 시계에서 같은 값을 두 번 읽을 수 있어 1회 단정은 하지 않음), `stalled_callers_do_not_delay_the_next_caller`(제출 뒤 멈춘 호출자 4개 — host가 그들 없이 정산, 다음 호출 상한 안 적용), `sequential_calls_do_not_build_up_delay`(400회 연속, 마지막 100회 p50 ≤ 처음 100회 p50 × 2 + 5 ms). 돌연변이: 호출마다 0.1 ms씩 늘어나는 지연 → 검출, 계수 끔 → 검출. **Linux 실측(400회):** p50 1.065 ms·p99 1.074 ms·최대 1.093 ms, 처음 100회 p50 1.065 ms·마지막 100회 p50 1.065 ms, 늦은 반환 0 |
+
+로컬(`4d7d205`): fmt, Clippy `-D warnings` 6조합(워크스페이스 all-features, `-p dot-logger` 기능 없음·`remote`, 1.96.0·1.85.0) 0, rustdoc 0, 두 Rust 워크스페이스 각 **952 Pass**·5 ignored(+6), feature 행렬 23/23(19:51~20:03 KST), 통합 가드 52/60 Pass(표면 스냅샷 fmt 뒤 `--bless` — 필드·변형·시그니처 변경만). 처음 검사에서 `dot-logger-client/tests/tc_015_network.rs`의 옛 호출 2곳을 놓쳐 워크스페이스 빌드가 실패했고, 고친 뒤 처음부터 다시 돌렸다.
+
+**미확인:** macOS·Windows의 호출 시간 분포 — 새 시험이 CI에서 돌며 상한·누적 단언은 확인하지만 숫자는 출력하지 않는다. 이전 커밋 `6c33e33`의 브랜치 CI run `48029274274`는 macOS 1.85.0 contracts Pass(할당 시험 macOS 통과), macOS 1.96.0은 러너 부족 취소 뒤 재실행 중이다.

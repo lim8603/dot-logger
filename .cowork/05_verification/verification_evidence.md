@@ -2750,3 +2750,10 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - audit `serde_json` 1.0.154 `RUSTSEC-2026-0649`·`0650` → `Cargo.lock`만 1.0.157(Rust 1.85 호환 최신). 로컬 `cargo audit` 취약점 0·허용 경고 `paste`만.
   - **검사:** fmt, Clippy `-D warnings`(워크스페이스 all-features, `-p dot-logger` 기능 없음·`remote`, 1.96.0·1.85.0) 0, rustdoc 0. **회귀:** 두 Rust 각 **946 Pass**·5 ignored. **feature 행렬:** 23/23 + 독립 core 소비자 Pass(18:10~18:22 KST).
   - **미확인:** macOS 실기 — 이 PC에서는 Apple 잠금 할당이 0 B(`MUTEX_BYTES`)라 재현되지 않는다. 브랜치 수동 CI로 확인한다.
+- **REV-092 3차 재확인 조치(2026-12-08, Conditional — 신규 RV-349 P1·RV-350 P2, Human 「호출자 버퍼 방식」):** `4d7d205`.
+  - RV-349: 경계를 호출자 버퍼(`boundary: &mut [u64]`, 비었거나 `OutputState::producers` 길이, 그 밖은 `BoundaryLength`)로 — `SwitchReceipt`는 `boundary` 없이 `Copy`. 성공 반환·조회까지 할당 0(스레드 첫 호출에서 예열 없이 측정).
+  - RV-350: 기한 + 100 ms 뒤 반환을 `OutputState::late_returns`·`max_late`로 센다. 지연 누적 없음을 시험 2개로(멈춘 호출자 4개 뒤 다음 호출, 400회 연속).
+  - **Linux 실측(400회 연속):** 호출 p50 1.065 ms·p99 1.074 ms·최대 1.093 ms, 처음·마지막 100회 p50 같음, 늦은 반환 0.
+  - **돌연변이 4종**(영수증 Vec 복사·길이 검사 제거·호출마다 0.1 ms 누적·계수 끔) 모두 검출.
+  - **검사:** fmt, Clippy 6조합 0, rustdoc 0, 두 Rust 각 **952 Pass**·5 ignored, feature 행렬 23/23(19:51~20:03 KST), 통합 가드 52/60.
+  - **미확인:** macOS·Windows 호출 시간 분포(CI는 단언만, 숫자 출력 없음).

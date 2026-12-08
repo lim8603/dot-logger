@@ -473,3 +473,15 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 | `rustc +1.96.0 --edition=2024`, 링크 옵션 `--wrap=clock_nanosleep`·`--wrap=clock_gettime`로 임시 검증 프로그램 빌드·실행 | 저장소 밖에서 `c5477be`의 스위치·동기화·기한 함수를 사용했다. RV-358 두 스케줄과 RV-359의 큐 잠금 재시도를 재현했다. |
 
 **미확인** macOS·Windows의 새 시험 시간 여유와 호출 시간, 전체 feature 행렬 및 돌연변이 개별 재실행. 21:09 KST에 `gh run view 48056050992`로 통합 표면·audit·macOS exchange 쓰기 성공을 확인했다. macOS contracts는 Rust 1.96.0 실행 중, 1.85.0 대기 중이었다. [브랜치 CI run 48056050992](https://github.com/lim8603/dot-logger/actions/runs/48056050992), [개발 검증 EV-159](../verification_evidence.md#ev-159)
+
+### 처리담당 (개발 세션) — 6차 재확인 조치 (2026-12-08)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-358 | 수용(문서) | 승인 조건 문구를 관측 시점·계측 시점에 맞게 고쳤다. **실패 반환은 호출자가 마지막으로 읽은 셀 상태와 일치하며, 반환 뒤 셀은 더 진행할 수 있다(`Committed` → `Applied`/`HostFailed`) — 최종 결과는 `switch_status`로 본다.** 늦은 반환 계수는 호출 안 마지막 시계 표본 기준이고, 표본 뒤 지연은 계측 밖이다. MS-013 §5.6 개정 문구, API §25.4 반환 행, rustdoc에 같은 표현으로 적었다. 기한 뒤 커밋 문장에 `HostFailed` 가능성을 더했다 | 문서 대조 |
+| RV-359 | 수용 | `lock_until`이 잠금을 잡은 직후에도 기한을 확인한다. 지났으면 잠금을 놓고 `Timeout`을 반환하며 명령·ID를 만들지 않는다(첫 시도 포함 — 기한 0 호출도 명령 없음. 이전에도 host ④가 바로 취소해 `Timeout`이었으니 호출자 결과는 같다). 재시도 간격 시험 훅 `lock_retry_extra`. 무작위 경합 시험 2개는 제출 단계 `Timeout`을 「`Timeout`·효과 0·셀 0」으로 센다 | `a_lock_got_after_the_deadline_admits_nothing`(잠금 보유 중 첫 시도 실패 → 재시도 60 ms 지연 사이 잠금 해제 → 기한 30 ms 뒤 획득 → `Timeout`·큐 비어 있음·셀 0·다음 ID 1). 돌연변이: 획득 뒤 기한 확인 제거 → 검출 |
+| RV-360 | 수용 | 시간 입력을 제어한다. 시험 전용 호출자 시계(`caller_now`, `Hooks::skew`·`ahead`)를 재확인마다 100 ms 앞당겨 크기를 아는 늦은 깨어남을 만든다(실제로는 자지 않음). 재확인 횟수(`Hooks::rechecks`) **≥ 3**을 단언해 그 실행이 합산과 단일 초과를 가를 수 있음을 보이고, 초과 ≤ 100 ms + 실제 sleep 한 번의 최대 + 20 ms를 단언한다. 제품 빌드의 호출자 시계는 `Instant::now()` 그대로다 | `late_wakeups_are_counted_and_do_not_add_up`. 돌연변이: 기한을 요청 sleep 합으로 재는 합산 구현 → 검출, 계수 끊기 → 검출 |
+
+로컬(`e708a10`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **958 Pass**·5 ignored, feature 행렬 23/23(21:16~21:28 KST), 통합 가드 52/60. 400회 연속(Linux) p50 1.065 ms·p99 1.149 ms·최대 1.204 ms, 늦은 반환 0.
+
+**브랜치 CI run `48056050992`(`c5477be`):** Windows 1.85.0 shard 1이 **실패**했다. 원인은 러너의 링커 내부 오류(`link.exe` `LNK1000`, 종료 코드 `0xc0000006` 페이지 입출력 오류)이고, 의존 crate(`syn`·`yoke-derive` 등) 빌드 중에 났다. 시험은 실행되지 않았다. 코드와 무관한 러너 장애로 보이며, 다음 run에서 다시 빌드된다.

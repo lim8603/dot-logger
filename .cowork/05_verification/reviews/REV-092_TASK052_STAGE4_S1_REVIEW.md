@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-07 / Codex |
 | 대상 | [요청서](REV-092_REQUEST.md), 로컬 `main` 기준 `f4d974e..e503203`, S1 구현 `05e2dfc`, [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L328), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4](../../03_design_artifacts/interface_contract.md#L1755), [EV-140](../verification_evidence.md#ev-140)·[EV-159](../verification_evidence.md#ev-159) |
-| 종합 판정 | 최초~7차 재확인 **Conditional** |
-| 상태 | **In Progress** — 7차 재확인에서 RV-358·359 조치 확인, 신규 RV-361~363 Open |
+| 종합 판정 | 최초~8차 재확인 **Conditional** |
+| 상태 | **In Progress** — 8차 재확인에서 RV-363 조치 확인, 시험 순서 후속 RV-364·365 Open |
 
 ## 1. 요약정리
 
@@ -541,3 +541,38 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 로컬(`6b9a3c6`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 1.85.0 워크스페이스 **959 Pass**·5 ignored, feature 행렬 23/23(21:43~21:55 KST), 통합 가드 52/60. 400회 연속(Linux) p50 1.067 ms·p99 1.263 ms, 늦은 반환 0.
 
 **간헐 실패 1건(원인 미확인):** 같은 검사의 1.96.0 워크스페이스 시험은 검사 단계에서는 통과했다. 그런데 이어서 합계를 세려고 다시 돌린 실행에서 **1개가 실패**했다(871 Pass·1 failed에서 중단). 그 실행은 결과 줄만 남겨 어느 시험인지 기록이 없다. 재현 시도는 워크스페이스 `--no-fail-fast` 8회 + 3회, `-p dot-logger --lib` 15회, 스위치 시험 40회로 모두 통과했다. 따라서 1.96.0 워크스페이스 13회 중 1회 실패다. 앞으로 검사 출력은 전부 남긴다. 리뷰와 브랜치 CI에서 같은 실패가 보이면 그 기록으로 원인을 찾는다.
+
+## 12. 8차 재확인 (2026-12-08)
+
+**Conditional.** `task-052-s1-ci-fix`의 `0d4c2dd..0e7b4db`(코드 `6b9a3c6`)에서 새 순서 제어를 독립 실행했다. 호출자의 시계 앞당김을 실제로 한 번도 실행하지 않은 합산 시험이 통과했고, 잠금 재시도 시험은 올바른 제품의 `Timeout`에 실패할 수 있었다. 두 건을 통과를 막는 지적으로 남긴다. 신규 **P1 0건 · P2 2건 · P3 0건**이다. 일반 워크스페이스 재실행에서 기록이 없던 간헐 실패는 재현되지 않았다.
+
+| ID | 중요도 | 판정 | 재확인 근거 |
+|---|---|---|---|
+| RV-336~360 | 기존 | 조치 유지 | 변경 범위에 host 분배나 제품 커밋·취소 순서 변경은 없다. Linux 워크스페이스에서 관련 회귀가 통과했다. |
+| RV-361 | P2 | 커밋 선행 확인 · 시험 후속 | `wait_paused` 이후에만 `skew`를 켜므로 가상 시계가 host 커밋을 앞지르는 7차 사례를 막는다. 그 뒤 실제 주입 횟수는 RV-364가 남는다. |
+| RV-362 | P2 | 첫 실패·오류 분류 확인 · 시험 후속 | 첫 잠금 실패 뒤의 재시도 진입을 확인하고 예상 밖 제출 오류는 실패 처리한다. 잠금 해제와 두 번째 시도 순서에는 RV-365가 남는다. |
+| RV-363 | P3 | 조치 확인 | API는 기한의 역할과 기한 후 결과 가능성을 함께 설명한다. 두 초기 상태의 단위 시험과 유효한 네트워크 facade에서 0 기한 `Timeout`을 확인했다. CHANGELOG와 이전 기록 정정도 일치한다. |
+| RV-364 | P2 | 신규 · Open | 합산 시험의 차분 계수가 시계 앞당김 0회를 468회로 세어도 전체 시험이 통과했다. |
+| RV-365 | P2 | 신규 · Open | 잠금을 풀기 전에 두 번째 시도가 끝날 수 있다. 실제 늦은 잠금 획득을 검사해야 하는 시험이 정상 `Timeout` 경로에서 실패했다. |
+
+### RV-364 신규 — 가상 시계 주입 없이 합산 시험을 통과할 수 있다
+
+**[리뷰어]** 시험은 host 커밋 완료를 기다린 뒤 `rechecks`를 읽고, 별도 원자 쓰기로 `skew`를 켠다. 그 사이에 호출자가 수행한 일반 재확인도 `rechecks - before`에 들어간다. 통상적인 순서에서는 시계가 앞당겨지지만, 단언은 실제 앞당김이 최소 세 번 일어났음을 보이지 못한다. 저장소 밖에 복사한 `0e7b4db`에서 시험 스레드를 두 연산 사이에 두고 호출자가 유예로 반환할 때까지 진행시켰다. 기존 단언과 다음 호출은 모두 통과했으며, 출력은 `claimed jumps=468, actual skew=0 ns`였다. 실제 주입량이나 주입 횟수를 검사하고, 주입을 켜기 전 호출자가 유예를 끝낼 수 없는 시험 순서를 사용한다. [시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1042), [주입과 일반 횟수 갱신](../../../crates/dot-logger/src/logger/switch.rs#L969)
+
+### RV-365 신규 — 재시도 신호가 잠금 해제와 재획득 순서를 보장하지 않는다
+
+**[리뷰어]** `lock_retries`가 1이면 최초 실패를 거쳐 호출자가 대기 함수에 들어왔다는 뜻이다. 이후 시험 스레드가 큐 잠금을 풀 때까지 호출자를 막는 신호는 없다. 시험 스레드가 60 ms 주입 뒤까지 선점되면 호출자는 두 번째 `try_lock`도 실패하고 기한 확인에서 정상 `Timeout`을 반환한다. 저장소 밖의 동일 시험에서 이 순서를 제어하자 `late_locks`가 0이어서 실패했다. 기존 \(늦게 획득하는 제품 경로\) 검출용 단언을 유지하고, 첫 실패·잠금 해제·기한 뒤 재시도 순서를 제어한다. [시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1222), [잠금 시도](../../../crates/dot-logger/src/logger/switch.rs#L274), [재시도 훅](../../../crates/dot-logger/src/logger/switch.rs#L841)
+
+### 후속 의견
+
+- 과거 워크스페이스 간헐 실패의 시험 이름과 실패 줄은 **미확인**이다. 이번 범위에서 재현한 실패 후보는 `a_lock_got_after_the_deadline_admits_nothing`이다. 스케줄 민감도가 있는 인접 시험은 `a_late_ok_is_counted`(host가 20 ms 안에 커밋해야 정지 훅 도달)와 `a_host_stopped_after_its_deadline_check_commits_unless_cancelled`(30 ms 안에 커밋 직전 훅 도달)다. 둘 다 독립 기본 실행에서는 통과했다. 이 후보들은 당시 실패로 판정할 근거가 없으므로 별도 통과 조건으로 두지 않는다. 개발 기록대로 실패 이름·단언을 포함한 전체 로그를 남긴다. [간헐 실패 기록](#처리담당-개발-세션--7차-재확인-조치-2026-12-08), [20 ms 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1187), [30 ms 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1150)
+
+### 독립 검증
+
+| 실행 | 결과 |
+|---|---|
+| `cargo +1.96.0 test --workspace --all-features --locked --no-fail-fast` | Linux에서 959개 통과, 5개 제외, 0개 실패. 전체 출력은 `/tmp/rev092-eighth-0e7b4db-workspace.log`에 보존했다. |
+| `rustc +1.96.0 --edition=2024 --test`로 저장소 밖에서 `0e7b4db` 스위치 시험 빌드·실행 | 기본 39개 통과. 별도 실행에서 시험 스레드의 순서만 주입해 두 지적을 재현했다. |
+| `cargo fmt --check` · `git diff --check 0d4c2dd..0e7b4db` | 통과 |
+
+**미확인** macOS·Windows의 최신 contracts 최종 결과, 이전에 기록을 잃은 실패의 원인. 22:12 KST에 `gh run view 48067238165`로 확인한 macOS contracts는 1.85.0 실행 중, 1.96.0 대기 중이었다. [브랜치 CI run 48067238165](https://github.com/lim8603/dot-logger/actions/runs/48067238165), [개발 검증 EV-159](../verification_evidence.md#ev-159)

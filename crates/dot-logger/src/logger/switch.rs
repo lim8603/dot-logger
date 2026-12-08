@@ -82,7 +82,8 @@ pub enum SwitchError {
     WorkerFailed,
     /// Committed, but its publication was not confirmed within the deadline
     /// plus 100 ms. If the worker resumes, the change takes effect exactly
-    /// once; if it ends first, the command becomes `HostFailed`.
+    /// once; if it ends first, the command becomes `Applied` when the epoch
+    /// was already published, otherwise `HostFailed`.
     Committed {
         /// The command.
         id: CommandId,
@@ -143,12 +144,15 @@ pub struct OutputState {
     /// [`Logger::switch_status`](super::Logger::switch_status) fill.
     pub producers: usize,
     /// Calls of `set_output_enabled` that returned after their deadline plus
-    /// 100 ms. The switch holds no lock and allocates nothing while a caller
-    /// waits, so what is left is the operating system waking the caller
-    /// late (REV-092 RV-350). Counted, not hidden: compare with your own
-    /// bound.
+    /// 100 ms (REV-092 RV-350·352). The clock is read inside the call as the
+    /// last step before it returns, so this counts every delay inside the
+    /// call — a late wake-up from a sleep, preemption, a caller holding the
+    /// queue lock — but not the way back into your code after that read. A
+    /// `Committed` return comes after the call saw its grace end, so it is
+    /// normally counted, by however late that check ran.
     pub late_returns: u64,
-    /// The largest such overrun past the deadline plus 100 ms.
+    /// The largest such overrun past the deadline plus 100 ms, measured the
+    /// same way.
     pub max_late: Duration,
 }
 
@@ -255,14 +259,21 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The lock if it is free now.
+fn try_lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match m.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
 /// A caller-side lock that gives up at `deadline`: another thread holding
 /// the lock never extends a caller's bound (RV-336).
 fn lock_until<T>(m: &Mutex<T>, deadline: Instant) -> Option<MutexGuard<'_, T>> {
     loop {
-        match m.try_lock() {
-            Ok(guard) => return Some(guard),
-            Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
-            Err(std::sync::TryLockError::WouldBlock) => {}
+        if let Some(guard) = try_lock(m) {
+            return Some(guard);
         }
         if Instant::now() >= deadline {
             return None;
@@ -308,6 +319,8 @@ pub(crate) struct Now<'a> {
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum At {
+    /// The processing slot was free; the host is about to take a command.
+    BeforeTake,
     /// The host saw the cell `Pending` and has not decided yet; every
     /// outcome CAS (①–⑤) follows.
     BeforeDecision,
@@ -338,6 +351,9 @@ pub(crate) struct Hooks {
     gate: (Mutex<Gate>, Condvar),
     /// ③ reports no room while set (S2 fills the real control area).
     pub(crate) no_marker_room: AtomicBool,
+    /// Nanoseconds a waiting caller sleeps on top of each recheck: an
+    /// operating system that wakes it late (RV-352·353).
+    pub(crate) oversleep: AtomicU64,
 }
 /// The host passes `hook` inside the allocation tests' measured region, so
 /// its locks are warmed like the switch's own: on Apple targets a first
@@ -349,6 +365,7 @@ impl Default for Hooks {
             armed: warm_mutex(None),
             gate: (warm_mutex(Gate::default()), Condvar::new()),
             no_marker_room: AtomicBool::new(false),
+            oversleep: AtomicU64::new(0),
         }
     }
 }
@@ -375,6 +392,9 @@ pub(crate) struct Switch {
     scratch: Mutex<Box<[u64]>>,
     /// Boundary entries per receipt.
     producers: usize,
+    /// Host only: the settled command in the processing slot is already in
+    /// the history; freeing the slot is what is left (RV-353).
+    relocated: AtomicBool,
     /// `set` calls that returned after the deadline plus `GRACE`, and the
     /// largest overrun in ns (RV-350).
     late_returns: AtomicU64,
@@ -418,6 +438,7 @@ impl Switch {
             pool: (0..CELLS).map(|_| Arc::new(Cell::new(producers))).collect(),
             scratch: warm_mutex(vec![0; producers].into_boxed_slice()),
             producers,
+            relocated: AtomicBool::new(false),
             late_returns: AtomicU64::new(0),
             max_late_ns: AtomicU64::new(0),
             base: Instant::now(),
@@ -559,8 +580,17 @@ impl Switch {
     /// a settled cell skipped on the way does not use it, so a request that
     /// arrived meanwhile can be served in the same call — at most the
     /// starting length either way.
+    ///
+    /// The host never waits for a lock a caller holds (RV-353): a caller
+    /// stopped inside its submit or a status query, holding the queue,
+    /// processing or history lock, makes the host leave the switch for this
+    /// turn and come back on the next one; dispatch goes on.
     pub(crate) fn serve(&self, target: &mut dyn Target, now: &Now<'_>) {
-        let queued = lock(&self.queue).len();
+        let Some(queue) = try_lock(&self.queue) else {
+            return;
+        };
+        let queued = queue.len();
+        drop(queue);
         for _ in 0..queued {
             if !self.step(target, now) {
                 break;
@@ -569,8 +599,16 @@ impl Switch {
     }
 
     fn step(&self, target: &mut dyn Target, now: &Now<'_>) -> bool {
+        // A move a busy lock left over finishes first.
+        if !self.relocate() {
+            return false;
+        }
+        #[cfg(test)]
+        self.hook(At::BeforeTake);
         let cell = {
-            let mut queue = lock(&self.queue);
+            let Some(mut queue) = try_lock(&self.queue) else {
+                return false;
+            };
             // Cells their callers already settled are dropped here.
             let cell = loop {
                 let Some(cell) = queue.pop_front() else {
@@ -580,7 +618,12 @@ impl Switch {
                     break cell;
                 }
             };
-            *lock(&self.processing) = Some(Arc::clone(&cell));
+            let Some(mut slot) = try_lock(&self.processing) else {
+                // Back where it was: the queue keeps it findable.
+                queue.push_front(cell);
+                return false;
+            };
+            *slot = Some(Arc::clone(&cell));
             cell
         };
         let pending = word(PENDING, 0);
@@ -633,18 +676,46 @@ impl Switch {
                 }
             }
         }
-        // RV-272: into the history first, then free the slot, so a lookup
-        // never misses the command. Only IDs handed out are kept.
-        if matches!(tag(cell.load()), APPLIED | HOST_FAILED | COMMITTED) {
-            let mut history = lock(&self.history);
+        drop(cell);
+        // A busy lock leaves the move to the next turn.
+        let _ = self.relocate();
+        true
+    }
+
+    /// Move the command in the processing slot to the history, then free
+    /// the slot (RV-272: history first, so a lookup never misses it; only
+    /// IDs handed out are kept). Without waiting for a lock (RV-353): a
+    /// busy one leaves the rest for the next call, and the command stays
+    /// findable in the slot meanwhile. Returns whether the slot is free.
+    fn relocate(&self) -> bool {
+        let cell = {
+            let Some(slot) = try_lock(&self.processing) else {
+                return false;
+            };
+            match slot.as_ref() {
+                None => return true,
+                Some(cell) => Arc::clone(cell),
+            }
+        };
+        if !self.relocated.load(Ordering::Relaxed)
+            && matches!(tag(cell.load()), APPLIED | HOST_FAILED | COMMITTED)
+        {
+            let Some(mut history) = try_lock(&self.history) else {
+                return false;
+            };
             if history.len() == HISTORY {
                 history.pop_front();
             }
-            history.push_back(Arc::clone(&cell));
+            history.push_back(cell);
         }
+        self.relocated.store(true, Ordering::Relaxed);
         #[cfg(test)]
         self.hook(At::Relocating);
-        *lock(&self.processing) = None;
+        let Some(mut slot) = try_lock(&self.processing) else {
+            return false;
+        };
+        *slot = None;
+        self.relocated.store(false, Ordering::Relaxed);
         true
     }
 
@@ -812,6 +883,10 @@ impl Switch {
             // OS wakes the thread; the deadline is absolute, so that delay
             // does not add up over rechecks (RV-350).
             std::thread::sleep(RECHECK.min(until.saturating_duration_since(now)));
+            #[cfg(test)]
+            std::thread::sleep(Duration::from_nanos(
+                self.hooks.oversleep.load(Ordering::Relaxed),
+            ));
         }
     }
 

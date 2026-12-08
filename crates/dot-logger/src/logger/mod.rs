@@ -1737,9 +1737,9 @@ impl Logger {
     }
 
     /// Switch the network output `name` on or off while running (API §25.4,
-    /// ADR-019). Subscribe first, then switch on: the receipt's `boundary`
-    /// tells, per producer, the lowest `accepted_seq` the change applies to.
-    /// It goes into `boundary`, a buffer the caller owns: empty when not
+    /// ADR-019). Subscribe first, then switch on: `boundary` receives, per
+    /// producer, the lowest `accepted_seq` the change applies to. It is a
+    /// buffer the caller owns: empty when not
     /// wanted, otherwise [`OutputState::producers`] long (index =
     /// `producer_id`) — any other length is
     /// [`SwitchError::BoundaryLength`] before anything happens. On `Ok`,
@@ -1757,15 +1757,20 @@ impl Logger {
     ///
     /// General path: the call blocks until the default worker settles the
     /// command, at most `deadline` plus 100 ms. Do not call it from an RT
-    /// thread. While waiting the call holds no lock another thread needs and
-    /// allocates nothing, and it rechecks the command every 1 ms. A thread
-    /// sleep can last longer than asked, so the operating system can return
-    /// the call later than `deadline` plus 100 ms; such calls are counted in
+    /// thread. While waiting the call holds no lock and allocates nothing,
+    /// and it rechecks the command every 1 ms. A thread sleep can last
+    /// longer than asked, and the thread can be preempted, so the call can
+    /// return later than `deadline` plus 100 ms; such calls are counted in
     /// [`OutputState::late_returns`] and [`OutputState::max_late`]. The
-    /// outcome does not depend on it: it was settled by the deadline (the
-    /// errors below say which), only reported late. Asking for the state
-    /// already in effect returns a receipt with `changed: false` and the
-    /// current epoch.
+    /// deadline is absolute, so late wake-ups within one call do not add
+    /// up. Whether the change takes effect is decided once, by a
+    /// compare-and-swap: a command not committed by the deadline never
+    /// takes effect, a committed one takes effect exactly once. The value
+    /// returned is the command's state when the call last looked: a call
+    /// woken after its grace can find the command already applied and
+    /// return `Ok` instead of [`SwitchError::Committed`]. Asking for the
+    /// state already in effect returns a receipt with `changed: false` and
+    /// the current epoch.
     ///
     /// ```no_run
     /// # use dot_logger::logger::{Logger, SwitchError};
@@ -1828,7 +1833,10 @@ impl Logger {
     /// epoch means it was published. The boundary of an `Applied` command
     /// goes into `boundary`, with the same length rule as
     /// [`set_output_enabled`](Self::set_output_enabled); nothing is
-    /// allocated.
+    /// allocated. `id` must come from this logger: an ID from another
+    /// logger can name a different command here. A logger without a network
+    /// output has no commands: every ID is `Unknown` and `boundary` is not
+    /// checked.
     ///
     /// # Errors
     ///

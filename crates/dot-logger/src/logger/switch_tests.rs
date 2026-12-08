@@ -97,6 +97,17 @@ impl World {
             },
         )
     }
+    fn serve(&self) {
+        let closing = || self.closing.load(Ordering::Acquire);
+        let clock = || (Instant::now(), 42);
+        self.switch.serve(
+            &mut Model(self),
+            &Now {
+                closing: &closing,
+                clock: &clock,
+            },
+        );
+    }
     fn queued(&self) -> Vec<u64> {
         lock(&self.switch.queue)
             .iter()
@@ -916,24 +927,6 @@ fn sequential_calls_do_not_build_up_delay() {
     assert_eq!(late, 0, "a 5 s deadline was never overrun");
 }
 
-/// RV-350: a return after the deadline plus 100 ms is counted. A
-/// `Committed` return comes right after the grace ended, so it is counted
-/// by the few microseconds of the last check — unless the clock reads the
-/// same value twice (coarse clocks), hence at most one.
-#[test]
-fn a_return_after_the_grace_is_counted() {
-    let w = world(false);
-    w.switch.arm(At::AfterCommit, Act::Pause);
-    let host = spawn_host(&w);
-    let r = w.set(true, Duration::from_millis(20));
-    assert!(matches!(r, Err(SwitchError::Committed { .. })), "{r:?}");
-    let (late, max_late) = w.switch.lateness();
-    assert!(late <= 1, "{late}");
-    assert!(max_late < SLACK, "{max_late:?}");
-    w.switch.release(false);
-    stop(&w, host);
-}
-
 /// RV-350: the count and the largest overrun, from given times.
 #[test]
 fn late_returns_count_only_overruns_and_keep_the_largest() {
@@ -945,4 +938,119 @@ fn late_returns_count_only_overruns_and_keep_the_largest() {
     w.switch.note_return(t, t + Duration::from_millis(3));
     w.switch.note_return(t, t + Duration::from_millis(1));
     assert_eq!(w.switch.lateness(), (2, Duration::from_millis(3)));
+}
+
+/// RV-353: the host never waits for a lock a caller holds. A caller
+/// stopped while holding the queue, processing or history lock makes the
+/// host leave the switch for that turn (returning at once) and finish on a
+/// later one; the command stays findable throughout.
+#[test]
+fn the_host_does_not_wait_for_a_lock_a_caller_holds() {
+    let at_once = Duration::from_millis(500);
+    let w = world(false);
+    // Queue lock held: neither `serve` nor a step waits.
+    let cell = w.submit(true, LONG);
+    let held = lock(&w.switch.queue);
+    let host = Arc::clone(&w);
+    assert_eq!(returns_within(at_once, move || host.serve()), Some(()));
+    let host = Arc::clone(&w);
+    assert_eq!(returns_within(at_once, move || host.step()), Some(false));
+    drop(held);
+    assert_eq!(state(&cell), PENDING, "left for a later turn");
+    // Processing lock held: the command goes back to the queue.
+    let held = lock(&w.switch.processing);
+    let host = Arc::clone(&w);
+    assert_eq!(returns_within(at_once, move || host.step()), Some(false));
+    drop(held);
+    assert_eq!(w.queued(), vec![PENDING], "still queued, still findable");
+    // Processing lock taken between the free-slot check and the take (a
+    // status query racing the host): the same.
+    w.switch.arm(At::BeforeTake, Act::Pause);
+    let host = Arc::clone(&w);
+    let stepping = thread::spawn(move || host.step());
+    w.switch.wait_paused();
+    let held = lock(&w.switch.processing);
+    w.switch.release(false);
+    let host = Arc::clone(&w);
+    let took = returns_within(at_once, move || stepping.join().unwrap());
+    drop(held);
+    drop(host);
+    assert_eq!(took, Some(false), "returned without waiting");
+    assert_eq!(w.queued(), vec![PENDING]);
+    // History lock held: the command is settled, and waits in the
+    // processing slot until the history is free.
+    let held = lock(&w.switch.history);
+    let host = Arc::clone(&w);
+    assert_eq!(returns_within(at_once, move || host.step()), Some(true));
+    assert_eq!(state(&cell), APPLIED);
+    assert!(
+        lock(&w.switch.processing)
+            .as_ref()
+            .is_some_and(|c| c.id() == cell.id()),
+        "kept in the processing slot"
+    );
+    drop(held);
+    assert!(!w.step(), "nothing queued; the move finishes");
+    assert!(lock(&w.switch.processing).is_none());
+    assert_eq!(lock(&w.switch.history).len(), 1);
+    assert!(matches!(
+        w.switch.status(CommandId(cell.id())),
+        SwitchStatus::Applied(r) if r.epoch == 1
+    ));
+}
+
+/// RV-352·353: a caller the operating system wakes late is counted, and
+/// late wake-ups do not add up within a call. With 30 ms extra on every
+/// recheck, a `Committed` call (deadline 20 ms, grace to 120 ms, about five
+/// rechecks) overruns its grace by less than one extra sleep plus a
+/// recheck — a sum over its rechecks would be about 150 ms. The next call
+/// has its own deadline and is on time.
+#[test]
+fn late_wakeups_are_counted_and_do_not_add_up() {
+    const EXTRA: Duration = Duration::from_millis(30);
+    let w = world(false);
+    w.switch.arm(At::AfterCommit, Act::Pause);
+    let host = spawn_host(&w);
+    w.switch
+        .hooks
+        .oversleep
+        .store(u64::try_from(EXTRA.as_nanos()).unwrap(), Ordering::Relaxed);
+    let r = w.switch.set(true, Duration::from_millis(20));
+    assert!(matches!(r, Err(SwitchError::Committed { .. })), "{r:?}");
+    let (late, max_late) = w.switch.lateness();
+    assert_eq!(late, 1, "woken after the grace: counted");
+    assert!(
+        !max_late.is_zero() && max_late < EXTRA + RECHECK + SLACK,
+        "one late wake-up, not a sum: {max_late:?}"
+    );
+    w.switch.hooks.oversleep.store(0, Ordering::Relaxed);
+    w.switch.release(false);
+    w.net_consume();
+    // `World::set` asserts this call's own bound.
+    assert!(w.set(false, Duration::from_millis(50)).is_ok());
+    assert_eq!(
+        w.switch.lateness(),
+        (1, max_late),
+        "the next call was on time"
+    );
+    stop(&w, host);
+}
+
+/// RV-351: a call returns the cell's state as the caller last saw it. A
+/// caller that looks only after its grace ended and finds the command
+/// `Applied` returns `Ok` with the boundary, not `Committed`. The effect is
+/// the same either way: the CAS decided it, not the return.
+#[test]
+fn a_caller_waking_after_its_grace_returns_what_it_finds() {
+    let w = world(false);
+    let cell = w.submit(true, LONG);
+    assert!(w.step());
+    assert_eq!(state(&cell), APPLIED);
+    // Deadline at the switch's start: its grace ended once 100 ms passed.
+    cell.deadline_ns.store(0, Ordering::Relaxed);
+    thread::sleep(GRACE + Duration::from_millis(10));
+    let mut boundary = [0; PRODUCERS];
+    let r = w.switch.wait_into(&cell, &mut boundary);
+    assert!(changed(1)(&r), "{r:?}");
+    assert_eq!(boundary, [1, 2, 3]);
 }

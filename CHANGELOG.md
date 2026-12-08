@@ -105,16 +105,19 @@ version.
 - Runtime transmit switch of the network output (MS-013 stage 4, TASK-052
   S1, `remote` feature): `Logger::set_output_enabled(name, enabled,
   deadline, &mut boundary)` returns a `SwitchReceipt { epoch, changed,
-  at_ns }` settled by the deadline (plus 100 ms for `Committed`) and fills
-  the caller's `boundary` buffer (empty, or `OutputState::producers` long;
-  otherwise `SwitchError::BoundaryLength`) with, per producer, the lowest
-  `accepted_seq` the change applies to — the call allocates nothing. A
-  return the operating system delivers after the deadline plus 100 ms is
-  counted in `OutputState::late_returns` and `max_late`.
+  at_ns }` and fills the caller's `boundary` buffer (empty, or
+  `OutputState::producers` long; otherwise `SwitchError::BoundaryLength`)
+  with, per producer, the lowest `accepted_seq` the change applies to —
+  the call allocates nothing. It waits at most the deadline plus 100 ms
+  (`Committed` grace); a call that returns later (a late wake-up,
+  preemption) is counted in `OutputState::late_returns` and `max_late`. The worker never
+  waits for a lock a switch caller holds: it leaves the switch for that
+  turn and dispatch goes on.
   `Logger::output_state(name)` (`OutputState { epoch, enabled,
   subscribers, producers, late_returns, max_late }`, `None` for a name that
   is not the network output) and
-  `Logger::switch_status(CommandId, &mut boundary)` (`SwitchStatus`). Each command has
+  `Logger::switch_status(CommandId, &mut boundary)`
+  (`Result<SwitchStatus, SwitchError>`). Each command has
   exactly one result: `SwitchError::Closing`, `Busy`, `Timeout` and
   `WorkerFailed` guarantee no effect; `Committed { id, epoch }` takes
   effect exactly once if the worker resumes, and `HostFailed { id, epoch }`

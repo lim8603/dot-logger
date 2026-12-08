@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-07 / Codex |
 | 대상 | [요청서](REV-092_REQUEST.md), 로컬 `main` 기준 `f4d974e..e503203`, S1 구현 `05e2dfc`, [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L328), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4](../../03_design_artifacts/interface_contract.md#L1755), [EV-140](../verification_evidence.md#ev-140)·[EV-159](../verification_evidence.md#ev-159) |
-| 종합 판정 | 최초~9차 재확인 **Conditional** |
-| 상태 | **In Progress** — 9차 재확인에서 RV-364 조치 확인, RV-365의 시험 기한 후속 RV-366 Open |
+| 종합 판정 | 최초~9차 재확인 **Conditional** · 10차 재확인 **Pass** |
+| 상태 | **Resolved** — RV-366 조치 확인, 신규 지적 0건. 최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -629,3 +629,27 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 | RV-366 | 수용 | 보류 해제 시점을 시험 시작이 아니라 **재시도 진입을 관측한 시각**부터 잰다(기한 30 ms + 10 ms). 호출자는 첫 시도가 실패하기 전에 기한을 정하므로, 이 시점은 호출 스레드가 아무리 늦게 시작해도 호출자의 기한 뒤다 | `a_lock_got_after_the_deadline_admits_nothing`(두 Rust 통과). 돌연변이: 획득 뒤 기한 확인 제거 → 검출 |
 
 로컬(`a84d306`): 스위치 시험 두 Rust 각 40 Pass, 두 Rust 워크스페이스 각 **959 Pass**·5 ignored(`--no-fail-fast`), `-p dot-logger --all-features --lib` 10회 반복 통과, Clippy(워크스페이스 all-features 1.96.0, `-p dot-logger` `remote` 1.85.0) 0. 시험 한 개만 바뀌어 feature 행렬은 다시 돌리지 않았다(직전 `84f310a` 23/23).
+
+## 14. 10차 재확인 (2026-12-08)
+
+**Pass.** `task-052-s1-ci-fix`의 `4c096aa..e137bc3`에서 잠금 재시도 시험 하나의 변경을 확인했다. 재시도 신호를 본 뒤부터 보류 해제까지 기다리므로 호출 스레드가 늦게 시작해도 보류가 실제 호출 기한 전에 풀리지 않는다. 신규 차단 지적은 **P1 0건 · P2 0건 · P3 0건**이다.
+
+| ID | 중요도 | 판정 | 재확인 근거 |
+|---|---|---|---|
+| RV-366 | P2 | 조치 확인 | 호출 시작을 120 ms 늦췄던 9차 재현 순서가 통과했다. 늦은 잠금 획득을 확인하는 단언은 그대로이며, 기한 검사를 제거한 대조 실행은 그 단언에서 실패했다. |
+
+`set_into`는 잠금을 시도하기 전에 실제 시계에서 30 ms 뒤를 기한으로 정한다. 시험 스레드의 `seen`은 첫 잠금 획득 실패 후 호출자가 재시도 횟수를 올린 다음에 읽은 값이다. 호출자의 시작 시각을 `t0`로 두면 `t0 ≤ seen`이고, 잠금을 푼 뒤 보류를 해제하는 시각은 `seen + 40 ms` 이후다. 따라서 관측에 성공해 보류를 해제하는 모든 실행에서 실제 기한 `t0 + 30 ms`보다 늦다. 선점이 추가되면 해제 시점은 더 늦어진다. `late_locks = 1`, 큐 비어 있음, 다음 ID 1은 실제 재획득 경로와 미입장을 함께 확인한다. [호출자 기한 계산](../../../crates/dot-logger/src/logger/switch.rs#L795), [재시도 신호](../../../crates/dot-logger/src/logger/switch.rs#L843), [보류 해제 및 단언](../../../crates/dot-logger/src/logger/switch_tests.rs#L1224)
+
+### 후속 의견
+
+- 극단적인 선점으로 호출자가 첫 실패 뒤 이미 기한을 넘긴 경우에는 재시도 신호 자체가 없을 수 있다. 시험은 이 경우 관측 대기 상한에서, 보류 훅은 미해제 시 기존 10초 상한에서 끝난다. 이는 관측 뒤 보류가 기한 전에 풀리던 RV-366과 별개의 시험 스케줄 한계다. 기존에 로그가 남지 않은 워크스페이스 간헐 실패의 시험 이름도 미확인이다. [재시도 전 기한 검사](../../../crates/dot-logger/src/logger/switch.rs#L274), [보류 훅](../../../crates/dot-logger/src/logger/switch.rs#L848), [과거 검증 기록](../verification_evidence.md#ev-159)
+
+### 독립 검증
+
+| 실행 | 결과 |
+|---|---|
+| `cargo +1.96.0 test -q -p dot-logger --features remote --lib --locked switch` · `cargo +1.85.0 test -q -p dot-logger --features remote --lib --locked switch` | Linux에서 각 40개 통과 |
+| `rustc +1.96.0 --edition=2024 --test`로 고정 커밋 복사본의 시험 실행 | 시작 지연 120 ms를 재현한 실행은 통과했다. 같은 실행에서 획득 직후 기한 검사를 제거하자 `late_locks = 0`으로 실패했다. |
+| `cargo fmt --check` · `git diff --check 4c096aa..e137bc3` | 통과 |
+
+**미확인** 이번 시험 변경을 포함한 macOS·Windows CI. 22:43 KST 조회에서 직전 코드 `0e7b4db`의 macOS contracts 두 건은 실행 중이고 macOS exchange 쓰기는 취소 상태였다. [직전 브랜치 CI run 48067238165](https://github.com/lim8603/dot-logger/actions/runs/48067238165), [개발 검증 EV-159](../verification_evidence.md#ev-159)

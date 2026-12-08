@@ -426,3 +426,5 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 로컬(`66087ad`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **956 Pass**·5 ignored(새 시험 `a_late_ok_is_counted` 전, 20:43~20:58 KST), feature 행렬 23/23, 통합 가드 52/60. 그 뒤 `a_late_ok_is_counted`를 더해 스위치 시험 두 Rust 각 38 Pass, Clippy(워크스페이스 all-features 1.96.0, `-p dot-logger` `remote` 1.85.0) 0. 400회 연속(Linux) p50 1.064 ms·p99 1.075 ms·최대 1.178 ms, 늦은 반환 0.
 
 **미확인:** macOS·Windows에서 새 시험들의 여유와 호출 시간 — 브랜치 CI로 확인한다.
+
+**브랜치 CI 추가(2026-12-08 21:1x KST):** run `48051466570`(`11a21b9`)에서 macOS contracts 두 개(1.85.0·1.96.0)가 **실패**했다. 원인: 당시 `late_wakeups_are_counted_and_do_not_add_up`의 고정 상한(30 ms 주입, 91 ms)을 macOS 러너의 늦은 깨어남이 넘었다(91.4 ms·106.7 ms). RV-357 지적이 실제로 나타난 것이다. 나머지 작업은 새 run 때문에 취소됐다. 5차 조치판(60 ms·121 ms)도 같은 위험이 있어 고정 상한을 버렸다. 시험 전용으로 재확인 한 번의 실제 길이를 재고(`Hooks::longest_recheck`), 「초과 ≤ 가장 긴 재확인 + 20 ms, 주입 100 ms」를 단언한다. 합산 돌연변이·계수 끊기 돌연변이 모두 검출.

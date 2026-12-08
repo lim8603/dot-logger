@@ -354,3 +354,16 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 | `rustc +1.96.0 --edition=2024`에 `--wrap=clock_nanosleep`·`--wrap=clock_gettime` 링크 옵션을 붙여 임시 검증 프로그램 빌드·실행 | 저장소 밖에서 `152759b`의 `switch.rs`·`sync.rs`·`budget::later`를 실행해 RV-351·352를 재현했다. |
 
 **미확인** macOS·Windows의 현재 호출 시간·할당 실측, 전체 feature 행렬 및 돌연변이 개별 재실행. 20:11 KST에 `gh run view 48046527926`으로 `152759b`의 통합 표면·audit·macOS exchange 읽기/쓰기 성공을 확인했다. macOS contracts는 Rust 1.85.0이 실행 중, 1.96.0이 대기 중이었다. [브랜치 CI run 48046527926](https://github.com/lim8603/dot-logger/actions/runs/48046527926), [개발 검증 EV-159](../verification_evidence.md#ev-159)
+
+### 처리담당 (개발 세션) — 4차 재확인 조치 (2026-12-08)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-351 | 수용(문서·시험으로 동작 고정) | 유예 시점 결과로 되돌리지 않고 **마지막으로 본 셀 상태를 반환한다**고 정했다. 근거: 효과는 CAS 한 번으로 이미 확정됐고 `Applied`가 더 정확한 정보다. `Committed`를 돌려주면 이미 적용된 변경을 미확인으로 보고하게 된다. rustdoc·API §25.4의 「결과는 기한 안에 정해지고 전달만 늦다」를 「효과는 CAS로 정해지고, 반환값은 마지막으로 본 상태 — 유예 뒤 깨어난 호출자는 `Ok`를 받을 수 있다」로 고쳤다 | `a_caller_waking_after_its_grace_returns_what_it_finds`(유예가 끝난 셀이 `Applied` → `Ok`·경계 채움) |
+| RV-352 | 수용 | 시험 전용 `Hooks::oversleep`(재확인마다 추가 sleep)으로 실제 늦은 반환을 만든다. 약한 `a_return_after_the_grace_is_counted`는 삭제했다. 시계 표본은 이미 반환 직전 마지막 단계다. 그 뒤 호출자 코드로 돌아가는 동안의 지연은 함수 안에서 잴 수 없으므로, 측정 지점과 포함 범위(호출 안의 모든 지연 — sleep 깨어남·선점·큐 잠금 대기)를 rustdoc·API에 적었다. `Committed`의 「수 µs」 일반화는 지웠다 | `late_wakeups_are_counted_and_do_not_add_up`(재확인마다 +30 ms: 계수 정확히 1, 초과 < 30 ms + 1 ms + 60 ms — 합산이면 약 150 ms. 다음 호출은 제 상한 안, 계수 불변). 돌연변이: 계수 연결 끊기 → 검출, 기한을 요청 sleep 합으로 재는 합산 구현 → 검출 |
+| RV-353 | 수용(코드) | **host는 호출자가 쥘 수 있는 잠금을 기다리지 않는다:** `serve`·`step`의 큐, 꺼낸 명령의 처리 중 자리, 종결 뒤 이력을 모두 `try_lock`으로 잡는다. 잡혀 있으면 그 턴의 스위치 처리를 건너뛰고 분배는 계속한다. 처리 중 자리를 못 잡으면 명령을 큐 앞에 되돌리고, 이력을 못 잡으면 처리 중 자리에 둔 채 다음 턴에 옮긴다(`relocate`, 중복 삽입 방지 표시 `relocated`). 어느 경우든 조회에서 빠지지 않는다. 제출 중 큐 잠금을 쥐고 멈춘 호출자가 다른 호출자에게 주는 영향(자기 기한에 `Timeout`, 미적용)은 API에 따로 적었다 | `the_host_does_not_wait_for_a_lock_a_caller_holds`(큐 잠금 — `serve`·`step` 즉시 반환, 처리 중 잠금 — 큐에 남음, 빈 자리 확인 뒤 꺼내기 직전에 처리 중 잠금을 잡는 경합 — 새 훅 `At::BeforeTake`, 이력 잠금 — 정산 뒤 처리 중 자리에 남았다가 다음 턴에 이관·`Applied` 조회). 돌연변이: `serve` 큐·처리 중·이력 각각 대기 잠금으로 되돌리기 → 모두 검출(처리 중은 처음에 시험이 그 자리에 닿지 않아 통과했고, 훅을 넣어 검출되게 했다) |
+| RV-354 | 수용 | CHANGELOG `switch_status` 반환형 `Result<SwitchStatus, SwitchError>`, rustdoc·API: `id`는 같은 logger의 것(다른 logger ID는 다른 명령을 가리킬 수 있음), 네트워크 출력이 없으면 모든 ID가 `Ok(Unknown)`이고 버퍼를 검사하지 않음, `set_output_enabled` 첫 문장(경계는 영수증이 아니라 버퍼), `Committed` 설명(host가 먼저 끝나면 epoch 게시 뒤였으면 `Applied`, 아니면 `HostFailed`). MS-013 §5.6·ADR-019 결정 1에 API §25.4를 가리키는 갱신 주석 | 문서 대조 |
+
+로컬(`534b141`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **954 Pass**·5 ignored(약한 시험 −1, 새 시험 +3), feature 행렬 23/23(20:20~20:33 KST), 통합 가드 52/60 Pass(표면 변경 없음). 400회 연속 정상 호출(Linux) p50 1.065 ms·p99 1.197 ms·최대 1.226 ms, 처음·마지막 100회 p50 1.065·1.064 ms, 늦은 반환 0.
+
+**미확인:** macOS·Windows의 호출 시간 분포와 새 시험의 시간 여유 — 브랜치 CI로 확인한다.

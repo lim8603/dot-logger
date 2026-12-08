@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-07 / Codex |
 | 대상 | [요청서](REV-092_REQUEST.md), 로컬 `main` 기준 `f4d974e..e503203`, S1 구현 `05e2dfc`, [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L328), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4](../../03_design_artifacts/interface_contract.md#L1755), [EV-140](../verification_evidence.md#ev-140)·[EV-159](../verification_evidence.md#ev-159) |
-| 종합 판정 | 최초~6차 재확인 **Conditional** |
-| 상태 | **In Progress** — 6차 재확인에서 RV-355·356 조치 확인, 신규 RV-358~360 Open |
+| 종합 판정 | 최초~7차 재확인 **Conditional** |
+| 상태 | **In Progress** — 7차 재확인에서 RV-358·359 조치 확인, 신규 RV-361~363 Open |
 
 ## 1. 요약정리
 
@@ -485,3 +485,47 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 로컬(`e708a10`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **958 Pass**·5 ignored, feature 행렬 23/23(21:16~21:28 KST), 통합 가드 52/60. 400회 연속(Linux) p50 1.065 ms·p99 1.149 ms·최대 1.204 ms, 늦은 반환 0.
 
 **브랜치 CI run `48056050992`(`c5477be`):** Windows 1.85.0 shard 1이 **실패**했다. 원인은 러너의 링커 내부 오류(`link.exe` `LNK1000`, 종료 코드 `0xc0000006` 페이지 입출력 오류)이고, 의존 crate(`syn`·`yoke-derive` 등) 빌드 중에 났다. 시험은 실행되지 않았다. 코드와 무관한 러너 장애로 보이며, 다음 run에서 다시 빌드된다.
+
+## 11. 7차 재확인 (2026-12-08)
+
+**Conditional.** `task-052-s1-ci-fix`의 `99e8623..fa09b2a`(코드 `e708a10`)에서 기한 뒤 큐 잠금을 얻은 요청이 명령과 ID를 만들지 않는 것을 확인했다. 마지막 관측값과 지연 계측 표본의 구분도 반영됐다. 새 시험 두 곳의 실행 순서가 스케줄러에 의존하며, 공개 문구에 이전 기한 설명이 남아 있다. 신규 **P1 0건 · P2 2건 · P3 1건**이다.
+
+| ID | 중요도 | 판정 | 재확인 근거 |
+|---|---|---|---|
+| RV-336~357 | 기존 | 조치 유지 | 제품의 큐·이력 이관, 호스트 잠금 대기 제거, 피해 없는 취소 및 반환 유형 회귀가 두 Rust에서 통과했다. |
+| RV-358 | P2 | 관측·계측 경계 조치 확인 | MS-013과 API는 마지막 셀 읽기, 호출 안 마지막 시계 표본, 그 뒤 실제 복귀를 구분한다. 늦은 `Ok`와 `Committed` 사례를 독립 재실행했다. 공개 설명의 남은 문구는 RV-363 참조. |
+| RV-359 | P2 | 제품 조치 확인 | 정상·poisoned 잠금 획득에 동일하게 기한 검사를 적용한다. 기한 뒤 재시도는 `Timeout`, 빈 큐, 다음 ID 1을 확인했다. 시험의 실행 순서는 RV-362 참조. |
+| RV-360 | P2 | 여러 재확인 검증 추가 · 시험 순서 후속 | 통과한 실행에는 재확인 ≥ 3이라는 조건이 있으며 그 실행의 상한을 검증한다. 시계가 가속되는 동안 host가 커밋할 순서를 보장하지 않는다(RV-361). |
+| RV-361 | P2 | 신규 · Open | 가상 시계가 host의 첫 커밋보다 빨리 기한에 도달할 수 있어 합산 시험이 스케줄링만으로 `Timeout`이 된다. |
+| RV-362 | P2 | 신규 · Open | 잠금 재시도 시험이 첫 실패를 기다리지 않는다. 두 무작위 경합 시험도 제출 오류의 실제 종류를 확인하지 않는다. |
+| RV-363 | P3 | 신규 · Open | API의 기한 안 결과 확정 문구와 이전 0 기한 동작 설명을 실제 동작에 맞춘다. |
+
+### 입장 경로·시계·호스트 진행 확인
+
+- `submit`에서 큐나 ID를 바꾸기 전 유일한 입장 함수인 `lock_until`이 잠금 획득 직후 시계를 검사한다. 첫 시도·후속 시도·poisoned guard 모두 검사를 거친다. 잠금 실패 뒤 기한이 끝나는 경로도 이전처럼 명령 없이 반환한다. 잠금 획득 검사를 통과한 순간을 입장 판정으로 보면 이후 큐 삽입은 그 승인된 요청의 기록이다. 제품 설정의 독립 검증에서 기한 30 ms인 첫 실패 뒤 60 ms에 큐 잠금을 풀었더니 `Timeout`, 빈 큐, 다음 ID 1이었다. 자유로운 큐에서도 0 기한은 `Timeout`으로 끝나고 ID를 쓰지 않았다. [입장 검사](../../../crates/dot-logger/src/logger/switch.rs#L274), [큐와 ID](../../../crates/dot-logger/src/logger/switch.rs#L823), [API 명령 경로](../../03_design_artifacts/interface_contract.md#L1776)
+- 제품의 `caller_now`는 `Instant::now()`다. 시험 시계 앞당김과 횟수·최장 재확인 기록은 `cfg(test)` 안에 있다. 시험 시작 때 `ahead = 0`이므로 실시간 `base`에서 셀 기한을 표현하는 방식과 첫 제출 기한은 일치한다. 다음 호출 전에도 `skew`·`ahead`를 0으로 되돌린다. 첫 명령이 이미 커밋됐다면, ≥ 3 재확인은 한 번만 주입한 경우의 우연한 통과를 막는다. 독립 기준인 원래 기한과 최대 단일 재확인으로 상한을 정하므로 정상 스케줄에서 여러 100 ms를 더하는 계산과 한 번의 초과를 가른다. 공유된 시험용 시계에 대한 여러 동시 호출의 격리는 시험 범위에 없다. [시계 정의](../../../crates/dot-logger/src/logger/switch.rs#L496), [기한·계측](../../../crates/dot-logger/src/logger/switch.rs#L780), [대기 주입](../../../crates/dot-logger/src/logger/switch.rs#L931), [합산 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1033)
+- 스위치 처리 중 host의 큐·처리 중·이력 접근은 계속 `try_lock`이다. 이번 추가 대기 지점은 호출자의 큐 잠금 재시도에만 있다. 검토한 경로에서 관리 호출자의 스케줄이 분배를 멈추게 하거나 보고 없이 새 명령을 버리는 동작은 발견하지 못했다. [분배 뒤 호출](../../../crates/dot-logger/src/logger/host.rs#L707), [host 처리](../../../crates/dot-logger/src/logger/switch.rs#L618), [호출자 재시도](../../../crates/dot-logger/src/logger/switch.rs#L823)
+
+### RV-361 신규 — 가상 시계 시험에서 host 커밋의 순서를 보장하지 않는다
+
+**[리뷰어]** 시험은 host 스레드를 띄우고 바로 `set(200 ms)`를 실행한다. host의 기한 검사는 실제 시간이고, 호출자는 첫 재확인부터 100 ms씩 앞서 간다. host의 시작이나 첫 턴이 밀리면 호출자는 실제로 약 두 번의 sleep만 지난 뒤 기한이 찬 `Pending`을 보고 취소한다. 고정 커밋을 임시 시험에서 실행해 host의 첫 턴을 두 번째 재확인 뒤로 미루자 약 2.135 ms에 `Timeout`이 반환됐다. 시험이 기대하는 `Committed`는 나오지 않았다. 또한 실제 sleep 둘의 합이 100 ms를 넘으면 커밋된 경로도 3회보다 먼저 유예에 닿을 수 있다. 합산 검증의 시작점을 host 커밋 뒤로 맞추고, 최소 재확인 횟수와 OS 실제 지연의 상한을 시험 입력에서 분리한다. [가상 시계 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1033), [취소·재확인](../../../crates/dot-logger/src/logger/switch.rs#L887)
+
+### RV-362 신규 — 입장 시험이 의도한 잠금 실패와 반환 오류를 확인하지 않는다
+
+**[리뷰어]** `a_lock_got_after_the_deadline_admits_nothing`은 스레드를 띄운 뒤 10 ms만 자고 잠금을 푼다. 호출자가 그 뒤 처음 실행되면 자체 기한은 그때부터 시작하고 정상 입장한다. 고정 커밋의 임시 재현에서 잠금을 푼 다음 호출자를 실행시키자 `Timeout`과 함께 큐 길이 1, 다음 ID 2가 관측됐다. 기존 단언은 올바른 실행을 실패 처리한다. 첫 `try_lock` 실패 뒤 기한이 지나 재시도 전에 종료한 실행은 반대로 재획득 경로를 거치지 않고도 시험을 통과할 수 있다. 첫 실패와 재시도 순서를 장벽으로 확인한다. 두 무작위 경합 시험은 입장에 성공한 셀의 결과와 효과 검사를 그대로 수행하고, 결정적 CAS 승패 시험도 남아 있다. 다만 새 `let Ok(cell) ... else`는 모든 입장 오류를 `Timeout`으로 센다. `Busy` 등 예상 밖 오류를 실패 처리해야 제출 경로의 검출력을 유지한다. [잠금 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1208), [경합 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L262), [결정적 경합](../../../crates/dot-logger/src/logger/switch_tests.rs#L345)
+
+### RV-363 신규 — 공개 기한 설명과 0 기한 변경 기록을 맞춘다
+
+**[리뷰어]** API §25.4 첫 문장은 여전히 「결과는 기한 … 안에 정해진다」고 하고 바로 뒤에서 기한 뒤 커밋과 마지막 관측값 반환을 허용한다. 기한은 재확인·취소·유예의 기준이며 모든 결과 확정 시각의 상한으로 읽히지 않아야 한다. 또 개발 조치 표는 이전 코드에서도 0 기한이면 host의 ④가 바로 취소해 호출자 결과가 같았다고 설명한다. 이전 `99e8623`에서 0 기한으로 셀을 제출하고 host의 같은 상태 응답 ②가 먼저 이기면 `Ok(changed: false)`가 나오는 순서를 재현했다. 새 코드의 0 기한은 문서대로 `Timeout`이며 미제출이다. 변경 이력을 그 차이에 맞추고, 공개 함수의 0 기한 의미를 예시나 전용 단언으로 고정한다. [API §25.4](../../03_design_artifacts/interface_contract.md#L1763), [결과표](../../04_implementation/milestones/MS-013.md#L334), [새 입장 검사](../../../crates/dot-logger/src/logger/switch.rs#L274)
+
+### 독립 검증
+
+| 실행 | 결과 |
+|---|---|
+| `cargo +1.96.0 test -q -p dot-logger --features remote --lib --locked switch` · `cargo +1.85.0 test -q -p dot-logger --features remote --lib --locked switch` | Linux에서 각 39개 통과 |
+| `cargo +1.96.0 test -q -p dot-logger --features remote --lib --locked logger::tests` | 41개 통과 |
+| `cargo +1.85.0 clippy -p dot-logger --features remote --all-targets --locked -- -D warnings` · `cargo fmt --check` · `git diff --check 99e8623..fa09b2a` | 통과 |
+| `rustc +1.96.0 --edition=2024 --test`로 고정 커밋의 스위치를 쓰는 임시 시험 빌드·실행 | 5개 통과. `fa09b2a`의 시계·잠금 시험 실행 순서, `99e8623`과 `fa09b2a`의 0 기한 차이를 확인했다. |
+| `rustc +1.96.0 --edition=2024`, 링크 옵션 `--wrap=clock_nanosleep`·`--wrap=clock_gettime`로 제품 설정 임시 프로그램 빌드·실행 | `fa09b2a`로 마지막 상태·표본 경계를 재확인했다. 기한 뒤에 얻은 큐 잠금으로 ID를 발급하지 않았다. |
+
+**미확인** macOS·Windows 새 시험 실행 및 시간 여유, 전체 feature 행렬과 돌연변이 개별 재실행. 21:36 KST에 브랜치 CI의 통합 표면·audit 성공과 macOS contracts 두 건 대기 상태를 확인했다. [브랜치 CI run 48060651992](https://github.com/lim8603/dot-logger/actions/runs/48060651992), [개발 검증 EV-159](../verification_evidence.md#ev-159)

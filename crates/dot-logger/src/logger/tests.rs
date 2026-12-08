@@ -1227,6 +1227,7 @@ fn a_network_failure_while_finishing_is_reported() {
             4,
             4096,
             Duration::from_secs(10),
+            false,
         )
         .unwrap();
     let blob = logger.channel::<[u8]>("blob").unwrap();
@@ -1777,4 +1778,111 @@ fn after_an_io_failure_new_commands_are_closing_and_a_committed_one_applies() {
     );
     assert_eq!(logger.output_state("n").unwrap().epoch, 1);
     drop(logger);
+}
+
+/// TASK-052 S2: a change's marker goes through the real ring and network
+/// thread to a marker stream: in its place among the records (an OFF
+/// marker after the last record copied before it, an ON marker before the
+/// first after it), with the receipt's epoch, time and boundary. A stream
+/// joining later starts from the ring position (MS-013 §5.6).
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_switch_marker_reaches_a_marker_stream_in_its_place() {
+    use crate::adapters::remote::{Event, OverflowPolicy, Subscription, SubscriptionFilter};
+    /// `Ok((epoch, enabled, at_ns, boundary))` for a marker, `Err(first
+    /// payload byte)` for a record; waits for the network thread.
+    fn take(s: &Subscription) -> Result<(u64, bool, u64, Vec<u64>), u8> {
+        let begun = Instant::now();
+        loop {
+            match s.next(std::task::Waker::noop()).unwrap() {
+                Some(Event::Marker { values, .. }) => {
+                    return Ok((
+                        values.epoch,
+                        values.enabled,
+                        values.at_ns,
+                        values.boundary.to_vec(),
+                    ));
+                }
+                Some(Event::Chunk(c)) => return Err(c.data[0]),
+                Some(_) => {}
+                None => {
+                    assert!(begun.elapsed() < Duration::from_secs(10), "nothing came");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+    }
+    let logger = switched(true, None);
+    let hub = logger.shared.listener_hub.get().unwrap().clone();
+    let join = || {
+        hub.subscribe(
+            "127.0.0.1:9".parse().unwrap(),
+            SubscriptionFilter {
+                channel: None,
+                minimum_level: crate::capture::Level::Trace,
+                originals: true,
+                overflow: OverflowPolicy::Gap,
+            },
+            16,
+            4096,
+            Duration::from_secs(10),
+            true,
+        )
+        .unwrap()
+    };
+    let stream = join();
+    let producers = logger.output_state("n").unwrap().producers;
+    assert_eq!(
+        take(&stream),
+        Ok((0, true, 0, vec![0; producers])),
+        "start state"
+    );
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("control").unwrap();
+    let mut log = |byte: u8| {
+        while writer.try_log(blob, &[byte; 4][..]).is_err() {
+            std::thread::yield_now();
+        }
+    };
+    // The cutoff is the dispatcher's copy (MS-013 §5.6): record 1 is seen
+    // copied before the switch, so it is on the ON side for sure.
+    log(1);
+    assert_eq!(take(&stream), Err(1));
+    let mut off_boundary = vec![0; producers];
+    let off = logger
+        .set_output_enabled("n", false, Duration::from_secs(5), &mut off_boundary)
+        .unwrap();
+    log(2);
+    // Dispatched while off: not copied (and not after the ON below).
+    until_health(&logger, "record 2 off", |h| {
+        h.network.as_ref().unwrap().observed.switched_off.records == 1
+    });
+    // The stream's one control place: the OFF marker goes out before the
+    // next change, or the stream ends with `MarkerOverflow`.
+    assert_eq!(
+        take(&stream),
+        Ok((1, false, off.at_ns, off_boundary)),
+        "the OFF marker, after record 1"
+    );
+    let mut on_boundary = vec![0; producers];
+    let on = logger
+        .set_output_enabled("n", true, Duration::from_secs(5), &mut on_boundary)
+        .unwrap();
+    log(3);
+    assert_eq!(
+        take(&stream),
+        Ok((2, true, on.at_ns, on_boundary.clone())),
+        "the ON marker, before record 3"
+    );
+    assert_eq!(take(&stream), Err(3), "record 2 was logged while off");
+    let late = join();
+    assert_eq!(
+        take(&late),
+        Ok((2, true, on.at_ns, on_boundary)),
+        "a later stream starts from the ring position"
+    );
+    drop(writer);
+    drop((stream, late));
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
 }

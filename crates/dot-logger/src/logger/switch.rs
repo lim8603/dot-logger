@@ -315,6 +315,10 @@ pub(crate) trait Target {
     fn cursors(&self, out: &mut [u64]);
     /// The ring's control area has room for one switch marker (③).
     fn marker_room(&self) -> bool;
+    /// Put the change's marker in the ring after the records copied so far
+    /// (⑥, MS-013 §5.6 「링 안 순서」). Called after `set_enabled` with the
+    /// boundary `cursors` wrote, room checked at ③.
+    fn mark(&mut self, epoch: u64, enabled: bool, at_ns: u64, boundary: &[u64]);
 }
 
 /// What the host reads anew for each command (RV-339).
@@ -716,14 +720,18 @@ impl Switch {
                 if cell.cas(pending, word(COMMITTED, e)) {
                     #[cfg(test)]
                     self.hook(At::AfterCommit);
-                    // ⑥ observe state, (S2: marker), receipt, then the
+                    // ⑥ observe state, receipt, marker, then the
                     // epoch and state together as the last step. The receipt
                     // time is when the change takes effect, read here, not
                     // the decision time above (RV-339).
                     let (_, applied_ns) = (now.clock)();
                     let enabled = cell.enabled();
                     target.set_enabled(enabled);
-                    cell.write_receipt(e, true, applied_ns, target, &mut lock(&self.scratch));
+                    let mut scratch = lock(&self.scratch);
+                    cell.write_receipt(e, true, applied_ns, target, &mut scratch);
+                    // The marker carries the receipt's boundary (S2).
+                    target.mark(e, enabled, applied_ns, &scratch);
+                    drop(scratch);
                     #[cfg(test)]
                     self.hook(At::BeforeEpoch);
                     self.published.store(pack(e, enabled), Ordering::Release);

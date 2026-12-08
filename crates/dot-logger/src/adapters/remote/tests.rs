@@ -98,6 +98,7 @@ fn bounded_gap_ack_generation_and_filtering_are_explicit() {
             2,
             8192,
             Duration::from_secs(2),
+            false,
         )
         .unwrap();
     let first = hub
@@ -142,7 +143,7 @@ fn bounded_gap_ack_generation_and_filtering_are_explicit() {
     let mut filtered = filter(OverflowPolicy::Gap);
     filtered.originals = false;
     let other = hub
-        .subscribe(peer, filtered, 1, 8192, Duration::from_secs(2))
+        .subscribe(peer, filtered, 1, 8192, Duration::from_secs(2), false)
         .unwrap();
     assert!(matches!(
         hub.offer(other.id, record(4, 3), &[1, 2, 3], true, 0),
@@ -163,6 +164,7 @@ fn disconnect_overflow_is_local_and_fragmented_records_need_final_ack() {
             1,
             8192,
             Duration::from_secs(2),
+            false,
         )
         .unwrap();
     let fast = hub
@@ -172,6 +174,7 @@ fn disconnect_overflow_is_local_and_fragmented_records_need_final_ack() {
             1,
             8192,
             Duration::from_secs(2),
+            false,
         )
         .unwrap();
     let a = hub
@@ -194,6 +197,7 @@ fn disconnect_overflow_is_local_and_fragmented_records_need_final_ack() {
             1,
             8 * 1024 * 1024,
             Duration::from_secs(2),
+            false,
         )
         .unwrap();
     let payload = vec![7; MAX_CHUNK_BYTES + 1];
@@ -1318,12 +1322,12 @@ fn subscription_channel_and_minimum_level_exclude_non_matching_records() {
     warn_on_7.channel = Some(7);
     warn_on_7.minimum_level = Level::Warn;
     let narrow = hub
-        .subscribe(peer, warn_on_7, 2, 8192, Duration::from_secs(2))
+        .subscribe(peer, warn_on_7, 2, 8192, Duration::from_secs(2), false)
         .unwrap();
     let mut any_on_8 = filter(OverflowPolicy::Gap);
     any_on_8.channel = Some(8);
     let other = hub
-        .subscribe(peer, any_on_8, 2, 8192, Duration::from_secs(2))
+        .subscribe(peer, any_on_8, 2, 8192, Duration::from_secs(2), false)
         .unwrap();
     let at = |seq, channel, level| {
         let mut r = record(seq, 1);

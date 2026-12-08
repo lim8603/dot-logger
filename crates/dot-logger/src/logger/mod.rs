@@ -1231,11 +1231,16 @@ impl LoggerBuilder {
                     ),
                 };
                 let mut reserve = limits.reservation().map_err(StartError::Remote)?;
-                // The network output's hub also keeps the accounting ledger.
+                // The network output's hub also keeps the accounting ledger
+                // and the switch markers' places (MS-013 §5.10).
                 if network.is_some() {
-                    reserve = crate::adapters::remote::RemoteHub::ledger_bytes(&limits)
-                        .ok()
-                        .and_then(|ledger| reserve.checked_add(ledger))
+                    let hub = crate::adapters::remote::RemoteHub::ledger_bytes(&limits).ok();
+                    let markers =
+                        crate::adapters::remote::RemoteHub::marker_bytes(&limits, quotas.len());
+                    reserve = hub
+                        .zip(markers)
+                        .and_then(|(ledger, markers)| ledger.checked_add(markers))
+                        .and_then(|extra| reserve.checked_add(extra))
                         .ok_or(StartError::InvalidBudget)?;
                 }
                 Some((limits, reserve))
@@ -1436,6 +1441,11 @@ impl LoggerBuilder {
                     session,
                     derived.cpus.clone(),
                     observed,
+                    // The switch's markers: one boundary per producer, from
+                    // the network output's start state (MS-013 §5.6).
+                    network_switch
+                        .as_ref()
+                        .map(|(_, enabled)| (plan.config().producers.len(), *enabled)),
                 )?;
                 let address = runtime.address;
                 running.runtime = Some(runtime);

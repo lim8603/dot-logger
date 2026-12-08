@@ -795,10 +795,14 @@ pub(crate) fn derive(
                 enabled: ring.enabled,
                 budget: QueryBudget::with_limit(0),
             };
-            // The ring, and the network thread's buffer for one record.
+            // The ring, and the network thread's buffer for one record or a
+            // switch marker's boundary (one `u64` per producer).
+            let item = crate::routing::marker_buffer_bytes(quotas.len())
+                .ok_or_else(overflow)?
+                .max(max_payload);
             external = external
-                .checked_add(observer_reservation(&config).ok_or_else(overflow)?)
-                .and_then(|n| n.checked_add(max_payload))
+                .checked_add(observer_reservation(&config, quotas.len()).ok_or_else(overflow)?)
+                .and_then(|n| n.checked_add(item))
                 .ok_or_else(overflow)?;
             // `start()` replaces this with the session's shared ledger.
             config.budget = QueryBudget::with_limit(external);

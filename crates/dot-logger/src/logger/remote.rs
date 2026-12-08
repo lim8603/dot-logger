@@ -290,7 +290,7 @@ mod imp {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use crate::routing::ObserverReader;
+    use crate::routing::{ObservedItem, ObserverReader};
 
     use super::super::health::Shared;
     use crate::adapters::remote::{
@@ -684,7 +684,20 @@ mod imp {
             let stopping = stop.load(Ordering::Acquire);
             let span = crate::profiling::span(crate::profiling::Section::NetworkItem);
             match reader.try_next(payload) {
-                Ok(Some(item)) => {
+                Ok(Some(ObservedItem::Marker(marker))) => {
+                    #[cfg(test)]
+                    if fault.load(Ordering::Acquire) {
+                        panic!("injected network output fault");
+                    }
+                    let boundary = &payload[..marker.producers * size_of::<u64>()];
+                    if let Err(e) =
+                        hub.take_marker(marker.epoch, marker.enabled, marker.at_ns, boundary, owed)
+                    {
+                        return ended(e);
+                    }
+                    drop(span);
+                }
+                Ok(Some(ObservedItem::Record(item))) => {
                     #[cfg(test)]
                     if fault.load(Ordering::Acquire) {
                         panic!("injected network output fault");
@@ -727,7 +740,8 @@ mod imp {
                     crate::profiling::add(crate::profiling::Counter::NetworkParks, 1);
                     std::thread::park_timeout(NETWORK_IDLE);
                 }
-                // The buffer fits the largest record (`budget::derive`).
+                // The buffer fits the largest record and a marker's boundary
+                // (`budget::derive`).
                 Err(_) => return Err(()),
             }
         }
@@ -762,10 +776,11 @@ mod imp {
             session: u128,
             cpus: Option<(Vec<usize>, Requirement)>,
             accounting: bool,
+            markers: Option<(usize, bool)>,
         ) -> Result<(Self, Option<bool>), StartError> {
             let subscriptions = limits.subscriptions;
             let (hub, inbox) = if accounting {
-                RemoteHub::accounting(ledger, limits)
+                RemoteHub::accounting(ledger, limits, markers)
             } else {
                 RemoteHub::new(ledger, limits)
             }

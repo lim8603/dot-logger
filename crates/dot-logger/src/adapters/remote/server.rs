@@ -421,6 +421,8 @@ impl tonic::server::ServerStreamingService<wire::SubscribeRequest> for Subscribe
                     r.records as usize,
                     usize::try_from(r.bytes).map_err(|_| status(RemoteError::Limit))?,
                     age,
+                    // The wire request field comes in TASK-052 S3.
+                    false,
                 )
                 .map_err(status)?;
             Ok(Response::new(SubscriptionStream {
@@ -485,6 +487,12 @@ impl Stream for SubscriptionStream {
                         kind: 2,
                         ..wire::Frame::default()
                     },
+                    // Only marker streams get these, and no stream asks for
+                    // markers before the wire field (TASK-052 S3).
+                    Event::Marker { .. } | Event::Heartbeat { .. } => {
+                        self.finished = true;
+                        return Poll::Ready(Some(Err(status(RemoteError::Unsupported))));
+                    }
                 })));
             }
             Err(e) => {

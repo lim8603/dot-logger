@@ -7,6 +7,9 @@ mod server;
 mod types;
 mod wire;
 pub use hub::{Command, CommandInbox, PendingAck, RemoteDelivery, RemoteHub};
+/// Hub stream events, for the facade's switch tests (TASK-052 S2).
+#[cfg(test)]
+pub(crate) use hub::{Event, Subscription};
 pub use receiver::{Reassembler, ReceivedRecord};
 pub use server::{REASON_KEY, RemoteServer};
 pub use types::*;

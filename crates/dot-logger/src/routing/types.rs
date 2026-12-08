@@ -143,6 +143,33 @@ pub struct ObservedRecord {
     pub original: bool,
 }
 
+/// One item read from the observer ring, in ring order (MS-013 §5.6).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ObservedItem {
+    /// A copied record; its payload is in the caller's buffer.
+    Record(ObservedRecord),
+    /// A transmit switch marker; its boundary is in the caller's buffer.
+    Marker(ObservedMarker),
+}
+
+/// A transmit switch marker: the change took effect between the records
+/// before it and the records after it in the ring.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct ObservedMarker {
+    /// Switch epoch after the change.
+    pub epoch: u64,
+    /// Copying is on after the change.
+    pub enabled: bool,
+    /// When it took effect, nanoseconds since the logger started.
+    pub at_ns: u64,
+    /// Producers: the caller's buffer holds `producers` little-endian `u64`
+    /// values, the lowest `accepted_seq` per producer (index =
+    /// `producer_id`) the change applies to.
+    pub producers: usize,
+}
+
 /// Observer ring read failure; the entry stays in the ring.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ObserverReadError {

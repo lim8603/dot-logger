@@ -456,7 +456,9 @@ fn run(
                 .max(p.raw.as_ref().map_or(0, |r| r.slot_bytes))
         })
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        // A switch marker's boundary: one `u64` per producer.
+        .max(config.plan.config().producers.len() * size_of::<u64>());
     let mut network =
         remote.network(router.take_observer(), largest, config.flags, config.origin)?;
     // A failed network output is sealed once its ledger is free (RV-270).
@@ -884,8 +886,13 @@ impl super::switch::Target for Switching<'_, '_, '_> {
         self.0.next_sequences(out);
     }
     fn marker_room(&self) -> bool {
-        // S2 counts the ring's control area (K = 4).
-        true
+        self.0.observer_marker_room()
+    }
+    fn mark(&mut self, epoch: u64, enabled: bool, at_ns: u64, boundary: &[u64]) {
+        // Room was checked at ③ in the same host turn, and only the host
+        // pushes markers, so this push lands.
+        let pushed = self.0.push_observer_marker(epoch, enabled, at_ns, boundary);
+        debug_assert!(pushed, "a marker without room");
     }
 }
 

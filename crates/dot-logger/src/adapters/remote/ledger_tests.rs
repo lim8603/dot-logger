@@ -1,11 +1,16 @@
 //! Network output accounting in the hub (MS-013 §5.4, TASK-050 S2).
 #![allow(clippy::unwrap_used)]
-use super::hub::{Event, Subscription};
+use super::hub::{EndCause, Event, Subscription};
 use super::ledger::{Copies, Snapshot};
 use super::*;
 use crate::routing::Volume;
 use crate::{capture::*, config::*, platform::*, query::QueryBudget};
-use std::{net::SocketAddr, sync::Arc, task::Waker, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    task::Waker,
+    time::{Duration, Instant},
+};
 
 fn limits(subscriptions: usize) -> RemoteLimits {
     RemoteLimits {
@@ -92,7 +97,7 @@ fn v(records: u64, bytes: u64) -> Volume {
 }
 fn hub(subscriptions: usize) -> (RemoteHub, CommandInbox, QueryBudget) {
     let b = budget();
-    let (hub, inbox) = RemoteHub::accounting(&b, limits(subscriptions)).unwrap();
+    let (hub, inbox) = RemoteHub::accounting(&b, limits(subscriptions), None).unwrap();
     (hub, inbox, b)
 }
 fn sub(hub: &RemoteHub, channel: Option<u32>, records: usize, bytes: usize) -> Arc<Subscription> {
@@ -102,6 +107,7 @@ fn sub(hub: &RemoteHub, channel: Option<u32>, records: usize, bytes: usize) -> A
         records,
         bytes,
         Duration::from_secs(5),
+        false,
     )
     .unwrap()
 }
@@ -395,7 +401,8 @@ fn sealing_at_every_step_counts_each_copy_exactly_once_and_freezes_the_counts() 
                 filter(None, OverflowPolicy::Gap),
                 1,
                 8,
-                Duration::from_secs(1)
+                Duration::from_secs(1),
+                false
             )
             .is_err()
         );
@@ -429,6 +436,7 @@ fn a_lapsed_lease_ends_the_stream_with_cut_and_unacked() {
             4,
             1 << 20,
             Duration::from_millis(20),
+            false,
         )
         .unwrap();
     item(&hub, 1, 7, &[1; 2]);
@@ -451,6 +459,7 @@ fn disconnect_overflow_counts_the_overflowing_copy_as_gap_and_cuts_the_queue() {
             1,
             1 << 20,
             Duration::from_secs(5),
+            false,
         )
         .unwrap();
     item(&hub, 1, 7, &[1; 2]);
@@ -489,7 +498,8 @@ fn ended_streams_keep_eight_details_and_the_rest_retire_into_the_totals() {
             filter(None, OverflowPolicy::Gap),
             1,
             8,
-            Duration::from_secs(1)
+            Duration::from_secs(1),
+            false
         ),
         Err(RemoteError::Limit)
     ));
@@ -525,7 +535,7 @@ fn a_legacy_hub_counts_nothing_and_reserves_no_ledger() {
     let (hub, _inbox) = RemoteHub::new(&b, limits(4)).unwrap();
     let legacy = b.used_bytes() - before;
     drop(hub);
-    let (counted, _inbox) = RemoteHub::accounting(&b, limits(4)).unwrap();
+    let (counted, _inbox) = RemoteHub::accounting(&b, limits(4), None).unwrap();
     assert_eq!(
         b.used_bytes() - before,
         legacy + RemoteHub::ledger_bytes(&limits(4)).unwrap()
@@ -760,6 +770,7 @@ fn lookups_never_drop_another_streams_last_handle() {
                     1,
                     1 << 20,
                     Duration::from_secs(5),
+                    false,
                 ) {
                     drop(s);
                 }
@@ -788,4 +799,257 @@ fn lookups_never_drop_another_streams_last_handle() {
             std::panic::resume_unwind(panic);
         }
     });
+}
+
+// ------------------------------------------- TASK-052 S2: switch markers
+
+/// Producers the marker tests use.
+const P: usize = 2;
+fn marker_hub(subscriptions: usize, enabled: bool) -> (RemoteHub, CommandInbox, QueryBudget) {
+    let b = budget();
+    let (hub, inbox) =
+        RemoteHub::accounting(&b, limits(subscriptions), Some((P, enabled))).unwrap();
+    (hub, inbox, b)
+}
+fn marker_sub(hub: &RemoteHub, records: usize, age: Duration) -> Arc<Subscription> {
+    hub.subscribe(
+        peer(),
+        filter(None, OverflowPolicy::Gap),
+        records,
+        2 * 1024 * 1024,
+        age,
+        true,
+    )
+    .unwrap()
+}
+fn le(boundary: [u64; P]) -> Vec<u8> {
+    boundary.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+/// The network thread took a marker: epoch, state, `at_ns = 10 × epoch`.
+fn take(hub: &RemoteHub, epoch: u64, enabled: bool, boundary: [u64; P]) {
+    let mut ids = [0u64; 8];
+    hub.take_marker(epoch, enabled, epoch * 10, &le(boundary), &mut ids)
+        .unwrap();
+}
+fn event(s: &Subscription) -> Event {
+    s.next(&waker()).unwrap().unwrap()
+}
+/// `(epoch, enabled, at_ns, boundary)` of a marker event.
+fn marker(e: Event) -> (u64, bool, u64, Vec<u64>) {
+    match e {
+        Event::Marker {
+            subscription,
+            values,
+        } => {
+            assert_ne!(subscription, 0, "a stream's own ID");
+            (
+                values.epoch,
+                values.enabled,
+                values.at_ns,
+                values.boundary.to_vec(),
+            )
+        }
+        _ => panic!("expected a marker"),
+    }
+}
+fn seq(e: Event) -> u64 {
+    match e {
+        Event::Chunk(c) => c.record.receipt.accepted_seq,
+        _ => panic!("expected a chunk"),
+    }
+}
+
+/// MS-013 §5.6 「구독 가입 fence」: a marker stream's first event is the
+/// switch state at the ring position the network thread reached — the last
+/// marker it took, or the start state — not the host's latest.
+#[test]
+fn a_marker_stream_starts_from_the_ring_position_state() {
+    let (hub, _inbox, _b) = marker_hub(2, false);
+    let early = marker_sub(&hub, 4, Duration::from_secs(5));
+    assert_eq!(
+        marker(event(&early)),
+        (0, false, 0, vec![0, 0]),
+        "start state"
+    );
+    take(&hub, 1, true, [5, 6]);
+    assert_eq!(marker(event(&early)), (1, true, 10, vec![5, 6]));
+    let late = marker_sub(&hub, 4, Duration::from_secs(5));
+    assert_eq!(
+        marker(event(&late)),
+        (1, true, 10, vec![5, 6]),
+        "joined after the marker: starts from it, gets it once"
+    );
+    assert!(late.next(&waker()).unwrap().is_none());
+}
+
+/// A marker keeps its place among the records: after the ones taken before
+/// it, before the ones taken after it (MS-013 §5.6 「링 안 순서」).
+#[test]
+fn markers_keep_their_place_among_records() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let s = marker_sub(&hub, 4, Duration::from_secs(5));
+    let _ = marker(event(&s));
+    item(&hub, 1, 7, &[1; 8]);
+    take(&hub, 1, false, [2, 1]);
+    item(&hub, 2, 7, &[2; 8]);
+    assert_eq!(seq(event(&s)), 1);
+    assert_eq!(marker(event(&s)).0, 1);
+    assert_eq!(seq(event(&s)), 2);
+}
+
+/// A marker never comes between the chunks of one record, and it closes an
+/// open gap first: the gap frame goes right before it (MS-013 §5.6 「구독
+/// 큐 순서」). Markers use no ACK window: a full window still lets one by.
+#[test]
+fn a_marker_never_splits_a_record_and_follows_the_gap_it_closes() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let chunked = marker_sub(&hub, 4, Duration::from_secs(5));
+    let _ = marker(event(&chunked));
+    let big = vec![9u8; 3 * MAX_CHUNK_BYTES];
+    item(&hub, 1, 7, &big);
+    take(&hub, 1, false, [2, 1]);
+    for offset in [0, MAX_CHUNK_BYTES, 2 * MAX_CHUNK_BYTES] {
+        match event(&chunked) {
+            Event::Chunk(c) => assert_eq!(c.offset, offset as u64),
+            _ => panic!("a marker between the chunks of one record"),
+        }
+    }
+    assert_eq!(marker(event(&chunked)).0, 1);
+
+    // Window of one record: 2 overflows into a gap, the marker closes it.
+    let narrow = marker_sub(&hub, 1, Duration::from_secs(5));
+    let _ = marker(event(&narrow));
+    item(&hub, 2, 7, &[2; 8]);
+    item(&hub, 3, 7, &[3; 8]);
+    take(&hub, 2, true, [4, 1]);
+    item(&hub, 4, 7, &[4; 8]);
+    assert_eq!(seq(event(&narrow)), 2);
+    match event(&narrow) {
+        Event::Gap { first, last, .. } => assert_eq!((first, last), (2, 2)),
+        _ => panic!("the open gap goes before the marker"),
+    }
+    assert_eq!(marker(event(&narrow)).0, 2, "the window was full");
+    match event(&narrow) {
+        Event::Gap { first, last, .. } => assert_eq!((first, last), (3, 3), "a new gap"),
+        _ => panic!("expected the gap after the marker"),
+    }
+    let s = hub.counts();
+    assert!(s.totals.is_conserved(), "{s:?}");
+}
+
+/// A second marker before the first was sent ends that stream with
+/// `MarkerOverflow` (MS-013 §5.6); its queued copies are cut, the counts
+/// stay conserved. A stream that sent the first marker in time goes on.
+#[test]
+fn a_second_marker_before_the_first_was_sent_ends_the_stream() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let slow = marker_sub(&hub, 4, Duration::from_secs(5));
+    let quick = marker_sub(&hub, 4, Duration::from_secs(5));
+    let _ = marker(event(&slow));
+    let _ = marker(event(&quick));
+    item(&hub, 1, 7, &[1; 8]);
+    take(&hub, 1, false, [2, 1]);
+    assert_eq!(seq(event(&quick)), 1);
+    assert_eq!(marker(event(&quick)).0, 1);
+    take(&hub, 2, true, [2, 1]);
+    assert_eq!(slow.ended_by(), Some(EndCause::MarkerOverflow));
+    assert_eq!(slow.next(&waker()).err(), Some(RemoteError::Gone));
+    assert_eq!(quick.ended_by(), None);
+    assert_eq!(marker(event(&quick)).0, 2);
+    let s = hub.counts();
+    let (ended, c) = per(&s, slow.id);
+    assert!(ended);
+    assert_eq!(c.cut, v(1, 8), "its queued record");
+    assert!(s.totals.is_conserved(), "{s:?}");
+}
+
+/// Streams that did not ask for markers get neither markers nor heartbeats.
+#[test]
+fn streams_without_markers_get_no_markers_or_heartbeats() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let plain = hub
+        .subscribe(
+            peer(),
+            filter(None, OverflowPolicy::Gap),
+            4,
+            1024,
+            Duration::from_millis(40),
+            false,
+        )
+        .unwrap();
+    item(&hub, 1, 7, &[1; 8]);
+    take(&hub, 1, false, [2, 1]);
+    item(&hub, 2, 7, &[2; 8]);
+    assert_eq!(seq(event(&plain)), 1);
+    assert_eq!(seq(event(&plain)), 2);
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(plain.next(&waker()).unwrap().is_none());
+    assert_eq!(plain.heartbeat_at(), None);
+}
+
+/// H3: a marker stream with nothing to send gets a heartbeat every half
+/// age; records and markers go first.
+#[test]
+fn an_idle_marker_stream_gets_a_heartbeat_every_half_age() {
+    let age = Duration::from_millis(60);
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let s = marker_sub(&hub, 4, age);
+    let _ = marker(event(&s));
+    let due = s.heartbeat_at().unwrap();
+    assert!(s.next(&waker()).unwrap().is_none(), "not due yet");
+    std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    item(&hub, 1, 7, &[1; 8]);
+    assert_eq!(seq(event(&s)), 1, "a record before the heartbeat");
+    let due = s.heartbeat_at().unwrap();
+    std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    match event(&s) {
+        Event::Heartbeat { subscription } => assert_eq!(subscription, s.id),
+        _ => panic!("expected a heartbeat"),
+    }
+    assert!(s.next(&waker()).unwrap().is_none(), "one per half age");
+}
+
+/// A hub without a switch has no markers: marker streams are refused.
+#[test]
+fn a_hub_without_a_switch_refuses_marker_streams() {
+    let (hub, _inbox, _b) = hub(2);
+    let refused = hub.subscribe(
+        peer(),
+        filter(None, OverflowPolicy::Gap),
+        4,
+        1024,
+        Duration::from_secs(5),
+        true,
+    );
+    assert_eq!(refused.err(), Some(RemoteError::Unsupported));
+    let mut ids = [0u64; 2];
+    assert_eq!(
+        hub.take_marker(1, true, 1, &le([1, 1]), &mut ids),
+        Err(RemoteError::Unsupported)
+    );
+}
+
+/// The network thread allocates nothing when it hands a marker to the hub
+/// and its streams (RV-300); the places were built at subscribe. The hub's
+/// reservation covers the places (MS-013 §5.10).
+#[test]
+fn taking_a_marker_allocates_nothing_and_its_places_are_reserved() {
+    let (hub, _inbox, b) = marker_hub(2, true);
+    let s = marker_sub(&hub, 4, Duration::from_secs(5));
+    let other = marker_sub(&hub, 4, Duration::from_secs(5));
+    let _ = (marker(event(&s)), marker(event(&other)));
+    let bytes = le([3, 4]);
+    let mut ids = [0u64; 8];
+    let (r, allocations) =
+        crate::test_alloc::allocations(|| hub.take_marker(1, false, 10, &bytes, &mut ids));
+    assert_eq!(r, Ok(()));
+    assert_eq!(allocations, 0);
+    assert_eq!(marker(event(&s)).3, vec![3, 4]);
+    // Reservation: the same limits with and without markers differ by the
+    // places (the ring-position marker and one per subscription).
+    let plain = budget();
+    let (without, _i) = RemoteHub::accounting(&plain, limits(2), None).unwrap();
+    let extra = RemoteHub::marker_bytes(&limits(2), P).unwrap();
+    assert_eq!(b.used_bytes(), plain.used_bytes() + extra);
+    drop(without);
 }

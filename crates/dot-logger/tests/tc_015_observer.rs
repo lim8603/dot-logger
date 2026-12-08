@@ -13,8 +13,8 @@ use dot_logger::loss::{Cause, Counters};
 use dot_logger::pool::RawRecordOutcome;
 use dot_logger::query::QueryBudget;
 use dot_logger::routing::{
-    DispatchOutcome, ObserverConfig, ObserverReadError, ObserverReader, Route, Router,
-    RoutingConfig, RoutingError, Volume,
+    DispatchOutcome, ObservedItem, ObserverConfig, ObserverReadError, ObserverReader, Route,
+    Router, RoutingConfig, RoutingError, Volume,
 };
 use std::time::{Duration, Instant};
 use support::{meta, routing, tracking};
@@ -82,11 +82,19 @@ fn raw(p: &mut dot_logger::capture::Producer<'_>, channel: u32, fill: u8) {
 fn drain(reader: &mut ObserverReader) -> Vec<(u32, Vec<u8>)> {
     let mut out = vec![];
     let mut buf = [0u8; RAW];
-    while let Some(entry) = reader.try_next(&mut buf).unwrap() {
+    while let Some(item) = reader.try_next(&mut buf).unwrap() {
+        let entry = record_of(item);
         assert_eq!(entry.len, entry.record.payload_len);
         out.push((entry.record.metadata.channel_id, buf[..entry.len].to_vec()));
     }
     out
+}
+/// The ring item as a record: these rings carry no switch markers.
+fn record_of(item: ObservedItem) -> dot_logger::routing::ObservedRecord {
+    match item {
+        ObservedItem::Record(r) => r,
+        other => panic!("not a record: {other:?}"),
+    }
 }
 fn loss_count(loss: &Counters<'_>, cause: Cause, channel: u32) -> u64 {
     (0..loss.len())
@@ -932,11 +940,11 @@ fn a_concurrent_reader_sees_ordered_intact_records_and_conserved_snapshots() {
                     assert!(c.is_conserved(), "{c:?}");
                     snapshots += 1;
                     match reader.try_next(&mut buf).unwrap() {
-                        Some(e) => check(e, &buf),
+                        Some(e) => check(record_of(e), &buf),
                         None if done.load(Ordering::Acquire) => {
                             // the last entries after `done` are checked alike
                             while let Some(e) = reader.try_next(&mut buf).unwrap() {
-                                check(e, &buf);
+                                check(record_of(e), &buf);
                             }
                             break;
                         }

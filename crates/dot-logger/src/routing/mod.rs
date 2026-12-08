@@ -28,6 +28,7 @@ mod observer;
 pub use observer::ObserverReader;
 #[cfg(feature = "remote")]
 pub(crate) use observer::ObserverStats;
+pub(crate) use observer::marker_buffer_bytes;
 pub(crate) use observer::reservation_bytes as observer_reservation_bytes;
 #[cfg(test)]
 mod observer_tests;
@@ -635,7 +636,7 @@ impl<'owner> Router<'owner> {
         let observer = match config.observer.take() {
             None => None,
             Some(observer_config) => {
-                let bytes = observer::reservation_bytes(&observer_config)
+                let bytes = observer::reservation_bytes(&observer_config, inputs.len())
                     .ok_or(RoutingError::Config(ConfigError::ArithmeticOverflow))?;
                 let budget = &observer_config.budget;
                 // The ledger must be this plan's external partition, shared
@@ -650,7 +651,8 @@ impl<'owner> Router<'owner> {
                         available: budget.limit_bytes().saturating_sub(budget.used_bytes()),
                     })
                 })?;
-                let (observer, reader) = observer::Observer::new(&observer_config, reservation);
+                let (observer, reader) =
+                    observer::Observer::new(&observer_config, inputs.len(), reservation);
                 Some(Box::new(observer::Slot {
                     observer,
                     reader: Some(reader),
@@ -864,6 +866,28 @@ impl Dispatcher<'_, '_> {
         for (slot, input) in out.iter_mut().zip(self.inputs.iter()) {
             *slot = input.taken.saturating_add(1);
         }
+    }
+    /// Room for one more switch marker in the observer ring (MS-013 §5.6 ③);
+    /// `true` without an observer.
+    #[cfg(feature = "remote")]
+    pub(crate) fn observer_marker_room(&self) -> bool {
+        self.observer
+            .as_deref()
+            .is_none_or(observer::Observer::marker_room)
+    }
+    /// Push a switch marker after the records copied so far; `false` when
+    /// the ring had no room (the caller checked).
+    #[cfg(feature = "remote")]
+    pub(crate) fn push_observer_marker(
+        &mut self,
+        epoch: u64,
+        enabled: bool,
+        at_ns: u64,
+        boundary: &[u64],
+    ) -> bool {
+        self.observer
+            .as_deref_mut()
+            .is_none_or(|o| o.push_marker(epoch, enabled, at_ns, boundary))
     }
     /// The observing output failed: stop copying; later observed records
     /// count `output_failed` (MS-013 §5.4).

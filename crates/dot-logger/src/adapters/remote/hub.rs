@@ -43,6 +43,51 @@ pub(crate) struct Shared {
 struct Registry {
     next: u64,
     slots: Vec<(u64, Weak<Subscription>)>,
+    /// The transmit switch state at the ring position the network thread
+    /// reached: the last marker it took, or the start state (MS-013 §5.6
+    /// 「구독 가입 fence」). `None`: the hub has no switch (no markers).
+    marker: Option<MarkerValues>,
+}
+/// One switch marker's values (MS-013 §5.6).
+#[derive(Clone)]
+pub(crate) struct MarkerValues {
+    pub epoch: u64,
+    pub enabled: bool,
+    pub at_ns: u64,
+    /// Per producer, the lowest `accepted_seq` the change applies to.
+    pub boundary: Box<[u64]>,
+}
+impl MarkerValues {
+    fn start(producers: usize, enabled: bool) -> Self {
+        Self {
+            epoch: 0,
+            enabled,
+            at_ns: 0,
+            boundary: vec![0; producers].into_boxed_slice(),
+        }
+    }
+    fn copy_from(&mut self, other: &MarkerValues) {
+        self.epoch = other.epoch;
+        self.enabled = other.enabled;
+        self.at_ns = other.at_ns;
+        self.boundary.copy_from_slice(&other.boundary);
+    }
+}
+/// Why the hub ended a subscription itself (kept for the End frame, S3).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EndCause {
+    /// A second marker came before the first was sent (MS-013 §5.6).
+    MarkerOverflow,
+}
+/// A subscription's one control place (MS-013 §5.6 「구독 큐 순서」),
+/// built at subscribe: a marker waits here, outside the ACK window.
+struct MarkerPlace {
+    pending: bool,
+    /// Sent after every transfer numbered below this one.
+    after: u64,
+    /// The open gap closed by this marker: sent right before it.
+    gap: Option<(u64, u64)>,
+    values: MarkerValues,
 }
 /// Host-driven bounded command inbox, independent of the application's runtime.
 pub struct CommandInbox {
@@ -158,6 +203,8 @@ pub(crate) struct Subscription {
     records: usize,
     bytes: usize,
     age: std::time::Duration,
+    /// The stream asked for switch markers and heartbeats (MS-013 §5.6).
+    markers: bool,
     /// Ledger slot (accounting hubs).
     slot: usize,
     /// Set once, under the ledger lock, when the end was counted. A dropped
@@ -173,6 +220,12 @@ struct SubState {
     closed: bool,
     waker: Option<Waker>,
     last_mono: Option<u64>,
+    /// Present when the stream asked for markers.
+    marker: Option<MarkerPlace>,
+    /// When the stream last got an event (heartbeat timing, H3).
+    last_event: Instant,
+    /// Set when the hub ended the stream itself.
+    ended_by: Option<EndCause>,
 }
 /// One copy to queue on a subscription.
 struct Queued<'a> {
@@ -194,6 +247,18 @@ pub(crate) enum Event {
         subscription: u64,
         first: u64,
         last: u64,
+    },
+    /// A transmit switch marker (MS-013 §5.6); wire frame in stage S3.
+    // The wire (S3) reads the fields; stage S2 tests read them now.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Marker {
+        subscription: u64,
+        values: MarkerValues,
+    },
+    /// Nothing to send for half the stream's age (H3); wire frame in S3.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Heartbeat {
+        subscription: u64,
     },
 }
 impl Subscription {
@@ -261,7 +326,16 @@ impl Subscription {
             span.cancel();
             return Err(RemoteError::Gone);
         }
-        if let Some(i) = s.records.iter().position(|t| !t.sent) {
+        let now = Instant::now();
+        // Transfers queued after a waiting marker wait for it.
+        let before = s.marker.as_ref().filter(|m| m.pending).map(|m| m.after);
+        if let Some(i) = s
+            .records
+            .iter()
+            .position(|t| !t.sent)
+            .filter(|&i| before.is_none_or(|after| s.records[i].chunk.transfer < after))
+        {
+            s.last_event = now;
             let max = self.shared.limits.chunk_bytes();
             let mono = s.records[i].chunk.record.metadata.mono_ns;
             let late = s.last_mono.is_some_and(|last| mono < last);
@@ -294,15 +368,80 @@ impl Subscription {
         }
         // Only a chunk counts as server send time.
         span.cancel();
+        // A marker goes after every transfer before it — never between the
+        // chunks of one record — and after the gap it closed (MS-013 §5.6).
+        if s.marker.as_ref().is_some_and(|m| m.pending) {
+            s.last_event = now;
+        }
+        if let Some(m) = s.marker.as_mut().filter(|m| m.pending) {
+            if let Some((first, last)) = m.gap.take() {
+                return Ok(Some(Event::Gap {
+                    subscription: self.id,
+                    first,
+                    last,
+                }));
+            }
+            m.pending = false;
+            return Ok(Some(Event::Marker {
+                subscription: self.id,
+                values: m.values.clone(),
+            }));
+        }
         if let Some((first, last)) = s.gap.take() {
+            s.last_event = now;
             return Ok(Some(Event::Gap {
                 subscription: self.id,
                 first,
                 last,
             }));
         }
+        // H3: a marker stream with nothing to send gets a heartbeat every
+        // half age, keeping a healthy idle connection's lease.
+        if s.marker.is_some() && now.saturating_duration_since(s.last_event) >= self.age / 2 {
+            s.last_event = now;
+            return Ok(Some(Event::Heartbeat {
+                subscription: self.id,
+            }));
+        }
         s.waker = Some(waker.clone());
         Ok(None)
+    }
+    /// When the next heartbeat is due for a marker stream (the server's
+    /// wake-up, S3); `None` for other streams.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn heartbeat_at(&self) -> Option<Instant> {
+        let s = self.state.lock().ok()?;
+        s.marker.as_ref()?;
+        s.last_event.checked_add(self.age / 2)
+    }
+    /// Why the hub ended this stream itself, if it did (the End frame, S3).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn ended_by(&self) -> Option<EndCause> {
+        self.state.lock().ok()?.ended_by
+    }
+    /// Queue a marker in the stream's control place (MS-013 §5.6). The place
+    /// is free once the previous marker was sent; a marker arriving before
+    /// that ends the stream with `MarkerOverflow`. The caller holds the
+    /// ledger (lock order ledger → state).
+    fn place_marker(&self, s: &mut SubState, ledger: &mut Ledger, values: &MarkerValues) {
+        if s.closed {
+            return;
+        }
+        let Some(place) = s.marker.as_mut() else {
+            return;
+        };
+        if place.pending {
+            s.ended_by = Some(EndCause::MarkerOverflow);
+            self.end(s, ledger);
+            return;
+        }
+        place.pending = true;
+        place.after = s.next;
+        place.gap = s.gap.take();
+        place.values.copy_from(values);
+        if let Some(w) = s.waker.take() {
+            w.wake();
+        }
     }
     pub fn ack(&self, ack: Ack, peer: SocketAddr) -> Result<(), RemoteError> {
         if peer != self.peer {
@@ -372,15 +511,25 @@ impl RemoteHub {
         budget: &QueryBudget,
         limits: RemoteLimits,
     ) -> Result<(Self, CommandInbox), RemoteError> {
-        Self::build(budget, limits, false)
+        Self::build(budget, limits, false, None)
     }
     /// A hub that counts every network output transition (MS-013 §5.4). It
     /// also reserves the ledger (`ledger_bytes`).
     pub(crate) fn accounting(
         budget: &QueryBudget,
         limits: RemoteLimits,
+        markers: Option<(usize, bool)>,
     ) -> Result<(Self, CommandInbox), RemoteError> {
-        Self::build(budget, limits, true)
+        Self::build(budget, limits, true, markers)
+    }
+    /// External bytes switch markers add for `producers` (MS-013 §5.10): the
+    /// ring-position marker and one control place per subscription, each
+    /// with one boundary per producer.
+    pub(crate) fn marker_bytes(limits: &RemoteLimits, producers: usize) -> Option<usize> {
+        let each = producers
+            .checked_mul(size_of::<u64>())?
+            .checked_add(size_of::<MarkerPlace>())?;
+        limits.subscriptions.checked_add(1)?.checked_mul(each)
     }
     /// External bytes `accounting` reserves beyond `limits.reservation()`.
     pub(crate) fn ledger_bytes(limits: &RemoteLimits) -> Result<usize, RemoteError> {
@@ -390,11 +539,17 @@ impl RemoteHub {
         budget: &QueryBudget,
         limits: RemoteLimits,
         accounting: bool,
+        markers: Option<(usize, bool)>,
     ) -> Result<(Self, CommandInbox), RemoteError> {
         let mut bytes = limits.reservation()?;
         if accounting {
             bytes = bytes
                 .checked_add(Self::ledger_bytes(&limits)?)
+                .ok_or(RemoteError::Limit)?;
+        }
+        if let Some((producers, _)) = markers {
+            bytes = Self::marker_bytes(&limits, producers)
+                .and_then(|m| bytes.checked_add(m))
                 .ok_or(RemoteError::Limit)?;
         }
         let reservation = budget.reserve(bytes).map_err(|_| RemoteError::Limit)?;
@@ -406,7 +561,11 @@ impl RemoteHub {
             published: Published::new(limits.subscriptions, accounting),
             limits,
             closed: AtomicBool::new(false),
-            subs: crate::sync::warm_mutex(Registry { next: 1, slots }),
+            subs: crate::sync::warm_mutex(Registry {
+                next: 1,
+                slots,
+                marker: markers.map(|(producers, enabled)| MarkerValues::start(producers, enabled)),
+            }),
             commands,
             command_permits: permits,
             _reservation: reservation,
@@ -440,6 +599,7 @@ impl RemoteHub {
         records: usize,
         bytes: usize,
         age: std::time::Duration,
+        markers: bool,
     ) -> Result<Arc<Subscription>, RemoteError> {
         if self.shared.closed.load(Ordering::Acquire) {
             return Err(RemoteError::Gone);
@@ -472,6 +632,19 @@ impl RemoteHub {
         }
         let id = r.next;
         r.next = r.next.checked_add(1).ok_or(RemoteError::Limit)?;
+        // The first marker is the switch state at the ring position reached
+        // (MS-013 §5.6 「구독 가입 fence」), sent first after the handshake.
+        let marker = if markers {
+            let values = r.marker.as_ref().ok_or(RemoteError::Unsupported)?;
+            Some(MarkerPlace {
+                pending: true,
+                after: 1,
+                gap: None,
+                values: values.clone(),
+            })
+        } else {
+            None
+        };
         let slot = ledger.join(id, filter).ok_or(RemoteError::Limit)?;
         let sub = Arc::new(Subscription {
             id,
@@ -481,6 +654,7 @@ impl RemoteHub {
             records,
             bytes,
             age,
+            markers,
             slot,
             ended: AtomicBool::new(false),
             state: crate::sync::warm_mutex(SubState {
@@ -491,6 +665,9 @@ impl RemoteHub {
                 closed: false,
                 waker: None,
                 last_mono: None,
+                marker,
+                last_event: Instant::now(),
+                ended_by: None,
             }),
         });
         r.slots.push((id, Arc::downgrade(&sub)));
@@ -694,6 +871,80 @@ impl RemoteHub {
             ledger.settle(subscription);
         }
         ledger.publish(&self.shared.published);
+        Ok(())
+    }
+    /// The network thread took a switch marker (MS-013 §5.6): it becomes the
+    /// ring-position state a later subscription starts from, and goes to
+    /// every active marker stream. `boundary` is one little-endian `u64` per
+    /// producer; `ids` is scratch for the active stream IDs. A stream that
+    /// joins after the update starts from this marker, so none gets it twice
+    /// or misses it. `Err(Gone)` once sealed.
+    pub(crate) fn take_marker(
+        &self,
+        epoch: u64,
+        enabled: bool,
+        at_ns: u64,
+        boundary: &[u8],
+        ids: &mut [u64],
+    ) -> Result<(), RemoteError> {
+        let count = {
+            let ledger = self.shared.ledger()?;
+            if ledger.sealed {
+                return Err(RemoteError::Gone);
+            }
+            let mut r = self
+                .shared
+                .subs
+                .lock()
+                .map_err(|_| RemoteError::Transport)?;
+            let Some(m) = r.marker.as_mut() else {
+                return Err(RemoteError::Unsupported);
+            };
+            m.epoch = epoch;
+            m.enabled = enabled;
+            m.at_ns = at_ns;
+            for (v, b) in m
+                .boundary
+                .iter_mut()
+                .zip(boundary.chunks_exact(size_of::<u64>()))
+            {
+                let mut le = [0u8; 8];
+                le.copy_from_slice(b);
+                *v = u64::from_le_bytes(le);
+            }
+            let mut count = 0;
+            for (id, _) in r.slots.iter().filter(|(_, s)| s.strong_count() > 0) {
+                if count == ids.len() {
+                    break;
+                }
+                ids[count] = *id;
+                count += 1;
+            }
+            drop(ledger);
+            count
+        };
+        for &id in &ids[..count] {
+            // Found before the ledger, dropped after it (as `offer_item`).
+            let Ok(sub) = self.find(id) else {
+                continue;
+            };
+            if !sub.markers {
+                continue;
+            }
+            // Lock order ledger → registry → state; the values are copied
+            // into the stream's place, nothing is allocated (RV-300).
+            let mut ledger = self.shared.ledger()?;
+            let r = self
+                .shared
+                .subs
+                .lock()
+                .map_err(|_| RemoteError::Transport)?;
+            if let (Some(values), Ok(mut s)) = (r.marker.as_ref(), sub.state.lock()) {
+                sub.place_marker(&mut s, &mut ledger, values);
+            }
+            drop(r);
+            ledger.publish(&self.shared.published);
+        }
         Ok(())
     }
     /// Item end (§5.4 ③): copies still owed become `not_offered`.

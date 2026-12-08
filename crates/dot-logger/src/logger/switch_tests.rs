@@ -25,6 +25,9 @@ struct World {
     stop: AtomicBool,
     /// Next sequence per producer the model dispatcher takes.
     taken: AtomicU64,
+    /// Markers the host put in the model ring, and the last one's epoch,
+    /// state and boundary (fixed storage: the host allocates nothing).
+    marked: Mutex<(u64, u64, bool, [u64; PRODUCERS])>,
 }
 
 struct Model<'w>(&'w World);
@@ -35,8 +38,15 @@ impl Target for Model<'_> {
     fn set_enabled(&mut self, enabled: bool) {
         self.0.observe.store(enabled, Ordering::Release);
         self.0.effects.fetch_add(1, Ordering::AcqRel);
-        // The marker takes one control slot (S2).
+    }
+    fn mark(&mut self, epoch: u64, enabled: bool, _at_ns: u64, boundary: &[u64]) {
+        // The marker takes one control slot; the model keeps the last one.
         self.0.room.fetch_sub(1, Ordering::AcqRel);
+        let mut marked = lock(&self.0.marked);
+        marked.0 += 1;
+        marked.1 = epoch;
+        marked.2 = enabled;
+        marked.3.copy_from_slice(boundary);
     }
     fn cursors(&self, out: &mut [u64]) {
         let next = self.0.taken.load(Ordering::Acquire);
@@ -58,6 +68,7 @@ fn world(observe: bool) -> Arc<World> {
         closing: AtomicBool::new(false),
         stop: AtomicBool::new(false),
         taken: AtomicU64::new(1),
+        marked: crate::sync::warm_mutex((0, 0, false, [0; PRODUCERS])),
     })
 }
 

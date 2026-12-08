@@ -3,24 +3,47 @@
 //! Two single-producer/single-consumer rings share one order: an entry ring of
 //! `CapturedRecord`s and a payload byte ring. The dispatcher publishes the
 //! payload bytes first and then the entry; the reader takes an entry and only
-//! then its bytes, so an entry it sees always has its payload. Entry order is
-//! the ring sequence the stage 4 markers share; their slots are reserved now.
+//! then its bytes, so an entry it sees always has its payload. Switch markers
+//! share the entry ring, so records and markers keep one order (MS-013 §5.6
+//! 「링 안 순서」); a marker's data sits in a control slot built at start.
 //! The observer never holds a payload guard and never takes part in completion.
 
-use super::{ObservedRecord, ObserverConfig, ObserverCounts, ObserverReadError, Volume};
+use super::{
+    ObservedItem, ObservedMarker, ObservedRecord, ObserverConfig, ObserverCounts,
+    ObserverReadError, Volume,
+};
 use crate::capture::CapturedRecord;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 
-/// Entry slots kept free for stage 4 markers (K = 4) and the shutdown marker.
+/// Entry slots kept free for switch markers: K = 4 and the shutdown marker.
 pub(crate) const CONTROL_SLOTS: usize = 5;
+/// Switch markers in the ring at once (K, MS-013 §5.6): four toggles in a row
+/// survive a stalled network thread. The fifth slot is the shutdown marker's.
+// Only the facade's transmit switch (feature `remote`) pushes markers.
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+pub(crate) const MARKER_SLOTS: usize = 4;
 
-/// One ring entry: the record and whether its payload is a raw original
-/// (subscriptions may opt out of originals).
+/// One ring entry: a record (and whether its payload is a raw original —
+/// subscriptions may opt out of originals), or a switch marker by its
+/// control slot.
 #[derive(Clone, Copy)]
-struct Entry {
-    record: CapturedRecord,
-    original: bool,
+enum Entry {
+    Record {
+        record: CapturedRecord,
+        original: bool,
+    },
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    Marker { slot: u8 },
+}
+
+/// One control slot: a marker's values, written by the dispatcher before it
+/// pushes the marker's entry and read by the reader before it pops it.
+struct ControlSlot {
+    epoch: AtomicU64,
+    enabled: AtomicBool,
+    at_ns: AtomicU64,
+    boundary: Box<[AtomicU64]>,
 }
 
 #[derive(Default)]
@@ -96,6 +119,11 @@ impl Stats {
 /// whichever end goes last (REV-085 RV-281).
 struct Shared {
     stats: Stats,
+    /// Control slots, built at start (MS-013 §5.10): never allocated later.
+    control: Box<[ControlSlot]>,
+    /// Markers the reader took; the dispatcher counts the ones it pushed, so
+    /// pushed − taken are in the ring.
+    markers_taken: AtomicU64,
     /// The reader's last consistent snapshot. Only the reader writes it;
     /// plain atomics, so no lock needs a first-use allocation (REV-085 RV-288).
     last: [AtomicU64; 12],
@@ -150,6 +178,9 @@ pub(crate) struct Observer {
     pub(crate) id: u32,
     copy_bytes_per_turn: usize,
     enabled: bool,
+    /// Markers pushed (dispatcher only).
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    markers_pushed: u64,
     /// The observing output failed: later records count `output_failed`.
     failed: bool,
     entries: rtrb::Producer<Entry>,
@@ -166,14 +197,20 @@ pub struct ObserverReader {
 }
 
 /// External bytes one observer reserves: the payload area, the entry area
-/// with its control slots, the fixed ring headers and counters, and the boxed
-/// slot holding both ends.
-pub(crate) fn reservation_bytes(config: &ObserverConfig) -> Option<usize> {
+/// with its control slots, the control slots' marker values (one boundary
+/// per producer), the fixed ring headers and counters, and the boxed slot
+/// holding both ends.
+pub(crate) fn reservation_bytes(config: &ObserverConfig, producers: usize) -> Option<usize> {
+    let control = producers
+        .checked_mul(size_of::<AtomicU64>())?
+        .checked_add(size_of::<ControlSlot>())?
+        .checked_mul(CONTROL_SLOTS)?;
     config
         .ring_records
         .checked_add(CONTROL_SLOTS)?
         .checked_mul(size_of::<Entry>())?
         .checked_add(config.ring_bytes)?
+        .checked_add(control)?
         .checked_add(2 * size_of::<rtrb::RingBuffer<u8>>())?
         .checked_add(size_of::<Shared>() + 2 * size_of::<usize>())?
         // The boxed dispatcher side itself.
@@ -181,15 +218,32 @@ pub(crate) fn reservation_bytes(config: &ObserverConfig) -> Option<usize> {
         .filter(|n| *n <= isize::MAX as usize)
 }
 
+/// Bytes a reader's buffer needs for a marker's boundary: one little-endian
+/// `u64` per producer.
+pub(crate) fn marker_buffer_bytes(producers: usize) -> Option<usize> {
+    producers.checked_mul(size_of::<u64>())
+}
+
 impl Observer {
     pub(crate) fn new(
         config: &ObserverConfig,
+        producers: usize,
         reservation: crate::query::Reservation,
     ) -> (Self, ObserverReader) {
         let (entries, entries_read) = rtrb::RingBuffer::new(config.ring_records + CONTROL_SLOTS);
         let (payload, payload_read) = rtrb::RingBuffer::new(config.ring_bytes);
+        let control = (0..CONTROL_SLOTS)
+            .map(|_| ControlSlot {
+                epoch: AtomicU64::new(0),
+                enabled: AtomicBool::new(false),
+                at_ns: AtomicU64::new(0),
+                boundary: (0..producers).map(|_| AtomicU64::new(0)).collect(),
+            })
+            .collect();
         let shared = Arc::new(Shared {
             stats: Stats::default(),
+            control,
+            markers_taken: AtomicU64::new(0),
             last: Default::default(),
             _reservation: reservation,
         });
@@ -198,6 +252,7 @@ impl Observer {
                 id: config.id,
                 copy_bytes_per_turn: config.copy_bytes_per_turn,
                 enabled: config.enabled,
+                markers_pushed: 0,
                 failed: false,
                 entries,
                 payload,
@@ -221,6 +276,59 @@ impl Observer {
     /// nothing more is copied.
     pub(crate) fn set_failed(&mut self) {
         self.failed = true;
+    }
+    /// Room for one more switch marker (MS-013 §5.6 ③): fewer than K are in
+    /// the ring. A failed output has no reader, so its markers are not kept
+    /// and there is always room: the switch goes on working (§5.6 「네트워크
+    /// 출력 실패 뒤」).
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn marker_room(&self) -> bool {
+        self.failed || self.markers_in_ring() < MARKER_SLOTS as u64
+    }
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    fn markers_in_ring(&self) -> u64 {
+        self.markers_pushed
+            .saturating_sub(self.shared.markers_taken.load(Ordering::Acquire))
+    }
+    /// Push a switch marker after the records copied so far (an OFF marker
+    /// follows its last copied record, an ON marker precedes its first). The
+    /// caller checked [`marker_room`](Self::marker_room); `false` if there
+    /// was none. A failed output keeps no marker (`true`). Allocates nothing.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn push_marker(
+        &mut self,
+        epoch: u64,
+        enabled: bool,
+        at_ns: u64,
+        boundary: &[u64],
+    ) -> bool {
+        if self.failed {
+            return true;
+        }
+        if !self.marker_room() {
+            return false;
+        }
+        // At most K markers are in the ring, so the slot this one takes is
+        // free: the oldest unread marker used `pushed − K` or later.
+        let index = (self.markers_pushed % CONTROL_SLOTS as u64) as usize;
+        let slot = &self.shared.control[index];
+        slot.epoch.store(epoch, Ordering::Relaxed);
+        slot.enabled.store(enabled, Ordering::Relaxed);
+        slot.at_ns.store(at_ns, Ordering::Relaxed);
+        for (cell, v) in slot.boundary.iter().zip(boundary) {
+            cell.store(*v, Ordering::Relaxed);
+        }
+        // The push publishes the slot (the ring's release store).
+        if self
+            .entries
+            .push(Entry::Marker { slot: index as u8 })
+            .is_err()
+        {
+            // Unreachable: records leave the control entries free.
+            return false;
+        }
+        self.markers_pushed += 1;
+        true
     }
     /// Records copied so far; exact on the dispatcher thread.
     pub(crate) fn copied_records(&self) -> u64 {
@@ -272,7 +380,7 @@ impl Observer {
         // The payload is published first; the entry makes it visible.
         if self
             .entries
-            .push(Entry {
+            .push(Entry::Record {
                 record: *record,
                 original,
             })
@@ -288,14 +396,37 @@ impl Observer {
 }
 
 impl ObserverReader {
-    /// Take the next record into `out`. A buffer shorter than the payload
-    /// returns `BufferTooSmall` and leaves the entry in the ring.
-    pub fn try_next(
-        &mut self,
-        out: &mut [u8],
-    ) -> Result<Option<ObservedRecord>, ObserverReadError> {
-        let Ok(&Entry { record, original }) = self.entries.peek() else {
-            return Ok(None);
+    /// Take the next item in ring order: a record, its payload into `out`, or
+    /// a switch marker, its boundary into `out` as one little-endian `u64` per
+    /// producer. A buffer too short for either returns `BufferTooSmall` and
+    /// leaves the entry in the ring. Allocates nothing.
+    pub fn try_next(&mut self, out: &mut [u8]) -> Result<Option<ObservedItem>, ObserverReadError> {
+        let (record, original) = match self.entries.peek() {
+            Err(_) => return Ok(None),
+            Ok(&Entry::Record { record, original }) => (record, original),
+            Ok(&Entry::Marker { slot }) => {
+                let slot = &self.shared.control[usize::from(slot)];
+                let len = slot.boundary.len() * size_of::<u64>();
+                if out.len() < len {
+                    return Err(ObserverReadError::BufferTooSmall { needed: len });
+                }
+                for (bytes, v) in out
+                    .chunks_exact_mut(size_of::<u64>())
+                    .zip(slot.boundary.iter())
+                {
+                    bytes.copy_from_slice(&v.load(Ordering::Relaxed).to_le_bytes());
+                }
+                let marker = ObservedMarker {
+                    epoch: slot.epoch.load(Ordering::Relaxed),
+                    enabled: slot.enabled.load(Ordering::Relaxed),
+                    at_ns: slot.at_ns.load(Ordering::Relaxed),
+                    producers: slot.boundary.len(),
+                };
+                let _ = self.entries.pop();
+                // The slot is free once its values are read.
+                self.shared.markers_taken.fetch_add(1, Ordering::Release);
+                return Ok(Some(ObservedItem::Marker(marker)));
+            }
         };
         let len = record.payload_len;
         if out.len() < len {
@@ -312,11 +443,11 @@ impl ObserverReader {
             chunk.commit_all();
         }
         let _ = self.entries.pop();
-        Ok(Some(ObservedRecord {
+        Ok(Some(ObservedItem::Record(ObservedRecord {
             record,
             len,
             original,
-        }))
+        })))
     }
     /// A consistent L1 snapshot taken while the dispatcher may be running:
     /// it always satisfies `is_conserved()`. When three attempts meet an
@@ -362,5 +493,160 @@ impl ObserverStats {
     /// It does not touch the reader's own last-snapshot cache.
     pub(crate) fn snapshot(&self) -> Option<ObserverCounts> {
         self.shared.stats.snapshot()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Ring control area (TASK-052 S2-a, MS-013 §5.6 「링 안 순서」).
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::capture::{CaptureReceipt, Importance, Level, RecordMetadata};
+
+    const P: usize = 2;
+
+    fn ring() -> (Observer, ObserverReader) {
+        let budget = crate::query::QueryBudget::with_limit(1 << 20);
+        let config = ObserverConfig {
+            id: 1,
+            ring_records: 8,
+            ring_bytes: 256,
+            copy_bytes_per_turn: 256,
+            enabled: true,
+            budget: budget.clone(),
+        };
+        let reservation = budget
+            .reserve(reservation_bytes(&config, P).unwrap())
+            .unwrap();
+        Observer::new(&config, P, reservation)
+    }
+    fn record(seq: u64, len: usize) -> CapturedRecord {
+        CapturedRecord {
+            receipt: CaptureReceipt {
+                session_id: 1,
+                producer_id: 0,
+                accepted_seq: seq,
+            },
+            metadata: RecordMetadata {
+                channel_id: 7,
+                schema_id: 1,
+                schema_version: 1,
+                mono_ns: seq,
+                real_ns: 0,
+                source_time: None,
+                level: Level::Info,
+                importance: Some(Importance::Normal),
+            },
+            revision: 1,
+            payload_len: len,
+        }
+    }
+    fn copy(o: &mut Observer, seq: u64) {
+        let mut turn = 0;
+        o.observe(&record(seq, 4), &[seq as u8; 4], false, &mut turn);
+    }
+    /// A marker's `(epoch, enabled, at_ns, boundary)`.
+    type Seen = (u64, bool, u64, [u64; P]);
+    /// The next item: `Ok(seq)` for a record, `Err(marker)` for a marker.
+    fn next(r: &mut ObserverReader) -> Option<Result<u64, Seen>> {
+        let mut buf = [0u8; 64];
+        Some(match r.try_next(&mut buf).unwrap()? {
+            ObservedItem::Record(rec) => Ok(rec.record.receipt.accepted_seq),
+            ObservedItem::Marker(m) => {
+                assert_eq!(m.producers, P);
+                let b = |i: usize| u64::from_le_bytes(buf[8 * i..8 * i + 8].try_into().unwrap());
+                Err((m.epoch, m.enabled, m.at_ns, [b(0), b(1)]))
+            }
+        })
+    }
+
+    /// An OFF marker follows the records copied before it and an ON marker
+    /// precedes the ones copied after it: one ring order.
+    #[test]
+    fn markers_and_records_keep_one_order() {
+        let (mut o, mut r) = ring();
+        copy(&mut o, 1);
+        assert!(o.push_marker(1, false, 100, &[2, 9]));
+        o.set_enabled(false);
+        copy(&mut o, 2); // switched off: not copied
+        o.set_enabled(true);
+        assert!(o.push_marker(2, true, 200, &[3, 9]));
+        copy(&mut o, 3);
+        assert_eq!(next(&mut r), Some(Ok(1)));
+        assert_eq!(next(&mut r), Some(Err((1, false, 100, [2, 9]))));
+        assert_eq!(next(&mut r), Some(Err((2, true, 200, [3, 9]))));
+        assert_eq!(next(&mut r), Some(Ok(3)));
+        assert_eq!(next(&mut r), None);
+    }
+
+    /// At most K = 4 markers wait in the ring; one more needs one taken
+    /// (MS-013 §5.6 ③). Records never use the control entries, so a full
+    /// record ring still takes a marker.
+    #[test]
+    fn the_control_area_holds_four_markers() {
+        let (mut o, mut r) = ring();
+        for seq in 1..=8 {
+            copy(&mut o, seq);
+        }
+        copy(&mut o, 9);
+        assert_eq!(o.counts().ring_full.records, 1, "the record area is full");
+        for epoch in 1..=4 {
+            assert!(o.marker_room());
+            assert!(o.push_marker(epoch, epoch % 2 == 0, epoch, &[epoch, 0]));
+        }
+        assert!(!o.marker_room());
+        assert!(!o.push_marker(5, true, 5, &[5, 0]), "no fifth marker");
+        for seq in 1..=8 {
+            assert_eq!(next(&mut r), Some(Ok(seq)));
+        }
+        assert_eq!(next(&mut r).unwrap().unwrap_err().0, 1);
+        assert!(o.marker_room(), "a taken marker frees its slot");
+        assert!(o.push_marker(5, true, 5, &[5, 0]));
+        for epoch in 2..=5 {
+            assert_eq!(next(&mut r).unwrap().unwrap_err().0, epoch);
+        }
+        assert_eq!(next(&mut r), None);
+    }
+
+    /// A failed output has no reader: its markers are not kept and there is
+    /// always room, so the switch goes on working (MS-013 §5.6).
+    #[test]
+    fn a_failed_output_keeps_no_markers_and_always_has_room() {
+        let (mut o, mut r) = ring();
+        // Four markers never read, then the output fails: the switch must
+        // not stay `Busy` behind them.
+        for epoch in 1..=4 {
+            assert!(o.push_marker(epoch, true, epoch, &[1, 1]));
+        }
+        assert!(!o.marker_room());
+        o.set_failed();
+        for epoch in 5..=10 {
+            assert!(o.marker_room());
+            assert!(o.push_marker(epoch, true, epoch, &[1, 1]));
+        }
+        for epoch in 1..=4 {
+            assert_eq!(next(&mut r).unwrap().unwrap_err().0, epoch);
+        }
+        assert_eq!(next(&mut r), None, "nothing kept after the failure");
+    }
+
+    /// A buffer too short for a marker's boundary leaves it in the ring;
+    /// pushing and taking a marker allocate nothing.
+    #[test]
+    fn markers_need_a_boundary_buffer_and_allocate_nothing() {
+        let (mut o, mut r) = ring();
+        let (pushed, allocations) =
+            crate::test_alloc::allocations(|| o.push_marker(1, true, 1, &[7, 8]));
+        assert!(pushed);
+        assert_eq!(allocations, 0);
+        let mut short = [0u8; 15];
+        assert_eq!(
+            r.try_next(&mut short),
+            Err(ObserverReadError::BufferTooSmall { needed: 16 })
+        );
+        let mut buf = [0u8; 16];
+        let (item, allocations) = crate::test_alloc::allocations(|| r.try_next(&mut buf));
+        assert!(matches!(item, Ok(Some(ObservedItem::Marker(_)))));
+        assert_eq!(allocations, 0);
     }
 }

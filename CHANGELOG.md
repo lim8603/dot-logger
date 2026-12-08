@@ -15,6 +15,10 @@ version.
   (`RoutingConfig::observer`, `Router::take_observer`, `ObserverReader`)
   within the same dispatch, outside completion tracking. A configuration
   with no tracked target now starts when an observer is configured.
+  `ObserverReader::try_next` returns an `ObservedItem`: a copied record
+  (`ObservedRecord`) or, in the same ring order, a transmit switch marker
+  (`ObservedMarker`, its per-producer boundary in the caller's buffer —
+  MS-013 stage 4, TASK-052 S2).
 - Facade network output declaration (MS-013 stage 2):
   `LoggerBuilder::network_output(name, NetworkOutput)` with ring, copy
   budget, limits and initial switch, `LoggerBuilder::file_output_named` and

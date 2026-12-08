@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-07 / Codex |
 | 대상 | [요청서](REV-092_REQUEST.md), 로컬 `main` 기준 `f4d974e..e503203`, S1 구현 `05e2dfc`, [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L328), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4](../../03_design_artifacts/interface_contract.md#L1755), [EV-140](../verification_evidence.md#ev-140)·[EV-159](../verification_evidence.md#ev-159) |
-| 종합 판정 | 최초·1차·2차 재확인 **Conditional** |
-| 상태 | **In Progress** — 2차 재확인, 잔여 RV-336 및 신규 RV-348 |
+| 종합 판정 | 최초·1차·2차·3차 재확인 **Conditional** |
+| 상태 | **In Progress** — 3차 재확인에서 RV-336·348 조치 확인, 신규 RV-349·350 Open |
 
 ## 1. 요약정리
 
@@ -239,3 +239,55 @@ Linux Rust 1.96.0의 `remote,config-file` logger 시험 80개, Rust 1.85.0의 `r
 | audit | `serde_json` 1.0.154에 새 공지 `RUSTSEC-2026-0649`(RawValue 검증 누락)·`RUSTSEC-2026-0650`(스택 넘침) | `Cargo.lock`만 1.0.157로(`cargo update -p serde_json`, Rust 1.85 호환 최신). `pin-project-lite` yank(`b052dae`)와 같은 방식 | 로컬 `cargo audit` 취약점 0 — 허용 경고는 `paste`(RUSTSEC-2024-0436)만 |
 
 로컬: fmt, Clippy `-D warnings` 6조합(두 Rust), rustdoc 0, 두 Rust 워크스페이스 각 946 Pass·5 ignored, feature 행렬 23/23. 코드 커밋 `6c33e33`([EV-159](../verification_evidence.md#ev-159) 끝 항목). **미확인:** macOS 실기 — 이 PC에서는 Apple 잠금 할당이 재현되지 않는다(`MUTEX_BYTES` 0).
+
+## 7. 3차 재확인 (2026-12-08)
+
+**Conditional.** `task-052-s1-ci-fix`의 `0650c66..635be49`(코드 `4aa76c1`·`6c33e33`)에서 2차 잔여 두 건의 조치를 확인했다. 신규 **P1 1건 · P2 1건 · P3 0건**이다. 제출 중 큐 잠금 아래의 할당과 애플리케이션 깨우기 토큰 소비는 해소됐다. 성공 반환은 여전히 영수증 경계 벡터를 할당하며, 1 ms는 대기 요청 길이로만 성립한다.
+
+| ID | 중요도 | 판정 | 재확인 근거 |
+|---|---|---|---|
+| RV-336 | P1 | 조치 확인 | 시작 때 만든 셀·경계 버퍼를 사용한다. 측정한 성공 제출은 할당 0이며 취소 대기는 공유 잠금을 잡지 않는다. 성공 영수증 반환에서 호출자만 지연되는 경로는 RV-349에서 다룬다. [제출](../../../crates/dot-logger/src/logger/switch.rs#L631), [시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L764) |
+| RV-337 | P1 | 조치 유지 | 시작 큐 길이만큼만 처리하는 시험이 통과했다. [host 반복](../../../crates/dot-logger/src/logger/switch.rs#L513) |
+| RV-338 | P2 | 조치 유지 | 공개 epoch·enabled가 한 원자 값에 게시되며 관련 시험이 통과했다. [게시](../../../crates/dot-logger/src/logger/switch.rs#L579) |
+| RV-339 | P2 | 조치 유지 | 커밋 뒤 채취한 적용 시각을 원자 영수증에 쓴다. 모델 및 facade 시험이 통과했다. [적용](../../../crates/dot-logger/src/logger/switch.rs#L573) |
+| RV-340 | P2 | 조치 확인 | 셀은 13개(큐 4 + 처리 중 1 + 이력 8)를 한 번 만들며 외부 참조가 없어야 재사용한다. 포화·반납·예약 시험이 통과했다. 결과로 넘기는 `Vec`은 RV-349 참조. [예약](../../../crates/dot-logger/src/logger/switch.rs#L373), [포화 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L702) |
+| RV-341 | P2 | 조치 유지 | 제품 스위치에 condvar가 없으며 Apple 예열 잠금 4개 몫을 예약한다. Apple 할당 바이트 실측은 미확인이다. [예약·생성](../../../crates/dot-logger/src/logger/switch.rs#L373) |
+| RV-342 | P2 | 조치 유지 | 직전 회차의 표면 조치를 유지한다. 이번 diff에 표면 스냅샷·공개 시그니처 변경이 없다. |
+| RV-343 | P2 | 조치 유지 | 양쪽 CAS 승리, 종료, 이력 이관 시험이 Linux에서 통과했다. [스위치 시험](../../../crates/dot-logger/src/logger/switch_tests.rs) |
+| RV-344 | P3 | 조치 유지 | 패자의 준비 값은 비공개다. `Applied`를 본 Acquire 읽기 이후에만 영수증을 복사하며, 패자가 만든 값을 읽는 경로는 없다. [쓰기](../../../crates/dot-logger/src/logger/switch.rs#L548), [읽기](../../../crates/dot-logger/src/logger/switch.rs#L679) |
+| RV-345 | P3 | 조치 유지 | 활성 구독 수를 읽는 facade와 hub 구현은 이번 diff 밖이다. |
+| RV-346 | P3 | 조치 유지 | `Some(state)` 조회, 큐 회수 주체, 턴당 처리 수 설명이 유지된다. 이번 diff의 버퍼·대기 설명은 RV-349·350 참조. [API §25.4](../../03_design_artifacts/interface_contract.md#L1769) |
+| RV-347 | P2 | 조치 유지 | Rust 1.85.0의 패키지 기본 feature Clippy가 통과했다. |
+| RV-348 | P2 | 조치 확인 | `sleep`은 park 토큰을 쓰지 않으며, 애플리케이션이 먼저 설정한 토큰이 남는 시험이 통과했다. [대기](../../../crates/dot-logger/src/logger/switch.rs#L725), [토큰 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L779) |
+| RV-349 | P1 | 신규 · Open | 성공 응답의 `boundary` 할당만 지연시켜도 호출자가 기한 + 100 ms를 넘긴다. |
+| RV-350 | P2 | 신규 · Open | 1 ms sleep의 실제 대기가 더 길어져 완료 관측과 유예 종료가 늦어질 수 있다. |
+
+### 셀 재사용과 CI 조치 확인
+
+- 큐 잠금이 셀 선택과 최초 참조 발급을 직렬화한다. 이후 참조 복제는 큐·처리 중 자리·이력에 있는 살아 있는 참조에서만 시작하며 `Weak<Cell>` 경로가 없다. 이전 제출의 참조 증가가 큐 잠금 해제 전에 일어나므로 후속 제출은 이전 세대의 시작 전 계수 1을 읽을 수 없다. 계수 1을 읽고 Acquire fence를 지나면 마지막 Release 감소 이전의 접근과 순서가 잡힌다. 조회가 ID를 비교해 `Arc`를 얻은 뒤에는 결과를 복사할 때까지 셀이 재사용되지 않는다. 명령 재사용에서 ABA 경로를 찾지 못했다. 예약은 셀 13개와 각 셀의 경계, 슬롯의 참조, host 작업용 경계 한 벌과 잠금 4개를 포함한다. 이력에서 밀려난 셀을 호출자가 쥐고 있으면 그 셀은 계속 13개에 포함된다. [슬롯 선택](../../../crates/dot-logger/src/logger/switch.rs#L631), [조회](../../../crates/dot-logger/src/logger/switch.rs#L732), [예약](../../../crates/dot-logger/src/logger/switch.rs#L373)
+- macOS 할당 1건은 시험 경로의 첫 `Hooks.armed` 잠금과 일치한다. 측정 전에 `submit`은 큐를 쓰고, 측정 중 첫 `BeforeDecision`은 예전 `Default`가 만든 `armed`를 처음 잡는다. 이 시험은 훅을 걸지 않아 `gate`와 condvar에 진입하지 않는다. Apple의 Rust Mutex는 첫 접근에 boxed pthread 상태를 만들며, 새 `Default`는 두 잠금을 측정 전에 예열한다. 제품에서는 훅이 컴파일되지 않으며 스위치 잠금 4개는 모두 생성 시 예열된다. 실제 host의 스위치 대상은 dispatcher 플래그와 경계 배열을 접근한다. `test_alloc::allocations` 9곳도 확인했다. `switch_tests` 3곳 중 시험 훅을 실행하는 측정은 이 1곳이다. `ledger_tests` 1곳은 원자 게시 스냅샷, `loss_file` 5곳은 준비된 샘플러·writer 경로다. 같은 첫 잠금 패턴은 발견하지 못했다. [측정 구간](../../../crates/dot-logger/src/logger/switch_tests.rs#L748), [훅](../../../crates/dot-logger/src/logger/switch.rs#L319), [제품 대상](../../../crates/dot-logger/src/logger/host.rs#L876), [Rust 1.85 pthread Mutex](https://github.com/rust-lang/rust/blob/1.85.0/library/std/src/sys/sync/mutex/pthread.rs#L11-L31)
+- 두 RustSec 공지의 수정 범위는 모두 `>=1.0.157`이다. 잠금 파일이 1.0.157을 선택하며 배포판 manifest의 `rust-version`은 1.71이다. Rust 1.85.0에서 해당 crate의 잠금 버전 빌드 확인이 통과했다. 로컬 audit는 취약점 0, 허용한 `paste` 미유지보수 경고 1건이었다. [Cargo.lock](../../../Cargo.lock#L1267), [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html)
+
+### RV-349 신규 — 성공 영수증 할당이 호출자의 반환 상한을 넘긴다
+
+**[리뷰어]** `Applied`에서 `wait`는 `Cell::receipt()`가 원자 경계를 새 `Vec<u64>`로 모은 뒤 결과를 반환한다. `switch_status`의 `Applied`도 같은 할당을 한다. 성공 제출과 host 할당 시험은 이 복사 전에 측정을 끝낸다. 고정 커밋의 `Switch::set`으로 생산자 7개, 기한 60 ms에서 호출자 스레드의 56 B 할당만 가로막았다. 호출자는 기한 + 유예인 160 ms를 넘겨 184.180 ms에 성공을 반환했고, 그 사이에 두 번째 명령은 epoch 2를 게시했다. 따라서 큐 잠금 전파를 제거한 조치는 유효하며 성공 응답의 반환 상한은 별도로 지켜야 한다. API §25.4의 「실행 중 할당 0」과 「호출자가 제출 때 버퍼 확보」도 실제 경로와 어긋난다. 성공 반환의 경계 저장 공간을 기한이 적용되는 구간 안에서 새로 할당하지 않는 방법을 정하고, 제출·host·성공 반환·성공 조회를 각각 측정한다. [경계 복사](../../../crates/dot-logger/src/logger/switch.rs#L208), [성공 반환](../../../crates/dot-logger/src/logger/switch.rs#L687), [성공 조회](../../../crates/dot-logger/src/logger/switch.rs#L755), [API 반환·메모리 계약](../../03_design_artifacts/interface_contract.md#L1763)
+
+### RV-350 신규 — 1 ms 재확인에 실제 시간 상한이 없다
+
+**[리뷰어]** `sleep(min(1 ms, 남은 시간))`은 요청 시간을 제한한다. Rust는 스케줄링·플랫폼 때문에 더 오래 잘 수 있음을 명시한다. 완료 또는 host 종료가 sleep 직후 발생하면 다음 실행까지 관측이 늦어지며, 유예 끝까지 요청한 sleep의 초과분은 기한 + 100 ms 뒤로 이어진다. Linux에서 1 ms sleep 100회는 최소/p50/p99/최대 1,062/1,065/1,199/1,267 µs였고, host를 가동하지 않은 기한 200 µs 스위치 100회는 262/265/390/397 µs에 `Timeout`을 반환했다. 별도 실행에서 커밋 뒤 host 적용을 멈추면 기한 40 ms + 유예 100 ms인 호출은 140.063 ms에 `Committed`를 반환했다. 기존 EV-143의 1 ms sleep p50은 Windows 약 1.53 ms, macOS 러너 약 11.04 ms였다. [대기](../../../crates/dot-logger/src/logger/switch.rs#L725), [EV-143](../verification_evidence.md#ev-143), [Rust sleep 계약](https://doc.rust-lang.org/std/thread/fn.sleep.html)
+
+Linux에서 host 없는 1초 대기 네 건에 대해 별도 `strace` 실행으로 `clock_nanosleep` 3,546회, 추적기 없는 실행에서 사용자 CPU 0.01 s와 커널 CPU 0.03 s가 관측됐다. 블로킹 대기에는 매회 타이머 호출과 재스케줄 비용이 따른다. Windows의 Rust 1.85.0은 고해상도 경로에서 sleep마다 타이머 핸들을 만들고 닫는다. OS별 수치와 공개 계약에 맞춰 깨우기 방식을 검증한다. API와 MS-013 §5.6의 host 종료 시 대기자를 즉시 깨운다는 설명도 실제 동작에 맞춰 정리한다. [종료 표시](../../../crates/dot-logger/src/logger/switch.rs#L414), [Windows 타이머](https://github.com/rust-lang/rust/blob/1.85.0/library/std/src/sys/pal/windows/time.rs#L208-L242)
+
+### 독립 검증
+
+| 실행 | 결과 |
+|---|---|
+| `cargo test -p dot-logger --features remote --lib switch` | Rust 1.96.0에서 27개 통과 |
+| `cargo +1.85.0 test -p dot-logger --features remote --lib --locked switch` | 27개 통과 |
+| `cargo test -p dot-logger --features remote --lib logger::tests` | Rust 1.96.0에서 41개 통과 |
+| `cargo +1.85.0 clippy -p dot-logger --all-targets --locked -- -D warnings` · `cargo +1.85.0 check -p serde_json --locked` | 모두 통과 |
+| `cargo audit` | 취약점 0, 허용 경고 1 |
+| `cargo fmt --check` · `git diff --check 0650c66..635be49` | 모두 통과 |
+| `rustc +1.96.0 --edition=2024`로 임시 검증 프로그램 빌드·실행, `/usr/bin/time` · `strace -f -c -e clock_nanosleep,nanosleep` | 저장소 밖에서 `635be49`의 제품 `switch.rs`·`sync.rs`와 `budget::later`를 사용했다. RV-349의 할당 지연과 RV-350의 Linux sleep·호출자 대기 표본을 확인했다. |
+
+**미확인** macOS·Windows에서 현재 코드의 대기 시간 및 Apple 잠금 할당 실측, 전체 feature 행렬과 돌연변이 개별 재실행. 18:30 KST에 `gh run view 48029274274`로 `6c33e33`의 브랜치 CI를 확인했다. audit와 macOS exchange 읽기·쓰기는 성공, macOS contracts 두 건은 대기열에 있었다. [브랜치 CI run 48029274274](https://github.com/lim8603/dot-logger/actions/runs/48029274274), [개발 검증 EV-159](../verification_evidence.md#ev-159)

@@ -354,6 +354,9 @@ pub(crate) struct Hooks {
     /// Nanoseconds a waiting caller sleeps on top of each recheck: an
     /// operating system that wakes it late (RV-352·353).
     pub(crate) oversleep: AtomicU64,
+    /// Longest single recheck a waiting caller made, in ns: its sleeps as
+    /// the operating system ran them (RV-357).
+    pub(crate) longest_recheck: AtomicU64,
 }
 /// The host passes `hook` inside the allocation tests' measured region, so
 /// its locks are warmed like the switch's own: on Apple targets a first
@@ -366,6 +369,7 @@ impl Default for Hooks {
             gate: (warm_mutex(Gate::default()), Condvar::new()),
             no_marker_room: AtomicBool::new(false),
             oversleep: AtomicU64::new(0),
+            longest_recheck: AtomicU64::new(0),
         }
     }
 }
@@ -891,6 +895,8 @@ impl Switch {
             // using (RV-348). The cost is one recheck plus however late the
             // OS wakes the thread; the deadline is absolute, so that delay
             // does not add up over rechecks (RV-350).
+            #[cfg(test)]
+            let recheck = Instant::now();
             std::thread::sleep(RECHECK.min(until.saturating_duration_since(now)));
             #[cfg(test)]
             {
@@ -898,6 +904,10 @@ impl Switch {
                 if extra > 0 {
                     std::thread::sleep(Duration::from_nanos(extra));
                 }
+                let took = u64::try_from(recheck.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                self.hooks
+                    .longest_recheck
+                    .fetch_max(took, Ordering::Relaxed);
             }
         }
     }

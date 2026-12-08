@@ -1001,15 +1001,19 @@ fn the_host_does_not_wait_for_a_lock_a_caller_holds() {
 }
 
 /// RV-352·353·357: a caller the operating system wakes late is counted,
-/// and late wake-ups do not add up within a call. With 60 ms extra on every
-/// recheck, a `Committed` call (deadline 200 ms, grace to 300 ms, about
-/// five rechecks) must overrun its grace by less than one extra sleep plus
-/// a recheck plus `SLACK` (121 ms); a sum over its rechecks would be about
-/// 300 ms. The deadline leaves the host ample time to commit on a slow
-/// runner. The next call, without the extra sleep, keeps its own bound.
+/// and late wake-ups do not add up within a call: the overrun past the
+/// grace is at most one recheck (measured as the OS ran it) plus a margin
+/// for the work after waking. A sum would be at least two rechecks, each
+/// over 100 ms here, so it exceeds that by far more than the margin. The
+/// bound follows the measured recheck, not a fixed time: macOS runners wake
+/// sleeps late by tens of milliseconds (EV-143), which made a fixed 91 ms
+/// bound fail there (branch CI run 48051466570). Deadline 200 ms leaves the
+/// host ample time to commit. The next call, without the extra sleep, keeps
+/// its own bound.
 #[test]
 fn late_wakeups_are_counted_and_do_not_add_up() {
-    const EXTRA: Duration = Duration::from_millis(60);
+    const EXTRA: Duration = Duration::from_millis(100);
+    const MARGIN: Duration = Duration::from_millis(20);
     let w = world(false);
     w.switch.arm(At::AfterCommit, Act::Pause);
     let host = spawn_host(&w);
@@ -1020,10 +1024,12 @@ fn late_wakeups_are_counted_and_do_not_add_up() {
     let r = w.switch.set(true, Duration::from_millis(200));
     assert!(matches!(r, Err(SwitchError::Committed { .. })), "{r:?}");
     let (late, max_late) = w.switch.lateness();
+    let longest = Duration::from_nanos(w.switch.hooks.longest_recheck.load(Ordering::Relaxed));
     assert_eq!(late, 1, "woken after the grace: counted");
+    assert!(longest >= EXTRA, "the extra sleep ran: {longest:?}");
     assert!(
-        !max_late.is_zero() && max_late < EXTRA + RECHECK + SLACK,
-        "one late wake-up, not a sum: {max_late:?}"
+        !max_late.is_zero() && max_late <= longest + MARGIN,
+        "one late recheck, not a sum: overrun {max_late:?}, longest recheck {longest:?}"
     );
     w.switch.hooks.oversleep.store(0, Ordering::Relaxed);
     w.switch.release(false);

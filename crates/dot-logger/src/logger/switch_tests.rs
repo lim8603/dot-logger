@@ -264,7 +264,16 @@ fn same_state_answer_and_caller_cancel_race_has_one_result() {
     for i in 0..3000u64 {
         let w = world(true);
         let host = spawn_host(&w);
-        let cell = w.submit(true, Duration::from_micros(i % 3000));
+        let deadline = Instant::now() + Duration::from_micros(i % 3000);
+        let Ok(cell) = w.switch.submit(true, deadline) else {
+            // RV-359: the deadline passed before admission — `Timeout`,
+            // no command made.
+            stop(&w, host);
+            assert_eq!(w.switch.in_use(), 0);
+            assert_eq!(w.effects.load(Ordering::Acquire), 0);
+            timeout += 1;
+            continue;
+        };
         let r = w.switch.wait(&cell);
         stop(&w, host);
         match r {
@@ -291,7 +300,16 @@ fn change_and_caller_cancel_race_has_an_effect_iff_applied() {
     for i in 0..3000u64 {
         let w = world(false);
         let host = spawn_host(&w);
-        let cell = w.submit(true, Duration::from_micros(i % 3000));
+        let deadline = Instant::now() + Duration::from_micros(i % 3000);
+        let Ok(cell) = w.switch.submit(true, deadline) else {
+            // RV-359: the deadline passed before admission — `Timeout`,
+            // no command made.
+            stop(&w, host);
+            assert_eq!(w.switch.in_use(), 0);
+            assert_eq!(w.effects.load(Ordering::Acquire), 0);
+            timeout += 1;
+            continue;
+        };
         let r = w.switch.wait(&cell);
         stop(&w, host);
         let effects = w.effects.load(Ordering::Acquire);
@@ -1000,38 +1018,44 @@ fn the_host_does_not_wait_for_a_lock_a_caller_holds() {
     ));
 }
 
-/// RV-352·353·357: a caller the operating system wakes late is counted,
-/// and late wake-ups do not add up within a call: the overrun past the
-/// grace is at most one recheck (measured as the OS ran it) plus a margin
-/// for the work after waking. A sum would be at least two rechecks, each
-/// over 100 ms here, so it exceeds that by far more than the margin. The
-/// bound follows the measured recheck, not a fixed time: macOS runners wake
-/// sleeps late by tens of milliseconds (EV-143), which made a fixed 91 ms
-/// bound fail there (branch CI run 48051466570). Deadline 200 ms leaves the
-/// host ample time to commit. The next call, without the extra sleep, keeps
-/// its own bound.
+/// RV-352·353·357·360: a caller woken late is counted, and late wake-ups
+/// do not add up within a call. The caller's clock jumps 100 ms on every
+/// recheck (a late wake-up of known size, not slept), so a `Committed`
+/// call with deadline 200 ms (grace to 300 ms) makes at least three
+/// rechecks — checked, so the run can tell a sum from a single overrun —
+/// and must overrun its grace by at most one recheck: the jump plus the
+/// longest real sleep plus 20 ms for the work after waking. A sum over the
+/// rechecks would be at least 100 ms more. The bound follows the measured
+/// real sleep: macOS runners wake sleeps late by tens of milliseconds
+/// (EV-143), which made a fixed 91 ms bound fail there (branch CI run
+/// 48051466570). The next call, on the real clock, keeps its own bound.
 #[test]
 fn late_wakeups_are_counted_and_do_not_add_up() {
-    const EXTRA: Duration = Duration::from_millis(100);
+    const JUMP: Duration = Duration::from_millis(100);
     const MARGIN: Duration = Duration::from_millis(20);
     let w = world(false);
     w.switch.arm(At::AfterCommit, Act::Pause);
     let host = spawn_host(&w);
     w.switch
         .hooks
-        .oversleep
-        .store(u64::try_from(EXTRA.as_nanos()).unwrap(), Ordering::Relaxed);
+        .skew
+        .store(u64::try_from(JUMP.as_nanos()).unwrap(), Ordering::Relaxed);
     let r = w.switch.set(true, Duration::from_millis(200));
     assert!(matches!(r, Err(SwitchError::Committed { .. })), "{r:?}");
     let (late, max_late) = w.switch.lateness();
+    let rechecks = w.switch.hooks.rechecks.load(Ordering::Relaxed);
     let longest = Duration::from_nanos(w.switch.hooks.longest_recheck.load(Ordering::Relaxed));
     assert_eq!(late, 1, "woken after the grace: counted");
-    assert!(longest >= EXTRA, "the extra sleep ran: {longest:?}");
     assert!(
-        !max_late.is_zero() && max_late <= longest + MARGIN,
-        "one late recheck, not a sum: overrun {max_late:?}, longest recheck {longest:?}"
+        rechecks >= 3,
+        "several rechecks, so a sum would show: {rechecks}"
     );
-    w.switch.hooks.oversleep.store(0, Ordering::Relaxed);
+    assert!(
+        !max_late.is_zero() && max_late <= JUMP + longest + MARGIN,
+        "one late recheck, not a sum: overrun {max_late:?}, real sleep {longest:?}"
+    );
+    w.switch.hooks.skew.store(0, Ordering::Relaxed);
+    w.switch.hooks.ahead.store(0, Ordering::Relaxed);
     w.switch.release(false);
     w.net_consume();
     // `World::set` asserts this call's own bound.
@@ -1173,4 +1197,29 @@ fn a_late_ok_is_counted() {
     assert_eq!(late, 1, "the late Ok is counted");
     assert!(max_late >= Duration::from_millis(100), "{max_late:?}");
     stop(&w, host);
+}
+
+/// RV-359: a queue lock got only after the deadline admits nothing. The
+/// caller's first try fails (the lock is held), its retry sleeps 60 ms
+/// past its 30 ms deadline, the lock is let go meanwhile: the retry gets
+/// the lock, sees the deadline passed and returns `Timeout` — no command,
+/// no ID used.
+#[test]
+fn a_lock_got_after_the_deadline_admits_nothing() {
+    let w = world(false);
+    w.switch
+        .hooks
+        .lock_retry_extra
+        .store(60_000_000, Ordering::Relaxed);
+    let held = lock(&w.switch.queue);
+    let caller = Arc::clone(&w);
+    let call = thread::spawn(move || caller.switch.set(true, Duration::from_millis(30)));
+    thread::sleep(Duration::from_millis(10));
+    drop(held);
+    assert_eq!(call.join().unwrap(), Err(SwitchError::Timeout));
+    assert!(w.queued().is_empty(), "no command was made");
+    assert_eq!(w.switch.in_use(), 0);
+    w.switch.hooks.lock_retry_extra.store(0, Ordering::Relaxed);
+    let next = w.submit(true, LONG);
+    assert_eq!(next.id(), 1, "no ID was used");
 }

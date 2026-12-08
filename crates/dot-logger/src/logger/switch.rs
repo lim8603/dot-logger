@@ -269,16 +269,21 @@ fn try_lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 }
 
 /// A caller-side lock that gives up at `deadline`: another thread holding
-/// the lock never extends a caller's bound (RV-336).
-fn lock_until<T>(m: &Mutex<T>, deadline: Instant) -> Option<MutexGuard<'_, T>> {
+/// the lock never extends a caller's bound (RV-336). A lock got only after
+/// the deadline is let go at once (RV-359): nothing may be admitted late.
+fn lock_until<'m, T>(
+    m: &'m Mutex<T>,
+    deadline: Instant,
+    pause: &dyn Fn(),
+) -> Option<MutexGuard<'m, T>> {
     loop {
         if let Some(guard) = try_lock(m) {
-            return Some(guard);
+            return (Instant::now() < deadline).then_some(guard);
         }
         if Instant::now() >= deadline {
             return None;
         }
-        std::thread::sleep(LOCK_RETRY);
+        pause();
     }
 }
 
@@ -354,9 +359,17 @@ pub(crate) struct Hooks {
     /// Nanoseconds a waiting caller sleeps on top of each recheck: an
     /// operating system that wakes it late (RV-352·353).
     pub(crate) oversleep: AtomicU64,
-    /// Longest single recheck a waiting caller made, in ns: its sleeps as
-    /// the operating system ran them (RV-357).
+    /// Nanoseconds the caller's clock jumps on each recheck: a late wake-up
+    /// of a known size, without sleeping it (RV-360).
+    pub(crate) skew: AtomicU64,
+    /// How far the caller's clock is ahead of the real one, in ns.
+    pub(crate) ahead: AtomicU64,
+    /// Rechecks waiting callers made.
+    pub(crate) rechecks: AtomicU64,
+    /// Longest real sleep of one recheck, in ns (RV-357).
     pub(crate) longest_recheck: AtomicU64,
+    /// Nanoseconds a caller sleeps on top of each queue-lock retry (RV-359).
+    pub(crate) lock_retry_extra: AtomicU64,
 }
 /// The host passes `hook` inside the allocation tests' measured region, so
 /// its locks are warmed like the switch's own: on Apple targets a first
@@ -369,7 +382,11 @@ impl Default for Hooks {
             gate: (warm_mutex(Gate::default()), Condvar::new()),
             no_marker_room: AtomicBool::new(false),
             oversleep: AtomicU64::new(0),
+            skew: AtomicU64::new(0),
+            ahead: AtomicU64::new(0),
+            rechecks: AtomicU64::new(0),
             longest_recheck: AtomicU64::new(0),
+            lock_retry_extra: AtomicU64::new(0),
         }
     }
 }
@@ -472,6 +489,19 @@ impl Switch {
             self.late_returns.load(Ordering::Relaxed),
             Duration::from_nanos(self.max_late_ns.load(Ordering::Relaxed)),
         )
+    }
+
+    /// The waiting caller's clock: the real one, which tests can move ahead
+    /// (RV-360).
+    fn caller_now(&self) -> Instant {
+        #[cfg(test)]
+        {
+            Instant::now() + Duration::from_nanos(self.hooks.ahead.load(Ordering::Relaxed))
+        }
+        #[cfg(not(test))]
+        {
+            Instant::now()
+        }
     }
 
     /// A boundary buffer is empty (not wanted) or one entry per producer.
@@ -754,12 +784,12 @@ impl Switch {
         out: &mut [u64],
     ) -> Result<SwitchReceipt, SwitchError> {
         self.check_out(out)?;
-        let deadline = super::budget::later(Instant::now(), timeout);
+        let deadline = super::budget::later(self.caller_now(), timeout);
         let result = self
             .submit(enabled, deadline)
             .and_then(|cell| self.wait_into(&cell, out));
         let grace_end = deadline.checked_add(GRACE).unwrap_or(deadline);
-        self.note_return(grace_end, Instant::now());
+        self.note_return(grace_end, self.caller_now());
         result
     }
 
@@ -791,7 +821,17 @@ impl Switch {
     /// being processed at most five are unsettled; the processing slot is
     /// not read here.
     fn submit(&self, enabled: bool, deadline: Instant) -> Result<Arc<Cell>, SwitchError> {
-        let mut queue = lock_until(&self.queue, deadline).ok_or(SwitchError::Timeout)?;
+        let pause = || {
+            std::thread::sleep(LOCK_RETRY);
+            #[cfg(test)]
+            {
+                let extra = self.hooks.lock_retry_extra.load(Ordering::Relaxed);
+                if extra > 0 {
+                    std::thread::sleep(Duration::from_nanos(extra));
+                }
+            }
+        };
+        let mut queue = lock_until(&self.queue, deadline, &pause).ok_or(SwitchError::Timeout)?;
         // Settled cells still queued hold slots and cells: drop them.
         queue.retain(|c| tag(c.load()) == PENDING);
         if queue.len() >= QUEUE {
@@ -850,7 +890,7 @@ impl Switch {
         let id = CommandId(cell.id());
         loop {
             let w = cell.load();
-            let now = Instant::now();
+            let now = self.caller_now();
             let until = match tag(w) {
                 APPLIED => return Ok(cell.receipt(out)),
                 CLOSING => return Err(SwitchError::Closing),
@@ -908,6 +948,9 @@ impl Switch {
                 self.hooks
                     .longest_recheck
                     .fetch_max(took, Ordering::Relaxed);
+                let skew = self.hooks.skew.load(Ordering::Relaxed);
+                self.hooks.ahead.fetch_add(skew, Ordering::Relaxed);
+                self.hooks.rechecks.fetch_add(1, Ordering::Relaxed);
             }
         }
     }

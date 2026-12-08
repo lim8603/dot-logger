@@ -1769,10 +1769,15 @@ impl Logger {
     /// command takes effect exactly once. The worker checks the deadline
     /// right before its commit; a worker preempted between that check and
     /// the commit can still commit after the deadline if this call has not
-    /// cancelled yet (it then reports `Committed` or `Ok`). The value
+    /// cancelled yet (it then reports `Committed`, `Ok`, or `HostFailed` if
+    /// the worker ends before publishing). A lock on the command queue got
+    /// only after the deadline admits nothing (`Timeout`). The value
     /// returned is the command's state when the call last looked: a call
     /// woken after its grace can find the command already applied and
-    /// return `Ok` instead of [`SwitchError::Committed`]. Asking for the
+    /// return `Ok` instead of [`SwitchError::Committed`]; an error reports
+    /// the state last read, and a `Committed` command can move on after the
+    /// call returned — [`switch_status`](Self::switch_status) gives its
+    /// final result. Asking for the
     /// state already in effect returns a receipt with `changed: false` and
     /// the current epoch.
     ///

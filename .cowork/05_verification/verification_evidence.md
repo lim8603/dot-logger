@@ -2773,3 +2773,26 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **REV-092 9차 조치·10차 Pass(2026-12-08):** `a84d306` 잠금 시험 보류 해제 시점을 재시도 관측 시각 기준으로(RV-366). 두 Rust 워크스페이스 각 959 Pass. 10차 재확인 Pass(신규 0건).
 - **최종 브랜치 CI(2026-12-09):** run `48073635741`(`cad8b37`) **19/19 Pass** — macOS·Windows 두 Rust contracts 포함(지연·잠금·기한 0 시험이 macOS 러너에서도 통과). 그 전 run들(`48046527926`·`48051466570`(macOS 지연 시험 실패)·`48055621976`·`48056050992`(Windows 링커 장애)·`48060651992`·`48067238165`)은 실패·취소로 기록. **TASK-052 S1 Done.**
 - **main CI(2026-12-09):** run `48088465160`(`fe1a446`) 첫 실행 **실패** — Windows 1.96.0 shard 1 `a_cell_not_yet_written_at_the_deadline_leaves_the_verdict_open`·`a_backup_failed_cell_settles_failure_while_another_is_pending`(`files_late = Some(true)`, 같은 코드의 브랜치 CI는 Pass — 간헐, project_state 후속 ④), macOS 3개 러너 미배정. 실패 작업 재실행 4회 뒤 **19/19 Pass**(04:58 KST).
+
+### EV-160 — TASK-052 S2: 링 제어 영역·hub fence(MS-013 §5.1·§5.6·§5.10)
+
+- **대상:** 로컬 브랜치 `task-052-s2`(2026-12-09, main `6f8e165` 위, 미push). `routing/{observer,types,mod}.rs`, `logger/{switch,switch_tests,host,remote,budget,mod,tests}.rs`, `adapters/remote/{hub,server,mod,ledger_tests,tests}.rs`, `tests/tc_015_observer.rs`, CHANGELOG, [API §25.4 S2 절](../03_design_artifacts/interface_contract.md#254-전송-스위치-task-052-단계-4)·§25.1 `ObserverReader` 행.
+- **구현:**
+  - 링: 표시를 기록과 같은 entry 링에 넣는다(일련번호 공유). 표시 값은 시작 때 만든 제어 자리 5개(K = 4 + 종료 1 예약)에 둔다. 자리 수는 넣은 수 − 꺼낸 수다.
+  - 출력 실패 뒤에는 표시를 넣지 않고 늘 「자리 있음」이다.
+  - `ObserverReader::try_next`는 `ObservedItem`(기록·표시)을 돌려준다. 0.2 미배포 API라 시그니처를 바꿨다.
+  - host ⑥: observe 상태 → 영수증 → 같은 경계로 표시 → epoch 게시. host `marker_room`은 실제 자리 수를 본다.
+  - 네트워크 스레드: 표시를 `hub.take_marker`에 넘긴다. hub는 링 위치 표시를 갱신하고 대상 ID를 모은 뒤 구독마다 배포한다(잠금 순서 ledger → registry → 상태, 할당 0).
+  - 구독: 제어 자리 1개, 앞 기록 뒤에만 나감(멀티 chunk 사이 없음), 열린 Gap을 표시 앞에서 닫음, ACK 창 안 씀, 두 번째 표시 → `MarkerOverflow` 종결(이유 보관).
+  - 표시 구독의 첫 이벤트는 링 위치 기준 표시다. 유휴 heartbeat는 `age/2`이고, 서버 타이머·wire는 S3다.
+  - 예약: 링 제어 자리, 네트워크 버퍼 max(가장 큰 기록, 8P), hub (S + 1) × 자리.
+- **시험(새 13개):** 링 4(한 순서·K = 4 자리·출력 실패·버퍼 부족·할당 0), hub 8(링 위치 첫 표시·제자리·멀티 chunk·Gap 먼저·`MarkerOverflow`·미요청 구독 제외·heartbeat·스위치 없는 hub 거절·배포 할당 0·예약), facade 1(실제 링·네트워크 스레드로 OFF·ON 표시가 영수증 값과 함께 제자리 도착, 나중 가입은 링 위치에서 시작 — 30회·20회 반복 통과).
+- **시험 작성 중 확인한 설계 동작 두 가지:**
+  - (1) 컷오프 = dispatcher 복사 시점이라, OFF 전에 수락됐어도 아직 분배되지 않은 기록은 복사되지 않는다(표시 경계가 이를 알려 줌).
+  - (2) 구독 제어 자리가 1개라, 앞 표시가 나가기 전에 다음 변경이 오면 표시 구독이 `MarkerOverflow`로 끝난다. 빠른 연속 변경 때의 결과로 API에 적었다.
+- **검출력(돌연변이 8종):**
+  - 대상: 자리 검사 제거·⑥ 표시 생략·표시 위치 무시·Gap 안 닫음·overflow 검사 제거·모든 구독 heartbeat·배포 때 복제(할당)·실패 뒤 자리 판정 제거.
+  - 결과: 8종 모두 검출. 마지막 1종은 처음에 살아남아, 「표시 4개가 쌓인 뒤 실패」 시험으로 강화한 뒤 검출됐다.
+- **검사:** fmt, Clippy `-D warnings` 6조합(워크스페이스 all-features, `-p dot-logger` 기능 없음·`remote`, 1.96.0·1.85.0) 0, rustdoc 0, 두 Rust 워크스페이스 각 **972 Pass**·5 ignored(959 + 13, 전체 로그 보존), feature 행렬 23/23(05:22~05:34 KST), 통합 가드 52/60 Pass.
+- **남은 것:** 독립 리뷰 REV-093(요청서 작성, 다음 세션 시작 때 발송 — 2026-12-09 Human 「리뷰는 다음 세션 시작시 보내고」), 브랜치 CI(OS별 시간 여유), wire·서버 heartbeat 타이머·End frame(S3).
+

@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-07 / Codex |
 | 대상 | [요청서](REV-092_REQUEST.md), 로컬 `main` 기준 `f4d974e..e503203`, S1 구현 `05e2dfc`, [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L328), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4](../../03_design_artifacts/interface_contract.md#L1755), [EV-140](../verification_evidence.md#ev-140)·[EV-159](../verification_evidence.md#ev-159) |
-| 종합 판정 | 최초~4차 재확인 **Conditional** |
-| 상태 | **In Progress** — 4차 재확인에서 RV-349 조치 확인, RV-350 후속 RV-351~354 Open |
+| 종합 판정 | 최초~5차 재확인 **Conditional** |
+| 상태 | **In Progress** — 5차 재확인에서 RV-352~354 조치 확인, RV-351 승인 재확인 및 RV-355~357 Open |
 
 ## 1. 요약정리
 
@@ -367,3 +367,49 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 로컬(`534b141`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **954 Pass**·5 ignored(약한 시험 −1, 새 시험 +3), feature 행렬 23/23(20:20~20:33 KST), 통합 가드 52/60 Pass(표면 변경 없음). 400회 연속 정상 호출(Linux) p50 1.065 ms·p99 1.197 ms·최대 1.226 ms, 처음·마지막 100회 p50 1.065·1.064 ms, 늦은 반환 0.
 
 **미확인:** macOS·Windows의 호출 시간 분포와 새 시험의 시간 여유 — 브랜치 CI로 확인한다.
+
+## 9. 5차 재확인 (2026-12-08)
+
+**Conditional.** `task-052-s1-ci-fix`의 `be1e7aa..11a21b9`(코드 `534b141`)에서 host의 호출자 잠금 대기 제거를 확인했다. 큐가 빈 턴에서 이력 이관을 다시 시도하지 않아, 이미 풀린 잠금 경합이 이후 스위치 요청의 계속된 `Busy`로 이어질 수 있다. 새 반환 정책은 구현과 맞지만 승인된 유예 판정과 다르다. 신규 **P1 1건 · P2 2건 · P3 0건**, 기존 **P2 1건(RV-351)**이 남았다.
+
+| ID | 중요도 | 판정 | 재확인 근거 |
+|---|---|---|---|
+| RV-336~350 | 기존 | 조치 유지 | 이전 회차의 할당·버퍼·대기 조치와 해당 회귀 시험을 확인했다. 이번 회차의 후속은 아래에 기록했다. |
+| RV-351 | P2 | 승인 재확인 · Open | 유예 뒤 `Applied`를 본 첫 호출이 `Ok`를 받는다는 공개 설명과 구현은 일치한다. 승인된 유예 시점의 `Committed` 반환 기준과 다르다. 아래 승인 재검토 의견 참조. |
+| RV-352 | P2 | 조치 확인 | 호출 내부 시계 표본과 그 뒤에 생긴 지연의 제외를 명시했다. 늦은 반환이 양의 초과량으로 정확히 한 번 기록되는 통합 시험이 통과했다. 시간 단언의 범위는 RV-357 참조. |
+| RV-353 | P2 | 잠금 대기 제거 확인 | 큐·처리 중·이력의 `try_lock`과 처리 중 자리를 못 잡았을 때의 큐 복원을 확인했다. 제품 경로에서 유휴 이관을 놓치는 신규 RV-355가 남는다. |
+| RV-354 | P3 | 조치 확인 | 조회 반환형, 다른 logger의 ID 주의, 스위치 없는 logger의 길이 검사 예외, 호스트 종료 정산 및 설계 문서의 최신 API 링크를 확인했다. |
+| RV-355 | P1 | 신규 · Open | `serve`가 빈 큐에서 종결 셀을 이력으로 옮기지 않는다. 재현에서는 이력 잠금 해제 뒤에도 새 호출이 계속 `Busy`였다. |
+| RV-356 | P2 | 신규 · Open | host의 기한 표본과 실제 커밋 사이에 선점되면 기한 뒤에 처음 커밋·적용할 수 있다. 새 공개 보장과 다르다. |
+| RV-357 | P2 | 신규 · Open | 지연 시험은 계수 연결을 검증하지만 명시된 31 ms 상한을 검증하지 않으며, 짧은 wall-clock 단언이 러너 선점에 영향을 받는다. |
+
+### 명령 셀 이관과 종료 정산 확인
+
+큐 잠금을 잡은 채 선두의 유효 셀을 꺼내므로 처리 중 잠금에 실패해 다시 앞에 넣어도, 살아 있는 명령의 순서와 큐 용량 4는 유지된다. `serve`가 성공시킬 명령 수는 처음 읽은 큐 길이 이하이며, 이관 재시도는 새 명령 커밋이 아니다(RV-337). 정상 이관은 이력 삽입 뒤 슬롯을 비우므로 발급된 ID에는 조회 공백이 없다(RV-272). `relocated`는 host만 바꾸고, 삽입을 마친 뒤 슬롯 잠금에 실패하면 다음 시도에서 삽입을 건너뛴다. 슬롯을 실제로 비울 때 함께 초기화한다. ⑦은 이관 앞에서 실행된다. host가 끝났을 때 슬롯에 남은 `Committed`는 이전과 같이 `host_exited`와 게시 epoch를 확인한 호출자가 정산할 수 있고, 이미 종결된 슬롯도 조회할 수 있다. 종료 후 슬롯을 이력으로 밀어 넣는 작업은 없다. 빈 큐에서의 지연 이관과 이에 따른 보관 개수는 RV-355에서 다룬다. [host 호출](../../../crates/dot-logger/src/logger/host.rs#L707), [분배당 처리·큐 복원](../../../crates/dot-logger/src/logger/switch.rs#L588), [이관](../../../crates/dot-logger/src/logger/switch.rs#L690), [종료 표시](../../../crates/dot-logger/src/logger/host.rs#L233), [상태 조회](../../../crates/dot-logger/src/logger/switch.rs#L916)
+
+### RV-355 신규 — 빈 큐에서 이력 이관이 멈춰 스위치가 계속 Busy를 반환할 수 있다
+
+**[리뷰어]** `step`은 시작과 끝에 이관을 시도한다. 이력 잠금 때문에 마지막 명령의 끝 이관에 실패한 다음에는, 큐 길이 0을 읽은 실제 host의 `serve`가 `step`을 한 번도 부르지 않는다. 최신 종결 셀이 처리 중 자리에 남아 직전 이력 8개와 함께 보인다. 새 명령이 제출되면 회복할 여지가 있지만, 이력에서 이미 밀려난 셀 네 개를 멈춘 호출자가 계속 쥐고 있으면 총 13개가 차서 새 명령을 제출할 수 없다. 고정 커밋의 모델에서 이력 8개·유지 참조 4개를 만든 뒤 명령 13을 이력 잠금 아래 처리했다. 잠금과 최신 호출자 참조를 놓고 `serve`를 20번 호출해도 ID 13은 처리 중 자리에 남았고, 밀려나야 할 ID 5는 여전히 `Applied`였다. 후속 요청 세 건 모두 `Busy`였다. 시험처럼 `step`을 한 번 직접 호출하자 ID 5가 `Unknown`이 되고 새 제출이 성공했다. 큐가 비어 있어도 host 턴마다 유한한 이관 재시도를 보장하고, `step` 대신 `serve`를 호출하는 포화·유휴 회귀 시험을 둔다. [제품 진입](../../../crates/dot-logger/src/logger/switch.rs#L588), [지연 이관](../../../crates/dot-logger/src/logger/switch.rs#L678), [현재 시험의 직접 호출](../../../crates/dot-logger/src/logger/switch_tests.rs#L990), [보관 계약](../../04_implementation/milestones/MS-013.md#L353)
+
+### RV-356 신규 — 기한 전 시계 표본으로 기한 이후 커밋할 수 있다
+
+**[리뷰어]** 공개 문서는 「기한까지 커밋되지 않은 명령은 적용되지 않는다」고 명시한다. host는 판정 시각을 먼저 읽고 대상 상태·제어 자리와 기한을 확인한 뒤 그 표본으로 커밋 CAS를 시도한다. 그사이 host가 멈추고 호출자의 취소 CAS도 아직 실행되지 않으면 기한을 넘긴 CAS가 이긴다. 고정 커밋으로 기한 20 ms, host 시계 표본 직후의 대상 조회를 60 ms 멈추고 호출자가 대기 루프에 들어가기 전 멈춘 경우를 재현했다. 새 epoch 1이 적용됐고 영수증의 적용 시각은 시작 후 60.502 ms였다. 실제 승인 기준을 지키면서 판정 표본·취소·커밋 사이에서 보장하는 조건을 명시하고, 그 순서를 다룬다. CAS 패자의 무효과와 이미 커밋된 명령의 종료 정산은 별도 성질이다. [시계 표본과 CAS](../../../crates/dot-logger/src/logger/switch.rs#L635), [호출자 취소](../../../crates/dot-logger/src/logger/switch.rs#L853), [rustdoc](../../../crates/dot-logger/src/logger/mod.rs#L1762), [API 계약](../../03_design_artifacts/interface_contract.md#L1763)
+
+### RV-357 신규 — 초과량 시험의 검증 범위와 플랫폼 여유를 명시한다
+
+**[리뷰어]** 새 시험은 재확인마다 30 ms를 주입한 첫 호출의 계수 1과, 주입을 끈 다음 호출의 계수 불변을 검사한다. 계측 연결과 이 두 호출의 독립을 확인한다. 다만 현재 판정은 초과량 `< 30 ms + 1 ms + 60 ms`와 `World::set`의 유예 뒤 60 ms 여유이고, §25.4의 「시험에서 31 ms 이내」를 보장하지 않는다. host가 처음 20 ms 안에 커밋해야 하며 다음 명령도 50 ms 안에 커밋돼야 성공한다. 첫 턴 시작을 장벽으로 맞추지 않아 느린 CI 러너에서는 스케줄링만으로도 실패할 수 있다. 시험 전용 `sleep(0)`도 무조건 실행되며 Windows Rust 1.85.0은 이 호출을 `Sleep(0)`에 전달한다. 합산 여부는 시간 입력을 제어해 확인하고, 실제 OS 지연을 재는 시험에는 그에 맞는 목표와 여유를 적는다. [시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1009), [주입](../../../crates/dot-logger/src/logger/switch.rs#L883), [계약](../../03_design_artifacts/interface_contract.md#L1763), [Windows Rust 1.85 sleep](https://github.com/rust-lang/rust/blob/1.85.0/library/std/src/sys/pal/windows/thread.rs#L87-L98)
+
+### 승인 재검토 의견 — RV-351
+
+**[리뷰어]** 승인된 MS-013 §5.6은 커밋을 관측한 뒤 유예 100 ms까지 `Applied`를 기다리고 그때까지 확인되지 않으면 `Err(Committed)`를 반환한다고 정한다. OS가 늦게 깨우는 경우에도 이 판정 기준과 실제 전달 시각은 구분할 수 있다. 새 API는 유예 이후에 일어난 게시를 첫 응답의 `Ok`로 받아들이므로, 늦은 전달을 계측하는 것과 별개로 판정 기준을 바꾼다. 기한 50 ms, 유예 끝 150 ms, host 게시를 약 165 ms 뒤로 고정한 Linux 독립 재현에서 보통 호출은 150.214 ms에 `Err(Committed)`와 기존 버퍼를, 늦게 깬 호출은 170.565 ms에 `Ok`와 채워진 버퍼를 받았다. 효과와 epoch는 같았다. 더 최신인 적용 상태를 주는 선택에는 근거가 있지만 설계 문서의 시그니처 갱신 주석은 이 반환 정책을 승인한 기록이 아니다. 기존 판정 기준을 유지하거나, 변경을 Human에게 따로 승인받고 §5.6·API·수락 시험을 함께 맞춘다. 기존 신규 시험은 이미 `Applied`인 셀의 기한을 뒤에서 바꾸므로 실제 유예 후 게시 순서는 위 재현으로 확인했다. [승인된 결과표](../../04_implementation/milestones/MS-013.md#L334), [현재 API](../../03_design_artifacts/interface_contract.md#L1763), [대기 분기](../../../crates/dot-logger/src/logger/switch.rs#L834), [추가 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1044)
+
+### 독립 검증
+
+| 실행 | 결과 |
+|---|---|
+| `cargo +1.96.0 test -p dot-logger --features remote --lib --locked switch` · `cargo +1.85.0 test -p dot-logger --features remote --lib --locked switch` | Linux에서 각 35개 통과 |
+| `cargo +1.96.0 test -p dot-logger --features remote --lib --locked logger::tests` | 41개 통과 |
+| `cargo +1.85.0 clippy -p dot-logger --features remote --all-targets --locked -- -D warnings` · `cargo fmt --check` · `git diff --check be1e7aa..11a21b9` | 통과 |
+| `rustc +1.96.0 --edition=2024`로 저장소 밖의 임시 검증 프로그램 두 개 빌드·실행 | `11a21b9`의 스위치를 사용해 빈 큐·포화 이관과 기한 전 표본/기한 후 커밋을 재현했다. `--wrap=clock_nanosleep`·`--wrap=clock_gettime` 링크 옵션으로 유예 후 첫 반환과 표본 후 지연도 재확인했다. |
+
+**미확인** macOS·Windows의 새 시험 여유와 호출 시간, 전체 feature 행렬 및 돌연변이 개별 재실행. 20:39 KST에 `gh run view 48051466570`으로 `11a21b9`의 통합 표면 및 macOS·Windows exchange 쓰기 성공을 확인했다. macOS·Windows contracts는 실행 중이었다. [브랜치 CI run 48051466570](https://github.com/lim8603/dot-logger/actions/runs/48051466570), [개발 검증 EV-159](../verification_evidence.md#ev-159)

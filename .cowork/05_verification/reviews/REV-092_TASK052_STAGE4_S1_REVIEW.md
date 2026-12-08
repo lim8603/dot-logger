@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-07 / Codex |
 | 대상 | [요청서](REV-092_REQUEST.md), 로컬 `main` 기준 `f4d974e..e503203`, S1 구현 `05e2dfc`, [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L328), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4](../../03_design_artifacts/interface_contract.md#L1755), [EV-140](../verification_evidence.md#ev-140)·[EV-159](../verification_evidence.md#ev-159) |
-| 종합 판정 | 최초·1차·2차·3차 재확인 **Conditional** |
-| 상태 | **In Progress** — 3차 재확인에서 RV-336·348 조치 확인, 신규 RV-349·350 Open |
+| 종합 판정 | 최초~4차 재확인 **Conditional** |
+| 상태 | **In Progress** — 4차 재확인에서 RV-349 조치 확인, RV-350 후속 RV-351~354 Open |
 
 ## 1. 요약정리
 
@@ -304,3 +304,53 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 로컬(`4d7d205`): fmt, Clippy `-D warnings` 6조합(워크스페이스 all-features, `-p dot-logger` 기능 없음·`remote`, 1.96.0·1.85.0) 0, rustdoc 0, 두 Rust 워크스페이스 각 **952 Pass**·5 ignored(+6), feature 행렬 23/23(19:51~20:03 KST), 통합 가드 52/60 Pass(표면 스냅샷 fmt 뒤 `--bless` — 필드·변형·시그니처 변경만). 처음 검사에서 `dot-logger-client/tests/tc_015_network.rs`의 옛 호출 2곳을 놓쳐 워크스페이스 빌드가 실패했고, 고친 뒤 처음부터 다시 돌렸다.
 
 **미확인:** macOS·Windows의 호출 시간 분포 — 새 시험이 CI에서 돌며 상한·누적 단언은 확인하지만 숫자는 출력하지 않는다. 이전 커밋 `6c33e33`의 브랜치 CI run `48029274274`는 macOS 1.85.0 contracts Pass(할당 시험 macOS 통과), macOS 1.96.0은 러너 부족 취소 뒤 재실행 중이다.
+
+## 8. 4차 재확인 (2026-12-08)
+
+**Conditional.** `task-052-s1-ci-fix`의 `21f0dfe..152759b`(코드 `4d7d205`)에서 성공 반환·조회에 남았던 할당을 제거한 것을 확인했다. 지연 계측은 추가됐으며 판정·계측·정지 격리 설명에 후속 지적이 있다. 신규 **P1 0건 · P2 3건 · P3 1건**이다.
+
+| ID | 중요도 | 판정 | 재확인 근거 |
+|---|---|---|---|
+| RV-336~348 | 기존 | 조치 유지 | 이번 변경은 호출자 버퍼와 지연 계수에 집중한다. 기존 스위치 회귀 시험이 두 Rust에서 통과했다. 정지 격리에 관해 새로 추가된 주장은 RV-353이다. |
+| RV-349 | P1 | 조치 확인 | 성공 반환·조회에서 호출자 버퍼를 채우며 동적 할당 0이다. 빈 버퍼는 복사를 생략하고 길이 오류는 제출·조회 전에 확인한다. 범위와 예외는 아래 참조. |
+| RV-350 | P2 | 계측 도입 확인 · 후속 지적 | 절대 기한과 남은 시간 기준의 대기를 확인했다. 유예 이후 관측 결과와 실제 반환 시간의 범위, 시험이 보장하는 범위는 RV-351~353 참조. |
+| RV-351 | P2 | 신규 · Open | 호출자가 유예 이후에 깨어나면 그 사이 게시된 결과를 우선 반환한다. 공개 문서의 「결과는 이미 기한 안에 정해지고 전달만 늦다」와 다르다. |
+| RV-352 | P2 | 신규 · Open | 반환 직전 시계 표본 뒤에 생긴 지연은 계수에서 빠진다. 기존 통합 계수 시험은 0도 통과시킨다. |
+| RV-353 | P2 | 신규 · Open | 제출 중 큐 잠금을 쥔 호출자가 멈추면 host와 뒤 호출에 영향이 있다. 두 새 시험이 보여 주는 범위보다 격리·누적 방지 설명이 넓다. |
+| RV-354 | P3 | 신규 · Open | CHANGELOG의 조회 반환형과 스위치 없는 logger의 길이 규칙 등 공개 설명이 실제 API와 일부 다르다. |
+
+### 호출자 버퍼와 메모리 확인
+
+- `Logger::set_output_enabled`의 이름 확인과 `switch_status`의 `OnceLock::get`은 할당하지 않는다. 양쪽에서 `check_out`을 통과해야 명령 제출 또는 ID 검색에 들어간다. 셀은 미리 만든 풀에 있고, 결과는 `Copy`이며, `Applied` 분기만 원자 경계를 슬라이스에 복사한다. 따라서 유효한 이름과 스위치에 대해 `Err` 경로와 조회의 `Unknown`·`Committed`·`HostFailed`가 버퍼를 쓰지 않는다. 이번 지연 재현에서도 `Err(Committed)` 시 센티널이 보존됐다. 기존 할당 계측은 첫 `Switch::set_into` 호출과 `status_into` 전체를 재지만 facade 래퍼와 다른 스레드는 계측 밖이다. 래퍼는 코드로, host는 별도 할당 시험으로 확인했다. [검증·복사](../../../crates/dot-logger/src/logger/switch.rs#L219), [제출](../../../crates/dot-logger/src/logger/switch.rs#L666), [조회](../../../crates/dot-logger/src/logger/switch.rs#L840), [호출 전체 계측 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L799)
+- `OutputState::producers`와 셀 13개의 경계 및 host 경계 작업 버퍼는 같은 `plan.config().producers.len()`을 사용한다. dispatcher의 생산자별 입력 커서를 순서대로 복사하며, 실제 facade 시험에서 생산자 1개와 앞선 기록 5건 이후 경계 6을 확인했다. 추가 계수는 `size_of::<Switch>()`에 들어가고 외부 슬라이스는 호출자 소유다. API의 메모리 행과 `host_exited`의 재확인 방식은 구현과 일치한다. [시작](../../../crates/dot-logger/src/logger/mod.rs#L1469), [예약·생성](../../../crates/dot-logger/src/logger/switch.rs#L397), [dispatcher 경계](../../../crates/dot-logger/src/routing/mod.rs#L858), [facade 시험](../../../crates/dot-logger/src/logger/tests.rs#L1529), [계약](../../03_design_artifacts/interface_contract.md#L1781)
+
+### RV-351 신규 — 유예 이후 관측한 게시 결과가 첫 반환값을 바꾼다
+
+**[리뷰어]** `wait_into`는 먼저 셀을 읽고, `Committed` 태그일 때만 유예를 검사한다. host 종료 정산도 이 검사보다 먼저 한다. 유예 끝에 아직 커밋 상태였더라도 호출자가 깨어날 때 `Applied`면 성공을 반환하며 버퍼를 채운다. Rust의 sleep 호출을 Linux에서 가로채 고정 커밋의 호출자만 멈췄다. 기한 50 ms, 유예 끝 150 ms, host 게시 허용을 호출 시작 약 165 ms 뒤로 둔 두 실행에서 대조군은 150.216 ms에 `Err(Committed)`와 기존 버퍼 `[7]`을, 멈춘 호출자는 170.853 ms에 `Ok`와 `[42]`를 받았다. CAS로 결정되는 명령의 효과와 최초 호출자의 반환 결과를 구분하고, 유예 시점 결과를 보장하려는 계약이라면 유예를 기준으로 결과를 판정할 근거가 필요하다. OS 지연이 있더라도 원래 승인한 기한 요구를 유지한 채 이 경쟁 순서를 검증한다. [대기 분기](../../../crates/dot-logger/src/logger/switch.rs#L763), [rustdoc](../../../crates/dot-logger/src/logger/mod.rs#L1758), [계약](../../03_design_artifacts/interface_contract.md#L1763)
+
+### RV-352 신규 — 지연 계수는 실제 반환까지의 모든 지연을 보지 못한다
+
+**[리뷰어]** `set_into`는 결과 계산·버퍼 복사·셀 참조 해제 후 시계를 읽는다. 이후 초과량 계산, 늦은 경로의 두 원자 갱신, 함수 복귀가 남는다. 그 사이 지연은 계수에 반영되지 않는다. 반대로 시계 표본이 늦으면 앞선 경계 복사나 제출 지연도 포함되므로 OS의 sleep 깨우기만 분리한 값은 아니다. Linux에서 마지막 시계 표본을 얻은 직후 그 값을 호출자에게 돌려주기까지 150 ms를 추가했다. 기한 0인 호출은 150.373 ms에 `Timeout`을 반환했지만 `lateness()`는 `(0, 0 ns)`였다. 유예 100 ms 검사를 통과한 뒤에도 실제 복귀까지 지연될 수 있으므로 계측 기준을 공개하고 호출 실행의 가능한 마지막 표본을 사용한다. `a_return_after_the_grace_is_counted`는 `late <= 1`, `max_late < SLACK`이라 `set_into`에서 계측 연결이 끊겨도 통과한다. 실제 늦은 반환을 주입해 양의 계수와 연결을 검사한다. 유예 끝 `Committed`의 정상 초과분 역시 OS별 실측값 없이 수 µs로 일반화하기 어렵다. [계측 위치](../../../crates/dot-logger/src/logger/switch.rs#L672), [계수 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L924), [필드 설명](../../../crates/dot-logger/src/logger/switch.rs#L143), [계약](../../03_design_artifacts/interface_contract.md#L1769)
+
+### RV-353 신규 — 멈춘 호출자 격리와 지연 누적 설명이 검증 범위를 넘는다
+
+**[리뷰어]** `stalled_callers_do_not_delay_the_next_caller`는 제출을 끝낸 뒤 셀 참조 네 개를 쥔 경우만 검증한다. 잠금을 쥔 채 멈추는 지점은 만들지 않는다. 호출자가 `submit`의 큐 잠금을 잡은 뒤 선점되면 host의 `serve`·`step`은 같은 잠금에서 멈춘다. 다음 호출은 그 잠금을 잡을 때까지 지연되거나, 기존 보유 잠금 시험처럼 기한 후 `Timeout`한다. 잠금 밖에서 정지한 호출자와 제출 중 정지한 호출자의 영향을 명시하고 검증한다. [제출 임계 구역](../../../crates/dot-logger/src/logger/switch.rs#L709), [host 진입](../../../crates/dot-logger/src/logger/switch.rs#L562), [보유 잠금 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L568), [정지 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L850)
+
+400회 시험은 모두 5초 기한을 준 정상 성공 호출의 처음과 마지막 100회 중앙값을 비교한다. Linux에서 처음/마지막 중앙값 1.065/1.064 ms와 늦은 반환 0을 다시 확인했다. 이 결과로 유예 끝 또는 여러 차례 늦게 깨어나는 경우의 지연을 판정할 수는 없다. 절대 기한을 매번 적용하므로 타이머 요청 기간들의 합으로 기한이 늘어나지 않는다는 설명은 맞다. 「초과분은 마지막 sleep 한 번의 OS 지연」이라는 문구에는 sleep 외의 선점·처리 및 RV-352의 측정 경계가 빠져 있다. 요구한 검증이 유예 경로까지라면 같은 호출 안의 과도한 재확인 지연과 다음 호출의 독립 기한을 통제한 표본으로 보인다. [순차 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L877), [절대 기한 대기](../../../crates/dot-logger/src/logger/switch.rs#L763), [계약](../../03_design_artifacts/interface_contract.md#L1776)
+
+### RV-354 신규 — 조회 반환형과 버퍼 예외 설명을 맞춘다
+
+**[리뷰어]** CHANGELOG는 `switch_status`를 `SwitchStatus` 반환으로 표기하지만 호출자는 `Result<SwitchStatus, SwitchError>`를 받는다. 상태 조회 rustdoc의 길이 규칙에는 스위치 없는 logger에서 슬라이스 길이와 무관하게 `Ok(Unknown)`을 반환하는 예외가 없다. 다른 logger에서 받은 불투명 ID로 이 경로에 들어갈 수 있으므로 ID의 적용 범위와 예외를 명시한다. `set_output_enabled`의 첫 설명은 여전히 영수증에 `boundary`가 있는 것으로 읽히고, `Committed` 변형 설명은 host가 epoch 게시 후 종료하면 `Applied`가 되는 경우를 빠뜨린다. 공개 문구와 예시를 시그니처 및 정산 조건에 맞춘다. MS-013 §5.6과 ADR-019의 초기 시그니처에는 최신 API §25.4를 가리키는 갱신 주석이 필요하다. [CHANGELOG](../../../CHANGELOG.md#L105), [조회 rustdoc·분기](../../../crates/dot-logger/src/logger/mod.rs#L1823), [영수증 설명](../../../crates/dot-logger/src/logger/mod.rs#L1739), [종료 정산](../../../crates/dot-logger/src/logger/switch.rs#L741), [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L328), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md#L13)
+
+### 독립 검증
+
+| 실행 | 결과 |
+|---|---|
+| `cargo +1.96.0 test -p dot-logger --features remote --lib --locked switch` · `cargo +1.85.0 test -p dot-logger --features remote --lib --locked switch` | Linux에서 각 33개 통과 |
+| `cargo +1.96.0 test -p dot-logger --features remote --lib --locked logger::tests` | 41개 통과 |
+| `cargo +1.96.0 test -p dot-logger-client --features remote --locked --test tc_015_network the_switch_gates_a_real_subscriber_and_counts_it` · `cargo +1.96.0 test -p dot-logger --features remote --locked --doc set_output_enabled` | 실제 구독 시험 1개 및 rustdoc 컴파일 시험 1개 통과 |
+| `cargo +1.96.0 test -p dot-logger --features remote --lib --locked sequential_calls_do_not_build_up_delay -- --nocapture` | p50 1.064 ms, p99 1.122 ms, 최대 1.176 ms, 늦은 반환 0 |
+| `cargo +1.85.0 clippy -p dot-logger --features remote --all-targets --locked -- -D warnings` · `cargo fmt --check` · `git diff --check 21f0dfe..152759b` | 모두 통과 |
+| `rustc +1.96.0 --edition=2024`에 `--wrap=clock_nanosleep`·`--wrap=clock_gettime` 링크 옵션을 붙여 임시 검증 프로그램 빌드·실행 | 저장소 밖에서 `152759b`의 `switch.rs`·`sync.rs`·`budget::later`를 실행해 RV-351·352를 재현했다. |
+
+**미확인** macOS·Windows의 현재 호출 시간·할당 실측, 전체 feature 행렬 및 돌연변이 개별 재실행. 20:11 KST에 `gh run view 48046527926`으로 `152759b`의 통합 표면·audit·macOS exchange 읽기/쓰기 성공을 확인했다. macOS contracts는 Rust 1.85.0이 실행 중, 1.96.0이 대기 중이었다. [브랜치 CI run 48046527926](https://github.com/lim8603/dot-logger/actions/runs/48046527926), [개발 검증 EV-159](../verification_evidence.md#ev-159)

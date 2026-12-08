@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-07 / Codex |
 | 대상 | [요청서](REV-092_REQUEST.md), 로컬 `main` 기준 `f4d974e..e503203`, S1 구현 `05e2dfc`, [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L328), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4](../../03_design_artifacts/interface_contract.md#L1755), [EV-140](../verification_evidence.md#ev-140)·[EV-159](../verification_evidence.md#ev-159) |
-| 종합 판정 | 최초~8차 재확인 **Conditional** |
-| 상태 | **In Progress** — 8차 재확인에서 RV-363 조치 확인, 시험 순서 후속 RV-364·365 Open |
+| 종합 판정 | 최초~9차 재확인 **Conditional** |
+| 상태 | **In Progress** — 9차 재확인에서 RV-364 조치 확인, RV-365의 시험 기한 후속 RV-366 Open |
 
 ## 1. 요약정리
 
@@ -585,3 +585,39 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 | RV-365 | 수용 | 재시도 보류 시험 훅 `Hooks::hold_retry`(`lock_retry_extra` 대체): 호출자의 재시도는 시험이 풀 때까지 기다린다. 시험은 「첫 시도 실패(재시도 진입 관측) → 잠금 해제 → 기한 30 ms + 10 ms 경과 → 보류 해제」 순서로 진행한다. 그래서 재시도가 반드시 기한 뒤의 빈 잠금을 얻는다. `late_locks = 1` 단언은 유지한다 | `a_lock_got_after_the_deadline_admits_nothing`. 돌연변이: 획득 뒤 기한 확인 제거 → 검출 |
 
 로컬(`4712b03`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **959 Pass**·5 ignored(`--no-fail-fast`, 전체 로그 보존), feature 행렬 23/23(22:21~22:33 KST), 통합 가드 52/60. `-p dot-logger --all-features --lib` 15회 반복 모두 통과.
+
+## 13. 9차 재확인 (2026-12-08)
+
+**Conditional.** `task-052-s1-ci-fix`의 `6894c44..84f310a`(시험 `4712b03`)에서 시계 주입 0회가 합산 시험을 통과하던 문제를 해소한 것을 확인했다. 잠금 시험은 첫 실패와 잠금 해제 순서를 제어하지만, 호출 스레드가 늦게 시작되면 호출의 실제 기한 전에 보류를 풀어 버린다. 신규 지적은 **P1 0건 · P2 1건 · P3 0건**이다.
+
+| ID | 중요도 | 판정 | 재확인 근거 |
+|---|---|---|---|
+| RV-364 | P2 | 조치 확인 | 호출자가 `Committed`를 관측한 반복에서만 100 ms를 주입하고 실제 적용 분기에서 횟수를 센다. 0회 주입 실험은 횟수 단언에서 실패했다. |
+| RV-365 | P2 | 첫 실패·잠금 해제 순서 확인 · 기한 후속 | 잠금을 풀고 나서 보류를 해제하며, 보류를 풀지 않은 독립 실행은 약 10초에 종료됐다. 보류 종료와 실제 호출 기한의 순서는 RV-366 참조. |
+| RV-366 | P2 | 신규 · Open | 보류 해제의 기준 시계가 호출자 기한보다 먼저 시작한다. 호출 스레드 시작을 늦추면 정상 동작하는 코드가 `late_locks == 1` 단언에 실패한다. |
+
+### RV-364 시계 주입 확인
+
+대기 루프가 읽은 셀 태그가 `Committed`일 때에만 `ahead`와 `jumps`를 올린다. `Pending`인 동안에는 테스트에서 `skew`를 켜 두어도 앞당김이 없어 host의 커밋보다 가상 기한이 앞서지 않는다. 제품 빌드의 시계와 잠금 재시도에는 시험용 분기가 포함되지 않는다. 다른 시험은 새 스위치마다 주입값 0을 사용하며, 주입 시험의 두 번째 호출 앞에서도 두 시계 값을 0으로 돌린다. [시계 정의](../../../crates/dot-logger/src/logger/switch.rs#L511), [실제 주입 분기](../../../crates/dot-logger/src/logger/switch.rs#L974), [시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1043)
+
+독립 표본에서는 5회 주입으로 시계가 500 ms 앞으로 갔지만 계측 초과는 6.407 ms였다. 단일 초과 상한은 주입 한 번 100 ms에 실측 최장 재확인 약 1.080 ms와 20 ms를 더한 값이다. 주입 횟수 및 전체 이동량의 단언은 통과 표본에서 여러 지연을 시험했다는 조건을 확보하고, 그 초과량 단언은 합산과 단일 초과를 가른다. 저장소 밖의 동일 시험에서 주입값만 0으로 바꾸면 `jumps = 0`에서 실패했다. [횟수·이동량·초과량 단언](../../../crates/dot-logger/src/logger/switch_tests.rs#L1055)
+
+### RV-366 신규 — 잠금 재시도 보류가 실제 호출 기한 전에 풀릴 수 있다
+
+**[리뷰어]** `begun`은 시험 스레드가 `spawn` 전에 잡고, `set_into`는 새 스레드가 실행돼야 30 ms 기한을 정한다. 시험은 첫 잠금 실패를 확인하고 큐 잠금을 푼 뒤 `begun + 40 ms`를 기준으로 보류를 해제한다. 호출 시작이 10 ms보다 늦으면 실제 기한까지 남은 시간에 잠금을 얻을 수 있다. 저장소 밖에서 시험 호출 스레드의 `set` 진입만 120 ms 늦춘 실행은 `Timeout`을 반환했지만, 기한 뒤 잠금 획득이 없어서 `late_locks = 0`으로 시험이 실패했다. 최초 실패 뒤 보류가 실제 호출 기한을 지난 다음에만 풀리도록 호출자의 기한을 공유하거나, 재시도 진입을 확인한 시점부터 기한 길이만큼 대기한다. 첫 재시도 진입 전에 긴 선점을 주는 경우까지 다루려면 시험용 시계를 제어한다. [시험의 시작점·해제](../../../crates/dot-logger/src/logger/switch_tests.rs#L1221), [실제 기한 계산](../../../crates/dot-logger/src/logger/switch.rs#L795), [재시도 보류](../../../crates/dot-logger/src/logger/switch.rs#L844)
+
+`hold_retry`를 끝까지 켜 두고 시험 스레드가 큐 잠금을 유지한 독립 실행에서는, 호출자가 `HOOK_WAIT = 10 s` 뒤 재시도하고 `Timeout`으로 약 10.0005초에 끝났다. 이 상한은 보류 루프의 안전장치다. 기한 뒤 획득 시나리오의 순서 보장은 RV-366과 별개다. [상한](../../../crates/dot-logger/src/logger/switch.rs#L410), [잠금 재시도](../../../crates/dot-logger/src/logger/switch.rs#L274)
+
+### 후속 의견
+
+- 합산 시험은 실시간 400 ms 입장 기한과 500 ms 유예를 사용하므로 큰 선점이 있으면 유효한 최소 세 번의 주입 표본을 얻기 전에 종료할 수 있다. 이 경우 단언이 실패하므로 RV-364의 거짓 통과는 재현되지 않는다. 긴 선점이 실제 CI에서 문제가 되면 시간 입력 전체를 제어하는 시험으로 옮길 수 있다. 일반 재확인 계수 `rechecks`는 이번 변경 뒤 소비처가 없으므로 다음 시험 정리 때 제거할 수 있다. [합산 시험](../../../crates/dot-logger/src/logger/switch_tests.rs#L1043), [일반 재확인 계수](../../../crates/dot-logger/src/logger/switch.rs#L981)
+
+### 독립 검증
+
+| 실행 | 결과 |
+|---|---|
+| `cargo +1.96.0 test -q -p dot-logger --features remote --lib --locked switch` · `cargo +1.85.0 test -q -p dot-logger --features remote --lib --locked switch` | Linux에서 각 40개 통과 |
+| `cargo +1.85.0 check -q -p dot-logger --features remote --locked` · `cargo fmt --check` · `git diff --check 6894c44..84f310a` | 통과 |
+| `rustc +1.96.0 --edition=2024 --test`로 저장소 밖에서 고정 커밋 시험 빌드·실행 | 주입 기본 표본과 주입 0회 검출, RV-366의 호출 시작 지연, 보류 미해제 시 10초 종료를 확인했다. |
+
+**미확인** 이번 커밋의 macOS·Windows CI와 전체 feature 행렬 독립 재실행. 22:35 KST에 직전 코드 `0e7b4db`의 run을 조회했으며 macOS contracts 두 건은 실행 중이었다. [직전 브랜치 CI run 48067238165](https://github.com/lim8603/dot-logger/actions/runs/48067238165), [개발 검증 EV-159](../verification_evidence.md#ev-159)

@@ -621,3 +621,11 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 | `rustc +1.96.0 --edition=2024 --test`로 저장소 밖에서 고정 커밋 시험 빌드·실행 | 주입 기본 표본과 주입 0회 검출, RV-366의 호출 시작 지연, 보류 미해제 시 10초 종료를 확인했다. |
 
 **미확인** 이번 커밋의 macOS·Windows CI와 전체 feature 행렬 독립 재실행. 22:35 KST에 직전 코드 `0e7b4db`의 run을 조회했으며 macOS contracts 두 건은 실행 중이었다. [직전 브랜치 CI run 48067238165](https://github.com/lim8603/dot-logger/actions/runs/48067238165), [개발 검증 EV-159](../verification_evidence.md#ev-159)
+
+### 처리담당 (개발 세션) — 9차 재확인 조치 (2026-12-08)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-366 | 수용 | 보류 해제 시점을 시험 시작이 아니라 **재시도 진입을 관측한 시각**부터 잰다(기한 30 ms + 10 ms). 호출자는 첫 시도가 실패하기 전에 기한을 정하므로, 이 시점은 호출 스레드가 아무리 늦게 시작해도 호출자의 기한 뒤다 | `a_lock_got_after_the_deadline_admits_nothing`(두 Rust 통과). 돌연변이: 획득 뒤 기한 확인 제거 → 검출 |
+
+로컬(`a84d306`): 스위치 시험 두 Rust 각 40 Pass, 두 Rust 워크스페이스 각 **959 Pass**·5 ignored(`--no-fail-fast`), `-p dot-logger --all-features --lib` 10회 반복 통과, Clippy(워크스페이스 all-features 1.96.0, `-p dot-logger` `remote` 1.85.0) 0. 시험 한 개만 바뀌어 feature 행렬은 다시 돌리지 않았다(직전 `84f310a` 23/23).

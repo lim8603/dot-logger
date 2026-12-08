@@ -1215,8 +1215,11 @@ fn a_late_ok_is_counted() {
 /// nothing. The order is fixed: the caller's first try fails (the lock is
 /// held), its retry is held until the test let the lock go and the 30 ms
 /// deadline passed, then the retry gets the lock, sees the deadline passed
-/// and returns `Timeout` — no command, no ID used. The late-lock count
-/// shows the run took that path.
+/// and returns `Timeout` — no command, no ID used. The caller set its
+/// deadline before its first try failed, so 30 ms + 10 ms counted from
+/// when the test saw the retry begin are past it however late the caller
+/// thread started (RV-366). The late-lock count shows the run took that
+/// path.
 #[test]
 fn a_lock_got_after_the_deadline_admits_nothing() {
     let deadline = Duration::from_millis(30);
@@ -1230,8 +1233,9 @@ fn a_lock_got_after_the_deadline_admits_nothing() {
         assert!(begun.elapsed() < LONG, "the caller never retried");
         thread::sleep(Duration::from_micros(100));
     }
+    let seen = Instant::now();
     drop(held);
-    thread::sleep((deadline + Duration::from_millis(10)).saturating_sub(begun.elapsed()));
+    thread::sleep((deadline + Duration::from_millis(10)).saturating_sub(seen.elapsed()));
     w.switch.hooks.hold_retry.store(false, Ordering::Release);
     assert_eq!(call.join().unwrap(), Err(SwitchError::Timeout));
     assert_eq!(

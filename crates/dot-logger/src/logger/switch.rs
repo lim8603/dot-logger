@@ -318,12 +318,24 @@ struct Gate {
     die: bool,
 }
 #[cfg(test)]
-#[derive(Default)]
 pub(crate) struct Hooks {
     armed: Mutex<Option<(At, Act)>>,
     gate: (Mutex<Gate>, Condvar),
     /// ③ reports no room while set (S2 fills the real control area).
     pub(crate) no_marker_room: AtomicBool,
+}
+/// The host passes `hook` inside the allocation tests' measured region, so
+/// its locks are warmed like the switch's own: on Apple targets a first
+/// lock allocates (`crate::sync`).
+#[cfg(test)]
+impl Default for Hooks {
+    fn default() -> Self {
+        Self {
+            armed: warm_mutex(None),
+            gate: (warm_mutex(Gate::default()), Condvar::new()),
+            no_marker_room: AtomicBool::new(false),
+        }
+    }
 }
 /// Bound of every test-hook wait, so a failing test ends instead of hanging.
 #[cfg(test)]

@@ -2745,3 +2745,8 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - **회귀:** 1.96.0·1.85.0 각 **946 Pass**·5 ignored. Clippy `-D warnings`(워크스페이스 all-features, `-p dot-logger` 기능 없음·`remote`, 두 Rust)·rustdoc 0, 통합 가드 52/60 Pass.
   - **feature 행렬:** 23/23 조합 + 독립 core 소비자 Pass(00:03~00:16 KST).
   - **재확인:** 3차 재확인은 Human 지시(2026-12-08 「재리뷰는 다음 세션에서」)로 다음 세션에 요청한다. 이 조치는 재확인 전에 push했다.
+- **main CI 실패 조치(2026-12-08, run `47851855730`·`fe095d8` 실패 4개 — macOS contracts 2·audit 1·macOS exchange-read 러너 부족 취소 1):**
+  - macOS 두 Rust `the_host_side_settles_a_change_without_allocating` 할당 1건: 시험 전용 `Hooks`의 `armed` 잠금이 예열되지 않아 host `step`의 첫 `hook`이 Apple 첫 잠금 할당. `Hooks` 수동 `Default`(두 잠금 `warm_mutex`). 측정 구간에서 시험 전용 잠금을 잡는 곳은 이 한 곳(`test_alloc` 사용처 3개 파일 대조). 제품 빌드 영향 없음.
+  - audit `serde_json` 1.0.154 `RUSTSEC-2026-0649`·`0650` → `Cargo.lock`만 1.0.157(Rust 1.85 호환 최신). 로컬 `cargo audit` 취약점 0·허용 경고 `paste`만.
+  - **검사:** fmt, Clippy `-D warnings`(워크스페이스 all-features, `-p dot-logger` 기능 없음·`remote`, 1.96.0·1.85.0) 0, rustdoc 0. **회귀:** 두 Rust 각 **946 Pass**·5 ignored. **feature 행렬:** 23/23 + 독립 core 소비자 Pass(18:10~18:22 KST).
+  - **미확인:** macOS 실기 — 이 PC에서는 Apple 잠금 할당이 0 B(`MUTEX_BYTES`)라 재현되지 않는다. 브랜치 수동 CI로 확인한다.

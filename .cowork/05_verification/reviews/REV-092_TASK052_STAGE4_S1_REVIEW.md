@@ -228,3 +228,14 @@ Linux Rust 1.96.0의 `remote,config-file` logger 시험 80개, Rust 1.85.0의 `r
 | RV-348 | 수용 | 대기는 1 ms마다 셀 상태를 다시 읽는 `sleep` 재확인 — 잠금·park 토큰을 쓰지 않는다(host의 `unpark`도 삭제) | `a_switch_call_keeps_the_callers_park_token`(앱이 먼저 `unpark` → 스위치 `Timeout` → 앱의 `park_timeout(2 s)` 즉시 반환). 대기를 `park_timeout`으로 되돌린 돌연변이 검출 |
 
 두 Rust 워크스페이스 각 946 Pass, Clippy(`-p dot-logger` 기능 없음 포함)·rustdoc 0, 통합 가드 52/60. 3차 재확인은 Human 지시로 다음 세션에 요청한다(이 조치는 재확인 전 push).
+
+### 처리담당 (개발 세션) — main CI 실패 조치 (2026-12-08, 3차 재확인 범위에 추가)
+
+2차 재확인 조치를 재확인 전에 push한 main run [`47851855730`](https://github.com/lim8603/dot-logger/actions/runs/47851855730)(`fe095d8`)이 실패했다. 실패 작업 4개 — macOS contracts 2개(1.85.0·1.96.0), audit 1개, macOS exchange-read 1개(러너 부족 취소). 앞의 두 원인을 같은 커밋에서 고쳤다.
+
+| 구분 | 원인 | 조치 | 검증 근거 |
+|---|---|---|---|
+| macOS 할당 시험 | `the_host_side_settles_a_change_without_allocating`가 macOS 두 Rust에서 할당 1건으로 실패했다(Linux·Windows는 통과). 시험 전용 `Hooks`가 `#[derive(Default)]`라서 `armed` 잠금이 예열되지 않았다. host `step`의 첫 `hook(At::BeforeDecision)`이 이 잠금을 처음 잡을 때 Apple `pthread_mutex_t`를 할당한다(`crate::sync`). 스위치 자체 잠금은 이미 `warm_mutex`라서 제출 할당 시험은 통과했다. 제품 빌드에는 `Hooks`가 없다. 같은 증상 세기: `test_alloc::allocations` 사용처 3개 파일(`switch_tests`·`ledger_tests`·`loss_file`) 중 측정 구간에서 시험 전용 잠금을 잡는 곳은 이 한 곳 | `Hooks`에 수동 `Default` — `armed`·`gate` 잠금을 `warm_mutex`로 만든다 | 브랜치 `task-052-s1-ci-fix`(`6c33e33`) 수동 CI run [`48029274274`](https://github.com/lim8603/dot-logger/actions/runs/48029274274) — 결과는 개발 세션이 이 줄에 적는다 |
+| audit | `serde_json` 1.0.154에 새 공지 `RUSTSEC-2026-0649`(RawValue 검증 누락)·`RUSTSEC-2026-0650`(스택 넘침) | `Cargo.lock`만 1.0.157로(`cargo update -p serde_json`, Rust 1.85 호환 최신). `pin-project-lite` yank(`b052dae`)와 같은 방식 | 로컬 `cargo audit` 취약점 0 — 허용 경고는 `paste`(RUSTSEC-2024-0436)만 |
+
+로컬: fmt, Clippy `-D warnings` 6조합(두 Rust), rustdoc 0, 두 Rust 워크스페이스 각 946 Pass·5 ignored, feature 행렬 23/23. 코드 커밋 `6c33e33`([EV-159](../verification_evidence.md#ev-159) 끝 항목). **미확인:** macOS 실기 — 이 PC에서는 Apple 잠금 할당이 재현되지 않는다(`MUTEX_BYTES` 0).

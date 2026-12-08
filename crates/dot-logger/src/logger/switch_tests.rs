@@ -662,13 +662,14 @@ fn each_command_reads_closing_and_the_clock_anew() {
         },
     );
     let ra = w.switch.wait(&a).unwrap();
-    // The decision read 100; the change took effect at the second read.
-    assert_eq!((ra.epoch, ra.at_ns), (1, 101));
+    // The decision read 100, the deadline check right before the commit
+    // 101 (RV-356); the change took effect at the third read.
+    assert_eq!((ra.epoch, ra.at_ns), (1, 102));
     assert_eq!(w.switch.wait(&b), Err(SwitchError::Closing));
     assert_eq!(
         calls.load(Ordering::Acquire),
-        3,
-        "decision, application, decision"
+        4,
+        "decision, deadline check, application, decision"
     );
 }
 
@@ -999,15 +1000,16 @@ fn the_host_does_not_wait_for_a_lock_a_caller_holds() {
     ));
 }
 
-/// RV-352·353: a caller the operating system wakes late is counted, and
-/// late wake-ups do not add up within a call. With 30 ms extra on every
-/// recheck, a `Committed` call (deadline 20 ms, grace to 120 ms, about five
-/// rechecks) overruns its grace by less than one extra sleep plus a
-/// recheck — a sum over its rechecks would be about 150 ms. The next call
-/// has its own deadline and is on time.
+/// RV-352·353·357: a caller the operating system wakes late is counted,
+/// and late wake-ups do not add up within a call. With 60 ms extra on every
+/// recheck, a `Committed` call (deadline 200 ms, grace to 300 ms, about
+/// five rechecks) must overrun its grace by less than one extra sleep plus
+/// a recheck plus `SLACK` (121 ms); a sum over its rechecks would be about
+/// 300 ms. The deadline leaves the host ample time to commit on a slow
+/// runner. The next call, without the extra sleep, keeps its own bound.
 #[test]
 fn late_wakeups_are_counted_and_do_not_add_up() {
-    const EXTRA: Duration = Duration::from_millis(30);
+    const EXTRA: Duration = Duration::from_millis(60);
     let w = world(false);
     w.switch.arm(At::AfterCommit, Act::Pause);
     let host = spawn_host(&w);
@@ -1015,7 +1017,7 @@ fn late_wakeups_are_counted_and_do_not_add_up() {
         .hooks
         .oversleep
         .store(u64::try_from(EXTRA.as_nanos()).unwrap(), Ordering::Relaxed);
-    let r = w.switch.set(true, Duration::from_millis(20));
+    let r = w.switch.set(true, Duration::from_millis(200));
     assert!(matches!(r, Err(SwitchError::Committed { .. })), "{r:?}");
     let (late, max_late) = w.switch.lateness();
     assert_eq!(late, 1, "woken after the grace: counted");
@@ -1027,7 +1029,7 @@ fn late_wakeups_are_counted_and_do_not_add_up() {
     w.switch.release(false);
     w.net_consume();
     // `World::set` asserts this call's own bound.
-    assert!(w.set(false, Duration::from_millis(50)).is_ok());
+    assert!(w.set(false, Duration::from_secs(1)).is_ok());
     assert_eq!(
         w.switch.lateness(),
         (1, max_late),
@@ -1053,4 +1055,116 @@ fn a_caller_waking_after_its_grace_returns_what_it_finds() {
     let r = w.switch.wait_into(&cell, &mut boundary);
     assert!(changed(1)(&r), "{r:?}");
     assert_eq!(boundary, [1, 2, 3]);
+}
+
+/// RV-355: a move a busy history lock left over finishes on the next
+/// `serve`, with nothing queued. Saturated: eight in the history, four
+/// evicted cells still held by stalled callers, the thirteenth command
+/// settled while the history was locked. Without the move its cell keeps
+/// the last share and every request is `Busy`.
+#[test]
+fn serve_finishes_a_left_over_move_with_an_empty_queue() {
+    let w = world(false);
+    let mut held = Vec::new();
+    for i in 0..HISTORY + QUEUE {
+        let cell = w.submit(i % 2 == 0, LONG);
+        w.net_consume();
+        w.serve();
+        assert_eq!(state(&cell), APPLIED);
+        if i < QUEUE {
+            held.push(cell); // evicted later, still held
+        }
+    }
+    let last = w.submit(true, LONG);
+    w.net_consume();
+    let history = lock(&w.switch.history);
+    let host = Arc::clone(&w);
+    assert_eq!(
+        returns_within(Duration::from_millis(500), move || host.serve()),
+        Some(())
+    );
+    drop(history);
+    assert_eq!(state(&last), APPLIED);
+    let oldest = CommandId(5);
+    assert!(matches!(w.switch.status(oldest), SwitchStatus::Applied(_)));
+    drop(last);
+    assert_eq!(w.switch.in_use(), CELLS, "every share taken");
+    w.serve();
+    assert!(
+        lock(&w.switch.processing).is_none(),
+        "moved on an empty turn"
+    );
+    assert_eq!(w.switch.status(oldest), SwitchStatus::Unknown, "evicted");
+    let next = w.switch.submit(true, Instant::now() + LONG);
+    assert!(next.is_ok(), "a share is free again: {:?}", next.err());
+}
+
+/// RV-356: the deadline check is the host's last step before the commit
+/// CAS. A host stopped between the two still commits after the deadline
+/// if the caller has not cancelled — the documented remainder; a caller
+/// that cancels first wins (`Timeout`, no effect).
+#[test]
+fn a_host_stopped_after_its_deadline_check_commits_unless_cancelled() {
+    let deadline = Duration::from_millis(30);
+    // The caller is not waiting: the commit lands after the deadline.
+    let w = world(false);
+    w.switch.arm(At::BeforeCommitCas, Act::Pause);
+    let host = spawn_host(&w);
+    let cell = w.submit(true, deadline);
+    w.switch.wait_paused();
+    thread::sleep(deadline + Duration::from_millis(20));
+    w.switch.release(false);
+    let begun = Instant::now();
+    while state(&cell) == PENDING || state(&cell) == COMMITTED {
+        assert!(begun.elapsed() < LONG, "never settled");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(state(&cell), APPLIED);
+    assert_eq!(w.effects.load(Ordering::Acquire), 1);
+    stop(&w, host);
+    // The caller cancels first: its CAS wins.
+    let w = world(false);
+    w.switch.arm(At::BeforeCommitCas, Act::Pause);
+    let host = spawn_host(&w);
+    let cell = w.submit(true, deadline);
+    w.switch.wait_paused();
+    assert_eq!(w.switch.wait(&cell), Err(SwitchError::Timeout));
+    w.switch.release(false);
+    stop(&w, host);
+    assert_eq!(w.effects.load(Ordering::Acquire), 0);
+}
+
+/// RV-351, Human condition (2026-12-08 「실패보고가 정확하다면 마지막
+/// 상태 반환」): a caller the OS wakes after its grace and that finds the
+/// command already applied returns `Ok` with the boundary — and that late
+/// return is counted. Here the caller sleeps 250 ms on top of its first
+/// recheck while the host applies the change at about 50 ms; the grace ends
+/// at 120 ms.
+#[test]
+fn a_late_ok_is_counted() {
+    let w = world(false);
+    w.switch.arm(At::AfterCommit, Act::Pause);
+    let host = spawn_host(&w);
+    w.switch
+        .hooks
+        .oversleep
+        .store(250_000_000, Ordering::Relaxed);
+    let caller = Arc::clone(&w);
+    let call = thread::spawn(move || {
+        let mut boundary = [0; PRODUCERS];
+        let r = caller
+            .switch
+            .set_into(true, Duration::from_millis(20), &mut boundary);
+        (r, boundary)
+    });
+    w.switch.wait_paused();
+    thread::sleep(Duration::from_millis(50));
+    w.switch.release(false);
+    let (r, boundary) = call.join().unwrap();
+    assert!(changed(1)(&r), "the state it found: {r:?}");
+    assert_eq!(boundary, [1, 2, 3]);
+    let (late, max_late) = w.switch.lateness();
+    assert_eq!(late, 1, "the late Ok is counted");
+    assert!(max_late >= Duration::from_millis(100), "{max_late:?}");
+    stop(&w, host);
 }

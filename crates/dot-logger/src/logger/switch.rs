@@ -586,6 +586,12 @@ impl Switch {
     /// processing or history lock, makes the host leave the switch for this
     /// turn and come back on the next one; dispatch goes on.
     pub(crate) fn serve(&self, target: &mut dyn Target, now: &Now<'_>) {
+        // A move a busy lock left over finishes on every turn, queued
+        // commands or not (RV-355): a settled cell left in the slot would
+        // keep its share and the history's oldest cell.
+        if !self.relocate() {
+            return;
+        }
         let Some(queue) = try_lock(&self.queue) else {
             return;
         };
@@ -633,7 +639,7 @@ impl Switch {
             self.hook(At::BeforeDecision);
             // Read for this command, not for the whole turn (RV-339).
             let closing = (now.closing)();
-            let (at, at_ns) = (now.clock)();
+            let (_, at_ns) = (now.clock)();
             if closing {
                 // ①
                 cell.cas(pending, word(CLOSING, 0));
@@ -647,8 +653,11 @@ impl Switch {
             } else if !self.marker_room(target) {
                 // ③
                 cell.cas(pending, word(BUSY, 0));
-            } else if at >= self.deadline(&cell) {
-                // ④
+            } else if (now.clock)().0 >= self.deadline(&cell) {
+                // ④ Checked last, with a time read for it, so only the CAS
+                // below follows the check (RV-356). A host stopped between
+                // the two can still commit after the deadline, unless the
+                // caller cancelled first: the CAS decides either way.
                 cell.cas(pending, word(CANCELLED, 0));
             } else {
                 // ⑤ The host is the only writer of the published word.
@@ -884,9 +893,12 @@ impl Switch {
             // does not add up over rechecks (RV-350).
             std::thread::sleep(RECHECK.min(until.saturating_duration_since(now)));
             #[cfg(test)]
-            std::thread::sleep(Duration::from_nanos(
-                self.hooks.oversleep.load(Ordering::Relaxed),
-            ));
+            {
+                let extra = self.hooks.oversleep.load(Ordering::Relaxed);
+                if extra > 0 {
+                    std::thread::sleep(Duration::from_nanos(extra));
+                }
+            }
         }
     }
 

@@ -1764,8 +1764,12 @@ impl Logger {
     /// [`OutputState::late_returns`] and [`OutputState::max_late`]. The
     /// deadline is absolute, so late wake-ups within one call do not add
     /// up. Whether the change takes effect is decided once, by a
-    /// compare-and-swap: a command not committed by the deadline never
-    /// takes effect, a committed one takes effect exactly once. The value
+    /// compare-and-swap between the worker's commit and this call's cancel
+    /// at the deadline: `Timeout` means it never takes effect, a committed
+    /// command takes effect exactly once. The worker checks the deadline
+    /// right before its commit; a worker preempted between that check and
+    /// the commit can still commit after the deadline if this call has not
+    /// cancelled yet (it then reports `Committed` or `Ok`). The value
     /// returned is the command's state when the call last looked: a call
     /// woken after its grace can find the command already applied and
     /// return `Ok` instead of [`SwitchError::Committed`]. Asking for the

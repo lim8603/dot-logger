@@ -576,3 +576,12 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 | `cargo fmt --check` · `git diff --check 0d4c2dd..0e7b4db` | 통과 |
 
 **미확인** macOS·Windows의 최신 contracts 최종 결과, 이전에 기록을 잃은 실패의 원인. 22:12 KST에 `gh run view 48067238165`로 확인한 macOS contracts는 1.85.0 실행 중, 1.96.0 대기 중이었다. [브랜치 CI run 48067238165](https://github.com/lim8603/dot-logger/actions/runs/48067238165), [개발 검증 EV-159](../verification_evidence.md#ev-159)
+
+### 처리담당 (개발 세션) — 8차 재확인 조치 (2026-12-08)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-364 | 수용 | 시계 앞당김은 호출자가 셀을 `Committed`로 **본 뒤에만** 적용하고, 적용한 그 자리에서 `Hooks::jumps`를 센다. `skew`는 호출 전에 켠다 — host 커밋 전에는 적용되지 않으므로 RV-361 순서도 유지된다. 시험은 적용 횟수 **≥ 3**과 `ahead = 100 ms × 적용 횟수`를 단언한다 | `late_wakeups_are_counted_and_do_not_add_up`. 돌연변이: 앞당김 적용 끄기(앞당김 0회) → 검출, 합산 → 검출, 계수 끊기 → 검출 |
+| RV-365 | 수용 | 재시도 보류 시험 훅 `Hooks::hold_retry`(`lock_retry_extra` 대체): 호출자의 재시도는 시험이 풀 때까지 기다린다. 시험은 「첫 시도 실패(재시도 진입 관측) → 잠금 해제 → 기한 30 ms + 10 ms 경과 → 보류 해제」 순서로 진행한다. 그래서 재시도가 반드시 기한 뒤의 빈 잠금을 얻는다. `late_locks = 1` 단언은 유지한다 | `a_lock_got_after_the_deadline_admits_nothing`. 돌연변이: 획득 뒤 기한 확인 제거 → 검출 |
+
+로컬(`4712b03`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **959 Pass**·5 ignored(`--no-fail-fast`, 전체 로그 보존), feature 행렬 23/23(22:21~22:33 KST), 통합 가드 52/60. `-p dot-logger --all-features --lib` 15회 반복 모두 통과.

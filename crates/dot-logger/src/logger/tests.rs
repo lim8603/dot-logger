@@ -1541,6 +1541,12 @@ fn the_switch_copies_from_its_boundary_and_counts_switched_off() {
         "one writer, one producer"
     );
     assert_eq!((start.late_returns, start.max_late), (0, Duration::ZERO));
+    // A zero deadline makes no command (RV-363).
+    assert_eq!(
+        logger.set_output_enabled("n", false, Duration::ZERO, &mut []),
+        Err(super::SwitchError::Timeout)
+    );
+    assert_eq!(logger.output_state("n").unwrap().epoch, 0);
     let mut on_boundary = vec![0; start.producers];
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let mut writer = logger.take_writer("control").unwrap();

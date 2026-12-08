@@ -265,14 +265,18 @@ fn same_state_answer_and_caller_cancel_race_has_one_result() {
         let w = world(true);
         let host = spawn_host(&w);
         let deadline = Instant::now() + Duration::from_micros(i % 3000);
-        let Ok(cell) = w.switch.submit(true, deadline) else {
-            // RV-359: the deadline passed before admission — `Timeout`,
-            // no command made.
-            stop(&w, host);
-            assert_eq!(w.switch.in_use(), 0);
-            assert_eq!(w.effects.load(Ordering::Acquire), 0);
-            timeout += 1;
-            continue;
+        let cell = match w.switch.submit(true, deadline) {
+            Ok(cell) => cell,
+            // RV-359: the deadline passed before admission — `Timeout`, no
+            // command made. Any other refusal is a failure (RV-362).
+            Err(SwitchError::Timeout) => {
+                stop(&w, host);
+                assert_eq!(w.switch.in_use(), 0);
+                assert_eq!(w.effects.load(Ordering::Acquire), 0);
+                timeout += 1;
+                continue;
+            }
+            Err(other) => panic!("submit refused: {other:?}"),
         };
         let r = w.switch.wait(&cell);
         stop(&w, host);
@@ -301,14 +305,18 @@ fn change_and_caller_cancel_race_has_an_effect_iff_applied() {
         let w = world(false);
         let host = spawn_host(&w);
         let deadline = Instant::now() + Duration::from_micros(i % 3000);
-        let Ok(cell) = w.switch.submit(true, deadline) else {
-            // RV-359: the deadline passed before admission — `Timeout`,
-            // no command made.
-            stop(&w, host);
-            assert_eq!(w.switch.in_use(), 0);
-            assert_eq!(w.effects.load(Ordering::Acquire), 0);
-            timeout += 1;
-            continue;
+        let cell = match w.switch.submit(true, deadline) {
+            Ok(cell) => cell,
+            // RV-359: the deadline passed before admission — `Timeout`, no
+            // command made. Any other refusal is a failure (RV-362).
+            Err(SwitchError::Timeout) => {
+                stop(&w, host);
+                assert_eq!(w.switch.in_use(), 0);
+                assert_eq!(w.effects.load(Ordering::Acquire), 0);
+                timeout += 1;
+                continue;
+            }
+            Err(other) => panic!("submit refused: {other:?}"),
         };
         let r = w.switch.wait(&cell);
         stop(&w, host);
@@ -1018,10 +1026,11 @@ fn the_host_does_not_wait_for_a_lock_a_caller_holds() {
     ));
 }
 
-/// RV-352·353·357·360: a caller woken late is counted, and late wake-ups
-/// do not add up within a call. The caller's clock jumps 100 ms on every
-/// recheck (a late wake-up of known size, not slept), so a `Committed`
-/// call with deadline 200 ms (grace to 300 ms) makes at least three
+/// RV-352·353·357·360·361: a caller woken late is counted, and late
+/// wake-ups do not add up within a call. The host commits first (held at
+/// its after-commit hook); only then does the caller's clock start to jump
+/// 100 ms on every recheck — a late wake-up of known size, not slept. With
+/// deadline 400 ms (grace to 500 ms) the caller makes at least three jumping
 /// rechecks — checked, so the run can tell a sum from a single overrun —
 /// and must overrun its grace by at most one recheck: the jump plus the
 /// longest real sleep plus 20 ms for the work after waking. A sum over the
@@ -1036,19 +1045,23 @@ fn late_wakeups_are_counted_and_do_not_add_up() {
     let w = world(false);
     w.switch.arm(At::AfterCommit, Act::Pause);
     let host = spawn_host(&w);
+    let caller = Arc::clone(&w);
+    let call = thread::spawn(move || caller.switch.set(true, Duration::from_millis(400)));
+    w.switch.wait_paused();
+    let before = w.switch.hooks.rechecks.load(Ordering::Relaxed);
     w.switch
         .hooks
         .skew
         .store(u64::try_from(JUMP.as_nanos()).unwrap(), Ordering::Relaxed);
-    let r = w.switch.set(true, Duration::from_millis(200));
+    let r = call.join().unwrap();
     assert!(matches!(r, Err(SwitchError::Committed { .. })), "{r:?}");
     let (late, max_late) = w.switch.lateness();
-    let rechecks = w.switch.hooks.rechecks.load(Ordering::Relaxed);
+    let jumped = w.switch.hooks.rechecks.load(Ordering::Relaxed) - before;
     let longest = Duration::from_nanos(w.switch.hooks.longest_recheck.load(Ordering::Relaxed));
     assert_eq!(late, 1, "woken after the grace: counted");
     assert!(
-        rechecks >= 3,
-        "several rechecks, so a sum would show: {rechecks}"
+        jumped >= 3,
+        "several jumping rechecks, so a sum would show: {jumped}"
     );
     assert!(
         !max_late.is_zero() && max_late <= JUMP + longest + MARGIN,
@@ -1199,11 +1212,12 @@ fn a_late_ok_is_counted() {
     stop(&w, host);
 }
 
-/// RV-359: a queue lock got only after the deadline admits nothing. The
-/// caller's first try fails (the lock is held), its retry sleeps 60 ms
-/// past its 30 ms deadline, the lock is let go meanwhile: the retry gets
-/// the lock, sees the deadline passed and returns `Timeout` — no command,
-/// no ID used.
+/// RV-359·362: a queue lock got only after the deadline admits nothing.
+/// The lock is held until the caller's first try failed and its retry
+/// began (a barrier on the retry count); the retry sleeps 60 ms past the
+/// 30 ms deadline while the lock is let go, then gets the lock, sees the
+/// deadline passed and returns `Timeout` — no command, no ID used. The
+/// late-lock count shows the run took that path.
 #[test]
 fn a_lock_got_after_the_deadline_admits_nothing() {
     let w = world(false);
@@ -1214,12 +1228,39 @@ fn a_lock_got_after_the_deadline_admits_nothing() {
     let held = lock(&w.switch.queue);
     let caller = Arc::clone(&w);
     let call = thread::spawn(move || caller.switch.set(true, Duration::from_millis(30)));
-    thread::sleep(Duration::from_millis(10));
+    let begun = Instant::now();
+    while w.switch.hooks.lock_retries.load(Ordering::Relaxed) == 0 {
+        assert!(begun.elapsed() < LONG, "the caller never retried");
+        thread::sleep(Duration::from_micros(100));
+    }
     drop(held);
     assert_eq!(call.join().unwrap(), Err(SwitchError::Timeout));
+    assert_eq!(
+        w.switch.hooks.late_locks.load(Ordering::Relaxed),
+        1,
+        "the lock was got after the deadline"
+    );
     assert!(w.queued().is_empty(), "no command was made");
     assert_eq!(w.switch.in_use(), 0);
     w.switch.hooks.lock_retry_extra.store(0, Ordering::Relaxed);
     let next = w.submit(true, LONG);
     assert_eq!(next.id(), 1, "no ID was used");
+}
+
+/// RV-363: a zero deadline makes no command: `Timeout`, also when the
+/// state asked for is already in effect (before RV-359 a same-state answer
+/// could win and return `Ok(changed: false)`).
+#[test]
+fn a_zero_deadline_makes_no_command() {
+    for observe in [false, true] {
+        let w = world(observe);
+        let host = spawn_host(&w);
+        assert_eq!(
+            w.switch.set(true, Duration::ZERO),
+            Err(SwitchError::Timeout)
+        );
+        assert_eq!(w.switch.in_use(), 0);
+        stop(&w, host);
+        assert_eq!(w.effects.load(Ordering::Acquire), 0);
+    }
 }

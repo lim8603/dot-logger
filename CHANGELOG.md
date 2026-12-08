@@ -108,7 +108,8 @@ version.
   at_ns }` and fills the caller's `boundary` buffer (empty, or
   `OutputState::producers` long; otherwise `SwitchError::BoundaryLength`)
   with, per producer, the lowest `accepted_seq` the change applies to —
-  the call allocates nothing. It waits at most the deadline plus 100 ms
+  the call allocates nothing. A zero deadline returns `Timeout` without
+  making a command. It waits at most the deadline plus 100 ms
   (`Committed` grace); a call that returns later (a late wake-up,
   preemption) is counted in `OutputState::late_returns` and `max_late`. The worker never
   waits for a lock a switch caller holds: it leaves the switch for that

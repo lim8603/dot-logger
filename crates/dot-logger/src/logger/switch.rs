@@ -275,10 +275,15 @@ fn lock_until<'m, T>(
     m: &'m Mutex<T>,
     deadline: Instant,
     pause: &dyn Fn(),
+    late: &dyn Fn(),
 ) -> Option<MutexGuard<'m, T>> {
     loop {
         if let Some(guard) = try_lock(m) {
-            return (Instant::now() < deadline).then_some(guard);
+            if Instant::now() < deadline {
+                return Some(guard);
+            }
+            late();
+            return None;
         }
         if Instant::now() >= deadline {
             return None;
@@ -370,6 +375,10 @@ pub(crate) struct Hooks {
     pub(crate) longest_recheck: AtomicU64,
     /// Nanoseconds a caller sleeps on top of each queue-lock retry (RV-359).
     pub(crate) lock_retry_extra: AtomicU64,
+    /// Queue-lock retries callers started, and locks they got only after
+    /// their deadline (RV-362).
+    pub(crate) lock_retries: AtomicU64,
+    pub(crate) late_locks: AtomicU64,
 }
 /// The host passes `hook` inside the allocation tests' measured region, so
 /// its locks are warmed like the switch's own: on Apple targets a first
@@ -387,6 +396,8 @@ impl Default for Hooks {
             rechecks: AtomicU64::new(0),
             longest_recheck: AtomicU64::new(0),
             lock_retry_extra: AtomicU64::new(0),
+            lock_retries: AtomicU64::new(0),
+            late_locks: AtomicU64::new(0),
         }
     }
 }
@@ -821,7 +832,13 @@ impl Switch {
     /// being processed at most five are unsettled; the processing slot is
     /// not read here.
     fn submit(&self, enabled: bool, deadline: Instant) -> Result<Arc<Cell>, SwitchError> {
+        let late = || {
+            #[cfg(test)]
+            self.hooks.late_locks.fetch_add(1, Ordering::Relaxed);
+        };
         let pause = || {
+            #[cfg(test)]
+            self.hooks.lock_retries.fetch_add(1, Ordering::Relaxed);
             std::thread::sleep(LOCK_RETRY);
             #[cfg(test)]
             {
@@ -831,7 +848,8 @@ impl Switch {
                 }
             }
         };
-        let mut queue = lock_until(&self.queue, deadline, &pause).ok_or(SwitchError::Timeout)?;
+        let mut queue =
+            lock_until(&self.queue, deadline, &pause, &late).ok_or(SwitchError::Timeout)?;
         // Settled cells still queued hold slots and cells: drop them.
         queue.retain(|c| tag(c.load()) == PENDING);
         if queue.len() >= QUEUE {

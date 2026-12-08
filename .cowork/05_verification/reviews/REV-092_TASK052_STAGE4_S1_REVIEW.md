@@ -529,3 +529,15 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 | `rustc +1.96.0 --edition=2024`, 링크 옵션 `--wrap=clock_nanosleep`·`--wrap=clock_gettime`로 제품 설정 임시 프로그램 빌드·실행 | `fa09b2a`로 마지막 상태·표본 경계를 재확인했다. 기한 뒤에 얻은 큐 잠금으로 ID를 발급하지 않았다. |
 
 **미확인** macOS·Windows 새 시험 실행 및 시간 여유, 전체 feature 행렬과 돌연변이 개별 재실행. 21:36 KST에 브랜치 CI의 통합 표면·audit 성공과 macOS contracts 두 건 대기 상태를 확인했다. [브랜치 CI run 48060651992](https://github.com/lim8603/dot-logger/actions/runs/48060651992), [개발 검증 EV-159](../verification_evidence.md#ev-159)
+
+### 처리담당 (개발 세션) — 7차 재확인 조치 (2026-12-08)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-361 | 수용 | 합산 시험은 host가 커밋하고 `AfterCommit`에서 멈춘 것을 `wait_paused`로 확인한 **뒤에** 호출자 시계 앞당김(`skew`)을 켠다. 호출은 별도 스레드에서 실행한다. 기한은 400 ms(유예 끝 500 ms)이고, 앞당김을 켠 뒤의 재확인 **≥ 3**을 단언한다 | `late_wakeups_are_counted_and_do_not_add_up`. 돌연변이: 합산 구현 → 검출 |
+| RV-362 | 수용 | 잠금 시험은 재시도 횟수(`Hooks::lock_retries`)가 1이 될 때까지, 즉 첫 시도가 실패하고 재시도에 들어갈 때까지 잠금을 쥔다. 기한 뒤 획득 횟수(`Hooks::late_locks`) **= 1**을 단언해 그 실행이 늦은 획득 경로를 거쳤음을 보인다. 무작위 경합 시험 2개는 `Timeout` 외의 제출 거절이면 실패한다 | `a_lock_got_after_the_deadline_admits_nothing`. 돌연변이: 획득 뒤 기한 확인 제거 → 이 시험과 아래 시험이 검출 |
+| RV-363 | 수용(문서·시험) | API §25.4 첫 문장 「결과는 기한 안에 정해진다」를 「기한은 입장·취소·재확인의 기준이고 대기는 기한 + 100 ms까지 — 결과 확정 시각의 상한은 아님」으로 고쳤다. **기한 0 = 명령 없이 `Timeout`**(같은 상태 요청도)을 API·CHANGELOG에 적었다. **정정:** 6차 조치 표의 「이전에도 host ④가 바로 취소해 `Timeout`이었으니 호출자 결과는 같다」는 틀렸다. 이전 코드에서 기한 0으로 같은 상태를 요청하면 host의 ② 응답이 ④보다 먼저라 `Ok(changed: false)`가 나올 수 있었다(리뷰어 재현). 지금은 항상 `Timeout`이다 | `a_zero_deadline_makes_no_command`(꺼짐·켜짐 두 상태에서 `set(true, 0)` → `Timeout`·셀 0·효과 0), facade `the_switch_copies_from_its_boundary_and_counts_switched_off`의 기한 0 단언 |
+
+로컬(`6b9a3c6`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 1.85.0 워크스페이스 **959 Pass**·5 ignored, feature 행렬 23/23(21:43~21:55 KST), 통합 가드 52/60. 400회 연속(Linux) p50 1.067 ms·p99 1.263 ms, 늦은 반환 0.
+
+**간헐 실패 1건(원인 미확인):** 같은 검사의 1.96.0 워크스페이스 시험은 검사 단계에서는 통과했다. 그런데 이어서 합계를 세려고 다시 돌린 실행에서 **1개가 실패**했다(871 Pass·1 failed에서 중단). 그 실행은 결과 줄만 남겨 어느 시험인지 기록이 없다. 재현 시도는 워크스페이스 `--no-fail-fast` 8회 + 3회, `-p dot-logger --lib` 15회, 스위치 시험 40회로 모두 통과했다. 따라서 1.96.0 워크스페이스 13회 중 1회 실패다. 앞으로 검사 출력은 전부 남긴다. 리뷰와 브랜치 CI에서 같은 실패가 보이면 그 기록으로 원인을 찾는다.

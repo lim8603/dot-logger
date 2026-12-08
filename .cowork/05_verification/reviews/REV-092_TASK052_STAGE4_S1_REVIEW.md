@@ -413,3 +413,16 @@ Human 결정(2026-12-08): RV-349는 **호출자 버퍼 방식**. RV-350은 반�
 | `rustc +1.96.0 --edition=2024`로 저장소 밖의 임시 검증 프로그램 두 개 빌드·실행 | `11a21b9`의 스위치를 사용해 빈 큐·포화 이관과 기한 전 표본/기한 후 커밋을 재현했다. `--wrap=clock_nanosleep`·`--wrap=clock_gettime` 링크 옵션으로 유예 후 첫 반환과 표본 후 지연도 재확인했다. |
 
 **미확인** macOS·Windows의 새 시험 여유와 호출 시간, 전체 feature 행렬 및 돌연변이 개별 재실행. 20:39 KST에 `gh run view 48051466570`으로 `11a21b9`의 통합 표면 및 macOS·Windows exchange 쓰기 성공을 확인했다. macOS·Windows contracts는 실행 중이었다. [브랜치 CI run 48051466570](https://github.com/lim8603/dot-logger/actions/runs/48051466570), [개발 검증 EV-159](../verification_evidence.md#ev-159)
+
+### 처리담당 (개발 세션) — 5차 재확인 조치 (2026-12-08)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-351 | **Human 결정**(2026-12-08 「실패보고가 정확하다면 마지막 상태 반환」) | 반환값 = 호출자가 마지막으로 본 셀 상태. 조건(실패 보고 정확)은 두 가지로 보인다 — 실패 반환은 그 순간의 셀 상태와 같고, 유예 뒤 늦게 받은 `Ok`도 `late_returns`에 센다. MS-013 §5.6 결과표에 개정 문구, API §25.4에 승인 기록 | `a_late_ok_is_counted`(재확인에 250 ms 지연 주입, host가 약 50 ms에 적용, 유예 끝 120 ms → `Ok`·경계 채움·늦은 반환 1회·초과 ≥ 100 ms). 돌연변이: 계수 연결 끊기 → 이 시험 검출 |
+| RV-355 | 수용 | `serve`가 큐가 비어 있어도 매 턴 먼저 `relocate`로 남은 이관을 마친다. 큐 처리는 이관이 끝나야 진행한다 | `serve_finishes_a_left_over_move_with_an_empty_queue`(이력 8 + 멈춘 호출자가 쥔 밀려난 셀 4 + 13번째 명령을 이력 잠금 아래 정산 → 빈 큐 `serve` 한 번에 이관, ID 5 `Unknown`, 새 제출 성공 — `step` 직접 호출 없음). 돌연변이: `serve`의 이관 제거 → 검출 |
+| RV-356 | 수용(틈 축소 + 남는 경우 문서·시험) | ④ 기한 판정을 커밋 CAS 바로 앞으로 옮기고 그 판정만을 위해 시각을 새로 읽는다(판정용 첫 표본은 ②의 `at_ns`에만). 판정과 CAS 사이의 선점은 일반 OS에서 없앨 수 없다 — 호출자가 아직 취소하지 않았으면 기한 뒤 커밋이 가능하고, 호출자는 `Committed`/`Ok`를 받는다. rustdoc·API의 「기한까지 커밋되지 않은 명령은 적용되지 않는다」를 「CAS 승자 — `Timeout`이면 미적용, 판정·CAS 사이 선점 때 기한 뒤 커밋 가능」으로 고쳤다 | `a_host_stopped_after_its_deadline_check_commits_unless_cancelled`(판정 뒤·CAS 앞 정지 중 기한 경과 → 호출자 미대기면 적용 1회, 호출자가 먼저 취소하면 `Timeout`·효과 0), `each_command_reads_closing_and_the_clock_anew`(시각 읽기 4회 — 판정·기한·적용·다음 판정). 돌연변이: 기한 판정 제거 → 검출 |
+| RV-357 | 수용 | 지연 시험을 기한 200 ms·주입 60 ms·상한 121 ms로 바꿨다(합산이면 약 300 ms, host 커밋 여유 200 ms, 다음 호출 기한 1 s). 주입 값이 0이면 sleep 자체를 하지 않는다(Windows `Sleep(0)` 방지). API의 「31 ms 이내」를 시험이 실제로 단언하는 값과 「OS 지연 분포를 재는 시험이 아님」으로 고쳤다 | `late_wakeups_are_counted_and_do_not_add_up` |
+
+로컬(`66087ad`): fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **956 Pass**·5 ignored(새 시험 `a_late_ok_is_counted` 전, 20:43~20:58 KST), feature 행렬 23/23, 통합 가드 52/60. 그 뒤 `a_late_ok_is_counted`를 더해 스위치 시험 두 Rust 각 38 Pass, Clippy(워크스페이스 all-features 1.96.0, `-p dot-logger` `remote` 1.85.0) 0. 400회 연속(Linux) p50 1.064 ms·p99 1.075 ms·최대 1.178 ms, 늦은 반환 0.
+
+**미확인:** macOS·Windows에서 새 시험들의 여유와 호출 시간 — 브랜치 CI로 확인한다.

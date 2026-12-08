@@ -1026,42 +1026,41 @@ fn the_host_does_not_wait_for_a_lock_a_caller_holds() {
     ));
 }
 
-/// RV-352·353·357·360·361: a caller woken late is counted, and late
-/// wake-ups do not add up within a call. The host commits first (held at
-/// its after-commit hook); only then does the caller's clock start to jump
-/// 100 ms on every recheck — a late wake-up of known size, not slept. With
-/// deadline 400 ms (grace to 500 ms) the caller makes at least three jumping
-/// rechecks — checked, so the run can tell a sum from a single overrun —
-/// and must overrun its grace by at most one recheck: the jump plus the
-/// longest real sleep plus 20 ms for the work after waking. A sum over the
-/// rechecks would be at least 100 ms more. The bound follows the measured
-/// real sleep: macOS runners wake sleeps late by tens of milliseconds
-/// (EV-143), which made a fixed 91 ms bound fail there (branch CI run
-/// 48051466570). The next call, on the real clock, keeps its own bound.
+/// RV-352·353·357·360·361·364: a caller woken late is counted, and late
+/// wake-ups do not add up within a call. The caller's clock jumps 100 ms on
+/// every recheck once it has seen the command committed (the host is held
+/// after its commit) — a late wake-up of known size, not slept. With
+/// deadline 400 ms (grace to 500 ms) at least three jumps must actually be
+/// applied — counted where they are applied, so the run can tell a sum
+/// from a single overrun — and the call must overrun its grace by at most
+/// one recheck: the jump plus the longest real sleep plus 20 ms for the
+/// work after waking. A sum over the rechecks would be at least 100 ms
+/// more. The bound follows the measured real sleep: macOS runners wake
+/// sleeps late by tens of milliseconds (EV-143), which made a fixed 91 ms
+/// bound fail there (branch CI run 48051466570). The next call, on the real
+/// clock, keeps its own bound.
 #[test]
 fn late_wakeups_are_counted_and_do_not_add_up() {
     const JUMP: Duration = Duration::from_millis(100);
     const MARGIN: Duration = Duration::from_millis(20);
     let w = world(false);
     w.switch.arm(At::AfterCommit, Act::Pause);
-    let host = spawn_host(&w);
-    let caller = Arc::clone(&w);
-    let call = thread::spawn(move || caller.switch.set(true, Duration::from_millis(400)));
-    w.switch.wait_paused();
-    let before = w.switch.hooks.rechecks.load(Ordering::Relaxed);
     w.switch
         .hooks
         .skew
         .store(u64::try_from(JUMP.as_nanos()).unwrap(), Ordering::Relaxed);
-    let r = call.join().unwrap();
+    let host = spawn_host(&w);
+    let r = w.switch.set(true, Duration::from_millis(400));
     assert!(matches!(r, Err(SwitchError::Committed { .. })), "{r:?}");
     let (late, max_late) = w.switch.lateness();
-    let jumped = w.switch.hooks.rechecks.load(Ordering::Relaxed) - before;
+    let jumps = w.switch.hooks.jumps.load(Ordering::Relaxed);
     let longest = Duration::from_nanos(w.switch.hooks.longest_recheck.load(Ordering::Relaxed));
     assert_eq!(late, 1, "woken after the grace: counted");
-    assert!(
-        jumped >= 3,
-        "several jumping rechecks, so a sum would show: {jumped}"
+    assert!(jumps >= 3, "jumps applied, so a sum would show: {jumps}");
+    assert_eq!(
+        Duration::from_nanos(w.switch.hooks.ahead.load(Ordering::Relaxed)),
+        JUMP * u32::try_from(jumps).unwrap(),
+        "every counted jump moved the clock"
     );
     assert!(
         !max_late.is_zero() && max_late <= JUMP + longest + MARGIN,
@@ -1212,28 +1211,28 @@ fn a_late_ok_is_counted() {
     stop(&w, host);
 }
 
-/// RV-359·362: a queue lock got only after the deadline admits nothing.
-/// The lock is held until the caller's first try failed and its retry
-/// began (a barrier on the retry count); the retry sleeps 60 ms past the
-/// 30 ms deadline while the lock is let go, then gets the lock, sees the
-/// deadline passed and returns `Timeout` — no command, no ID used. The
-/// late-lock count shows the run took that path.
+/// RV-359·362·365: a queue lock got only after the deadline admits
+/// nothing. The order is fixed: the caller's first try fails (the lock is
+/// held), its retry is held until the test let the lock go and the 30 ms
+/// deadline passed, then the retry gets the lock, sees the deadline passed
+/// and returns `Timeout` — no command, no ID used. The late-lock count
+/// shows the run took that path.
 #[test]
 fn a_lock_got_after_the_deadline_admits_nothing() {
+    let deadline = Duration::from_millis(30);
     let w = world(false);
-    w.switch
-        .hooks
-        .lock_retry_extra
-        .store(60_000_000, Ordering::Relaxed);
+    w.switch.hooks.hold_retry.store(true, Ordering::Release);
     let held = lock(&w.switch.queue);
     let caller = Arc::clone(&w);
-    let call = thread::spawn(move || caller.switch.set(true, Duration::from_millis(30)));
     let begun = Instant::now();
+    let call = thread::spawn(move || caller.switch.set(true, deadline));
     while w.switch.hooks.lock_retries.load(Ordering::Relaxed) == 0 {
         assert!(begun.elapsed() < LONG, "the caller never retried");
         thread::sleep(Duration::from_micros(100));
     }
     drop(held);
+    thread::sleep((deadline + Duration::from_millis(10)).saturating_sub(begun.elapsed()));
+    w.switch.hooks.hold_retry.store(false, Ordering::Release);
     assert_eq!(call.join().unwrap(), Err(SwitchError::Timeout));
     assert_eq!(
         w.switch.hooks.late_locks.load(Ordering::Relaxed),
@@ -1242,7 +1241,6 @@ fn a_lock_got_after_the_deadline_admits_nothing() {
     );
     assert!(w.queued().is_empty(), "no command was made");
     assert_eq!(w.switch.in_use(), 0);
-    w.switch.hooks.lock_retry_extra.store(0, Ordering::Relaxed);
     let next = w.submit(true, LONG);
     assert_eq!(next.id(), 1, "no ID was used");
 }

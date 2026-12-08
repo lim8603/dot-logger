@@ -364,8 +364,9 @@ pub(crate) struct Hooks {
     /// Nanoseconds a waiting caller sleeps on top of each recheck: an
     /// operating system that wakes it late (RV-352·353).
     pub(crate) oversleep: AtomicU64,
-    /// Nanoseconds the caller's clock jumps on each recheck: a late wake-up
-    /// of a known size, without sleeping it (RV-360).
+    /// Nanoseconds the caller's clock jumps on each recheck once it saw the
+    /// command committed: a late wake-up of a known size, without sleeping
+    /// it (RV-360·364).
     pub(crate) skew: AtomicU64,
     /// How far the caller's clock is ahead of the real one, in ns.
     pub(crate) ahead: AtomicU64,
@@ -373,8 +374,10 @@ pub(crate) struct Hooks {
     pub(crate) rechecks: AtomicU64,
     /// Longest real sleep of one recheck, in ns (RV-357).
     pub(crate) longest_recheck: AtomicU64,
-    /// Nanoseconds a caller sleeps on top of each queue-lock retry (RV-359).
-    pub(crate) lock_retry_extra: AtomicU64,
+    /// While set, a caller's queue-lock retry waits (RV-365).
+    pub(crate) hold_retry: AtomicBool,
+    /// Clock jumps actually applied (RV-364).
+    pub(crate) jumps: AtomicU64,
     /// Queue-lock retries callers started, and locks they got only after
     /// their deadline (RV-362).
     pub(crate) lock_retries: AtomicU64,
@@ -395,7 +398,8 @@ impl Default for Hooks {
             ahead: AtomicU64::new(0),
             rechecks: AtomicU64::new(0),
             longest_recheck: AtomicU64::new(0),
-            lock_retry_extra: AtomicU64::new(0),
+            hold_retry: AtomicBool::new(false),
+            jumps: AtomicU64::new(0),
             lock_retries: AtomicU64::new(0),
             late_locks: AtomicU64::new(0),
         }
@@ -840,11 +844,12 @@ impl Switch {
             #[cfg(test)]
             self.hooks.lock_retries.fetch_add(1, Ordering::Relaxed);
             std::thread::sleep(LOCK_RETRY);
+            // A test can hold the retry until it let the lock go (RV-365).
             #[cfg(test)]
             {
-                let extra = self.hooks.lock_retry_extra.load(Ordering::Relaxed);
-                if extra > 0 {
-                    std::thread::sleep(Duration::from_nanos(extra));
+                let begun = Instant::now();
+                while self.hooks.hold_retry.load(Ordering::Acquire) && begun.elapsed() < HOOK_WAIT {
+                    std::thread::sleep(Duration::from_micros(100));
                 }
             }
         };
@@ -966,8 +971,13 @@ impl Switch {
                 self.hooks
                     .longest_recheck
                     .fetch_max(took, Ordering::Relaxed);
+                // The clock jumps only once the caller saw the command
+                // committed, so the host commits first (RV-361·364).
                 let skew = self.hooks.skew.load(Ordering::Relaxed);
-                self.hooks.ahead.fetch_add(skew, Ordering::Relaxed);
+                if skew > 0 && tag(w) == COMMITTED {
+                    self.hooks.ahead.fetch_add(skew, Ordering::Relaxed);
+                    self.hooks.jumps.fetch_add(1, Ordering::Relaxed);
+                }
                 self.hooks.rechecks.fetch_add(1, Ordering::Relaxed);
             }
         }

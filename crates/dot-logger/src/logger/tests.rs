@@ -1527,14 +1527,21 @@ fn quiet_switch_panics() {
 #[test]
 #[cfg_attr(miri, ignore)]
 fn the_switch_copies_from_its_boundary_and_counts_switched_off() {
-    use super::{Logged, OutputState};
+    use super::Logged;
     let logger = switched(false, None);
-    let start = OutputState {
-        epoch: 0,
-        enabled: false,
-        subscribers: 0,
-    };
-    assert_eq!(logger.output_state("n"), Some(start));
+    let start = logger.output_state("n").unwrap();
+    assert_eq!(
+        (
+            start.epoch,
+            start.enabled,
+            start.subscribers,
+            start.producers
+        ),
+        (0, false, 0, 1),
+        "one writer, one producer"
+    );
+    assert_eq!((start.late_returns, start.max_late), (0, Duration::ZERO));
+    let mut on_boundary = vec![0; start.producers];
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let mut writer = logger.take_writer("control").unwrap();
     let mut log = || loop {
@@ -1552,29 +1559,29 @@ fn the_switch_copies_from_its_boundary_and_counts_switched_off() {
     });
 
     let on = logger
-        .set_output_enabled("n", true, Duration::from_secs(1))
+        .set_output_enabled("n", true, Duration::from_secs(1), &mut on_boundary)
         .unwrap();
     assert_eq!((on.epoch, on.changed), (1, true));
     let producer = log();
     let p = producer.producer_id as usize;
-    assert_eq!(on.boundary.len(), 1, "one writer, one producer");
-    assert_eq!(on.boundary[p], 6, "records 1..=5 were taken while off");
-    assert!(producer.accepted_seq >= on.boundary[p]);
+    assert_eq!(on_boundary[p], 6, "records 1..=5 were taken while off");
+    assert!(producer.accepted_seq >= on_boundary[p]);
     for _ in 0..2 {
         log();
     }
     until_health(&logger, "three copied", |h| observed(h).copied.records == 3);
 
     let same = logger
-        .set_output_enabled("n", true, Duration::from_secs(1))
+        .set_output_enabled("n", true, Duration::from_secs(1), &mut [])
         .unwrap();
     assert_eq!((same.epoch, same.changed), (1, false));
+    let mut off_boundary = vec![0; start.producers];
     let off = logger
-        .set_output_enabled("n", false, Duration::from_secs(1))
+        .set_output_enabled("n", false, Duration::from_secs(1), &mut off_boundary)
         .unwrap();
     assert_eq!((off.epoch, off.changed), (2, true));
     assert!(off.at_ns > on.at_ns, "monotonic since the logger started");
-    assert_eq!(off.boundary[p], 9);
+    assert_eq!(off_boundary[p], 9);
     for _ in 0..2 {
         log();
     }
@@ -1600,7 +1607,7 @@ fn names_other_than_the_network_output_have_no_switch() {
     let mixed = switched(true, Some(&temp));
     for name in ["f", "x", ""] {
         assert_eq!(
-            mixed.set_output_enabled(name, false, Duration::from_secs(1)),
+            mixed.set_output_enabled(name, false, Duration::from_secs(1), &mut []),
             Err(SwitchError::NotFound),
             "{name:?}"
         );
@@ -1629,7 +1636,7 @@ fn names_other_than_the_network_output_have_no_switch() {
         .unwrap();
     for logger in [tap, start(&files)] {
         assert_eq!(
-            logger.set_output_enabled("file#1", false, Duration::from_secs(1)),
+            logger.set_output_enabled("file#1", false, Duration::from_secs(1), &mut []),
             Err(SwitchError::NotFound)
         );
         assert_eq!(logger.output_state("file#1"), None);
@@ -1650,7 +1657,7 @@ fn a_committed_command_is_applied_once_when_the_host_resumes() {
     let switch = logger.shared.switch.get().unwrap();
     switch.arm(At::AfterCommit, Act::Pause);
     let begun = Instant::now();
-    let result = logger.set_output_enabled("n", false, Duration::from_millis(50));
+    let result = logger.set_output_enabled("n", false, Duration::from_millis(50), &mut []);
     let elapsed = begun.elapsed();
     let Err(SwitchError::Committed { id, epoch: 1 }) = result else {
         panic!("{result:?}")
@@ -1658,7 +1665,10 @@ fn a_committed_command_is_applied_once_when_the_host_resumes() {
     assert!(elapsed >= Duration::from_millis(150), "{elapsed:?}");
     // Deadline + grace, plus scheduling slack for loaded CI runners.
     assert!(elapsed <= Duration::from_millis(350), "{elapsed:?}");
-    assert_eq!(logger.switch_status(id), SwitchStatus::Committed);
+    assert_eq!(
+        logger.switch_status(id, &mut []).unwrap(),
+        SwitchStatus::Committed
+    );
     assert_eq!(logger.output_state("n").unwrap().epoch, 0);
     // RV-339: the receipt's time is when the change took effect, after the
     // stall, not when the host decided.
@@ -1666,7 +1676,7 @@ fn a_committed_command_is_applied_once_when_the_host_resumes() {
     switch.release(false);
     let begun = Instant::now();
     let receipt = loop {
-        if let SwitchStatus::Applied(r) = logger.switch_status(id) {
+        if let SwitchStatus::Applied(r) = logger.switch_status(id, &mut []).unwrap() {
             break r;
         }
         assert!(begun.elapsed() < Duration::from_secs(5));
@@ -1701,7 +1711,7 @@ fn a_host_that_dies_before_publishing_reports_host_failed() {
         .unwrap()
         .arm(At::BeforeEpoch, Act::Panic);
     let begun = Instant::now();
-    let result = logger.set_output_enabled("n", false, Duration::from_secs(5));
+    let result = logger.set_output_enabled("n", false, Duration::from_secs(5), &mut []);
     let Err(SwitchError::HostFailed { id, epoch: 1 }) = result else {
         panic!("{result:?}")
     };
@@ -1710,11 +1720,14 @@ fn a_host_that_dies_before_publishing_reports_host_failed() {
         "no wait for the deadline"
     );
     assert!(logger.worker_failed());
-    assert_eq!(logger.switch_status(id), SwitchStatus::HostFailed);
+    assert_eq!(
+        logger.switch_status(id, &mut []).unwrap(),
+        SwitchStatus::HostFailed
+    );
     assert_eq!(logger.output_state("n").unwrap().epoch, 0);
     let begun = Instant::now();
     assert_eq!(
-        logger.set_output_enabled("n", true, Duration::from_secs(5)),
+        logger.set_output_enabled("n", true, Duration::from_secs(5), &mut []),
         Err(SwitchError::WorkerFailed)
     );
     assert!(begun.elapsed() < Duration::from_millis(200));
@@ -1738,8 +1751,8 @@ fn after_an_io_failure_new_commands_are_closing_and_a_committed_one_applies() {
     let switch = logger.shared.switch.get().unwrap();
     switch.arm(At::AfterCommit, Act::Pause);
     std::thread::scope(|scope| {
-        let caller =
-            scope.spawn(|| logger.set_output_enabled("n", false, Duration::from_millis(500)));
+        let caller = scope
+            .spawn(|| logger.set_output_enabled("n", false, Duration::from_millis(500), &mut []));
         switch.wait_paused();
         logger.shared.inject.store(2, Ordering::Release);
         let begun = Instant::now();
@@ -1753,7 +1766,7 @@ fn after_an_io_failure_new_commands_are_closing_and_a_committed_one_applies() {
         assert_eq!((receipt.epoch, receipt.changed), (1, true));
     });
     assert_eq!(
-        logger.set_output_enabled("n", true, Duration::from_secs(1)),
+        logger.set_output_enabled("n", true, Duration::from_secs(1), &mut []),
         Err(SwitchError::Closing)
     );
     assert_eq!(logger.output_state("n").unwrap().epoch, 1);

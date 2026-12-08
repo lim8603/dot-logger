@@ -153,9 +153,10 @@ fn every_path_of_the_command_table_yields_one_result() {
     let w = world(false);
     let host = spawn_host(&w);
     // ⑤ change: epoch 1, the receipt carries the host's values.
-    let r = w.set(true, LONG).unwrap();
+    let mut boundary = [0; PRODUCERS];
+    let r = w.switch.set_into(true, LONG, &mut boundary).unwrap();
     assert_eq!((r.epoch, r.changed, r.at_ns), (1, true, 42));
-    assert_eq!(r.boundary, vec![1, 2, 3], "one lower bound per producer");
+    assert_eq!(boundary, [1, 2, 3], "one lower bound per producer");
     assert_eq!(w.switch.state(), (1, true));
     // ② already in that state: a CAS, no effect, current epoch.
     let r = w.set(true, LONG).unwrap();
@@ -790,4 +791,158 @@ fn a_switch_call_keeps_the_callers_park_token() {
         "the application's token was consumed: {:?}",
         begun.elapsed()
     );
+}
+
+/// RV-349: a successful call allocates nothing on the caller's thread —
+/// submit, wait and the receipt with its boundary copied into the caller's
+/// buffer — and neither does a status query of an applied command. Measured
+/// on the first call of the thread, without a warm-up call.
+#[test]
+fn a_successful_call_and_its_status_allocate_nothing() {
+    let w = world(false);
+    let host = spawn_host(&w);
+    let mut boundary = [0; PRODUCERS];
+    let (r, allocations) =
+        crate::test_alloc::allocations(|| w.switch.set_into(true, LONG, &mut boundary));
+    let r = r.unwrap();
+    assert_eq!(allocations, 0, "submit, wait and receipt");
+    assert_eq!((r.epoch, r.changed), (1, true));
+    assert_eq!(boundary, [1, 2, 3]);
+    let mut again = [0; PRODUCERS];
+    let (s, allocations) =
+        crate::test_alloc::allocations(|| w.switch.status_into(CommandId(1), &mut again));
+    assert_eq!(allocations, 0, "status of an applied command");
+    assert_eq!(s, Ok(SwitchStatus::Applied(r)));
+    assert_eq!(again, boundary);
+    stop(&w, host);
+}
+
+/// RV-349: a boundary buffer of the wrong length is refused before a
+/// command exists; the buffer is not written. Empty means not wanted.
+#[test]
+fn a_wrong_boundary_length_is_refused_before_anything() {
+    let w = world(false);
+    let refused = Err(SwitchError::BoundaryLength {
+        producers: PRODUCERS,
+    });
+    let mut short = [7; PRODUCERS - 1];
+    assert_eq!(w.switch.set_into(true, LONG, &mut short), refused);
+    assert_eq!(short, [7; PRODUCERS - 1], "nothing written");
+    assert_eq!(w.switch.in_use(), 0, "no command made");
+    assert!(w.queued().is_empty());
+    let mut long = [7; PRODUCERS + 1];
+    assert_eq!(
+        w.switch.status_into(CommandId(1), &mut long),
+        Err(SwitchError::BoundaryLength {
+            producers: PRODUCERS
+        })
+    );
+    assert_eq!(long, [7; PRODUCERS + 1]);
+    assert_eq!(w.switch.producers(), PRODUCERS);
+}
+
+/// A caller stalled anywhere in its call (its allocator, a late wake-up)
+/// holds its cell and no lock (RV-336). Four callers that submitted and
+/// then stalled — their cells taken, never waited for — do not hold up the
+/// host or the next caller: the host settles their commands without them,
+/// and the next caller is applied within its own bound.
+#[test]
+fn stalled_callers_do_not_delay_the_next_caller() {
+    let w = world(false);
+    let host = spawn_host(&w);
+    let stalled: Vec<_> = (0..QUEUE)
+        .map(|i| {
+            w.net_consume();
+            w.submit(i % 2 == 0, LONG)
+        })
+        .collect();
+    let begun = Instant::now();
+    while stalled.iter().any(|c| state(c) == PENDING) {
+        assert!(begun.elapsed() < LONG, "the host waited for the callers");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(stalled.iter().all(|c| state(c) == APPLIED));
+    w.net_consume();
+    // `World::set` asserts the call returned within deadline + 100 ms + SLACK.
+    assert!(w.set(true, Duration::from_millis(50)).is_ok());
+    stop(&w, host);
+}
+
+/// Delay does not build up: calls one after another from one thread each
+/// measure their own deadline and wait on their own cell, so the last calls
+/// take as long as the first. A build-up of even 0.1 ms per call would add
+/// 30 ms by the end; the check allows twice the first median plus 5 ms for
+/// scheduling noise. Run with `--nocapture` to see the distribution.
+#[test]
+fn sequential_calls_do_not_build_up_delay() {
+    const CALLS: usize = 400;
+    const WINDOW: usize = 100;
+    let w = world(false);
+    let host = spawn_host(&w);
+    let mut boundary = [0; PRODUCERS];
+    let mut took = Vec::with_capacity(CALLS);
+    for i in 0..CALLS {
+        w.net_consume();
+        let begun = Instant::now();
+        let r = w.switch.set_into(i % 2 == 0, LONG, &mut boundary);
+        took.push(begun.elapsed());
+        assert!(r.is_ok(), "call {i}: {r:?}");
+    }
+    stop(&w, host);
+    let sorted = |s: &[Duration]| {
+        let mut v = s.to_vec();
+        v.sort();
+        v
+    };
+    let first = sorted(&took[..WINDOW]);
+    let last = sorted(&took[CALLS - WINDOW..]);
+    let all = sorted(&took);
+    let at = |v: &[Duration], q: usize| v[(v.len() - 1) * q / 100];
+    let (late, max_late) = w.switch.lateness();
+    println!(
+        "switch call: p50 {:?} p99 {:?} max {:?}; first {WINDOW} p50 {:?}, last {WINDOW} p50 {:?}; late returns {late} (max {max_late:?})",
+        at(&all, 50),
+        at(&all, 99),
+        at(&all, 100),
+        at(&first, 50),
+        at(&last, 50),
+    );
+    assert!(
+        at(&last, 50) <= at(&first, 50) * 2 + Duration::from_millis(5),
+        "built up: first p50 {:?}, last p50 {:?}",
+        at(&first, 50),
+        at(&last, 50)
+    );
+    assert_eq!(late, 0, "a 5 s deadline was never overrun");
+}
+
+/// RV-350: a return after the deadline plus 100 ms is counted. A
+/// `Committed` return comes right after the grace ended, so it is counted
+/// by the few microseconds of the last check — unless the clock reads the
+/// same value twice (coarse clocks), hence at most one.
+#[test]
+fn a_return_after_the_grace_is_counted() {
+    let w = world(false);
+    w.switch.arm(At::AfterCommit, Act::Pause);
+    let host = spawn_host(&w);
+    let r = w.set(true, Duration::from_millis(20));
+    assert!(matches!(r, Err(SwitchError::Committed { .. })), "{r:?}");
+    let (late, max_late) = w.switch.lateness();
+    assert!(late <= 1, "{late}");
+    assert!(max_late < SLACK, "{max_late:?}");
+    w.switch.release(false);
+    stop(&w, host);
+}
+
+/// RV-350: the count and the largest overrun, from given times.
+#[test]
+fn late_returns_count_only_overruns_and_keep_the_largest() {
+    let w = world(false);
+    let t = Instant::now();
+    w.switch.note_return(t, t);
+    w.switch.note_return(t + Duration::from_millis(1), t);
+    assert_eq!(w.switch.lateness(), (0, Duration::ZERO), "on time");
+    w.switch.note_return(t, t + Duration::from_millis(3));
+    w.switch.note_return(t, t + Duration::from_millis(1));
+    assert_eq!(w.switch.lateness(), (2, Duration::from_millis(3)));
 }

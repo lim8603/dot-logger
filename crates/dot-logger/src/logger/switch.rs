@@ -39,8 +39,10 @@ const HISTORY: usize = 8;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct CommandId(u64);
 
-/// What a switch command did (API §25.4). Only values the host owns.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// What a switch command did (API §25.4). Only values the host owns. The
+/// per-producer boundary goes into the caller's buffer, not here, so that
+/// returning a receipt allocates nothing (REV-092 RV-349).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct SwitchReceipt {
     /// The switch epoch after this command (the current one if it changed
@@ -52,11 +54,6 @@ pub struct SwitchReceipt {
     /// the base [`Writer::try_log`](super::Writer::try_log) stamps records
     /// with.
     pub at_ns: u64,
-    /// Per producer (index = `producer_id`): the lowest `accepted_seq` this
-    /// decision applies to — the next sequence the dispatcher takes from that
-    /// producer when it took effect. A lower bound: the first record actually
-    /// copied after switching on can be later.
-    pub boundary: Vec<u64>,
 }
 
 /// Why [`Logger::set_output_enabled`](super::Logger::set_output_enabled)
@@ -101,6 +98,12 @@ pub enum SwitchError {
         /// Epoch the command would have published.
         epoch: u64,
     },
+    /// The boundary buffer is neither empty nor [`OutputState::producers`]
+    /// long. Checked first: no command was made, nothing was written.
+    BoundaryLength {
+        /// The length the buffer must have.
+        producers: usize,
+    },
 }
 impl fmt::Display for SwitchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -110,7 +113,7 @@ impl fmt::Display for SwitchError {
 impl std::error::Error for SwitchError {}
 
 /// Current result of a command returned as `Committed` or `HostFailed`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum SwitchStatus {
     /// Committed; publication not confirmed yet.
@@ -135,6 +138,18 @@ pub struct OutputState {
     pub enabled: bool,
     /// Active subscriptions of the output.
     pub subscribers: usize,
+    /// Producers of the logger: the length of the boundary buffer
+    /// [`Logger::set_output_enabled`](super::Logger::set_output_enabled) and
+    /// [`Logger::switch_status`](super::Logger::switch_status) fill.
+    pub producers: usize,
+    /// Calls of `set_output_enabled` that returned after their deadline plus
+    /// 100 ms. The switch holds no lock and allocates nothing while a caller
+    /// waits, so what is left is the operating system waking the caller
+    /// late (REV-092 RV-350). Counted, not hidden: compare with your own
+    /// bound.
+    pub late_returns: u64,
+    /// The largest such overrun past the deadline plus 100 ms.
+    pub max_late: Duration,
 }
 
 // Cell word: tag in the top byte, the committed epoch below.
@@ -204,17 +219,17 @@ impl Cell {
     fn load(&self) -> u64 {
         self.state.load(Ordering::Acquire)
     }
-    /// Read only after `Applied` was observed.
-    fn receipt(&self) -> SwitchReceipt {
+    /// Read only after `Applied` was observed. Copies the boundary into
+    /// `out` (empty: not wanted; otherwise one entry per producer, checked
+    /// by the caller) — no allocation (RV-349).
+    fn receipt(&self, out: &mut [u64]) -> SwitchReceipt {
+        for (o, b) in out.iter_mut().zip(self.boundary.iter()) {
+            *o = b.load(Ordering::Relaxed);
+        }
         SwitchReceipt {
             epoch: self.receipt_epoch.load(Ordering::Relaxed),
             changed: self.receipt_changed.load(Ordering::Relaxed),
             at_ns: self.receipt_at_ns.load(Ordering::Relaxed),
-            boundary: self
-                .boundary
-                .iter()
-                .map(|b| b.load(Ordering::Relaxed))
-                .collect(),
         }
     }
     /// Host only, before the outcome CAS that publishes it.
@@ -358,6 +373,12 @@ pub(crate) struct Switch {
     pool: Box<[Arc<Cell>]>,
     /// Host-only scratch for the receipt boundary.
     scratch: Mutex<Box<[u64]>>,
+    /// Boundary entries per receipt.
+    producers: usize,
+    /// `set` calls that returned after the deadline plus `GRACE`, and the
+    /// largest overrun in ns (RV-350).
+    late_returns: AtomicU64,
+    max_late_ns: AtomicU64,
     /// Origin of the cells' deadlines.
     base: Instant,
     #[cfg(test)]
@@ -396,6 +417,9 @@ impl Switch {
             host_exited: AtomicBool::new(false),
             pool: (0..CELLS).map(|_| Arc::new(Cell::new(producers))).collect(),
             scratch: warm_mutex(vec![0; producers].into_boxed_slice()),
+            producers,
+            late_returns: AtomicU64::new(0),
+            max_late_ns: AtomicU64::new(0),
             base: Instant::now(),
             #[cfg(test)]
             hooks: Hooks::default(),
@@ -409,6 +433,31 @@ impl Switch {
 
     fn epoch(&self) -> u64 {
         self.state().0
+    }
+
+    /// Producers: the boundary buffer's length.
+    pub(crate) fn producers(&self) -> usize {
+        self.producers
+    }
+
+    /// `set` calls that returned after the deadline plus `GRACE`, and the
+    /// largest overrun.
+    pub(crate) fn lateness(&self) -> (u64, Duration) {
+        (
+            self.late_returns.load(Ordering::Relaxed),
+            Duration::from_nanos(self.max_late_ns.load(Ordering::Relaxed)),
+        )
+    }
+
+    /// A boundary buffer is empty (not wanted) or one entry per producer.
+    fn check_out(&self, out: &[u64]) -> Result<(), SwitchError> {
+        if out.is_empty() || out.len() == self.producers {
+            Ok(())
+        } else {
+            Err(SwitchError::BoundaryLength {
+                producers: self.producers,
+            })
+        }
     }
 
     /// The host thread ended: no host code touches cells, the observe
@@ -609,16 +658,45 @@ impl Switch {
 
     // ----------------------------------------------------------- caller side
 
-    /// Submit and wait (management threads only). Returns by the deadline
-    /// plus `GRACE`, whoever holds the switch's locks (RV-336).
+    /// Submit and wait (management threads only), the boundary into `out`.
+    /// Returns by the deadline plus `GRACE`, whoever holds the switch's
+    /// locks (RV-336), allocating nothing (RV-349). A return later than that
+    /// — the operating system waking the caller late — is counted
+    /// (`lateness`, RV-350).
+    pub(crate) fn set_into(
+        &self,
+        enabled: bool,
+        timeout: Duration,
+        out: &mut [u64],
+    ) -> Result<SwitchReceipt, SwitchError> {
+        self.check_out(out)?;
+        let deadline = super::budget::later(Instant::now(), timeout);
+        let result = self
+            .submit(enabled, deadline)
+            .and_then(|cell| self.wait_into(&cell, out));
+        let grace_end = deadline.checked_add(GRACE).unwrap_or(deadline);
+        self.note_return(grace_end, Instant::now());
+        result
+    }
+
+    /// Count a return at `now` if it is after `grace_end`.
+    fn note_return(&self, grace_end: Instant, now: Instant) {
+        let late = now.saturating_duration_since(grace_end);
+        if !late.is_zero() {
+            self.late_returns.fetch_add(1, Ordering::Relaxed);
+            let ns = u64::try_from(late.as_nanos()).unwrap_or(u64::MAX);
+            self.max_late_ns.fetch_max(ns, Ordering::Relaxed);
+        }
+    }
+
+    /// `set_into` without the boundary (tests).
+    #[cfg(test)]
     pub(crate) fn set(
         &self,
         enabled: bool,
         timeout: Duration,
     ) -> Result<SwitchReceipt, SwitchError> {
-        let deadline = super::budget::later(Instant::now(), timeout);
-        let cell = self.submit(enabled, deadline)?;
-        self.wait(&cell)
+        self.set_into(enabled, timeout, &mut [])
     }
 
     /// Admission and the cell are decided under the queue lock, which the
@@ -676,7 +754,13 @@ impl Switch {
         cell.cas(word(PENDING, 0), word(to, 0))
     }
 
+    /// `wait_into` without the boundary (tests).
+    #[cfg(test)]
     fn wait(&self, cell: &Cell) -> Result<SwitchReceipt, SwitchError> {
+        self.wait_into(cell, &mut [])
+    }
+
+    fn wait_into(&self, cell: &Cell, out: &mut [u64]) -> Result<SwitchReceipt, SwitchError> {
         let deadline = self.deadline(cell);
         let grace_end = deadline.checked_add(GRACE).unwrap_or(deadline);
         let id = CommandId(cell.id());
@@ -684,7 +768,7 @@ impl Switch {
             let w = cell.load();
             let now = Instant::now();
             let until = match tag(w) {
-                APPLIED => return Ok(cell.receipt()),
+                APPLIED => return Ok(cell.receipt(out)),
                 CLOSING => return Err(SwitchError::Closing),
                 BUSY => return Err(SwitchError::Busy),
                 CANCELLED => return Err(SwitchError::Timeout),
@@ -724,7 +808,9 @@ impl Switch {
             };
             // Recheck the cell every `RECHECK`: no lock another thread can
             // hold (RV-336) and no thread wake token the application may be
-            // using (RV-348). The cost is at most one recheck of latency.
+            // using (RV-348). The cost is one recheck plus however late the
+            // OS wakes the thread; the deadline is absolute, so that delay
+            // does not add up over rechecks (RV-350).
             std::thread::sleep(RECHECK.min(until.saturating_duration_since(now)));
         }
     }
@@ -742,20 +828,34 @@ impl Switch {
         lock(&self.queue).iter().find_map(pick)
     }
 
+    /// `status_into` without the boundary (tests).
+    #[cfg(test)]
     pub(crate) fn status(&self, id: CommandId) -> SwitchStatus {
+        self.status_into(id, &mut [])
+            .unwrap_or(SwitchStatus::Unknown)
+    }
+
+    /// Current result of a command, the boundary of an `Applied` one into
+    /// `out`; allocates nothing.
+    pub(crate) fn status_into(
+        &self,
+        id: CommandId,
+        out: &mut [u64],
+    ) -> Result<SwitchStatus, SwitchError> {
+        self.check_out(out)?;
         let Some(cell) = self.find(id.0) else {
-            return SwitchStatus::Unknown;
+            return Ok(SwitchStatus::Unknown);
         };
         let w = cell.load();
         if tag(w) == COMMITTED && self.host_exited.load(Ordering::Acquire) {
             self.settle_exited(&cell, epoch_of(w));
         }
-        match tag(cell.load()) {
+        Ok(match tag(cell.load()) {
             COMMITTED => SwitchStatus::Committed,
-            APPLIED => SwitchStatus::Applied(cell.receipt()),
+            APPLIED => SwitchStatus::Applied(cell.receipt(out)),
             HOST_FAILED => SwitchStatus::HostFailed,
             _ => SwitchStatus::Unknown,
-        }
+        })
     }
 }
 

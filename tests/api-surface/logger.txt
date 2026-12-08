@@ -326,6 +326,9 @@ struct logger::CommandId
   field epoch: u64
   field enabled: bool
   field subscribers: usize
+  field producers: usize
+  field late_returns: u64
+  field max_late: std::time::Duration
   impl Clone for OutputState
   impl Copy for OutputState
   impl Debug for OutputState
@@ -340,6 +343,7 @@ struct logger::CommandId
   variant WorkerFailed
   variant Committed { id: CommandId, epoch: u64 }
   variant HostFailed { id: CommandId, epoch: u64 }
+  variant BoundaryLength { producers: usize }
   impl Clone for SwitchError
   impl Copy for SwitchError
   impl Debug for SwitchError
@@ -352,8 +356,8 @@ struct logger::CommandId
   field epoch: u64
   field changed: bool
   field at_ns: u64
-  field boundary: Vec<u64>
   impl Clone for SwitchReceipt
+  impl Copy for SwitchReceipt
   impl Debug for SwitchReceipt
   impl Eq for SwitchReceipt
   impl StructuralPartialEq for SwitchReceipt
@@ -364,6 +368,7 @@ struct logger::CommandId
   variant HostFailed
   variant Unknown
   impl Clone for SwitchStatus
+  impl Copy for SwitchStatus
   impl Debug for SwitchStatus
   impl Eq for SwitchStatus
   impl StructuralPartialEq for SwitchStatus
@@ -613,9 +618,9 @@ struct logger::Logger
   fn worker_failed(&Self) -> bool
   fn health(&Self) -> Health
   fn remote_addr(&Self) -> Option<std::net::SocketAddr>
-  fn set_output_enabled(&Self, name: &str, enabled: bool, deadline: Duration) -> Result<SwitchReceipt, SwitchError>
+  fn set_output_enabled(&Self, name: &str, enabled: bool, deadline: Duration, boundary: &mut [u64]) -> Result<SwitchReceipt, SwitchError>
   fn output_state(&Self, name: &str) -> Option<OutputState>
-  fn switch_status(&Self, id: CommandId) -> SwitchStatus
+  fn switch_status(&Self, id: CommandId, boundary: &mut [u64]) -> Result<SwitchStatus, SwitchError>
   fn tracing(&Self) -> Result<TracingSink, LookupError>
   fn mark_event(&Self) -> Result<EventMark, EventError>
   fn release_event(&Self, mark: EventMark) -> Result<(), EventError>

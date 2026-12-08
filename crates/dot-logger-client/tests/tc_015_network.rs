@@ -703,21 +703,23 @@ fn the_switch_gates_a_real_subscriber_and_counts_it() {
     assert_eq!(state(&logger).subscribers, 1);
 
     let off = logger
-        .set_output_enabled("n", false, Duration::from_secs(1))
+        .set_output_enabled("n", false, Duration::from_secs(1), &mut [])
         .unwrap();
     assert_eq!((off.epoch, off.changed), (1, true));
     for i in 0..3_u8 {
         send(&mut writer, net, &[i; 4]);
     }
     until(&logger, "off", |n| n.observed.switched_off.records == 3);
+    let mut boundary = vec![0; state(&logger).producers];
     let on = logger
-        .set_output_enabled("n", true, Duration::from_secs(1))
+        .set_output_enabled("n", true, Duration::from_secs(1), &mut boundary)
         .unwrap();
     let after = match writer.try_log(net, &[9_u8; 4][..]) {
         Ok(dot_logger::logger::Logged::Accepted(receipt)) => receipt,
         other => panic!("{other:?}"),
     };
-    assert!(after.accepted_seq >= on.boundary[after.producer_id as usize]);
+    assert_eq!(on.epoch, 2);
+    assert!(after.accepted_seq >= boundary[after.producer_id as usize]);
     let begun = Instant::now();
     let first = loop {
         if let Some(record) = subscriber.next() {

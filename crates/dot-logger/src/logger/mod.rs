@@ -1739,6 +1739,14 @@ impl Logger {
     /// Switch the network output `name` on or off while running (API §25.4,
     /// ADR-019). Subscribe first, then switch on: the receipt's `boundary`
     /// tells, per producer, the lowest `accepted_seq` the change applies to.
+    /// It goes into `boundary`, a buffer the caller owns: empty when not
+    /// wanted, otherwise [`OutputState::producers`] long (index =
+    /// `producer_id`) — any other length is
+    /// [`SwitchError::BoundaryLength`] before anything happens. On `Ok`,
+    /// `boundary[p]` is the next sequence the dispatcher takes from producer
+    /// `p` when the change took effect: a lower bound, the first record
+    /// actually copied after switching on can be later. On `Err` it is left
+    /// as it was.
     ///
     /// The cutoff is the moment the dispatcher copies a record: from the
     /// turn the change takes effect, records it takes are copied or not.
@@ -1749,14 +1757,25 @@ impl Logger {
     ///
     /// General path: the call blocks until the default worker settles the
     /// command, at most `deadline` plus 100 ms. Do not call it from an RT
-    /// thread. Asking for the state already in effect returns a receipt
-    /// with `changed: false` and the current epoch.
+    /// thread. While waiting the call holds no lock another thread needs and
+    /// allocates nothing, and it rechecks the command every 1 ms. A thread
+    /// sleep can last longer than asked, so the operating system can return
+    /// the call later than `deadline` plus 100 ms; such calls are counted in
+    /// [`OutputState::late_returns`] and [`OutputState::max_late`]. The
+    /// outcome does not depend on it: it was settled by the deadline (the
+    /// errors below say which), only reported late. Asking for the state
+    /// already in effect returns a receipt with `changed: false` and the
+    /// current epoch.
     ///
     /// ```no_run
     /// # use dot_logger::logger::{Logger, SwitchError};
     /// # use std::time::Duration;
     /// # fn toggle(logger: &Logger) -> Result<(), SwitchError> {
-    /// let receipt = logger.set_output_enabled("net", true, Duration::from_millis(200))?;
+    /// // Once, before switching: the buffer the receipts' boundary goes into.
+    /// let producers = logger.output_state("net").map_or(0, |s| s.producers);
+    /// let mut boundary = vec![0; producers];
+    /// let receipt =
+    ///     logger.set_output_enabled("net", true, Duration::from_millis(200), &mut boundary)?;
     /// assert!(logger.output_state("net").is_some_and(|s| s.epoch >= receipt.epoch));
     /// # Ok(())
     /// # }
@@ -1773,10 +1792,11 @@ impl Logger {
         name: &str,
         enabled: bool,
         deadline: Duration,
+        boundary: &mut [u64],
     ) -> Result<SwitchReceipt, SwitchError> {
         self.switch_named(name)
             .ok_or(SwitchError::NotFound)?
-            .set(enabled, deadline)
+            .set_into(enabled, deadline, boundary)
     }
 
     /// Published switch state of the network output `name`; `None` when
@@ -1784,7 +1804,9 @@ impl Logger {
     /// have no switch). General path.
     #[cfg(feature = "remote")]
     pub fn output_state(&self, name: &str) -> Option<OutputState> {
-        let (epoch, enabled) = self.switch_named(name)?.state();
+        let switch = self.switch_named(name)?;
+        let (epoch, enabled) = switch.state();
+        let (late_returns, max_late) = switch.lateness();
         let subscribers = self.shared.network.get().map_or(0, |n| {
             usize::try_from(n.hub.active_subscriptions()).unwrap_or(usize::MAX)
         });
@@ -1792,6 +1814,9 @@ impl Logger {
             epoch,
             enabled,
             subscribers,
+            producers: switch.producers(),
+            late_returns,
+            max_late,
         })
     }
 
@@ -1800,13 +1825,25 @@ impl Logger {
     /// The eight most recently settled commands are kept; an older one is
     /// [`SwitchStatus::Unknown`] — then an `epoch` from
     /// [`output_state`](Self::output_state)`(name)` at least the command's
-    /// epoch means it was published.
+    /// epoch means it was published. The boundary of an `Applied` command
+    /// goes into `boundary`, with the same length rule as
+    /// [`set_output_enabled`](Self::set_output_enabled); nothing is
+    /// allocated.
+    ///
+    /// # Errors
+    ///
+    /// [`SwitchError::BoundaryLength`] when `boundary` is neither empty nor
+    /// [`OutputState::producers`] long.
     #[cfg(feature = "remote")]
-    pub fn switch_status(&self, id: CommandId) -> SwitchStatus {
+    pub fn switch_status(
+        &self,
+        id: CommandId,
+        boundary: &mut [u64],
+    ) -> Result<SwitchStatus, SwitchError> {
         self.shared
             .switch
             .get()
-            .map_or(SwitchStatus::Unknown, |s| s.status(id))
+            .map_or(Ok(SwitchStatus::Unknown), |s| s.status_into(id, boundary))
     }
 
     #[cfg(feature = "remote")]

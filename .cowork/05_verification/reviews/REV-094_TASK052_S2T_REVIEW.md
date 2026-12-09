@@ -1,0 +1,69 @@
+# REV-094 — TASK-052 S2-T 종료 기한 시험 독립 리뷰
+
+| 항목 | 내용 |
+|---|---|
+| 일자 / 리뷰어 | 2026-12-09 / Codex |
+| 대상 | [요청서](REV-094_REQUEST.md), `task-052-s2t`의 `2d7856f..8c8534e` 코드 범위, [TASK-052 S2-T](../../04_implementation/tasks/TASK-052.md#L41), [MS-013 §5.9](../../04_implementation/milestones/MS-013.md#L428), [EV-162](../verification_evidence.md#ev-162) |
+| 종합 판정 | 최초 **Conditional** |
+| 상태 | **Open** — RV-374~376 조치 대기 |
+
+## 1. 요약정리
+
+**P1 0건, P2 3건, P3 0건.** 호출자 수신 상한과 기한 보고의 시간 순서를 검증하던 단정이 약해졌다. 같은 300 ms 준비 가정을 사용하는 범위 내 네트워크 시험도 남아 있다. 제품 빌드의 종료 동작은 기존과 같다.
+
+| 확인 | 결과 |
+|---|---|
+| 제품 빌드 | 새 시각 필드·Mutex, 준비 계수·플래그, 네트워크 종료 신호용 Arc와 복제, 기한 수정·보고 생략 분기는 모두 `cfg(test)` 안에 있다. 비시험 빌드에서 대체 CAS 결과를 `_backup`에 받는 것은 기존 CAS의 인자·실행·성공/실패 처리를 바꾸지 않는다. |
+| 기한 적용 | core 종료 루프는 host의 기한과 core 기한·종료 sync 자리 기한을 줄이고, Closed 뒤 루프는 facade의 기한·파일 판정·네트워크 취소에 줄인 기한을 사용한다. 종료 sync 자리가 아직 FREE이면 만들 때 갱신한 `shutdown_deadline`을 복사한다. 이미 Closed인 core 보고와 호출자의 `recv_timeout`은 그 뒤 주입으로 다시 계산되지 않는다. 주입은 host의 판정 시점을 통제하며, 테스트 호출의 실제 `LONG` 수신 한도는 따로 유지된다. |
+| 준비 신호 | `core_closed`는 core Closed 판정을 본 뒤, `io_reached`는 IO 결과와 정리 상태를 얻은 뒤 셀 정지점 앞, `io_published`는 셀 CAS 뒤, `io_backup`은 host가 스레드를 join하고 대체 CAS에 성공한 뒤 게시된다. `network_at_exit`는 네트워크 작업과 버퍼·예약 해제 뒤 종료 정지점 앞이다. Release/Acquire 덕에 준비 다음에 지정한 시각은 그 시점 이전에 기록한 파일 발행 시각을 포함한다. |
+| 보고 억제 | `hold_report`는 core 종료 전과 후의 `Incomplete`를 보내지 않고 한 번 처리한 것으로 표시한다. 무응답 시험의 `hold_host`는 core Closed 후 최종 보고도 막는다. 해제 뒤 최종 `Closed`를 받을 수 있고, `files_settled`는 늦었는지와 별개로 파일 판정이 확정됐는지 본다. 수신 상한 검출은 RV-374 참조. |
+| 독립 실행 | Linux Rust 1.96.0의 `logger::tests` 기본 기능 25개·`remote` 42개, fmt·코드 범위 diff 공백 검사 통과. 커밋 원본과 분리한 빌드에서 RV-374·375의 검출 공백을 재현했다. **미확인** Windows·macOS 브랜치 CI, EV-162 부하 반복 및 돌연변이 3종 개별 재실행. |
+
+## 2. 파일 변경표
+
+| 구분 | 파일 | 내용 |
+|---|---|---|
+| 생성 | 이 리뷰 문서 | 최초 판정과 지적 |
+| 수정 | [project_state.md](../../06_evolution/project_state.md) | REV-094 Open 등록 |
+| 검토 | [control/mod.rs](../../../crates/dot-logger/src/control/mod.rs), [logger/host.rs](../../../crates/dot-logger/src/logger/host.rs) | core·facade 기한 주입 및 보고 억제 |
+| 검토 | [logger/health.rs](../../../crates/dot-logger/src/logger/health.rs), [logger/remote.rs](../../../crates/dot-logger/src/logger/remote.rs) | 시험용 준비 신호와 네트워크 종료 지점 |
+| 검토 | [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs) | 변경된 10개 종료 시험과 주변 시험의 단정 |
+
+## 3. 클래스(타입) 변경표
+
+| 구분 | 파일 | 타입 | 역할 |
+|---|---|---|---|
+| 수정 | `control/mod.rs` | `ControlOwner` | 시험에서 종료와 종료 sync 기한을 줄임 |
+| 수정 | `logger/health.rs` | `Shared` | 기한·보고 억제·각 스레드 준비 신호 |
+| 수정 | `logger/remote.rs` | `NetworkThread` | 시험에서 종료 정지점 도달을 게시 |
+
+## 4. 리뷰 포인트
+
+| ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
+|---|---|---|---|---|---|---|
+| RV-374 | P2 | [무응답 시험](../../../crates/dot-logger/src/logger/tests.rs#L1037), [수신 상한 계약](../../04_implementation/milestones/MS-013.md#L430) | 수신 상한보다 늦게 반환해도 통과한다 | 호출자의 실제 수신 상한을 독립적으로 검증 | — | Open |
+| RV-375 | P2 | [공용 종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L791), [늦은 host 시험](../../../crates/dot-logger/src/logger/tests.rs#L877) | 보고 수신과 기한 주입의 순서를 확인하지 않아, 늦은 host가 없이도 시험이 통과한다 | 보고 도착 시각을 즉시 저장하고 host 정지 진입·기한 적용·해제 순서를 검증 | — | Open |
+| RV-376 | P2 | [봉인 잠금 시험](../../../crates/dot-logger/src/logger/tests.rs#L976), [손실 파일 회수 시험](../../../crates/dot-logger/src/logger/tests.rs#L1445) | 범위 내 두 시험이 여전히 300 ms 시계로 보고를 요청하고, 보고가 의도한 네트워크 종료 단계에서 나왔는지 확인하지 않는다 | 필요한 종료 단계를 확인한 시점에 기한을 설정하고 단계·보고를 함께 검증 | — | Open |
+
+### RV-374 — 호출자의 기한과 유예 상한을 검출하지 않는다
+
+**[리뷰어]** `an_unresponsive_host_returns_at_the_deadline_plus_the_grace`는 `waited >= deadline + REPORT_GRACE`만 검사한다. 이전 시험은 2초의 스케줄링 여유를 둔 상한도 검사했다. 독립 빌드에서 `request_shutdown`이 호출자 수신에 넘기는 시간만 3초 늘렸다. host를 계속 붙잡은 상태에서 1초 기한과 5초 유예가 9초로 늘었고, 새 시험은 통과했다. 기한을 1초로 단축한 결정과 host 무보고 경로는 그대로 검증할 수 있다. [호출자 대기](../../../crates/dot-logger/src/logger/mod.rs#L2071), [현재 단정](../../../crates/dot-logger/src/logger/tests.rs#L1043)
+
+수신 시간 인자를 시험에서 직접 검증하거나, 실제 시간으로 확인한다면 유예 끝의 상한을 별도 허용 오차와 함께 검증한다. 수신 한도에 3초를 덧붙인 돌연변이가 실패해야 한다.
+
+### RV-375 — 보고가 기한에 맞춰 왔는지 확인하지 않는다
+
+**[리뷰어]** `shutdown_held`는 첫 반환 직후 시각을 저장하지 않고 기한 설정 스레드를 `join`한 다음 `at.elapsed() < BOUND`를 확인한다. 먼저 온 보고도 기한 설정 스레드를 기다리면 이 단정을 만족한다. 허브 잠금 시험도 같은 순서이고, 레지스트리 잠금·네트워크 스레드 종료 대기 시험은 반환된 기한 시각을 버려 원래의 `LONG`에서 돌아와도 시각 검사가 없다. 늦은 host 시험도 첫 반환 뒤 해제 스레드를 기다린다. 별도 빌드에서 늦은 host 시험에만 host 정지가 걸리지 않게 하고, 스케줄링 지연을 모사해 기한 설정 스레드를 250 ms 늦췄다. `expire_at`이 비어 있는 동안 첫 `Closed`가 왔고 기존 단정은 모두 통과했다. [공용 시험](../../../crates/dot-logger/src/logger/tests.rs#L791), [늦은 host](../../../crates/dot-logger/src/logger/tests.rs#L880), [리스너](../../../crates/dot-logger/src/logger/tests.rs#L1188), [레지스트리](../../../crates/dot-logger/src/logger/tests.rs#L1237), [네트워크 종료 대기](../../../crates/dot-logger/src/logger/tests.rs#L1009)
+
+보고 수신 순간을 `join` 전에 기록해 주입 기한보다 빠른 반환과 `LONG`까지 기다린 반환을 모두 검출한다. 늦은 host 시험은 host가 실제 정지점에 닿았다는 신호를 기준으로 기한을 설정하고, 해제에 앞서 보고가 없어야 함을 확인한다. 그 순서를 검증하면 정지 시점 후 첫 보고가 `Closed`와 `Incomplete` 중 어느 것이어도 파일 판정 검사는 성립한다.
+
+### RV-376 — 범위 내 네트워크 시험 두 곳에 300 ms 준비 가정이 남는다
+
+**[리뷰어]** `a_stuck_loss_file_writer_delays_only_reclaiming`은 손실 파일 스레드를 붙잡고 300 ms에 첫 보고가 `network.finalized = true`라고 단정한다. core Closed 뒤에 진행되는 host 봉인이 먼저 끝나야 참이므로, 첫 보고 시점까지 나머지 경로가 진행했어야 한다. `a_seal_that_cannot_take_the_lock_is_retried_after_the_deadline_report`도 300 ms를 쓰며 `finalized = false`만 확인한다. 이 값은 core가 아직 Closing이거나 네트워크 스레드가 종료 지점에 이르지 않아도 나올 수 있어, 의도한 봉인 시도가 보고 전에 있었는지 구별하지 못한다. 두 시험은 같은 단위 시험 파일에 있으며 새 준비 신호를 사용할 수 있다. [봉인 잠금 시험](../../../crates/dot-logger/src/logger/tests.rs#L970), [손실 파일 회수 시험](../../../crates/dot-logger/src/logger/tests.rs#L1439), [네트워크 봉인 조건](../../../crates/dot-logger/src/logger/remote.rs#L612)
+
+손실 파일 시험은 계수만 확정되고 붙잡은 회수만 남았음을 관측한 뒤 기한을 설정한다. 봉인 잠금 시험은 core Closed와 네트워크 종료 지점을 확인하고, 잠금 때문에 실제 봉인이 미완료였음을 구별한다. 각 시험에서 잠금 또는 정지를 해제하면 `Closed`인 기존 단정을 유지한다.
+
+### 후속 의견
+
+- 요청 범위 밖인 [legacy tap 통합 시험](../../../crates/dot-logger-client/tests/tc_015_network.rs#L653)은 300 ms 안에 파일이 게시된다는 전제가 남는다. 이 시험의 실제 소비처가 검사할 공개 계약을 별도로 정할 때, 파일 판정과 tap 회수 지연을 각각 구별할 준비 신호가 있는지 함께 확인한다.
+- 현재 주입 시험은 준비 신호를 대부분 core Closed 뒤에 얻는다. 향후 core 종료 전 기한을 주입하는 시험이 추가되면, 종료 sync 자리 생성 전 당기기와 이미 진행 중인 sync 당기기를 별도로 검증할 수 있다.

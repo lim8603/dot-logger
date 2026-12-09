@@ -1,0 +1,90 @@
+# REV-093 — TASK-052 단계 4 S2 링 제어 영역·hub fence 독립 리뷰
+
+| 항목 | 내용 |
+|---|---|
+| 일자 / 리뷰어 | 2026-12-09 / Codex |
+| 대상 | [요청서](REV-093_REQUEST.md), `task-052-s2`의 `6f8e165..2c59977`(제품 구현 `11f0302`), [MS-013 §5.1](../../04_implementation/milestones/MS-013.md#L209)·[§5.6](../../04_implementation/milestones/MS-013.md#L328)·[§5.10](../../04_implementation/milestones/MS-013.md#L487), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4 S2](../../03_design_artifacts/interface_contract.md#L1793), [EV-160](../verification_evidence.md#ev-160) |
+| 종합 판정 | 최초 **Conditional** |
+| 상태 | **Open** — RV-367~371 처리 대기 |
+
+## 1. 요약정리
+
+**P1 0건, P2 4건, P3 1건.** 대기 표시가 설정된 기록 자리를 깎아 실제 기록 손실을 일으킨다. 기록 없는 턴에 들어간 표시의 배포는 1초 보조 타이머까지 밀린다. S3에서 호출할 조회 메서드 두 곳은 기존 host 봉인의 무대기 전제를 깨며, heartbeat 시험은 스케줄러 지연을 기능 실패로 판정한다. 공개 `backlog().records`에는 표시가 섞인다.
+
+| 확인 | 결과 |
+|---|---|
+| 링 순서·재사용 | 기록·표시는 같은 SPSC entry 링을 지나고 표시 값 저장은 entry의 Release 게시보다 앞선다. reader가 값을 읽고 entry를 꺼낸 뒤 `markers_taken`을 Release로 전진시킨다. host의 Acquire로 가장 오래된 미소비 표시를 앞지르지 않으므로 K = 4로 제한할 때 `pushed % 5` 재사용은 안전하다. ③과 ⑥ 사이에 다른 생산자는 없고 소비는 자리를 늘리는 방향이다. 기록 용량은 RV-367 참조. |
+| ⑥ 적용·실패 | host는 분배 턴 사이에 observe 상태를 바꾸고 영수증을 쓴 뒤 같은 경계·시각으로 표시를 넣고 epoch를 게시한다. 출력 실패를 host가 반영한 뒤에는 남은 표시와 무관하게 자리가 있다고 답하고 새 표시를 쌓지 않는다. |
+| 가입·배포 | `take_marker`의 링 위치 갱신과 대상 ID 수집은 가입과 같은 ledger → registry 잠금 아래에서 직렬화된다. 갱신 전에 가입한 구독은 배포 대상이고, 갱신 뒤 가입한 구독은 새 위치에서 초기 표시를 받는다. 구독 핸들은 ledger 전에 얻고 뒤에 해제한다. 표시 배포의 값 복사는 기존 자리와 ID 배열을 사용하며 새 할당은 없다. |
+| 큐·회계 | 표시 앞 기록은 마지막 chunk까지 나가고, 열린 Gap은 표시 직전에 닫힌다. 표시 뒤 들어온 기록은 표시 뒤에 나간다. 제어 자리는 ACK 창을 쓰지 않는다. `MarkerOverflow`는 구독만 닫고 기존 종결 처리로 대기·부분 기록을 `cut`, 송신 완료 사본을 `unacked`에 센다. 기존 enqueue 시각 기준 lease는 표시 대기 중에도 흐르며 만료가 감지되면 같은 종결 규칙이 적용된다. |
+| heartbeat·예약·API | hub는 표시 구독의 유휴 상태에서만 `age/2` 이벤트를 내며 기록·표시·Gap이 앞선다. 서버 타이머·wire·종료 표시는 예정된 S3 범위다. 링 제어 배열 5개, 스레드 버퍼의 `max(최대 payload, 8P)`, hub 링 위치·구독 제어 자리의 예산 가산과 실제 예약을 대조했다. `ObservedItem`·`ObservedMarker`의 `#[non_exhaustive]`, `try_next` 시그니처·호출부·CHANGELOG를 확인했다. |
+| 독립 실행 | Linux Rust 1.96.0 `remote` 라이브러리 195개와 `tc_015_observer` 통합 15개 통과. 라이브러리 안의 `routing::observer` 5개, `ledger_tests` 26개, facade 표시 시험 1개, `switch` 42개(필터 간 중복 포함)도 따로 실행했다. 1.85.0 `remote`의 `marker` 필터 14개 통과. fmt, 요청 범위 diff 공백 검사, 1.96.0 `remote` Clippy, strict rustdoc(전체 기능·core 단독), 통합 가드 52/60 통과. |
+| 독립 재현·미확인 | 원본 `observer.rs`와 `rtrb`를 사용한 임시 검증에서 기록 자리 감소와 backlog 오계수를 확인했다. 실제 facade 시험을 Linux `strace`로 추적해 네트워크 스레드의 1초 대기를 확인했고, 시험 프로세스의 sleep 복귀에 지연을 주어 heartbeat 시험 실패를 재현했다. 저장소 밖에서 원본 `hub.rs`를 포함한 검증으로 상태 잠금만 보유했을 때 실제 봉인이 반환하지 않는 것도 확인했다. **미확인** macOS·Windows 브랜치 CI, 전체 feature 행렬·Miri, EV-160의 돌연변이 8종 개별 재실행. |
+
+## 2. 파일 변경표
+
+| 구분 | 파일 | 내용 |
+|---|---|---|
+| 생성 | 이 리뷰 문서 | 최초 판정과 지적 |
+| 수정 | [project_state.md](../../06_evolution/project_state.md) | REV-093 Open 등록 |
+| 검토 | [routing/observer.rs](../../../crates/dot-logger/src/routing/observer.rs), [routing/mod.rs](../../../crates/dot-logger/src/routing/mod.rs), [routing/types.rs](../../../crates/dot-logger/src/routing/types.rs) | SPSC entry 순서, 제어 자리, dispatcher, 공개 reader 계약 |
+| 검토 | [logger/host.rs](../../../crates/dot-logger/src/logger/host.rs), [logger/switch.rs](../../../crates/dot-logger/src/logger/switch.rs), [logger/remote.rs](../../../crates/dot-logger/src/logger/remote.rs), [logger/budget.rs](../../../crates/dot-logger/src/logger/budget.rs), [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs) | ⑥ 표시 게시, 네트워크 소비와 예산 연결 |
+| 검토 | [remote/hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs), [remote/server.rs](../../../crates/dot-logger/src/adapters/remote/server.rs), [remote/mod.rs](../../../crates/dot-logger/src/adapters/remote/mod.rs) | 가입·구독 큐 경계, 종결, heartbeat 및 서버 연결 지점 |
+| 검토 | [ledger_tests.rs](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs), [remote/tests.rs](../../../crates/dot-logger/src/adapters/remote/tests.rs), [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs), [switch_tests.rs](../../../crates/dot-logger/src/logger/switch_tests.rs), [tc_015_observer.rs](../../../crates/dot-logger/tests/tc_015_observer.rs) | 허용량·순서·회계·스위치 회귀 시험 |
+| 검토 | [API 계약](../../03_design_artifacts/interface_contract.md#L1793), [CHANGELOG.md](../../../CHANGELOG.md) | 공개 API 및 S2 내부 계약 |
+
+## 3. 클래스(타입) 변경표
+
+| 대상 diff | 파일 | 타입 | 역할 |
+|---|---|---|---|
+| 추가·수정 | `routing/observer.rs` | `Entry`, `ControlSlot`, `Observer`, `ObserverReader`, `Shared` | 기록과 표시의 공통 순서, 제어 저장소와 자리 회수 |
+| 추가 | `routing/types.rs` | `ObservedItem`, `ObservedMarker` | 기록 또는 생산자별 경계를 담은 표시를 반환 |
+| 수정 | `routing/mod.rs`, `logger/host.rs`, `logger/switch.rs` | `Router`, `Dispatcher`, `Switching`, `Target`, `Switch` | 링 예약·구축, 자리 확인, 명령 적용과 표시 게시 |
+| 추가 | `adapters/remote/hub.rs` | `MarkerValues`, `MarkerPlace`, `EndCause` | 링 위치·구독 표시 값과 overflow 종결 이유 |
+| 수정 | `adapters/remote/hub.rs`, `adapters/remote/server.rs` | `Registry`, `RemoteHub`, `Subscription`, `SubState`, `Event`, `SubscriptionStream` | 가입과 표시 배포, 큐·lease, 서버 연결 |
+| 수정 | `logger/mod.rs`, `logger/remote.rs` | `LoggerBuilder`, `Runtime`, `NetworkThread` | hub 표시 초기값, 스레드 소비와 예산 연결 |
+
+## 4. 리뷰 포인트
+
+| ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
+|---|---|---|---|---|---|---|
+| RV-367 | P2 | [기록 자리 검사](../../../crates/dot-logger/src/routing/observer.rs#L364), [영역 분리 계약](../../04_implementation/milestones/MS-013.md#L225) | 대기 표시만큼 기록 저장량이 줄고 작은 링은 빈 기록 영역에서도 사본을 버린다 | 기록 수와 제어 수의 상한을 각각 적용하고 표시가 있을 때도 선언한 기록 수를 검증 | — | Open |
+| RV-368 | P2 | [host 깨우기](../../../crates/dot-logger/src/logger/host.rs#L629), [스위치 처리](../../../crates/dot-logger/src/logger/host.rs#L709), [K11](../../04_implementation/milestones/MS-013.md#L613) | 표시만 게시한 턴은 네트워크 스레드를 깨우지 않는다 | 기록 또는 표시 게시 때 턴당 한 번 깨우고 기록 없는 OFF·ON 경로 검증 | — | Open |
+| RV-369 | P2 | [heartbeat·종결 조회](../../../crates/dot-logger/src/adapters/remote/hub.rs#L412), [host 봉인](../../../crates/dot-logger/src/adapters/remote/hub.rs#L966), [구독 종료 순회](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1018) | 조회가 ledger 없이 상태를 잠가 host 봉인이 구독 스레드를 기다릴 수 있다 | 상태 잠금 선행 조건을 지키고 조회와 봉인의 경합을 검증 | — | Open |
+| RV-370 | P2 | [미요청 구독 시험](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L968), [heartbeat 시험](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L993) | 실제 시계 여유에 의존해 러너가 늦으면 기능이 맞아도 실패한다 | 시간 입력을 통제하고 facade의 로그 재시도에도 상한을 둠 | — | Open |
+| RV-371 | P3 | [`ObserverReader::backlog`](../../../crates/dot-logger/src/routing/observer.rs#L472), [공개 `Volume`](../../../crates/dot-logger/src/routing/types.rs#L93) | `records`가 payload 기록과 제어 표시를 합산한다 | 기록 수만 보고하고 표시 단독 및 혼합 backlog 시험 추가 | — | Open |
+
+### RV-367 — 대기 표시가 설정된 기록 자리를 잠식한다
+
+**[리뷰어]** entry 링 용량은 `ring_records + 5`다. 그런데 `observe`는 표시가 이미 차지한 자리까지 뺀 전체 여유가 5 이하이면 거절한다. 표시가 M개 대기 중이면 기록은 최대 `max(0, ring_records − M)`개만 들어간다. 독립 검증에서 기록 2개·payload 64 B를 선언하고 OFF·ON 두 쌍을 쌓은 뒤 1 B 기록 2개를 복사했다. payload 사용량 0 B에서 복사 0건, `ring_full` 2건·2 B였다. 기존 시험은 기록 영역을 먼저 채운 뒤 표시 4개를 넣는 방향만 검증한다. 마지막 ON 뒤 독립된 기록 영역에 다시 기록이 들어갈 수 있어야 한다. [지원 용량](../../../crates/dot-logger/src/routing/types.rs#L81), [링 확보](../../../crates/dot-logger/src/routing/observer.rs#L233), [기록 검사](../../../crates/dot-logger/src/routing/observer.rs#L364)
+
+기록과 제어 각각의 소비·게시 위치에서 용량을 판정한다. 기록 2자리·표시 4개에서 2개 기록이 들어가고 3번째만 `ring_full`이 되는지와 링 순서를 확인한다.
+
+### RV-368 — 기록 없는 턴의 새 표시가 보조 타이머에 묶인다
+
+**[리뷰어]** host는 분배 뒤 복사된 기록 수가 바뀌었을 때만 `network.wake()`를 부른다. 스위치 명령은 그보다 뒤에서 표시를 게시하고 별도 신호를 보내지 않는다. 기존 facade 표시 시험을 `strace -ff -tt -T -e trace=futex,prctl`로 실행하자 `dot-logger-network`가 OFF 표시 뒤 기록을 받지 않는 구간에서 1.000107 s futex 만료로 깨어났다. 시험은 10초까지 기다려 통과한다. 유휴 연결로 스위치만 빠르게 바꾸면 OS 스케줄링이나 구독자 지연 없이도 표시 4개가 차 이후 변경이 `Busy`에 이를 수 있다. [깨우기 조건](../../../crates/dot-logger/src/logger/host.rs#L624), [스위치 처리](../../../crates/dot-logger/src/logger/host.rs#L709), [보조 대기](../../../crates/dot-logger/src/logger/remote.rs#L345)
+
+⑥에서 게시한 표시를 host 깨우기 조건에 포함한다. parked 상태를 통제한 실제 경로에서 뒤따르는 기록 없이 OFF·ON 표시 둘 다 이벤트로 깨우는지 확인한다.
+
+### RV-369 — 상태만 잠그는 조회가 host 봉인의 무대기 조건을 깬다
+
+**[리뷰어]** 기존 host 봉인은 ledger와 registry를 `try_lock`으로 잡은 뒤 `end_all`에서 개별 `state.lock()`을 한다. 종전 프로덕션 경로에서 state를 잡으려면 ledger가 필요해, host가 ledger를 얻으면 다른 스레드는 state를 가지고 있지 않았다. S2의 `heartbeat_at()`과 `ended_by()`는 ledger 없이 state를 잡는다. S3 서버에서 조회 스레드가 그 사이 선점되면 host가 두 바깥 잠금을 쥔 채 해당 구독을 기다리고, 실패 격리나 종료 정산도 함께 밀린다. S2 서버의 두 조회 연결은 S3 예정이므로, 독립 검증에서 조회와 같은 상태 잠금만 보유한 채 원본 `try_seal`을 호출했다. 두 바깥 잠금이 잡힌 것을 확인한 뒤 40 ms 동안 봉인이 반환하지 않았고, 상태 잠금을 풀자 완료했다. [새 조회](../../../crates/dot-logger/src/adapters/remote/hub.rs#L412), [봉인](../../../crates/dot-logger/src/adapters/remote/hub.rs#L966), [상태 잠금](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1018)
+
+두 조회에도 ledger 선행 규칙을 적용하거나, 봉인이 기다리는 state 밖에서 조회 자료를 읽는다. 조회를 멈춰 둔 상태에서 host 봉인이 즉시 돌아오는 경계를 확인한다.
+
+### RV-370 — heartbeat 시험에서 스케줄링 지연이 기능 실패가 된다
+
+**[리뷰어]** 표시 미요청 시험은 ACK하지 않은 기록의 lease를 40 ms로 잡고 30 ms를 실제로 잔다. 생성·전송·스케줄링에 남은 여유는 최대 10 ms다. Linux에서 이 시험 하나만 실행하며 `strace -f -e inject=clock_nanosleep:delay_exit=30000`으로 sleep 복귀를 30 ms 늦췄다. 표시·heartbeat 유무를 판정하기 전에 기존 lease가 만료되어 `Err(Gone)`에서 실패했다. 표시 구독의 반주기 시험도 연달아 호출하는 `next()` 사이 정지 시간이 30 ms보다 짧다고 가정한다. facade 시험의 `try_log` 반복에는 실패 시 빠져나올 상한이 없다. [미요청 구독](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L968), [유휴 반주기](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L993), [facade 입구](../../../crates/dot-logger/src/logger/tests.rs#L1843)
+
+유휴·lease 경계는 명시한 시각으로 확인한다. 미요청 구독의 heartbeat 확인은 ACK 또는 빈 큐로 기록 lease에 의존하지 않게 하고, facade는 입구가 계속 거절될 때도 유한 시간에 실패하도록 한다.
+
+### RV-371 — 공개 backlog 기록 수에 표시까지 들어간다
+
+**[리뷰어]** `backlog()`의 문서와 `Volume`은 기록과 payload 바이트를 센다. 이제 `entries.slots()`에 표시도 섞인다. 독립 검증에서 기록을 한 건도 넣지 않고 표시만 4개 쌓자 `Volume { records: 4, bytes: 0 }`이 나왔다. 이 값으로 느린 기록 소비나 남은 기록 수를 진단할 수 없다. 0 B 기록도 유효하므로 바이트 수로 보정할 수 없다. [backlog 구현](../../../crates/dot-logger/src/routing/observer.rs#L472), [공개 계약](../../03_design_artifacts/interface_contract.md#L1434)
+
+공개 `records`에는 게시한 payload 기록만 넣는다. 표시만 있는 링에서는 0건, 표시와 0 B 기록이 섞인 링에서는 실제 기록 수를 돌려주는지 검증한다.
+
+### 후속 의견
+
+- S3의 표시 송신에서 `Subscription::next()`는 ledger·state 잠금 안에서 경계 Box를 복제한다. S2의 네트워크 스레드 배포 할당 0과 별개로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증 및 예약에 맞춘다. [이벤트 반환](../../../crates/dot-logger/src/adapters/remote/hub.rs#L376), [메모리 피크](../../04_implementation/milestones/MS-013.md#L487)
+- 가입 직후 초기 표시가 제어 자리에서 대기하는 동안 다음 표시가 오면 기존 1자리 규칙에 따라 `MarkerOverflow`로 종결한다. S3에서 초기 표시를 보내기 전 종결과 이미 보낸 뒤 종결의 End 순서를 각각 확인한다. [초기 표시](../../../crates/dot-logger/src/adapters/remote/hub.rs#L633), [제어 자리](../../../crates/dot-logger/src/adapters/remote/hub.rs#L426)

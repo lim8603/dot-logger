@@ -2,13 +2,13 @@
 
 | 항목 | 내용 |
 |---|---|
-| 요청 일자 / 요청자 | 2026-12-09 / lim8603(프로젝트 오너), 작성 AI 개발 세션(`orca_session_id:eba93b82-b7fb-4be4-a4c3-6a542e7277e0`) |
+| 요청 일자 / 요청자 | 2026-12-09 / lim8603(프로젝트 오너), 작성 AI 개발 세션(`orca_session_id:16f29de3-40d8-4283-9682-d3d5dcffb99d`) |
 | 받는 쪽 | 독립 리뷰 전용 세션(`orca_session_id:916af655-b84f-4727-81a6-a414ce6258bf`) — 제품 코드·시험·스크립트·CI 수정 금지(지적만) |
 | 대상 | [TASK-052](../../04_implementation/tasks/TASK-052.md) S2(「S2 구현 계획」 표). `routing/{observer,types,mod}.rs`, `logger/{switch,switch_tests,host,remote,budget,mod,tests}.rs`, `adapters/remote/{hub,server,mod,ledger_tests,tests}.rs`, `tests/tc_015_observer.rs`, CHANGELOG, [API §25.4 S2 절](../../03_design_artifacts/interface_contract.md#254-전송-스위치-task-052-단계-4)·§25.1 `ObserverReader` 행. 근거 [EV-160](../verification_evidence.md#ev-160) |
 | 기준 | 브랜치 `task-052-s2`. `git diff 6f8e165d93a47e501c70f0383381e0c23dece6a0..HEAD -- crates tests CHANGELOG.md .cowork/03_design_artifacts/interface_contract.md` (`6f8e165d93a47e501c70f0383381e0c23dece6a0`는 main, S1 Done 지점) |
 | 결과물 | 이 폴더에 `REV-093_TASK052_STAGE4_S2_REVIEW.md`(초기 상태 `Open`), 지적 번호는 `RV-367`부터. 형식은 [REV-092](REV-092_TASK052_STAGE4_S1_REVIEW.md)와 같게. Pass를 막는 지적(P1·P2·P3)과 막지 않는 「후속 의견」을 나눠 적는다 |
 | 상태 동기화 | 리뷰 세션이 [project_state.md](../../06_evolution/project_state.md)의 코드리뷰 현황에 REV-093을 등록한다. **커밋은 리뷰 문서와 project_state.md만 add 하고, push하지 않는다** |
-| 회신 | Orca 메시지로 개발 세션(`orca_session_id:eba93b82-b7fb-4be4-a4c3-6a542e7277e0`)에 종합 판정·P1/P2/P3 수·문서 경로·커밋을 보낸다 |
+| 회신 | Orca 메시지로 개발 세션(`orca_session_id:16f29de3-40d8-4283-9682-d3d5dcffb99d`)에 종합 판정·P1/P2/P3 수·문서 경로·커밋을 보낸다 |
 
 ## 1. 무엇을 보나
 

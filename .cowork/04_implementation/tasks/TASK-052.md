@@ -38,6 +38,33 @@
 
 서버(`server.rs`)는 S3 전까지 표시를 요청하는 구독을 만들지 않는다(`markers = false`). 새 이벤트 종류는 S3에서 wire로 내보낸다.
 
+## S2-T 종료 기한 시험 결정화 계획 (2026-12-09, Human 결정 「기한 시점을 직접 정하게(리뷰 후 별도 단계)」)
+
+**문제:** 종료 판정 시험들이 「붙잡지 않은 종료 단계(drain·마지막 sync·`finish`·IO 스레드 종료·네트워크 봉인)가 기한(3 s 또는 300 ms) 안에 끝난다」는 실제 시간 가정에 기댄다. main CI `48088465160` Windows에서 `files_late = Some(true)`·`files_published: false`로 실패했다(제품 보고는 정확 — 늦음을 늦음으로 보고). 2026-12-01(300·700 ms → 3 s)에 이어 두 번째. 기한만 늘리면 붙잡는 시험이 기한 전체를 기다려 CI가 느려지고, 러너가 더 느리면 다시 실패한다.
+
+**방식(시험 전용 훅, 제품 경로 변화 0):**
+
+| 훅(`cfg(test)`) | 동작 |
+|---|---|
+| `expire_at`(원점 기준 ns, 0 = 없음) | 시험이 「기한 = 이 시각」을 쓴다. host는 매 턴 종료 중이면 자기 기한을 `min(기한, 그 시각)`으로, 코어 `shutdown_deadline`·종료 sync 자리 기한도 같은 값으로 당긴다(코어는 이미 `fetch_min`만 하므로 앞당김만 가능). 시각은 시험이 쓴 순간이라 host 턴이 늦어도 판정 기준이 밀리지 않는다 |
+| `io_reached`(IO 스레드별 비트) | IO 스레드가 칸을 쓰기 직전 지점(`finish` 반환 뒤·`hold_io_cell` 앞)이나 칸 없이 끝나는 지점에 닿으면 세운다. 칸을 쓴 뒤 `io_published` 비트 |
+| `hold_report` | host가 기한 보고(`Incomplete`)를 보내지 않는다 — 호출자 쪽 「기한 + 유예」 시험용 |
+
+시험은 넉넉한 기한(예: 60 s)으로 `shutdown`을 부르고, 보조 스레드가 「붙잡지 않은 단계가 끝났다」를 위 비트·`health()`로 확인한 뒤 `expire_at = 지금`을 쓴다. 단정은 「기한 보고가 `expire_at` 뒤에 왔다」로 바꾼다.
+
+| 시험 | 고칠 점 |
+|---|---|
+| `a_cell_not_yet_written_at_the_deadline_leaves_the_verdict_open`·`one_late_io_thread_of_two_leaves_the_verdict_open` | 붙잡은 스레드가 `io_reached`, 나머지가 `io_published`인 뒤 기한 |
+| `a_published_cell_settles_success_before_the_thread_is_joined` | 칸 게시(`io_published`) 뒤 기한 |
+| `a_publication_after_the_deadline_is_late_even_when_closed` | 코어 Closed(`health`) 뒤 기한 → `finish` 해제(늦음이 결정적) |
+| `a_backup_failed_cell_settles_failure_while_another_is_pending` | 건너뛴 스레드 종료·host 대체 CAS(`io_failed`)·붙잡은 스레드 `io_reached` 뒤 기한 |
+| `a_late_host_turn_does_not_change_the_verdict` | 칸 게시 뒤 `expire_at`을 쓰고 host를 그 뒤에 놓는다(기한은 쓴 시각, host 턴은 늦음) |
+| `a_listener_holding_the_hub_lock_does_not_delay_the_deadline_report`·`a_held_stream_registry_does_not_delay_the_deadline_report` | 파일 게시 뒤 기한, 「기한 보고가 `expire_at` + 2 s 안」 |
+| `a_network_thread_not_yet_ended_keeps_the_shutdown_open_after_final_counts`(300 ms) | 네트워크 계수 확정(`health`) 뒤 기한 |
+| `an_unresponsive_host_returns_at_the_deadline_plus_the_grace` | `hold_report`로 host가 어디에 있든 보고 없음 → 호출자가 기한 + 유예에 `Unresponsive`(시간 계약 시험이라 실제 기한 유지). 해제 뒤 `Closed`·파일 판정 확정만 단정(「게시가 기한 전」은 `a_late_host_turn…`이 본다) |
+
+**완료 조건:** 위 시험에 실제 시간 여유 단정이 남지 않는다(상한 대기 제외). 돌연변이로 판정 경로 검출력 유지 확인, 독립 리뷰, 브랜치 CI(Windows 포함) 초록, push.
+
 ## Human 확인 필요 사항
 
 - 이 Task가 끝나면 0.2.0-alpha(「DB 조합 미포함」)를 낼지 MS-010과 함께 결정한다(H).

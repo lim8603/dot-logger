@@ -994,10 +994,12 @@ fn streams_without_markers_get_no_markers_or_heartbeats() {
 
 /// H3: a marker stream with nothing to send gets a heartbeat every half
 /// age; records and markers go first. Each call is at a given time, so a
-/// late scheduler cannot shift the half age (RV-370).
+/// late scheduler cannot shift the half age (RV-370). The age is the
+/// longest allowed, since nothing sleeps: the real-clock ACK of the record
+/// has the whole 10 s lease, not a 60 ms one.
 #[test]
 fn an_idle_marker_stream_gets_a_heartbeat_every_half_age() {
-    let age = Duration::from_millis(60);
+    let age = Duration::from_secs(10);
     let just_before = |due: Instant| due.checked_sub(Duration::from_nanos(1)).unwrap();
     let (hub, _inbox, _b) = marker_hub(2, true);
     let s = marker_sub(&hub, 4, age);
@@ -1027,6 +1029,38 @@ fn an_idle_marker_stream_gets_a_heartbeat_every_half_age() {
         s.next_at(&waker(), due).unwrap().is_none(),
         "one per half age"
     );
+}
+
+/// RV-372: `next` reads the clock once it holds both locks. A lease that
+/// ran out while it waited for the ledger is lapsed: the stream ends, its
+/// copy is `cut`, nothing is sent. However late the thread gets to the
+/// lock, it reads a time after the release, so the outcome is fixed.
+#[test]
+fn a_lease_that_lapses_while_waiting_for_the_ledger_sends_nothing() {
+    let (hub, _inbox, _b) = hub(4);
+    let a = hub
+        .subscribe(
+            peer(),
+            filter(None, OverflowPolicy::Gap),
+            4,
+            1 << 20,
+            Duration::from_millis(20),
+            false,
+        )
+        .unwrap();
+    item(&hub, 1, 7, &[1; 1]);
+    let held = hub.shared.ledger_for_test();
+    std::thread::scope(|scope| {
+        let next = scope.spawn(|| a.next(&waker()).map(|e| e.is_some()));
+        std::thread::sleep(Duration::from_millis(60));
+        drop(held);
+        assert_eq!(next.join().unwrap(), Err(RemoteError::Gone));
+    });
+    let s = hub.counts();
+    let (ended, c) = per(&s, a.id);
+    assert!(ended);
+    assert_eq!((c.cut, c.sent), (v(1, 1), v(0, 0)), "{c:?}");
+    assert!(s.totals.is_conserved(), "{s:?}");
 }
 
 /// RV-369: the stream queries take the ledger before the stream's state,

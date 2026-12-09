@@ -316,19 +316,26 @@ impl Subscription {
         s.used = s.records.iter().map(|t| t.chunk.data.len()).sum();
     }
     pub fn next(&self, waker: &Waker) -> Result<Option<Event>, RemoteError> {
-        self.next_at(waker, Instant::now())
+        self.next_with(waker, None)
     }
-    /// [`next`](Self::next) at `now`: leases and heartbeats are judged at
-    /// this time (tests give it, so a late scheduler cannot change the
-    /// outcome — REV-093 RV-370).
+    /// [`next`](Self::next) judged at `now`: tests give the time, so a late
+    /// scheduler cannot change a heartbeat's outcome (REV-093 RV-370).
+    #[cfg(test)]
     pub(crate) fn next_at(
         &self,
         waker: &Waker,
         now: Instant,
     ) -> Result<Option<Event>, RemoteError> {
+        self.next_with(waker, Some(now))
+    }
+    /// `now: None` reads the clock only once both locks are held, so a
+    /// lease that ran out while waiting for them is seen as lapsed: its copy
+    /// is `cut`, never sent (REV-093 RV-372).
+    fn next_with(&self, waker: &Waker, now: Option<Instant>) -> Result<Option<Event>, RemoteError> {
         let span = profiling::span(Section::ServerChunk);
         let mut ledger = self.shared.ledger()?;
         let mut s = self.state.lock().map_err(|_| RemoteError::Transport)?;
+        let now = now.unwrap_or_else(Instant::now);
         self.expire(&mut s, &mut ledger, now);
         if s.closed || self.shared.closed.load(Ordering::Acquire) {
             drop(s);

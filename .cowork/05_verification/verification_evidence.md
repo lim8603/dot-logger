@@ -2808,4 +2808,6 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **시험(새 3개, 고친 3개):** 새 시험은 대기 표시 4개에서 기록 2자리, backlog 기록만, 조회가 ledger를 기다리는 동안 상태 비움. 고친 시험은 미요청 구독(ACK·주어진 시각), heartbeat(주어진 시각), facade(OFF 표시만으로 host 깨우기 계수 증가·입구 거절 상한).
 - **검출력(돌연변이 8종 — 7종 검출, 1종은 설계상 생존):** 검출은 기록 판정 이전 식, backlog 이전 식, 게시 수에서 표시 제외, `heartbeat_at` ledger 제거, `ended_by` ledger 제거, 모든 구독 heartbeat, 반주기 `>=` → `>`이다. `heartbeat_at` ledger 제거는 두 조회를 한 스레드에서 이어 부른 첫 시험이 놓쳐(뒤 조회가 대신 기다림), 조회별 스레드로 나눈 뒤 검출됐다. 생존 1종(`next`의 lease 판정을 실제 시각으로 되돌림)은 미요청 구독 시험이 ACK로 lease와 무관하게 만든 것이라 맞다.
 - **검사:** fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **975 Pass**·5 ignored(972 + 3), feature 행렬 23/23(18:25~18:37 KST), 통합 가드 52/60 Pass.
+- **1차 재확인 조치(2026-12-09):** RV-372 — 조치 중 `next`가 잠금 전에 시각을 읽게 된 회귀를 되돌렸다(운영 경로는 두 잠금 뒤 시각, 시험만 `next_at`으로 시각 주입). 새 시험 `a_lease_that_lapses_while_waiting_for_the_ledger_sends_nothing`(Gone·`cut` 1·`sent` 0), 돌연변이 1종 검출. RV-370 잔여 — heartbeat 시험 `age` 10 s(실제 시계 ACK 여유 60 ms → 10 s). 검사는 아래 「2차」 줄.
+- **2차 검사(18:47~19:02 KST):** fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **976 Pass**·5 ignored(975 + 1), feature 행렬 23/23, 통합 가드 52/60 Pass.
 - **남은 것:** REV-093 재확인, 브랜치 CI(macOS·Windows), S3.

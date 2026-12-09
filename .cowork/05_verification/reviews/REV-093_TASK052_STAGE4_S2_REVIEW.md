@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-093_REQUEST.md), `task-052-s2`의 `6f8e165..2c59977`(제품 구현 `11f0302`), [MS-013 §5.1](../../04_implementation/milestones/MS-013.md#L209)·[§5.6](../../04_implementation/milestones/MS-013.md#L328)·[§5.10](../../04_implementation/milestones/MS-013.md#L487), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4 S2](../../03_design_artifacts/interface_contract.md#L1793), [EV-160](../verification_evidence.md#ev-160) |
 | 종합 판정 | 최초·1차 재확인 **Conditional** |
-| 상태 | **Open** — 4건 조치 확인, RV-370 잔여 및 신규 RV-372 조치 대기 |
+| 상태 | **Open** — 4건 조치 확인, RV-370 잔여·RV-372 조치 완료(§6 처리담당), 2차 재확인 대기 |
 
 ## 1. 요약정리
 
@@ -132,3 +132,12 @@ Linux에서 fmt와 커밋 diff 공백 검사를 통과했다. Rust 1.96.0 `remot
 **[리뷰어]** 기존 `next`는 ledger·구독 상태를 확보한 뒤 만료를 판단했다. `20fcedf`의 `next`는 두 잠금보다 먼저 시각을 읽으며, 기다리는 동안 lease가 끝나도 그 시각으로 `expire`를 호출한다. 원본 hub를 저장소 밖 검증에 포함해 표시 미요청 구독에 1 B 기록을 넣었다. ledger를 잡은 상태에서 실제 `next()`가 잠금 대기에 들어간 것을 `HubLockContended` 증가로 확인하고, 1초 lease가 끝난 뒤 잠금을 놓았다. `next()`가 `Chunk`를 반환했고 `sent=1`, `cut=0`이었다. 승인된 순서는 만료 시 새 payload 송신을 중지하고 남은 사본을 `cut`으로 정산하는 것이다. 표시 요청 구독에서 쓰는 마지막 이벤트 시각도 같은 오래된 표본으로 기록된다. [잠금 전 시각](../../../crates/dot-logger/src/adapters/remote/hub.rs#L318), [만료 검사](../../../crates/dot-logger/src/adapters/remote/hub.rs#L298), [송신 계수](../../../crates/dot-logger/src/adapters/remote/hub.rs#L369)
 
 테스트용 시각 공급은 유지하고, 프로덕션에서는 잠금을 모두 획득한 뒤 현재 시각을 읽는다. 잠금 대기 중 lease가 끝나면 `Gone`·`cut=1`·`sent=0`인지, 대기 뒤 실제로 낸 이벤트의 시각부터 반주기를 세는지 확인한다.
+
+### 처리담당 (개발 세션) — 1차 재확인 조치 (2026-12-09)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-372 | 수용(조치 중 만든 회귀) | `next`·`next_at`(시험 전용 `cfg(test)`)은 `next_with(waker, now: Option<Instant>)`로 모인다. 운영 경로(`None`)는 ledger·구독 상태를 **모두 잡은 뒤** 시각을 읽어 lease 만료·Gap·heartbeat·마지막 이벤트 시각을 판정한다(20fcedf 이전 동작으로 복귀). hub 안 시각 읽기 전수(`ack`·`enqueue`·`discard_generations`·`PendingAck::state`)는 모두 잠금 뒤이거나 잠금과 무관 — 같은 증상은 이 한 곳뿐이었다 | `a_lease_that_lapses_while_waiting_for_the_ledger_sends_nothing`: ledger를 쥔 채 `next()`를 띄우고 lease(20 ms) 뒤 60 ms에 놓는다 → `Err(Gone)`, `cut` 1 건·1 B, `sent` 0, 계수 보존. 고친 코드는 스레드가 언제 잠금에 닿든 놓은 뒤의 시각을 읽으므로 결과가 하나다. 돌연변이: 시각 읽기를 잠금 앞으로 → 검출 |
+| RV-370 잔여 | 수용 | heartbeat 시험의 `age`를 허용 최대 10 s로 올렸다. 판정은 모두 주어진 시각이라 `age`를 늘려도 시험 시간은 그대로이고, 실제 시계로 하는 ACK의 여유가 60 ms에서 10 s(lease 전체)가 됐다 | 해당 시험 통과(0.00 s대) |
+
+**로컬 검사(18:47~19:02 KST):** fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **976 Pass**·5 ignored, feature 행렬 23/23, 통합 가드 52/60 Pass. **미확인:** macOS·Windows(브랜치 CI는 Pass 뒤), Miri.

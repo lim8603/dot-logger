@@ -737,20 +737,46 @@ fn a_failed_network_thread_degrades_only_that_output() {
 // cells, the deadline report, and the Closed condition per mode. Holds are
 // per-logger test flags (deterministic hooks); every wait is bounded.
 
-/// Shutdown deadline for the tests that hold one step and need every other
-/// step (drain, last sync, `finish`) to end before it. Those steps are not
-/// held, so their time is the machine's: on CI runners, with the suite's
-/// tests in parallel, the core was still `Closing` (a sync in flight) at
-/// 300 ms, and the files of an empty logger were not published at 700 ms
-/// (runs `46424170470`·`46431221064`). A held test waits the whole deadline.
-const HELD_DEADLINE: Duration = Duration::from_secs(3);
+/// Shutdown deadline the held tests never wait out (TASK-052 S2-T): each
+/// sets the real deadline with `expire_at` once the steps it does not hold
+/// have ended, so no verdict depends on how fast the machine runs. Before,
+/// a 3 s deadline assumed those steps (drain, last sync, `finish`) ended
+/// within it, which loaded CI runners broke (runs `46424170470`·
+/// `46431221064`·`48088465160`).
+const LONG: Duration = Duration::from_secs(60);
+/// Bound for waiting on a readiness condition or a report after the set
+/// deadline; only a hang reaches it.
+const BOUND: Duration = Duration::from_secs(30);
 
-/// Log a few records, then shut down with `deadline` while `hold` is set;
-/// release it once the first report arrived and wait for `Closed`.
+/// Once `ready` holds, make the shutdown deadline "now": a helper thread
+/// waits for it (bounded) and returns the instant it set.
+fn expire_when(
+    shared: &std::sync::Arc<super::health::Shared>,
+    ready: impl Fn(&super::health::Shared) -> bool + Send + 'static,
+) -> std::thread::JoinHandle<Instant> {
+    let shared = std::sync::Arc::clone(shared);
+    std::thread::spawn(move || {
+        let begun = Instant::now();
+        while !ready(&shared) {
+            assert!(begun.elapsed() < BOUND, "never ready");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let at = Instant::now();
+        *shared.expire_at.lock().unwrap() = Some(at);
+        at
+    })
+}
+fn bits(a: &AtomicU64, mask: u64) -> bool {
+    a.load(Ordering::Acquire) & mask == mask
+}
+
+/// Log a few records, then shut down while `hold` is set; the deadline
+/// comes once `ready` holds. Release the hold once the first report
+/// arrived and wait for `Closed`.
 fn shutdown_held(
     logger: Logger,
     hold: impl Fn(&super::health::Shared, bool),
-    deadline: Duration,
+    ready: impl Fn(&super::health::Shared) -> bool + Send + 'static,
 ) -> (super::FacadeReport, super::FacadeReport) {
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let mut writer = logger.take_writer("control").unwrap();
@@ -762,17 +788,18 @@ fn shutdown_held(
     drop(writer);
     let shared = std::sync::Arc::clone(&logger.shared);
     hold(&shared, true);
-    let begun = Instant::now();
-    let first = logger.shutdown(deadline);
+    let expirer = expire_when(&shared, ready);
+    let first = logger.shutdown(LONG);
+    let at = expirer.join().unwrap();
     hold(&shared, false);
     let Ok(super::Shutdown::Incomplete { report, pending }) = first else {
         panic!("a held shutdown reports Incomplete first: {first:?}");
     };
     assert!(
-        begun.elapsed() >= deadline,
-        "the deadline report comes at the deadline"
+        at.elapsed() < BOUND,
+        "the deadline report comes at the set deadline, not the long one"
     );
-    let Ok(super::Shutdown::Closed(last)) = pending.wait(Duration::from_secs(10)) else {
+    let Ok(super::Shutdown::Closed(last)) = pending.wait(BOUND) else {
         panic!("released, the shutdown closes");
     };
     (report, last)
@@ -793,7 +820,7 @@ fn a_cell_not_yet_written_at_the_deadline_leaves_the_verdict_open() {
             s.hold_io_cell
                 .store(if on { u64::MAX } else { 0 }, Ordering::Release)
         },
-        HELD_DEADLINE,
+        |s| bits(&s.io_reached, 1),
     );
     assert_eq!(deadline_report.files_late, None, "{deadline_report:?}");
     assert!(!deadline_report.files_settled());
@@ -813,7 +840,7 @@ fn a_published_cell_settles_success_before_the_thread_is_joined() {
     let (deadline_report, last) = shutdown_held(
         start(&temp),
         |s, on| s.hold_io_exit.store(on, Ordering::Release),
-        HELD_DEADLINE,
+        |s| bits(&s.io_published, 1),
     );
     assert!(deadline_report.files_settled(), "{deadline_report:?}");
     assert!(deadline_report.files_complete(), "{deadline_report:?}");
@@ -831,7 +858,7 @@ fn a_publication_after_the_deadline_is_late_even_when_closed() {
     let (deadline_report, last) = shutdown_held(
         start(&temp),
         |s, on| s.hold_io_finish.store(on, Ordering::Release),
-        HELD_DEADLINE,
+        |s| s.core_closed.load(Ordering::Acquire),
     );
     assert_eq!(deadline_report.files_late, None);
     assert!(!deadline_report.files_settled());
@@ -842,24 +869,36 @@ fn a_publication_after_the_deadline_is_late_even_when_closed() {
 }
 
 /// The host stalls after the core closed (its turn is late): the deadline
-/// report arrives late but within the receive bound, and judges by the
-/// cell's publication time, not by when it arrived.
+/// passes while it is held, after the cell was published. Whatever report
+/// the late turn sends first, it judges by the cell's publication time, not
+/// by when it arrived.
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_late_host_turn_does_not_change_the_verdict() {
     let temp = Temp::new();
     let logger = start(&temp);
+    logger.shared.hold_host.store(true, Ordering::Release);
+    let expirer = expire_when(&logger.shared, |s| bits(&s.io_published, 1));
     let shared = std::sync::Arc::clone(&logger.shared);
     let releaser = std::thread::spawn(move || {
-        std::thread::sleep(HELD_DEADLINE + Duration::from_millis(400));
+        let at = expirer.join().unwrap();
+        // The host stays held past the deadline it will apply.
+        std::thread::sleep(Duration::from_millis(50));
         shared.hold_host.store(false, Ordering::Release);
+        at
     });
-    logger.shared.hold_host.store(true, Ordering::Release);
-    let first = logger.shutdown(HELD_DEADLINE);
-    releaser.join().unwrap();
-    // The cells were published long before the late turn: Closed at once.
-    let Ok(super::Shutdown::Closed(report)) = first else {
-        panic!("{first:?}");
+    let first = logger.shutdown(LONG);
+    let _ = releaser.join().unwrap();
+    let report = match first {
+        Ok(super::Shutdown::Closed(report)) => report,
+        Ok(super::Shutdown::Incomplete { report, pending }) => {
+            assert_eq!(report.files_late, Some(false), "{report:?}");
+            let Ok(super::Shutdown::Closed(last)) = pending.wait(BOUND) else {
+                panic!("closes");
+            };
+            last
+        }
+        other => panic!("{other:?}"),
     };
     assert!(report.is_success(), "{report:?}");
     assert_eq!(report.files_late, Some(false));
@@ -964,7 +1003,12 @@ fn a_network_thread_not_yet_ended_keeps_the_shutdown_open_after_final_counts() {
     let logger = network_only();
     let shared = std::sync::Arc::clone(&logger.shared);
     shared.hold_network_exit.store(true, Ordering::Release);
-    let first = logger.shutdown(Duration::from_millis(300));
+    // The deadline comes once the network thread finished its work (TASK-052
+    // S2-T), not after a 300 ms it was assumed to fit in; the host seals at
+    // the deadline because the thread is held at its exit.
+    let expirer = expire_when(&shared, |s| s.network_at_exit.load(Ordering::Acquire));
+    let first = logger.shutdown(LONG);
+    let _ = expirer.join().unwrap();
     let Ok(super::Shutdown::Incomplete { report, pending }) = first else {
         panic!("{first:?}");
     };
@@ -984,35 +1028,32 @@ fn a_network_thread_not_yet_ended_keeps_the_shutdown_open_after_final_counts() {
 
 /// RV-258: a host that reports nothing within the deadline plus the report
 /// grace returns `Unresponsive` at that bound; a later `wait` still gets the
-/// result. (About eight seconds: the deadline is three, the grace five.)
+/// result. (About six seconds: the deadline is one, the grace five.) This is
+/// a timing contract, so the deadline is real; the host is made silent
+/// wherever it is (TASK-052 S2-T): no deadline report (`hold_report`), and
+/// once the core closed no turn (`hold_host`).
 #[test]
 #[cfg_attr(miri, ignore)]
 fn an_unresponsive_host_returns_at_the_deadline_plus_the_grace() {
     let temp = Temp::new();
     let logger = start(&temp);
     let shared = std::sync::Arc::clone(&logger.shared);
+    shared.hold_report.store(true, Ordering::Release);
     shared.hold_host.store(true, Ordering::Release);
-    // The host is held only after the core closed: the core must close
-    // before the deadline, or the deadline report comes from the core loop.
-    let deadline = HELD_DEADLINE;
+    let deadline = Duration::from_secs(1);
     let begun = Instant::now();
     let pending = match logger.shutdown(deadline) {
         Err(ShutdownError::Unresponsive(pending)) => pending,
         other => panic!("{other:?}"),
     };
     let waited = begun.elapsed();
-    assert!(
-        waited >= deadline + super::REPORT_GRACE
-            && waited < deadline + super::REPORT_GRACE + Duration::from_secs(2),
-        "{waited:?}"
-    );
+    assert!(waited >= deadline + super::REPORT_GRACE, "{waited:?}");
+    // Still silent about the deadline; once it runs, it closes.
     shared.hold_host.store(false, Ordering::Release);
-    // Everything finished while the host was held: Closed without a
-    // deadline report, judged by the publication time (before the deadline).
-    let Ok(super::Shutdown::Closed(last)) = pending.wait(Duration::from_secs(10)) else {
+    let Ok(super::Shutdown::Closed(last)) = pending.wait(BOUND) else {
         panic!("closes once the host runs");
     };
-    assert!(last.is_success(), "{last:?}");
+    assert!(last.core.is_success() && last.files_settled(), "{last:?}");
 }
 
 /// Two file outputs on two IO threads (RV-265).
@@ -1050,7 +1091,7 @@ fn one_late_io_thread_of_two_leaves_the_verdict_open() {
             s.hold_io_cell
                 .store(if on { 0b10 } else { 0 }, Ordering::Release)
         },
-        HELD_DEADLINE,
+        |s| bits(&s.io_reached, 0b10) && bits(&s.io_published, 0b01),
     );
     assert_eq!(deadline_report.files_late, None, "{deadline_report:?}");
     assert!(!deadline_report.files_settled());
@@ -1090,7 +1131,7 @@ fn a_backup_failed_cell_settles_failure_while_another_is_pending() {
             s.hold_io_cell
                 .store(if on { 0b10 } else { 0 }, Ordering::Release)
         },
-        HELD_DEADLINE,
+        |s| bits(&s.io_backup, 0b01) && bits(&s.io_reached, 0b10),
     );
     assert!(deadline_report.files_settled(), "{deadline_report:?}");
     assert!(deadline_report.io_failed && !deadline_report.is_success());
@@ -1144,12 +1185,15 @@ fn a_listener_holding_the_hub_lock_does_not_delay_the_deadline_report() {
         .unwrap();
     let hub = logger.shared.listener_hub.get().unwrap().clone();
     let held = hub.shared.ledger_for_test();
-    let begun = Instant::now();
-    let first = logger.shutdown(HELD_DEADLINE);
+    // The deadline comes once the files are published (TASK-052 S2-T).
+    let expirer = expire_when(&logger.shared, |s| bits(&s.io_published, 1));
+    let first = logger.shutdown(LONG);
+    let at = expirer.join().unwrap();
     let Ok(Shutdown::Incomplete { report, pending }) = first else {
         panic!("the deadline report, not Unresponsive: {first:?}");
     };
-    assert!(begun.elapsed() < HELD_DEADLINE + Duration::from_secs(2));
+    // Blocked on the lock it would wait out the long deadline instead.
+    assert!(at.elapsed() < BOUND);
     assert!(
         report.files_settled() && report.files_complete(),
         "{report:?}"
@@ -1190,7 +1234,13 @@ fn a_held_stream_registry_does_not_delay_the_deadline_report() {
     for (logger, network) in [(tap, false), (network_only(), true)] {
         let hub = logger.shared.listener_hub.get().unwrap().clone();
         let held = hub.shared.registry_for_test();
-        let first = logger.shutdown(HELD_DEADLINE);
+        // The deadline comes once the core closed and any file published.
+        let files = if network { 0 } else { 1 };
+        let expirer = expire_when(&logger.shared, move |s| {
+            s.core_closed.load(Ordering::Acquire) && bits(&s.io_published, files)
+        });
+        let first = logger.shutdown(LONG);
+        let _ = expirer.join().unwrap();
         let Ok(Shutdown::Incomplete { report, pending }) = first else {
             panic!("the deadline report, not Unresponsive: {first:?}");
         };

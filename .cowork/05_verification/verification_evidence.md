@@ -2814,3 +2814,15 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **REV-093 3차 Conditional(RV-373) 조치:** 경쟁 시험은 첫 게시를 쓰기 스레드 시작 전에 하고, 게시 경계는 시험 전용 훅(`BETWEEN_GROUPS`, 합계 뒤·구독별 값 앞에 게시 1회)으로 결정적으로 검사(`a_publication_inside_a_read_is_never_taken_as_one_sample`, epoch 재확인 제거 돌연변이 검출).
 - **결과(2026-12-09):** REV-093 4차 재확인 Pass(Closed). 브랜치 CI run `48292184312`(`2f3da93`) **19/19**. 이전 run `48290810845`(`cdcb05a`)는 새 커밋 dispatch로 동시 실행 취소(실패로 기록, 원인 대체). 두 Rust 각 977 Pass·5 ignored(RV-373 시험 +1). **TASK-052 S2 Done.**
 - **남은 것:** main CI 확인, Windows 종료 판정 시험 결정화, S3.
+
+### EV-162 — TASK-052 S2-T: 종료 기한 시험 결정화
+
+- **대상:** 로컬 브랜치 `task-052-s2t`(2026-12-09, main `2d7856f` 위, 미push). `logger/{host,health,remote,tests}.rs`, `control/mod.rs`. 계획 [TASK-052 S2-T](../04_implementation/tasks/TASK-052.md).
+- **결정:** 2026-12-09 Human 「기한 시점을 직접 정하게(리뷰 후 별도 단계)」. 계기 main CI `48088465160` Windows 실패(`files_late = Some(true)`·`files_published: false`, 제품 보고는 정확).
+- **구현(모두 `cfg(test)`, 제품 경로 변화 0):** `expire_at`(시험이 쓴 기한 시각 — host가 코어 루프·Closed 뒤 루프에서 `min`으로 적용, 코어 `expire_shutdown_for_test`가 `shutdown_deadline`·종료 sync 자리를 `fetch_min`), 준비 신호 `io_reached`·`io_published`·`io_backup`·`core_closed`·`network_at_exit`, `hold_report`(기한 보고를 보내지 않음).
+- **시험 10개 변경:** 붙잡는 시험 5개(`shutdown_held`)·늦은 host 턴·리스너 잠금·레지스트리 잠금·네트워크 스레드 종료 대기(300 ms)는 `LONG` 60 s 기한 + 준비 신호 뒤 `expire_at`. 응답 없는 host는 `hold_report` + `hold_host`, 실제 기한 1 s(3 s에서). `HELD_DEADLINE` 상수 제거. 남은 시간 단정은 상한 대기(`BOUND` 30 s)와 기한 + 유예 계약 시험뿐.
+- **결정성:** CPU 16개에 바쁜 루프 24개를 건 채 `logger::tests`(`remote`) 10회 반복 → 10/10 통과. 묶음 시간 약 6 s(대부분 기한 + 유예 시험). **미확인:** 이전 코드가 같은 부하에서 실패하는지(비교 실행 안 함), Windows·macOS(브랜치 CI 예정).
+- **검출력(돌연변이 3종, 모두 검출):** `files_late` 상수 `Some(false)`, 미게시 칸을 게시로 봄, 실패 칸 무시.
+- **같은 가정이 남은 곳:** 통합 시험 `tc_015_network.rs` `a_lingering_tap_client_delays_closed_but_not_the_file_verdict`(300 ms, `cfg(test)` 훅 사용 불가) — 범위 밖, 처리 방법 별도 판단.
+- **검사:** fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **977 Pass**·5 ignored, feature 행렬 23/23(22:00~22:13 KST), 통합 가드 52/60 Pass.
+- **남은 것:** 독립 리뷰 REV-094, 브랜치 CI.

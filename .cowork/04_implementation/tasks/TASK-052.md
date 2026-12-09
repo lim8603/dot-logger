@@ -47,7 +47,7 @@
 | 훅(`cfg(test)`) | 동작 |
 |---|---|
 | `expire_at`(원점 기준 ns, 0 = 없음) | 시험이 「기한 = 이 시각」을 쓴다. host는 매 턴 종료 중이면 자기 기한을 `min(기한, 그 시각)`으로, 코어 `shutdown_deadline`·종료 sync 자리 기한도 같은 값으로 당긴다(코어는 이미 `fetch_min`만 하므로 앞당김만 가능). 시각은 시험이 쓴 순간이라 host 턴이 늦어도 판정 기준이 밀리지 않는다 |
-| `io_reached`(IO 스레드별 비트) | IO 스레드가 칸을 쓰기 직전 지점(`finish` 반환 뒤·`hold_io_cell` 앞)이나 칸 없이 끝나는 지점에 닿으면 세운다. 칸을 쓴 뒤 `io_published` 비트 |
+| 준비 신호 | `io_reached`(IO 스레드별: `finish` 반환 뒤 칸 쓰기 직전 또는 칸 없이 끝나는 지점), `io_published`(칸을 쓴 뒤), `io_backup`(host 대체 CAS가 칸을 실패로 씀), `core_closed`(host가 코어 Closed를 봄), `network_at_exit`(네트워크 스레드가 일을 마치고 종료 지점 — `hold_network_exit`가 붙잡는 곳) |
 | `hold_report` | host가 기한 보고(`Incomplete`)를 보내지 않는다 — 호출자 쪽 「기한 + 유예」 시험용 |
 
 시험은 넉넉한 기한(예: 60 s)으로 `shutdown`을 부르고, 보조 스레드가 「붙잡지 않은 단계가 끝났다」를 위 비트·`health()`로 확인한 뒤 `expire_at = 지금`을 쓴다. 단정은 「기한 보고가 `expire_at` 뒤에 왔다」로 바꾼다.
@@ -58,10 +58,12 @@
 | `a_published_cell_settles_success_before_the_thread_is_joined` | 칸 게시(`io_published`) 뒤 기한 |
 | `a_publication_after_the_deadline_is_late_even_when_closed` | 코어 Closed(`health`) 뒤 기한 → `finish` 해제(늦음이 결정적) |
 | `a_backup_failed_cell_settles_failure_while_another_is_pending` | 건너뛴 스레드 종료·host 대체 CAS(`io_failed`)·붙잡은 스레드 `io_reached` 뒤 기한 |
-| `a_late_host_turn_does_not_change_the_verdict` | 칸 게시 뒤 `expire_at`을 쓰고 host를 그 뒤에 놓는다(기한은 쓴 시각, host 턴은 늦음) |
+| `a_late_host_turn_does_not_change_the_verdict` | 칸 게시 뒤 `expire_at`을 쓰고 host를 그 뒤에 놓는다(기한은 쓴 시각, host 턴은 늦음). 늦은 턴이 먼저 보내는 보고가 `Closed`든 `Incomplete`든(IO 스레드 join 시점에 따라) 판정은 게시 시각 기준 `files_late = Some(false)` |
 | `a_listener_holding_the_hub_lock_does_not_delay_the_deadline_report`·`a_held_stream_registry_does_not_delay_the_deadline_report` | 파일 게시 뒤 기한, 「기한 보고가 `expire_at` + 2 s 안」 |
-| `a_network_thread_not_yet_ended_keeps_the_shutdown_open_after_final_counts`(300 ms) | 네트워크 계수 확정(`health`) 뒤 기한 |
-| `an_unresponsive_host_returns_at_the_deadline_plus_the_grace` | `hold_report`로 host가 어디에 있든 보고 없음 → 호출자가 기한 + 유예에 `Unresponsive`(시간 계약 시험이라 실제 기한 유지). 해제 뒤 `Closed`·파일 판정 확정만 단정(「게시가 기한 전」은 `a_late_host_turn…`이 본다) |
+| `a_network_thread_not_yet_ended_keeps_the_shutdown_open_after_final_counts`(300 ms) | 네트워크 스레드가 종료 지점(`network_at_exit`)에 닿은 뒤 기한 — host는 스레드가 붙잡혀 있어 기한에 봉인한다 |
+| `an_unresponsive_host_returns_at_the_deadline_plus_the_grace` | `hold_report`(기한 보고 없음) + `hold_host`(코어 Closed 뒤 턴 없음)로 host가 어디에 있든 아무것도 보내지 않는다 → 호출자가 기한 + 유예에 `Unresponsive`(시간 계약 시험이라 실제 기한 유지, 3 s → 1 s). 해제 뒤 `Closed`·코어 성공·파일 판정 확정만 단정(「게시가 기한 전」은 `a_late_host_turn…`이 본다) |
+
+**같은 가정이 남은 곳(전수 조사 2026-12-09):** 통합 시험 `dot-logger-client/tests/tc_015_network.rs`의 `a_lingering_tap_client_delays_closed_but_not_the_file_verdict`(300 ms 안에 파일 게시 가정). 통합 시험은 `cfg(test)` 훅을 쓸 수 없어(크레이트 밖 컴파일) 이 단계 범위 밖이다 — 처리 방법(시험용 feature·단정 완화·기한 조정)은 따로 판단한다. 같은 파일의 `a_silent_subscriber_is_settled_at_the_deadline`(300 ms)은 ACK하지 않는 구독자라 시간과 무관하다.
 
 **완료 조건:** 위 시험에 실제 시간 여유 단정이 남지 않는다(상한 대기 제외). 돌연변이로 판정 경로 검출력 유지 확인, 독립 리뷰, 브랜치 CI(Windows 포함) 초록, push.
 

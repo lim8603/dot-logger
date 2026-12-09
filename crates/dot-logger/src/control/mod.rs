@@ -682,6 +682,18 @@ impl<'owner> ControlOwner<'owner> {
         self.shutdown.store(1, Ordering::Release);
         self.poll_shutdown(now, dispatcher)
     }
+    /// Test-only (TASK-052 S2-T): the shutdown deadline is `at` if that is
+    /// earlier — for the core and its shutdown sync, as if the caller had
+    /// asked for it. Deadlines only ever move earlier (`fetch_min`).
+    #[cfg(test)]
+    pub(crate) fn expire_shutdown_for_test(&self, at: Instant) -> Result<(), ControlError> {
+        let end = self.tick(at)?;
+        self.shutdown_deadline.fetch_min(end, Ordering::AcqRel);
+        self.slots[self.config.sync_slots]
+            .deadline
+            .fetch_min(end, Ordering::AcqRel);
+        Ok(())
+    }
     /// Identify the dedicated shutdown request after producer cutoffs are frozen.
     /// Ordinary request saturation never consumes this reserved slot.
     pub fn shutdown_sync(&self) -> Option<SyncToken> {

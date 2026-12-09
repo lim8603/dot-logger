@@ -536,6 +536,11 @@ fn run(
                         // no longer change the file verdict (RV-265·268).
                         let failed = cleaned.unwrap_or(true);
                         #[cfg(test)]
+                        config
+                            .flags
+                            .io_reached
+                            .fetch_or(1 << index, Ordering::AcqRel);
+                        #[cfg(test)]
                         if (config.flags.skip_io_cell.load(Ordering::Acquire) >> index) & 1 == 1 {
                             // Ends without its cell: the host's backup CAS.
                             return;
@@ -557,6 +562,11 @@ fn run(
                             Ordering::AcqRel,
                             Ordering::Acquire,
                         );
+                        #[cfg(test)]
+                        config
+                            .flags
+                            .io_published
+                            .fetch_or(1 << index, Ordering::AcqRel);
                         #[cfg(test)]
                         while config.flags.hold_io_exit.load(Ordering::Acquire) {
                             std::thread::sleep(Duration::from_millis(1));
@@ -733,6 +743,11 @@ fn run(
                     config.flags.network_wakes.fetch_add(1, Ordering::Relaxed);
                 }
                 if let Some(state) = shutdown.as_mut() {
+                    #[cfg(test)]
+                    if let Some(at) = expire_for_test(config.flags, state.deadline) {
+                        state.deadline = at;
+                        control.expire_shutdown_for_test(at)?;
+                    }
                     if state.token.is_none() {
                         state.token = control.shutdown_sync();
                         state.pending = host.targets.clone();
@@ -748,6 +763,10 @@ fn run(
                         Some(ShutdownPoll::Incomplete(report)) => {
                             if !state.incomplete_sent {
                                 state.incomplete_sent = true;
+                                #[cfg(test)]
+                                if config.flags.hold_report.load(Ordering::Acquire) {
+                                    continue;
+                                }
                                 let files = files(&cells, state.deadline, config.origin);
                                 let net = network.report(config.flags, false);
                                 let report = facade_report(
@@ -773,6 +792,10 @@ fn run(
                 }
             };
             let (core_report, reply, mut incomplete_sent, deadline) = closed;
+            #[cfg(test)]
+            let mut deadline = deadline;
+            #[cfg(test)]
+            config.flags.core_closed.store(true, Ordering::Release);
             // Only returned writers and a successful fully drained shutdown
             // prove that no producer/encoder can still change loss counters.
             if core_report.is_success()
@@ -803,15 +826,28 @@ fn run(
                         if let Some(handle) = handle.take() {
                             let _ = handle.join();
                         }
-                        let _ = cell.compare_exchange(
+                        let _backup = cell.compare_exchange(
                             CELL_PENDING,
                             CELL_FAILED,
                             Ordering::AcqRel,
                             Ordering::Acquire,
                         );
+                        #[cfg(test)]
+                        if _backup.is_ok() {
+                            let bit = 1
+                                << cells
+                                    .iter()
+                                    .position(|c| std::ptr::eq(c, cell))
+                                    .unwrap_or(0);
+                            config.flags.io_backup.fetch_or(bit, Ordering::AcqRel);
+                        }
                     }
                 }
                 let files_reclaimed = handles.iter().all(Option::is_none);
+                #[cfg(test)]
+                if let Some(at) = expire_for_test(config.flags, deadline) {
+                    deadline = at;
+                }
                 let past = now >= deadline;
                 if past {
                     // The deadline path: stop waiting for ACKs and settle.
@@ -842,6 +878,11 @@ fn run(
                         let _ = reply.send(Progress::Closed(report));
                     }
                     break;
+                }
+                #[cfg(test)]
+                if past && !incomplete_sent && config.flags.hold_report.load(Ordering::Acquire) {
+                    // Reports nothing, as an unresponsive host would.
+                    incomplete_sent = true;
                 }
                 if past && !incomplete_sent {
                     incomplete_sent = true;
@@ -908,6 +949,13 @@ const CELL_AT: u64 = 2;
 
 fn published(origin: Instant, at: Instant) -> u64 {
     ns(origin, at).saturating_add(CELL_AT)
+}
+
+/// Test-only (TASK-052 S2-T): the deadline a test set, if earlier.
+#[cfg(test)]
+fn expire_for_test(flags: &super::health::Shared, deadline: Instant) -> Option<Instant> {
+    let at = (*flags.expire_at.lock().ok()?)?;
+    (at < deadline).then_some(at)
 }
 
 /// The file side of a report, read straight from the cells.

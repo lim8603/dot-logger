@@ -208,6 +208,30 @@ pub(crate) struct Shared {
     /// Test-only: the host's wakes of the network thread (K11, RV-368).
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_wakes: AtomicU64,
+    /// Test-only shutdown deadline (TASK-052 S2-T): the host moves its
+    /// deadline, and the core's, to `min(deadline, this)` on each turn, so a
+    /// test decides when the deadline comes instead of racing the clock.
+    #[cfg(test)]
+    pub(crate) expire_at: Mutex<Option<std::time::Instant>>,
+    /// Test-only: the host sends no deadline report while set.
+    #[cfg(test)]
+    pub(crate) hold_report: AtomicBool,
+    /// Test-only readiness bits per IO thread: reached its cell point
+    /// (`finish` returned, or ending without a cell), wrote its cell, and
+    /// the host's backup CAS failed its cell.
+    #[cfg(test)]
+    pub(crate) io_reached: AtomicU64,
+    #[cfg(test)]
+    pub(crate) io_published: AtomicU64,
+    #[cfg(test)]
+    pub(crate) io_backup: AtomicU64,
+    /// Test-only: the host saw the core Closed.
+    #[cfg(test)]
+    pub(crate) core_closed: AtomicBool,
+    /// Test-only: the network thread finished its work and is at its exit
+    /// (where `hold_network_exit` holds it).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) network_at_exit: std::sync::Arc<AtomicBool>,
 }
 
 impl Shared {
@@ -254,6 +278,20 @@ impl Shared {
             network_fault: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(all(test, feature = "remote"))]
             network_wakes: AtomicU64::new(0),
+            #[cfg(test)]
+            expire_at: Mutex::new(None),
+            #[cfg(test)]
+            hold_report: AtomicBool::new(false),
+            #[cfg(test)]
+            io_reached: AtomicU64::new(0),
+            #[cfg(test)]
+            io_published: AtomicU64::new(0),
+            #[cfg(test)]
+            io_backup: AtomicU64::new(0),
+            #[cfg(test)]
+            core_closed: AtomicBool::new(false),
+            #[cfg(all(test, feature = "remote"))]
+            network_at_exit: std::sync::Arc::new(AtomicBool::new(false)),
         }
     }
 

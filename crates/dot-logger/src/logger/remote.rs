@@ -493,6 +493,8 @@ mod imp {
             let fault = Arc::clone(&status.network_fault);
             #[cfg(test)]
             let hold_exit = Arc::clone(&status.hold_network_exit);
+            #[cfg(test)]
+            let at_exit = Arc::clone(&status.network_at_exit);
             // The record buffer, planned in the external partition.
             let reservation = ledger
                 .reserve(buffer)
@@ -532,6 +534,8 @@ mod imp {
                         );
                         drop(payload);
                         drop(reservation);
+                        #[cfg(test)]
+                        at_exit.store(true, Ordering::Release);
                         #[cfg(test)]
                         while hold_exit.load(Ordering::Acquire) {
                             std::thread::sleep(Duration::from_millis(1));

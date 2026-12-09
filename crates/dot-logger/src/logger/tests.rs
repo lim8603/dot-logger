@@ -766,6 +766,15 @@ fn expire_when(
         at
     })
 }
+/// The report `arrived` after the deadline the test set `at`, and not at
+/// the long one (REV-094 RV-375): recorded before joining the helper.
+fn came_at_the_set_deadline(at: Instant, arrived: Instant) {
+    assert!(arrived > at, "a report before the set deadline");
+    assert!(
+        arrived.saturating_duration_since(at) < BOUND,
+        "the report waited for the long deadline"
+    );
+}
 fn bits(a: &AtomicU64, mask: u64) -> bool {
     a.load(Ordering::Acquire) & mask == mask
 }
@@ -790,15 +799,13 @@ fn shutdown_held(
     hold(&shared, true);
     let expirer = expire_when(&shared, ready);
     let first = logger.shutdown(LONG);
+    let arrived = Instant::now();
     let at = expirer.join().unwrap();
     hold(&shared, false);
     let Ok(super::Shutdown::Incomplete { report, pending }) = first else {
         panic!("a held shutdown reports Incomplete first: {first:?}");
     };
-    assert!(
-        at.elapsed() < BOUND,
-        "the deadline report comes at the set deadline, not the long one"
-    );
+    came_at_the_set_deadline(at, arrived);
     let Ok(super::Shutdown::Closed(last)) = pending.wait(BOUND) else {
         panic!("released, the shutdown closes");
     };
@@ -869,26 +876,31 @@ fn a_publication_after_the_deadline_is_late_even_when_closed() {
 }
 
 /// The host stalls after the core closed (its turn is late): the deadline
-/// passes while it is held, after the cell was published. Whatever report
-/// the late turn sends first, it judges by the cell's publication time, not
-/// by when it arrived.
+/// passes while it is held, after the cell was published. Order checked
+/// (REV-094 RV-375): the host is at its hold, the cell published, then the
+/// deadline is set; no report comes before the host is released. Whatever
+/// report the late turn sends first, it judges by the cell's publication
+/// time, not by when it arrived.
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_late_host_turn_does_not_change_the_verdict() {
     let temp = Temp::new();
     let logger = start(&temp);
-    logger.shared.hold_host.store(true, Ordering::Release);
-    let expirer = expire_when(&logger.shared, |s| bits(&s.io_published, 1));
     let shared = std::sync::Arc::clone(&logger.shared);
-    let releaser = std::thread::spawn(move || {
-        let at = expirer.join().unwrap();
-        // The host stays held past the deadline it will apply.
-        std::thread::sleep(Duration::from_millis(50));
-        shared.hold_host.store(false, Ordering::Release);
-        at
+    shared.hold_host.store(true, Ordering::Release);
+    let caller = std::thread::spawn(move || {
+        let first = logger.shutdown(LONG);
+        (first, Instant::now())
     });
-    let first = logger.shutdown(LONG);
-    let _ = releaser.join().unwrap();
+    let expirer = expire_when(&shared, |s| {
+        s.host_held.load(Ordering::Acquire) && bits(&s.io_published, 1)
+    });
+    let at = expirer.join().unwrap();
+    assert!(!caller.is_finished(), "no report while the host is held");
+    let released = Instant::now();
+    shared.hold_host.store(false, Ordering::Release);
+    let (first, arrived) = caller.join().unwrap();
+    assert!(arrived > released && released > at);
     let report = match first {
         Ok(super::Shutdown::Closed(report)) => report,
         Ok(super::Shutdown::Incomplete { report, pending }) => {
@@ -977,12 +989,19 @@ fn a_seal_that_cannot_take_the_lock_is_retried_after_the_deadline_report() {
     let logger = network_only();
     let hub = logger.shared.network.get().unwrap().hub.clone();
     let held = hub.shared.ledger_for_test();
-    let begun = Instant::now();
-    let first = logger.shutdown(Duration::from_millis(300));
+    // The deadline comes once the host tried to seal and could not (REV-094
+    // RV-376), not at a 300 ms the rest of the shutdown was assumed to fit.
+    let expirer = expire_when(&logger.shared, |s| {
+        s.core_closed.load(Ordering::Acquire)
+            && s.network_seal_tries.load(Ordering::Acquire) >= 1
+            && !s.network_sealed.load(Ordering::Acquire)
+    });
+    let first = logger.shutdown(LONG);
+    let arrived = Instant::now();
+    came_at_the_set_deadline(expirer.join().unwrap(), arrived);
     let Ok(super::Shutdown::Incomplete { report, pending }) = first else {
         panic!("{first:?}");
     };
-    assert!(begun.elapsed() >= Duration::from_millis(300));
     let network = report.network.as_ref().unwrap();
     assert!(!network.finalized, "{network:?}");
     drop(held);
@@ -1008,7 +1027,8 @@ fn a_network_thread_not_yet_ended_keeps_the_shutdown_open_after_final_counts() {
     // the deadline because the thread is held at its exit.
     let expirer = expire_when(&shared, |s| s.network_at_exit.load(Ordering::Acquire));
     let first = logger.shutdown(LONG);
-    let _ = expirer.join().unwrap();
+    let arrived = Instant::now();
+    came_at_the_set_deadline(expirer.join().unwrap(), arrived);
     let Ok(super::Shutdown::Incomplete { report, pending }) = first else {
         panic!("{first:?}");
     };
@@ -1048,6 +1068,12 @@ fn an_unresponsive_host_returns_at_the_deadline_plus_the_grace() {
     };
     let waited = begun.elapsed();
     assert!(waited >= deadline + super::REPORT_GRACE, "{waited:?}");
+    // The caller's receive bound is exactly the deadline plus the grace
+    // (REV-094 RV-374); the lower bound above shows it was waited out.
+    assert_eq!(
+        *shared.report_wait.lock().unwrap(),
+        Some(deadline + super::REPORT_GRACE)
+    );
     // Still silent about the deadline; once it runs, it closes.
     shared.hold_host.store(false, Ordering::Release);
     let Ok(super::Shutdown::Closed(last)) = pending.wait(BOUND) else {
@@ -1188,12 +1214,12 @@ fn a_listener_holding_the_hub_lock_does_not_delay_the_deadline_report() {
     // The deadline comes once the files are published (TASK-052 S2-T).
     let expirer = expire_when(&logger.shared, |s| bits(&s.io_published, 1));
     let first = logger.shutdown(LONG);
-    let at = expirer.join().unwrap();
+    let arrived = Instant::now();
     let Ok(Shutdown::Incomplete { report, pending }) = first else {
         panic!("the deadline report, not Unresponsive: {first:?}");
     };
     // Blocked on the lock it would wait out the long deadline instead.
-    assert!(at.elapsed() < BOUND);
+    came_at_the_set_deadline(expirer.join().unwrap(), arrived);
     assert!(
         report.files_settled() && report.files_complete(),
         "{report:?}"
@@ -1240,7 +1266,8 @@ fn a_held_stream_registry_does_not_delay_the_deadline_report() {
             s.core_closed.load(Ordering::Acquire) && bits(&s.io_published, files)
         });
         let first = logger.shutdown(LONG);
-        let _ = expirer.join().unwrap();
+        let arrived = Instant::now();
+        came_at_the_set_deadline(expirer.join().unwrap(), arrived);
         let Ok(Shutdown::Incomplete { report, pending }) = first else {
             panic!("the deadline report, not Unresponsive: {first:?}");
         };
@@ -1450,7 +1477,12 @@ fn a_stuck_loss_file_writer_delays_only_reclaiming() {
     log_spread(&logger, 5, Duration::from_millis(5));
     let shared = std::sync::Arc::clone(&logger.shared);
     shared.loss_hooks.hold.store(true, Ordering::Release);
-    let first = logger.shutdown(Duration::from_millis(300));
+    // The deadline comes once the counts are final (hub sealed) and only the
+    // held writer's reclaiming is left (REV-094 RV-376).
+    let expirer = expire_when(&shared, |s| s.network_sealed.load(Ordering::Acquire));
+    let first = logger.shutdown(LONG);
+    let arrived = Instant::now();
+    came_at_the_set_deadline(expirer.join().unwrap(), arrived);
     let Ok(Shutdown::Incomplete { report, pending }) = first else {
         panic!("{first:?}");
     };

@@ -2079,7 +2079,12 @@ impl Logger {
                 reply,
             })
             .map_err(|_| ShutdownError::WorkerFailed)?;
-        PendingShutdown { progress }.wait(deadline.saturating_add(REPORT_GRACE))
+        let wait = deadline.saturating_add(REPORT_GRACE);
+        #[cfg(test)]
+        if let Ok(mut recorded) = self.shared.report_wait.lock() {
+            *recorded = Some(wait);
+        }
+        PendingShutdown { progress }.wait(wait)
     }
 }
 

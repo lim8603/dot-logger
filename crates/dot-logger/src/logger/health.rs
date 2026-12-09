@@ -232,6 +232,19 @@ pub(crate) struct Shared {
     /// (where `hold_network_exit` holds it).
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_at_exit: std::sync::Arc<AtomicBool>,
+    /// Test-only: the host's attempts to seal the network hub, and whether
+    /// it is sealed (REV-094 RV-376).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) network_seal_tries: AtomicU64,
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) network_sealed: AtomicBool,
+    /// Test-only: the host is stopped at `hold_host` (REV-094 RV-375).
+    #[cfg(test)]
+    pub(crate) host_held: AtomicBool,
+    /// Test-only: the report wait `shutdown` gave its caller (REV-094
+    /// RV-374).
+    #[cfg(test)]
+    pub(crate) report_wait: Mutex<Option<Duration>>,
 }
 
 impl Shared {
@@ -292,6 +305,14 @@ impl Shared {
             core_closed: AtomicBool::new(false),
             #[cfg(all(test, feature = "remote"))]
             network_at_exit: std::sync::Arc::new(AtomicBool::new(false)),
+            #[cfg(all(test, feature = "remote"))]
+            network_seal_tries: AtomicU64::new(0),
+            #[cfg(all(test, feature = "remote"))]
+            network_sealed: AtomicBool::new(false),
+            #[cfg(test)]
+            host_held: AtomicBool::new(false),
+            #[cfg(test)]
+            report_wait: Mutex::new(None),
         }
     }
 

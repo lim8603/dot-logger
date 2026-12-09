@@ -2825,4 +2825,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검출력(돌연변이 3종, 모두 검출):** `files_late` 상수 `Some(false)`, 미게시 칸을 게시로 봄, 실패 칸 무시.
 - **같은 가정이 남은 곳:** 통합 시험 `tc_015_network.rs` `a_lingering_tap_client_delays_closed_but_not_the_file_verdict`(300 ms, `cfg(test)` 훅 사용 불가) — 범위 밖, 처리 방법 별도 판단.
 - **검사:** fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **977 Pass**·5 ignored, feature 행렬 23/23(22:00~22:13 KST), 통합 가드 52/60 Pass.
-- **남은 것:** 독립 리뷰 REV-094, 브랜치 CI.
+- **REV-094 최초 Conditional(RV-374~376) 조치:** 호출자 대기 상한 기록·단정(`report_wait`), 보고 도착 시각을 join 전에 기록해 「설정 기한 뒤·상한 안」 단정, 늦은 host 시험은 `host_held` 신호·해제 전 무보고 확인, 봉인 잠금·손실 파일 시험(300 ms)도 `network_seal_tries`·`network_sealed` 준비 신호 + `expire_at`. 돌연변이 4종 중 3종 검출(상한 +3 s, host 정지 무효화, 스레드 종료 시 미봉인), 1종(Closed 뒤 `hold_report` 분기)은 방어 경로라 생존 — REV-094 §5.
+- **남은 것:** REV-094 재확인, 브랜치 CI.

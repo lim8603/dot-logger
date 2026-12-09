@@ -816,8 +816,11 @@ fn run(
             loop {
                 let now = Instant::now();
                 #[cfg(test)]
-                while config.flags.hold_host.load(Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(1));
+                if config.flags.hold_host.load(Ordering::Acquire) {
+                    config.flags.host_held.store(true, Ordering::Release);
+                    while config.flags.hold_host.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                 }
                 // IO threads: join the finished ones; a thread that ended
                 // without writing its cell failed (host's backup CAS).
@@ -856,6 +859,15 @@ fn run(
                 if network.poll(l1, past) {
                     // Failed while finishing (RV-299): the report says so.
                     config.flags.network_failed.store(true, Ordering::Release);
+                }
+                #[cfg(all(test, feature = "remote"))]
+                {
+                    let (tries, sealed) = network.seal_state_for_test();
+                    config
+                        .flags
+                        .network_seal_tries
+                        .store(tries, Ordering::Release);
+                    config.flags.network_sealed.store(sealed, Ordering::Release);
                 }
                 if network.done() && !listener_stopping {
                     remote.request_stop();

@@ -89,6 +89,13 @@ impl Network {
             n.sample_loss(now, l1);
         }
     }
+    /// Test-only: the host's seal attempts and whether the hub is sealed.
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) fn seal_state_for_test(&self) -> (u64, bool) {
+        self.imp
+            .as_ref()
+            .map_or((0, false), imp::NetworkThread::seal_state)
+    }
     /// Counts final and thread joined; true without a network output.
     pub(crate) fn done(&self) -> bool {
         #[cfg(feature = "remote")]
@@ -358,6 +365,9 @@ mod imp {
         cancel: Arc<AtomicBool>,
         failed: bool,
         sealed: bool,
+        /// Test-only: seal attempts (REV-094 RV-376).
+        #[cfg(test)]
+        seal_tries: u64,
         loss: Option<LossFile>,
     }
 
@@ -556,6 +566,8 @@ mod imp {
                         cancel,
                         failed: false,
                         sealed: false,
+                        #[cfg(test)]
+                        seal_tries: 0,
                         loss,
                     })
                 }
@@ -603,8 +615,16 @@ mod imp {
             self.cancel.store(true, Ordering::Release);
             self.handle.unpark();
         }
+        #[cfg(test)]
+        pub(crate) fn seal_state(&self) -> (u64, bool) {
+            (self.seal_tries, self.sealed)
+        }
         pub(crate) fn seal(&mut self, copied: crate::routing::Volume) -> bool {
             if !self.sealed {
+                #[cfg(test)]
+                {
+                    self.seal_tries += 1;
+                }
                 self.sealed = self.hub.try_seal(copied);
             }
             self.sealed

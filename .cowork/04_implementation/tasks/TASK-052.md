@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | **In Progress**(2026-12-07 착수) — S1 Done(2026-12-09) |
 | 마지막 갱신일 | 2026-12-09 |
-| 다음 액션 | REV-093(S2) 리뷰 요청 발송(다음 세션 시작) → 지적 조치 → Pass·브랜치 CI 뒤 push → S3 wire |
+| 다음 액션 | REV-093(S2) 최초 Conditional(P2 4·P3 1, RV-367~371) 조치 → 재확인 Pass·브랜치 CI 뒤 push → S3 wire |
 | 의존 | TASK-050(필수)·TASK-051(순서) |
 | 예상 소요 | 4.5~5.5 인일(TASK-048 S6 재산정 2026-11-29: host CAS 틈 결정적 훅 4곳·receipt 게시 순서·취소 셀 정리 — EV-140) |
 
@@ -20,7 +20,7 @@
 |---|---|---|---|
 | S1 | 스위치 API·명령 셀 | API §25.4. `set_output_enabled`·`output_state`·`switch_status`, `SwitchReceipt`·`SwitchError`·`CommandId`·`SwitchStatus`, 명령 셀 CAS·명령 자리 5·이력 8, epoch 마지막 게시, `host_exited` 종결. 명령 결과표 경로별 시험 Green. spike에서 넘긴 것(EV-140, REV-084): host 쪽 결정적 훅 4곳(판정 뒤 자기 CAS 직전·커밋 직후·epoch 게시 직전·직후)의 경합 시험, receipt는 상태 CAS·epoch 게시 전에 Release 기록, 취소된 셀 큐 정리, **처리 자리 → 이력 이관 중 `switch_status`에 공백 없음**(이력 먼저 — RV-272) | **Done**(2026-12-09 — REV-092 10차 Pass·브랜치 CI `48073635741` 19/19, EV-159) |
 | S2 | 링 제어 영역·hub fence | 제어 영역 K = 4·일련번호 공유, 표시 fence(Gap 먼저 닫기·멀티 chunk 사이 없음), 구독 가입 fence·초기 표시, 구독 큐 제어 자리·`MarkerOverflow`, 유휴 heartbeat(H3) | **구현 완료·리뷰 대기**(2026-12-09 — EV-160, REV-093 요청서 작성·다음 세션 발송) |
-| S3 | wire | 구독 요청 `epoch_markers`·응답 지원 표시, 새 frame 3종, End 수치, End·ACK·EOF 순서, 최악 표시 인코딩 길이 시작 검증. `check-remote-protocol.py` 갱신 | Planned |
+| S3 | wire | 구독 요청 `epoch_markers`·응답 지원 표시, 새 frame 3종, End 수치, End·ACK·EOF 순서, 최악 표시 인코딩 길이 시작 검증. `check-remote-protocol.py` 갱신. **REV-093 후속 의견 2건:** ① `Subscription::next()`가 잠금 안에서 경계 Box를 복제하므로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증·예약에 맞춘다 ② 초기 표시가 아직 나가기 전 종결과 나간 뒤 종결(`MarkerOverflow`)의 End 순서를 각각 시험 | Planned |
 | S4 | client | `epoch_markers(..)`, `RemoteEvent::Epoch`·`End`, `EndReason`, Q7 `#[non_exhaustive]`(`RemoteEvent`·`ClientError`·`EndReason`, 저장소 안 `_` 팔 6곳 — API §25.2, 2026-11-29 Human 승인), ACK 실패 원인 보관, 구독 상태 `Open`/`AckGone`/`Ended`/`Failed`(`next`·`handoff`·`flush`·`acknowledged`), `ack_unknown` 확정 경계, `AckGone` 기한·호출 기한. §5.6 wire 시험 목록 Green | Planned |
 | S5 | 호환·마감 | wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰 | Planned |
 

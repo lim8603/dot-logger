@@ -205,6 +205,9 @@ pub(crate) struct Shared {
     /// Test-only: the network thread panics at its next ring item.
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_fault: std::sync::Arc<AtomicBool>,
+    /// Test-only: the host's wakes of the network thread (K11, RV-368).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) network_wakes: AtomicU64,
 }
 
 impl Shared {
@@ -249,6 +252,8 @@ impl Shared {
             loss_hooks: std::sync::Arc::default(),
             #[cfg(all(test, feature = "remote"))]
             network_fault: std::sync::Arc::new(AtomicBool::new(false)),
+            #[cfg(all(test, feature = "remote"))]
+            network_wakes: AtomicU64::new(0),
         }
     }
 

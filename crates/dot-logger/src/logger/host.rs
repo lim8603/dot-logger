@@ -621,14 +621,10 @@ fn run(
                     &mut || acknowledge(core, held, mailboxes),
                     ns(config.origin, now),
                 );
-                let copied = dispatcher.observer_copied();
+                let published = dispatcher.observer_published();
                 let turn = dispatcher.turn(now, &mut events)?;
                 if let Some(fault) = turn.fault {
                     return Err(StartError::Routing(fault));
-                }
-                // Wake the network thread once, only after a turn that copied (K11).
-                if dispatcher.observer_copied() != copied {
-                    network.wake();
                 }
                 network.sample_loss(now, || dispatcher.observer_counts());
                 if !sealing && network.failed() {
@@ -727,6 +723,14 @@ fn run(
                             clock: &clock,
                         },
                     );
+                }
+                // Wake the network thread once per turn, only after one that
+                // published a copy or a switch marker (K11): a marker with no
+                // record after it must not wait for the fallback (RV-368).
+                if dispatcher.observer_published() != published {
+                    network.wake();
+                    #[cfg(all(test, feature = "remote"))]
+                    config.flags.network_wakes.fetch_add(1, Ordering::Relaxed);
                 }
                 if let Some(state) = shutdown.as_mut() {
                     if state.token.is_none() {

@@ -1840,8 +1840,11 @@ fn a_switch_marker_reaches_a_marker_stream_in_its_place() {
     );
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let mut writer = logger.take_writer("control").unwrap();
+    // A refusing ingress fails the test in finite time (RV-370).
     let mut log = |byte: u8| {
+        let begun = Instant::now();
         while writer.try_log(blob, &[byte; 4][..]).is_err() {
+            assert!(begun.elapsed() < Duration::from_secs(10), "ingress refused");
             std::thread::yield_now();
         }
     };
@@ -1849,10 +1852,22 @@ fn a_switch_marker_reaches_a_marker_stream_in_its_place() {
     // copied before the switch, so it is on the ON side for sure.
     log(1);
     assert_eq!(take(&stream), Err(1));
+    let wakes = || logger.shared.network_wakes.load(Ordering::Relaxed);
+    let before = wakes();
     let mut off_boundary = vec![0; producers];
     let off = logger
         .set_output_enabled("n", false, Duration::from_secs(5), &mut off_boundary)
         .unwrap();
+    // RV-368: the OFF marker alone wakes the network thread; no record
+    // follows it yet, so no copy could.
+    let begun = Instant::now();
+    while wakes() == before {
+        assert!(
+            begun.elapsed() < Duration::from_secs(10),
+            "the marker woke nothing"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
     log(2);
     // Dispatched while off: not copied (and not after the ON below).
     until_health(&logger, "record 2 off", |h| {

@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-093_REQUEST.md), `task-052-s2`의 `6f8e165..2c59977`(제품 구현 `11f0302`), [MS-013 §5.1](../../04_implementation/milestones/MS-013.md#L209)·[§5.6](../../04_implementation/milestones/MS-013.md#L328)·[§5.10](../../04_implementation/milestones/MS-013.md#L487), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4 S2](../../03_design_artifacts/interface_contract.md#L1793), [EV-160](../verification_evidence.md#ev-160) |
 | 종합 판정 | 최초 **Conditional** |
-| 상태 | **Open** — RV-367~371 처리 대기 |
+| 상태 | **Open** — RV-367~371 조치 완료(§5), 재확인 대기 |
 
 ## 1. 요약정리
 
@@ -88,3 +88,19 @@
 
 - S3의 표시 송신에서 `Subscription::next()`는 ledger·state 잠금 안에서 경계 Box를 복제한다. S2의 네트워크 스레드 배포 할당 0과 별개로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증 및 예약에 맞춘다. [이벤트 반환](../../../crates/dot-logger/src/adapters/remote/hub.rs#L376), [메모리 피크](../../04_implementation/milestones/MS-013.md#L487)
 - 가입 직후 초기 표시가 제어 자리에서 대기하는 동안 다음 표시가 오면 기존 1자리 규칙에 따라 `MarkerOverflow`로 종결한다. S3에서 초기 표시를 보내기 전 종결과 이미 보낸 뒤 종결의 End 순서를 각각 확인한다. [초기 표시](../../../crates/dot-logger/src/adapters/remote/hub.rs#L633), [제어 자리](../../../crates/dot-logger/src/adapters/remote/hub.rs#L426)
+
+## 5. 처리담당 (개발 세션) — 최초 지적 조치 (2026-12-09)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-367 | 수용 | 기록 수를 따로 센다: 링 안 기록 = 복사한 수(`stats.copied.records`, dispatcher만 씀) − 꺼낸 수(`Shared::records_taken`, reader가 pop 뒤 Release). 기록은 이 값이 `ring_records` 미만일 때만 들어가고, 대기 표시는 기록 자리를 줄이지 않는다. 늦게 읽은 `records_taken`은 기록 수를 크게만 보므로 기록이 `ring_records`를 넘지 않고, 제어 entry 5개는 늘 비어 있다(`push_marker`의 「도달 불가」 주석 근거 갱신) | `waiting_markers_leave_the_record_entries_free`(기록 2자리·표시 4개 → 기록 2개 복사·3번째만 `ring_full`, 링 순서 표시 4 → 기록 2, 꺼낸 뒤 다시 들어감). 돌연변이: 이전 판정(`entries.slots() <= CONTROL_SLOTS`) 복원 → 검출 |
+| RV-368 | 수용 | `Dispatcher::observer_copied` → `observer_published`(복사한 기록 + 넣은 표시). host는 턴 전에 값을 읽고, **스위치 처리 뒤** 바뀌었으면 네트워크 스레드를 1회 깨운다(턴당 1회 유지). 시험용 계수 `network_wakes`(`cfg(test)`) | facade `a_switch_marker_reaches_a_marker_stream_in_its_place`: 기록 1 전달 뒤 OFF 변경 → 뒤따르는 기록 없이 host 깨우기 계수가 는다(시간 판정 아님, 상한 10 s). 돌연변이: 표시를 게시 수에서 뺌 → 검출 |
+| RV-369 | 수용(ledger 선행) | `heartbeat_at`·`ended_by`도 다른 상태 접근(`next`·`ack`·`close`·`offer`·`take_marker`)처럼 ledger를 먼저 잡는다. hub 안 `state.lock()` 전수(10곳) 확인 — 나머지는 모두 ledger 아래였다 | `a_stream_query_waiting_for_the_ledger_holds_no_state`: ledger를 쥔 채(host 봉인 위치) 두 조회를 각각 띄우면 둘 다 끝나지 않고, 그동안 구독 상태 잠금이 비어 있다. ledger를 놓으면 값을 돌려준다. 돌연변이: 각 조회의 ledger 제거 2종 → 모두 검출(처음 한 스레드에서 두 조회를 이어 부른 판은 한쪽 제거를 놓쳐 분리) |
+| RV-370 | 수용 | `Subscription::next` → `next_at(waker, now)` 위임(lease 만료와 heartbeat를 같은 `now` 하나로 판정 — 종전 `Instant::now()` 2회). 미요청 구독 시험은 lease 5 s·기록 ACK 뒤 1시간 뒤 시각으로 판정. heartbeat 시험은 `due − 1 ns`(없음)·`due`(기록 먼저, ACK)·다음 `due − 1 ns`(없음)·`due`(heartbeat)·같은 시각 재호출(없음)을 모두 주어진 시각으로. facade 시험의 `try_log` 재시도에 10 s 상한 | 두 시험에 `sleep` 없음. 돌연변이: 표시 없는 구독에도 heartbeat → 검출, 반주기 `>=` → `>` → 검출 |
+| RV-371 | 수용 | `backlog().records` = 복사한 수 − 꺼낸 기록 수(표시 제외). rustdoc·API §25.1 행에 「표시는 기록이 아니라 세지 않음, 게시 중 기록 하나를 빠뜨릴 수 있음」 | `the_backlog_counts_records_not_markers`(표시만 4개 → 0건, 0 B 기록 2 + 표시 + 4 B 기록 → 3건·4 B, 표시를 꺼내도 기록 수 불변). 돌연변이: 종전 식 복원 → 검출 |
+
+**후속 의견 2건**은 S3 범위라 [TASK-052](../../04_implementation/tasks/TASK-052.md) S3 행에 옮겼다(경계 Box 복제·전송 버퍼 동시 보유량의 예약 반영, 초기 표시 송신 전·후 종결의 End 순서).
+
+**문서:** [API §25.1](../../03_design_artifacts/interface_contract.md) `ObserverReader::backlog`, §25.2 K11 행(게시 수 기준 깨우기), §25.4 S2 「링 제어 영역」·「유휴 heartbeat」·시험 문단. 근거 [EV-161](../verification_evidence.md#ev-161).
+
+**로컬 검사:** fmt, Clippy `-D warnings` 6조합(워크스페이스 all-features, `-p dot-logger` 기능 없음·`remote`, 1.96.0·1.85.0) 0, rustdoc 0, 두 Rust 워크스페이스 각 **975 Pass**·5 ignored(972 + 3), feature 행렬 23/23(18:25~18:37 KST), 통합 가드 52/60 Pass. **미확인:** macOS·Windows(브랜치 CI는 재확인 Pass 뒤), Miri.

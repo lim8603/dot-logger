@@ -896,12 +896,11 @@ impl Dispatcher<'_, '_> {
             observer.set_failed();
         }
     }
-    /// Records the observer copied so far (exact on this thread); the host
-    /// wakes the reader only after a turn that copied (K11).
-    pub(crate) fn observer_copied(&self) -> Option<u64> {
-        self.observer
-            .as_deref()
-            .map(observer::Observer::copied_records)
+    /// Entries the observer published so far, records and switch markers
+    /// (exact on this thread); the host wakes the reader only after a turn
+    /// that published one (K11, REV-093 RV-368).
+    pub(crate) fn observer_published(&self) -> Option<u64> {
+        self.observer.as_deref().map(observer::Observer::published)
     }
     /// Test builds only: longest observer-only payload life, in turns.
     #[cfg(test)]

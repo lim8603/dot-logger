@@ -316,17 +316,26 @@ impl Subscription {
         s.used = s.records.iter().map(|t| t.chunk.data.len()).sum();
     }
     pub fn next(&self, waker: &Waker) -> Result<Option<Event>, RemoteError> {
+        self.next_at(waker, Instant::now())
+    }
+    /// [`next`](Self::next) at `now`: leases and heartbeats are judged at
+    /// this time (tests give it, so a late scheduler cannot change the
+    /// outcome — REV-093 RV-370).
+    pub(crate) fn next_at(
+        &self,
+        waker: &Waker,
+        now: Instant,
+    ) -> Result<Option<Event>, RemoteError> {
         let span = profiling::span(Section::ServerChunk);
         let mut ledger = self.shared.ledger()?;
         let mut s = self.state.lock().map_err(|_| RemoteError::Transport)?;
-        self.expire(&mut s, &mut ledger, Instant::now());
+        self.expire(&mut s, &mut ledger, now);
         if s.closed || self.shared.closed.load(Ordering::Acquire) {
             drop(s);
             ledger.publish(&self.shared.published);
             span.cancel();
             return Err(RemoteError::Gone);
         }
-        let now = Instant::now();
         // Transfers queued after a waiting marker wait for it.
         let before = s.marker.as_ref().filter(|m| m.pending).map(|m| m.after);
         if let Some(i) = s
@@ -407,16 +416,22 @@ impl Subscription {
         Ok(None)
     }
     /// When the next heartbeat is due for a marker stream (the server's
-    /// wake-up, S3); `None` for other streams.
+    /// wake-up, S3); `None` for other streams. Like every state access it
+    /// takes the ledger first: the host's seal holds the ledger and then
+    /// locks each state, so no thread may hold a state without the ledger
+    /// (REV-093 RV-369).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn heartbeat_at(&self) -> Option<Instant> {
+        let _ledger = self.shared.ledger().ok()?;
         let s = self.state.lock().ok()?;
         s.marker.as_ref()?;
         s.last_event.checked_add(self.age / 2)
     }
     /// Why the hub ended this stream itself, if it did (the End frame, S3).
+    /// Ledger first, as [`heartbeat_at`](Self::heartbeat_at).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn ended_by(&self) -> Option<EndCause> {
+        let _ledger = self.shared.ledger().ok()?;
         self.state.lock().ok()?.ended_by
     }
     /// Queue a marker in the stream's control place (MS-013 §5.6). The place
@@ -1211,6 +1226,10 @@ impl Shared {
 impl Subscription {
     pub(crate) fn slot_for_test(&self) -> usize {
         self.slot
+    }
+    /// Whether this stream's state lock is free right now (RV-369).
+    pub(crate) fn state_free_for_test(&self) -> bool {
+        self.state.try_lock().is_ok()
     }
     /// Poison this stream's state lock (a panic while it was held).
     pub(crate) fn poison_for_test(&self) {

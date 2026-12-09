@@ -964,6 +964,8 @@ fn a_second_marker_before_the_first_was_sent_ends_the_stream() {
 }
 
 /// Streams that did not ask for markers get neither markers nor heartbeats.
+/// Its records are ACKed, so no lease can end it first; the times are
+/// given, not slept (RV-370).
 #[test]
 fn streams_without_markers_get_no_markers_or_heartbeats() {
     let (hub, _inbox, _b) = marker_hub(2, true);
@@ -973,40 +975,83 @@ fn streams_without_markers_get_no_markers_or_heartbeats() {
             filter(None, OverflowPolicy::Gap),
             4,
             1024,
-            Duration::from_millis(40),
+            Duration::from_secs(5),
             false,
         )
         .unwrap();
     item(&hub, 1, 7, &[1; 8]);
     take(&hub, 1, false, [2, 1]);
     item(&hub, 2, 7, &[2; 8]);
-    assert_eq!(seq(event(&plain)), 1);
-    assert_eq!(seq(event(&plain)), 2);
-    std::thread::sleep(Duration::from_millis(30));
-    assert!(plain.next(&waker()).unwrap().is_none());
+    for want in [1, 2] {
+        let c = chunk(&plain);
+        assert_eq!(c.record.receipt.accepted_seq, want);
+        ack(&hub, &c).unwrap();
+    }
+    let later = Instant::now() + Duration::from_secs(3600);
+    assert!(plain.next_at(&waker(), later).unwrap().is_none());
     assert_eq!(plain.heartbeat_at(), None);
 }
 
 /// H3: a marker stream with nothing to send gets a heartbeat every half
-/// age; records and markers go first.
+/// age; records and markers go first. Each call is at a given time, so a
+/// late scheduler cannot shift the half age (RV-370).
 #[test]
 fn an_idle_marker_stream_gets_a_heartbeat_every_half_age() {
     let age = Duration::from_millis(60);
+    let just_before = |due: Instant| due.checked_sub(Duration::from_nanos(1)).unwrap();
     let (hub, _inbox, _b) = marker_hub(2, true);
     let s = marker_sub(&hub, 4, age);
     let _ = marker(event(&s));
     let due = s.heartbeat_at().unwrap();
-    assert!(s.next(&waker()).unwrap().is_none(), "not due yet");
-    std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    assert!(
+        s.next_at(&waker(), just_before(due)).unwrap().is_none(),
+        "not due yet"
+    );
     item(&hub, 1, 7, &[1; 8]);
-    assert_eq!(seq(event(&s)), 1, "a record before the heartbeat");
+    let c = match s.next_at(&waker(), due).unwrap() {
+        Some(Event::Chunk(c)) => c,
+        _ => panic!("a record before the heartbeat"),
+    };
+    assert_eq!(c.record.receipt.accepted_seq, 1);
+    ack(&hub, &c).unwrap();
     let due = s.heartbeat_at().unwrap();
-    std::thread::sleep(due.saturating_duration_since(Instant::now()));
-    match event(&s) {
-        Event::Heartbeat { subscription } => assert_eq!(subscription, s.id),
+    assert!(
+        s.next_at(&waker(), just_before(due)).unwrap().is_none(),
+        "not due yet"
+    );
+    match s.next_at(&waker(), due).unwrap() {
+        Some(Event::Heartbeat { subscription }) => assert_eq!(subscription, s.id),
         _ => panic!("expected a heartbeat"),
     }
-    assert!(s.next(&waker()).unwrap().is_none(), "one per half age");
+    assert!(
+        s.next_at(&waker(), due).unwrap().is_none(),
+        "one per half age"
+    );
+}
+
+/// RV-369: the stream queries take the ledger before the stream's state,
+/// as every state access does. A query waiting for the ledger holds no
+/// state, so the host — ledger held, then each state (seal) — never waits
+/// for it.
+#[test]
+fn a_stream_query_waiting_for_the_ledger_holds_no_state() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let s = marker_sub(&hub, 4, Duration::from_secs(5));
+    let held = hub.shared.ledger_for_test();
+    std::thread::scope(|scope| {
+        let heartbeat = scope.spawn(|| s.heartbeat_at().is_some());
+        let ended = scope.spawn(|| s.ended_by());
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(
+            !heartbeat.is_finished(),
+            "heartbeat_at waits for the ledger"
+        );
+        assert!(!ended.is_finished(), "ended_by waits for the ledger");
+        assert!(s.state_free_for_test(), "while holding no state");
+        drop(held);
+        assert!(heartbeat.join().unwrap());
+        assert_eq!(ended.join().unwrap(), None);
+    });
 }
 
 /// A hub without a switch has no markers: marker streams are refused.

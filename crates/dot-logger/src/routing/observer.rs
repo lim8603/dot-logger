@@ -124,6 +124,10 @@ struct Shared {
     /// Markers the reader took; the dispatcher counts the ones it pushed, so
     /// pushed − taken are in the ring.
     markers_taken: AtomicU64,
+    /// Records the reader took; with `stats.copied.records` (the records
+    /// pushed) it gives the records in the ring, apart from the markers
+    /// (REV-093 RV-367·371).
+    records_taken: AtomicU64,
     /// The reader's last consistent snapshot. Only the reader writes it;
     /// plain atomics, so no lock needs a first-use allocation (REV-085 RV-288).
     last: [AtomicU64; 12],
@@ -177,6 +181,9 @@ pub(crate) struct Slot {
 pub(crate) struct Observer {
     pub(crate) id: u32,
     copy_bytes_per_turn: usize,
+    /// Records the ring holds at once (`ObserverConfig::ring_records`); the
+    /// control slots are on top of it and never taken by records.
+    ring_records: u64,
     enabled: bool,
     /// Markers pushed (dispatcher only).
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
@@ -244,6 +251,7 @@ impl Observer {
             stats: Stats::default(),
             control,
             markers_taken: AtomicU64::new(0),
+            records_taken: AtomicU64::new(0),
             last: Default::default(),
             _reservation: reservation,
         });
@@ -251,6 +259,7 @@ impl Observer {
             Self {
                 id: config.id,
                 copy_bytes_per_turn: config.copy_bytes_per_turn,
+                ring_records: config.ring_records as u64,
                 enabled: config.enabled,
                 markers_pushed: 0,
                 failed: false,
@@ -324,7 +333,8 @@ impl Observer {
             .push(Entry::Marker { slot: index as u8 })
             .is_err()
         {
-            // Unreachable: records leave the control entries free.
+            // Unreachable: records never hold more than `ring_records`
+            // entries, so the control entries are free.
             return false;
         }
         self.markers_pushed += 1;
@@ -333,6 +343,18 @@ impl Observer {
     /// Records copied so far; exact on the dispatcher thread.
     pub(crate) fn copied_records(&self) -> u64 {
         self.shared.stats.copied.records.load(Ordering::Relaxed)
+    }
+    /// Entries published so far, records and markers; exact on the
+    /// dispatcher thread. The host wakes the reader after a turn that
+    /// changed it (K11, REV-093 RV-368).
+    pub(crate) fn published(&self) -> u64 {
+        self.copied_records().wrapping_add(self.markers_pushed)
+    }
+    /// Records in the ring: pushed − taken. A stale `records_taken` only
+    /// overstates it, so records never exceed `ring_records`.
+    fn records_in_ring(&self) -> u64 {
+        self.copied_records()
+            .saturating_sub(self.shared.records_taken.load(Ordering::Acquire))
     }
     /// Exact on the dispatcher thread, the only writer.
     pub(crate) fn counts(&self) -> ObserverCounts {
@@ -361,8 +383,9 @@ impl Observer {
             stats.record(&stats.copy_budget_dropped, len);
             return;
         }
-        // Records may use every entry slot except the reserved control slots.
-        if self.entries.slots() <= CONTROL_SLOTS || self.payload.slots() < len {
+        // Records have their own `ring_records` entries; markers waiting in
+        // the control entries do not take them (MS-013 §5.1, RV-367).
+        if self.records_in_ring() >= self.ring_records || self.payload.slots() < len {
             stats.record(&stats.ring_full, len);
             return;
         }
@@ -443,6 +466,7 @@ impl ObserverReader {
             chunk.commit_all();
         }
         let _ = self.entries.pop();
+        self.shared.records_taken.fetch_add(1, Ordering::Release);
         Ok(Some(ObservedItem::Record(ObservedRecord {
             record,
             len,
@@ -469,12 +493,16 @@ impl ObserverReader {
             shared: Arc::clone(&self.shared),
         }
     }
-    /// Records and payload bytes still in the ring. A sample of two rings:
+    /// Records and payload bytes still in the ring; switch markers are not
+    /// records and are not counted (REV-093 RV-371). A sample of two rings:
     /// while the dispatcher runs, `bytes` can include the payload of an
-    /// entry not yet published; `records` counts published entries only.
+    /// entry not yet published, and `records` can miss the record being
+    /// published.
     pub fn backlog(&self) -> Volume {
+        let pushed = self.shared.stats.copied.records.load(Ordering::Acquire);
+        let taken = self.shared.records_taken.load(Ordering::Relaxed);
         Volume {
-            records: self.entries.slots() as u64,
+            records: pushed.saturating_sub(taken),
             bytes: self.payload.slots() as u64,
         }
     }
@@ -506,10 +534,13 @@ mod tests {
     const P: usize = 2;
 
     fn ring() -> (Observer, ObserverReader) {
+        ring_of(8)
+    }
+    fn ring_of(ring_records: usize) -> (Observer, ObserverReader) {
         let budget = crate::query::QueryBudget::with_limit(1 << 20);
         let config = ObserverConfig {
             id: 1,
-            ring_records: 8,
+            ring_records,
             ring_bytes: 256,
             copy_bytes_per_turn: 256,
             enabled: true,
@@ -542,8 +573,11 @@ mod tests {
         }
     }
     fn copy(o: &mut Observer, seq: u64) {
+        copy_len(o, seq, 4);
+    }
+    fn copy_len(o: &mut Observer, seq: u64, len: usize) {
         let mut turn = 0;
-        o.observe(&record(seq, 4), &[seq as u8; 4], false, &mut turn);
+        o.observe(&record(seq, len), &vec![seq as u8; len], false, &mut turn);
     }
     /// A marker's `(epoch, enabled, at_ns, boundary)`.
     type Seen = (u64, bool, u64, [u64; P]);
@@ -606,6 +640,97 @@ mod tests {
             assert_eq!(next(&mut r).unwrap().unwrap_err().0, epoch);
         }
         assert_eq!(next(&mut r), None);
+    }
+
+    /// RV-367: markers waiting in the control entries do not take the
+    /// record entries. Two record entries and four markers: two records
+    /// still go in, the third is `ring_full`, and the ring keeps its order.
+    #[test]
+    fn waiting_markers_leave_the_record_entries_free() {
+        let (mut o, mut r) = ring_of(2);
+        for epoch in 1..=4 {
+            assert!(o.push_marker(epoch, epoch % 2 == 0, epoch, &[epoch, 0]));
+        }
+        copy_len(&mut o, 1, 1);
+        copy_len(&mut o, 2, 1);
+        copy_len(&mut o, 3, 1);
+        let counts = o.counts();
+        assert_eq!(
+            counts.copied,
+            Volume {
+                records: 2,
+                bytes: 2
+            }
+        );
+        assert_eq!(
+            counts.ring_full,
+            Volume {
+                records: 1,
+                bytes: 1
+            }
+        );
+        for epoch in 1..=4 {
+            assert_eq!(next(&mut r).unwrap().unwrap_err().0, epoch);
+        }
+        assert_eq!(next(&mut r), Some(Ok(1)));
+        assert_eq!(next(&mut r), Some(Ok(2)));
+        assert_eq!(next(&mut r), None);
+        // Taken records free their entries again.
+        copy_len(&mut o, 4, 1);
+        assert_eq!(next(&mut r), Some(Ok(4)));
+    }
+
+    /// RV-371: `backlog().records` counts records only. Markers alone are
+    /// zero records; with zero-byte records mixed in, it is their count.
+    #[test]
+    fn the_backlog_counts_records_not_markers() {
+        let (mut o, r) = ring();
+        for epoch in 1..=4 {
+            assert!(o.push_marker(epoch, true, epoch, &[1, 1]));
+        }
+        assert_eq!(
+            r.backlog(),
+            Volume {
+                records: 0,
+                bytes: 0
+            }
+        );
+        let (mut o2, mut r2) = ring();
+        copy_len(&mut o2, 1, 0);
+        assert!(o2.push_marker(1, false, 1, &[2, 0]));
+        copy_len(&mut o2, 2, 0);
+        copy_len(&mut o2, 3, 4);
+        assert_eq!(
+            r2.backlog(),
+            Volume {
+                records: 3,
+                bytes: 4
+            }
+        );
+        assert_eq!(next(&mut r2), Some(Ok(1)));
+        assert_eq!(
+            r2.backlog(),
+            Volume {
+                records: 2,
+                bytes: 4
+            }
+        );
+        assert!(next(&mut r2).unwrap().is_err(), "the marker");
+        assert_eq!(
+            r2.backlog(),
+            Volume {
+                records: 2,
+                bytes: 4
+            }
+        );
+        let _ = (next(&mut r2), next(&mut r2));
+        assert_eq!(
+            r2.backlog(),
+            Volume {
+                records: 0,
+                bytes: 0
+            }
+        );
     }
 
     /// A failed output has no reader: its markers are not kept and there is

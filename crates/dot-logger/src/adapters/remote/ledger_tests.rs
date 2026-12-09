@@ -704,6 +704,10 @@ fn an_owed_copy_of_a_retired_stream_does_not_land_on_the_slot_reused() {
 /// never pauses can overlap every attempt on a loaded runner (Ubuntu 1.85.0
 /// CI, run `48277549201`). So racing reads are checked whenever they are
 /// consistent, and one read after the writer stopped must be consistent.
+/// The first publication is made before the writer starts, so the final
+/// read has something to count however the threads are scheduled
+/// (REV-093 RV-373). The boundary itself is checked deterministically by
+/// `a_publication_inside_a_read_is_never_taken_as_one_sample`.
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_consistent_read_matches_the_totals_to_the_streams() {
@@ -724,11 +728,12 @@ fn a_consistent_read_matches_the_totals_to_the_streams() {
     }
     let (hub, _inbox, _b) = hub(4);
     let subs: Vec<_> = (0..2).map(|_| sub(&hub, None, 1, 1 << 20)).collect();
+    item(&hub, 1, 7, &[1; 8]);
     let stop = std::sync::atomic::AtomicBool::new(false);
     let mut snapshot = Snapshot::with_capacity(4);
     let allocations = std::thread::scope(|scope| {
         scope.spawn(|| {
-            let mut seq = 0;
+            let mut seq = 1;
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                 seq += 1;
                 item(&hub, seq, 7, &[1; 8]);
@@ -758,6 +763,36 @@ fn a_consistent_read_matches_the_totals_to_the_streams() {
     assert!(snapshot.totals.targeted.records > 0, "{snapshot:?}");
     assert_eq!(allocations + n, 0);
     drop(subs);
+}
+
+/// RV-373 (RV-296): a publication between the totals and the stream groups
+/// of one read never yields a sample mixing the two publications: that
+/// attempt is dropped and the retry reads one publication. Without the
+/// final epoch check the read would return the old totals with the new
+/// stream counts and the sums would differ.
+#[test]
+fn a_publication_inside_a_read_is_never_taken_as_one_sample() {
+    let (hub, _inbox, _b) = hub(4);
+    let _subs: Vec<_> = (0..2).map(|_| sub(&hub, None, 4, 1 << 20)).collect();
+    item(&hub, 1, 7, &[1; 8]);
+    let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (inner, flag) = (hub.clone(), fired.clone());
+    super::ledger::BETWEEN_GROUPS.with(|h| {
+        *h.borrow_mut() = Some(Box::new(move || {
+            item(&inner, 2, 7, &[2; 8]);
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }));
+    });
+    let mut snapshot = Snapshot::with_capacity(4);
+    assert!(hub.counts_into(&mut snapshot), "the retry is consistent");
+    assert!(fired.load(std::sync::atomic::Ordering::Relaxed));
+    let sum: u64 = snapshot
+        .subscriptions
+        .iter()
+        .map(|e| e.2.targeted.records)
+        .sum();
+    assert_eq!(snapshot.totals.targeted.records, 4, "{snapshot:?}");
+    assert_eq!(sum, 4, "one publication: {snapshot:?}");
 }
 
 /// RV-304: streams join and drop their last handle while other threads look

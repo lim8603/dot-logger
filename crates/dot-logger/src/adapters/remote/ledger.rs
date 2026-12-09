@@ -15,6 +15,14 @@ use crate::routing::Volume;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering, fence};
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only: runs once on this thread inside the next consistent read,
+    /// after the totals and before the stream groups (REV-093 RV-373).
+    pub(crate) static BETWEEN_GROUPS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Ended subscriptions kept with their own counts (MS-013 §5.4).
 pub(crate) const RECENT: usize = 8;
 
@@ -808,6 +816,10 @@ impl Published {
             }
             for (o, a) in t.iter_mut().zip(self.totals.values.iter()) {
                 *o = a.load(Ordering::Relaxed);
+            }
+            #[cfg(test)]
+            if let Some(between) = BETWEEN_GROUPS.with(|h| h.borrow_mut().take()) {
+                between();
             }
             out.subscriptions.clear();
             for group in self.slots.iter() {

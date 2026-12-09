@@ -699,14 +699,34 @@ fn an_owed_copy_of_a_retired_stream_does_not_land_on_the_slot_reused() {
 /// The loss file reads every group as of one publication: the totals equal
 /// the sum of the listed streams (none retired) in each consistent read,
 /// while a writer keeps publishing (RV-296). The read allocates nothing.
+///
+/// A read that overlaps a publication returns `false`, and a writer that
+/// never pauses can overlap every attempt on a loaded runner (Ubuntu 1.85.0
+/// CI, run `48277549201`). So racing reads are checked whenever they are
+/// consistent, and one read after the writer stopped must be consistent.
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_consistent_read_matches_the_totals_to_the_streams() {
+    fn check(snapshot: &Snapshot) {
+        let sum = |pick: fn(&Copies) -> Volume| {
+            snapshot
+                .subscriptions
+                .iter()
+                .fold(Volume::default(), |a, e| Volume {
+                    records: a.records + pick(&e.2).records,
+                    bytes: a.bytes + pick(&e.2).bytes,
+                })
+        };
+        let t = &snapshot.totals;
+        assert_eq!(sum(|c| c.targeted), t.targeted, "{snapshot:?}");
+        assert_eq!(sum(|c| c.gap), t.gap, "{snapshot:?}");
+        assert_eq!(sum(|c| c.enqueued), t.enqueued, "{snapshot:?}");
+    }
     let (hub, _inbox, _b) = hub(4);
     let subs: Vec<_> = (0..2).map(|_| sub(&hub, None, 1, 1 << 20)).collect();
     let stop = std::sync::atomic::AtomicBool::new(false);
     let mut snapshot = Snapshot::with_capacity(4);
-    let (consistent, allocations) = std::thread::scope(|scope| {
+    let allocations = std::thread::scope(|scope| {
         scope.spawn(|| {
             let mut seq = 0;
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -715,30 +735,15 @@ fn a_consistent_read_matches_the_totals_to_the_streams() {
             }
         });
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut consistent = 0;
             let mut allocations = 0;
             for _ in 0..2_000 {
                 let (ok, n) = crate::test_alloc::allocations(|| hub.counts_into(&mut snapshot));
                 allocations += n;
-                if !ok {
-                    continue;
+                if ok {
+                    check(&snapshot);
                 }
-                consistent += 1;
-                let sum = |pick: fn(&Copies) -> Volume| {
-                    snapshot
-                        .subscriptions
-                        .iter()
-                        .fold(Volume::default(), |a, e| Volume {
-                            records: a.records + pick(&e.2).records,
-                            bytes: a.bytes + pick(&e.2).bytes,
-                        })
-                };
-                let t = &snapshot.totals;
-                assert_eq!(sum(|c| c.targeted), t.targeted, "{snapshot:?}");
-                assert_eq!(sum(|c| c.gap), t.gap, "{snapshot:?}");
-                assert_eq!(sum(|c| c.enqueued), t.enqueued, "{snapshot:?}");
             }
-            (consistent, allocations)
+            allocations
         }));
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         match result {
@@ -746,8 +751,12 @@ fn a_consistent_read_matches_the_totals_to_the_streams() {
             Err(panic) => std::panic::resume_unwind(panic),
         }
     });
-    assert!(consistent > 0, "no consistent read in 2,000 attempts");
-    assert_eq!(allocations, 0);
+    // The writer has ended (the scope joined it): nothing can overlap.
+    let (ok, n) = crate::test_alloc::allocations(|| hub.counts_into(&mut snapshot));
+    assert!(ok, "a quiet read is consistent");
+    check(&snapshot);
+    assert!(snapshot.totals.targeted.records > 0, "{snapshot:?}");
+    assert_eq!(allocations + n, 0);
     drop(subs);
 }
 

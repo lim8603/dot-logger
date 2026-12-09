@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-093_REQUEST.md), `task-052-s2`의 `6f8e165..2c59977`(제품 구현 `11f0302`), [MS-013 §5.1](../../04_implementation/milestones/MS-013.md#L209)·[§5.6](../../04_implementation/milestones/MS-013.md#L328)·[§5.10](../../04_implementation/milestones/MS-013.md#L487), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4 S2](../../03_design_artifacts/interface_contract.md#L1793), [EV-160](../verification_evidence.md#ev-160) |
-| 종합 판정 | 최초·1차 재확인 **Conditional** · 2차 재확인 **Pass** · 3차 재확인 **Conditional** |
-| 상태 | **Open** — RV-367~372 조치 확인, 브랜치 CI 시험 조치에서 신규 RV-373 처리 대기 |
+| 종합 판정 | 최초·1차 재확인 **Conditional** · 2차 재확인 **Pass** · 3차 재확인 **Conditional** · 4차 재확인 **Pass** |
+| 상태 | **Resolved** — RV-367~373 조치 확인, 신규 지적 0건. 조치 커밋 브랜치 CI와 최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -159,7 +159,7 @@ Linux에서 fmt와 커밋 diff 공백 검사를 통과했다. Rust 1.96.0 `remot
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-373 | P2 | [writer 시작과 정지](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L729), [정지 뒤 단정](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L754), [RV-296](REV-086_TASK050_STAGE2_REVIEW.md#rv-296--묶음별-게시를-손실-파일에서-같은-시점처럼-사용한다) | 쓰기 스레드의 첫 게시 전에 읽기와 정지가 끝나면 시험이 실패한다. 정지 후 합계 대조만으로는 게시 경계를 넘은 표본을 검증할 수 없다 | 첫 게시를 동기화하고, 합계 읽기와 구독별 읽기 사이에 한 번의 게시를 삽입해 경계 검사를 확인 | — | Open |
+| RV-373 | P2 | [writer 시작과 정지](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L729), [정지 뒤 단정](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L754), [RV-296](REV-086_TASK050_STAGE2_REVIEW.md#rv-296--묶음별-게시를-손실-파일에서-같은-시점처럼-사용한다) | 쓰기 스레드의 첫 게시 전에 읽기와 정지가 끝나면 시험이 실패한다. 정지 후 합계 대조만으로는 게시 경계를 넘은 표본을 검증할 수 없다 | 첫 게시를 동기화하고, 합계 읽기와 구독별 읽기 사이에 한 번의 게시를 삽입해 경계 검사를 확인 | 수용 · 4차 조치 확인 | Resolved |
 
 **[리뷰어]** 독자가 2,000회를 읽고 `stop = true`를 쓰기 전 쓰기 스레드의 실행을 기다리는 지점이 없다. Ubuntu Rust 1.85 시험 바이너리에서 GDB로 `scope.spawn` 직전부터 정지 플래그를 쓴 직후까지 시험 스레드만 실행했다. 이후 쓰기 스레드를 재개하자 레코드 게시 없이 종료했다. 최종 `counts_into`는 일관된 스냅샷을 반환했고 건수·바이트 합계도 맞았으나, 추가된 `targeted.records > 0` 단정에서 실패했다. 배경 스레드가 실제로 먼저 게시했다는 전제가 시험에 남는다. [스레드 시작](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L730), [정지](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L748), [실패 단정](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L758)
 
@@ -173,3 +173,13 @@ Linux에서 fmt와 커밋 diff 공백 검사를 통과했다. Rust 1.96.0 `remot
 |---|---|---|---|
 | RV-373 | 수용 | ① 경쟁 시험은 쓰기 스레드를 띄우기 전에 시험 스레드가 첫 게시(`item` 1건)를 한다 — 스레드 순서와 무관하게 정지 뒤 읽기에 셀 것이 있다. ② 게시 경계는 결정적 시험으로 따로 본다: `ledger.rs`에 시험 전용 `thread_local` 훅 `BETWEEN_GROUPS`(`cfg(test)`, 한 번만 실행)를 두어 `consistent_into`가 합계를 복사한 뒤·구독별 값을 읽기 전에 게시 1회를 끼운다 | 새 시험 `a_publication_inside_a_read_is_never_taken_as_one_sample`: 훅이 실행되고, 읽기는 재시도로 성공하며 합계 `targeted` 4건 = 구독별 합 4건(한 게시 시점). 돌연변이: 마지막 epoch 재확인 제거 → 검출(합계 2·구독별 4). 두 Rust에서 두 시험 통과 |
 
+## 9. 4차 재확인 (2026-12-09)
+
+대상 `d9e1e8f..f0f3bf9`, [EV-161](../verification_evidence.md#ev-161). 판정 **Pass**, 신규·잔여 **P1 0·P2 0·P3 0**. RV-373의 두 경계를 모두 확인했다.
+
+| 확인 | 독립 검증 |
+|---|---|
+| 쓰기 스레드 시작 지연 | 주 시험 스레드가 기록 한 건을 게시한 뒤 쓰기 스레드를 생성한다. Linux Rust 1.85에서 3차와 동일하게 GDB로 생성 직전부터 정지 플래그를 쓴 직후까지 시험 스레드만 진행시켰다. 이후 쓰기 스레드를 재개했고, 정지 뒤 표본의 합계·무할당 단정까지 통과했다. |
+| 한 게시 시점 읽기 | `BETWEEN_GROUPS`는 테스트 빌드에만 들어간다. 현재 스레드의 훅을 꺼내 한 번 실행하고, 합계 복사와 구독별 계수 복사 사이에 두 번째 기록을 처리한다. 정상 빌드는 첫 표본을 폐기하고 재시도에서 합계·구독별 합이 각각 4인 표본을 반환했다. 저장소 밖 빌드에서 마지막 epoch 확인만 빼자 새 시험이 이전 합계 2와 새 구독별 합 4를 받아 실패했다. |
+
+**독립 실행:** Linux fmt, 코드 범위 diff 공백 검사, Rust 1.85.0·1.96.0 `remote`의 `ledger_tests` 각 29개, 1.96.0의 `remote` 일반 빌드 검사(`cargo check`) 통과. 기본 공유 경로의 1.96.0 바이너리는 epoch 확인을 제거한 경우와 같은 실패를 보였다. 소스 해시가 `f0f3bf9`와 일치함을 확인하고 별도 빌드 경로에서 다시 컴파일한 결과를 판정에 사용했다. 리뷰 문서 끝의 빈 줄은 이 절을 추가하며 정리했다. **미확인** 이전 커밋 `cdcb05a`의 브랜치 CI run `48290810845` 결과 및 조치 커밋의 브랜치 CI 결과.

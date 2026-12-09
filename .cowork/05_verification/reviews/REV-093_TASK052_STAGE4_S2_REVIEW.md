@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-093_REQUEST.md), `task-052-s2`의 `6f8e165..2c59977`(제품 구현 `11f0302`), [MS-013 §5.1](../../04_implementation/milestones/MS-013.md#L209)·[§5.6](../../04_implementation/milestones/MS-013.md#L328)·[§5.10](../../04_implementation/milestones/MS-013.md#L487), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4 S2](../../03_design_artifacts/interface_contract.md#L1793), [EV-160](../verification_evidence.md#ev-160) |
-| 종합 판정 | 최초·1차 재확인 **Conditional** · 2차 재확인 **Pass** |
-| 상태 | **Resolved** — RV-367~372 조치 확인, 신규 지적 0건. 브랜치 CI와 최종 수락 대기 |
+| 종합 판정 | 최초·1차 재확인 **Conditional** · 2차 재확인 **Pass** · 3차 재확인 **Conditional** |
+| 상태 | **Open** — RV-367~372 조치 확인, 브랜치 CI 시험 조치에서 신규 RV-373 처리 대기 |
 
 ## 1. 요약정리
 
@@ -152,3 +152,17 @@ Linux에서 fmt와 커밋 diff 공백 검사를 통과했다. Rust 1.96.0 `remot
 | RV-372 | 조치 확인 | 운영 `next`는 ledger와 구독 상태를 잡은 뒤 시각을 읽는다. 같은 시각으로 lease 검사와 마지막 이벤트 갱신을 처리한다. 이전 독립 검증과 동일하게 실제 `next()`가 ledger 잠금에 경합한 것을 `HubLockContended` 증가로 확인한 뒤, 1초 lease가 만료된 다음 잠금을 놓았다. 결과는 `Gone`, `cut=1`, `sent=0`이었다. 저장소의 새 회귀 시험도 두 Rust에서 통과했다. |
 
 **독립 실행:** Linux fmt와 대상 diff 공백 검사 통과. Rust 1.96.0 `remote` 라이브러리 199개·`tc_015_observer` 15개, Rust 1.85.0 `remote`의 `ledger_tests` 28개 통과. **미확인** macOS·Windows 브랜치 CI, 전체 feature 행렬·Miri, EV-161 돌연변이 개별 재실행. 브랜치 CI와 최종 수락은 개발 세션에서 진행한다.
+
+## 8. 3차 재확인 (2026-12-09)
+
+대상 `be70bb3..cdcb05a`. 브랜치 CI run `48277549201`(18/19)에서 실패한 RV-296의 회계 시험 조치다. 변경 범위는 단위 시험 1개와 [EV-161](../verification_evidence.md#ev-161)이다. **Conditional, 신규 P1 0·P2 1·P3 0.** 2,000회 모두 `false`를 반환해도 허용하도록 바꾼 판단은 승인된 읽기 계약과 맞는다. 읽기 성공마다 합계 대조를 유지하고, 정지 후 확정 표본의 합계 및 무할당 확인을 추가했다. 다만 첫 게시를 기다리지 않아 다른 스케줄링 실패가 생기며, 실제 게시 경합을 거친 읽기를 보장하지 않는다.
+
+| ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
+|---|---|---|---|---|---|---|
+| RV-373 | P2 | [writer 시작과 정지](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L729), [정지 뒤 단정](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L754), [RV-296](REV-086_TASK050_STAGE2_REVIEW.md#rv-296--묶음별-게시를-손실-파일에서-같은-시점처럼-사용한다) | 쓰기 스레드의 첫 게시 전에 읽기와 정지가 끝나면 시험이 실패한다. 정지 후 합계 대조만으로는 게시 경계를 넘은 표본을 검증할 수 없다 | 첫 게시를 동기화하고, 합계 읽기와 구독별 읽기 사이에 한 번의 게시를 삽입해 경계 검사를 확인 | — | Open |
+
+**[리뷰어]** 독자가 2,000회를 읽고 `stop = true`를 쓰기 전 쓰기 스레드의 실행을 기다리는 지점이 없다. Ubuntu Rust 1.85 시험 바이너리에서 GDB로 `scope.spawn` 직전부터 정지 플래그를 쓴 직후까지 시험 스레드만 실행했다. 이후 쓰기 스레드를 재개하자 레코드 게시 없이 종료했다. 최종 `counts_into`는 일관된 스냅샷을 반환했고 건수·바이트 합계도 맞았으나, 추가된 `targeted.records > 0` 단정에서 실패했다. 배경 스레드가 실제로 먼저 게시했다는 전제가 시험에 남는다. [스레드 시작](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L730), [정지](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L748), [실패 단정](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L758)
+
+첫 게시 완료를 채널이나 동등한 동기화로 확인한 뒤 읽기를 시작한다. RV-296의 핵심은 서로 다른 게시 시점의 합계와 구독별 계수를 한 표본으로 채택하지 않는 것이다. 경쟁 시험에서 `false`가 2,000번이어도 정지 후 검사는 성립하고, 게시가 읽기 구간 밖에서만 일어나도 시험이 통과할 수 있다. 합계 복사를 마치고 구독별 값을 읽기 직전에 게시가 바뀌게 해, 그 표본이 성공으로 채택되지 않고 재시도나 다음 호출에서 같은 게시 시점의 값을 읽는지 확인한다. 마지막 epoch 비교를 제거한 돌연변이는 그 순서에서 실패해야 한다. [합계 읽기](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L809), [구독별 읽기와 epoch 재확인](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L813)
+
+**독립 실행:** Linux fmt·대상 diff 공백 검사와 두 Rust(1.85.0·1.96.0)의 `remote` `ledger_tests` 각 28개는 통과했다. 실행 순서를 제어한 검증에서는 위 실패를 재현했다. **미확인** `cdcb05a` 재실행 브랜치 CI 결과와 epoch 확인 제거 돌연변이의 개별 재실행.

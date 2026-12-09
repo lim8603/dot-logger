@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-093_REQUEST.md), `task-052-s2`의 `6f8e165..2c59977`(제품 구현 `11f0302`), [MS-013 §5.1](../../04_implementation/milestones/MS-013.md#L209)·[§5.6](../../04_implementation/milestones/MS-013.md#L328)·[§5.10](../../04_implementation/milestones/MS-013.md#L487), [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md), [API §25.4 S2](../../03_design_artifacts/interface_contract.md#L1793), [EV-160](../verification_evidence.md#ev-160) |
-| 종합 판정 | 최초·1차 재확인 **Conditional** |
-| 상태 | **Open** — 4건 조치 확인, RV-370 잔여·RV-372 조치 완료(§6 처리담당), 2차 재확인 대기 |
+| 종합 판정 | 최초·1차 재확인 **Conditional** · 2차 재확인 **Pass** |
+| 상태 | **Resolved** — RV-367~372 조치 확인, 신규 지적 0건. 브랜치 CI와 최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -51,7 +51,7 @@
 | RV-367 | P2 | [기록 자리 검사](../../../crates/dot-logger/src/routing/observer.rs#L386), [영역 분리 계약](../../04_implementation/milestones/MS-013.md#L225) | 대기 표시만큼 기록 저장량이 줄고 작은 링은 빈 기록 영역에서도 사본을 버린다 | 기록 수와 제어 수의 상한을 각각 적용하고 표시가 있을 때도 선언한 기록 수를 검증 | 수용 · 조치 확인 | Resolved |
 | RV-368 | P2 | [host 깨우기](../../../crates/dot-logger/src/logger/host.rs#L727), [K11](../../04_implementation/milestones/MS-013.md#L613) | 표시만 게시한 턴은 네트워크 스레드를 깨우지 않는다 | 기록 또는 표시 게시 때 턴당 한 번 깨우고 기록 없는 OFF·ON 경로 검증 | 수용 · 조치 확인 | Resolved |
 | RV-369 | P2 | [heartbeat·종결 조회](../../../crates/dot-logger/src/adapters/remote/hub.rs#L424), [host 봉인](../../../crates/dot-logger/src/adapters/remote/hub.rs#L981), [구독 종료 순회](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1033) | 조회가 ledger 없이 상태를 잠가 host 봉인이 구독 스레드를 기다릴 수 있다 | 상태 잠금 선행 조건을 지키고 조회와 봉인의 경합을 검증 | 수용 · 조치 확인 | Resolved |
-| RV-370 | P2 | [미요청 구독 시험](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L970), [heartbeat 시험](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L999) | 실제 시계 여유에 의존해 러너가 늦으면 기능이 맞아도 실패한다 | 시간 입력을 통제하고 facade의 로그 재시도에도 상한을 둠 | 수용 · heartbeat의 실제 ACK 시각 의존 잔여 | In Progress |
+| RV-370 | P2 | [미요청 구독 시험](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L970), [heartbeat 시험](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L999) | 실제 시계 여유에 의존해 러너가 늦으면 기능이 맞아도 실패한다 | 시간 입력을 통제하고 facade의 로그 재시도에도 상한을 둠 | 수용 · 2차 조치 확인 | Resolved |
 | RV-371 | P3 | [`ObserverReader::backlog`](../../../crates/dot-logger/src/routing/observer.rs#L493), [공개 `Volume`](../../../crates/dot-logger/src/routing/types.rs#L93) | `records`가 payload 기록과 제어 표시를 합산한다 | 기록 수만 보고하고 표시 단독 및 혼합 backlog 시험 추가 | 수용 · 조치 확인 | Resolved |
 
 ### RV-367 — 대기 표시가 설정된 기록 자리를 잠식한다
@@ -127,7 +127,7 @@ Linux에서 fmt와 커밋 diff 공백 검사를 통과했다. Rust 1.96.0 `remot
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-372 | P2 | [`Subscription::next`](../../../crates/dot-logger/src/adapters/remote/hub.rs#L318), [강제 종결 순서](../../04_implementation/milestones/MS-013.md#L378) | ledger 대기 중 만료된 기록을 보내고 `cut` 대신 `sent`에 센다 | 잠금을 획득한 뒤 실제 시각을 읽고 경합 중 lease 만료를 검증 | — | Open |
+| RV-372 | P2 | [`Subscription::next`](../../../crates/dot-logger/src/adapters/remote/hub.rs#L318), [강제 종결 순서](../../04_implementation/milestones/MS-013.md#L378) | ledger 대기 중 만료된 기록을 보내고 `cut` 대신 `sent`에 센다 | 잠금을 획득한 뒤 실제 시각을 읽고 경합 중 lease 만료를 검증 | 수용 · 2차 조치 확인 | Resolved |
 
 **[리뷰어]** 기존 `next`는 ledger·구독 상태를 확보한 뒤 만료를 판단했다. `20fcedf`의 `next`는 두 잠금보다 먼저 시각을 읽으며, 기다리는 동안 lease가 끝나도 그 시각으로 `expire`를 호출한다. 원본 hub를 저장소 밖 검증에 포함해 표시 미요청 구독에 1 B 기록을 넣었다. ledger를 잡은 상태에서 실제 `next()`가 잠금 대기에 들어간 것을 `HubLockContended` 증가로 확인하고, 1초 lease가 끝난 뒤 잠금을 놓았다. `next()`가 `Chunk`를 반환했고 `sent=1`, `cut=0`이었다. 승인된 순서는 만료 시 새 payload 송신을 중지하고 남은 사본을 `cut`으로 정산하는 것이다. 표시 요청 구독에서 쓰는 마지막 이벤트 시각도 같은 오래된 표본으로 기록된다. [잠금 전 시각](../../../crates/dot-logger/src/adapters/remote/hub.rs#L318), [만료 검사](../../../crates/dot-logger/src/adapters/remote/hub.rs#L298), [송신 계수](../../../crates/dot-logger/src/adapters/remote/hub.rs#L369)
 
@@ -141,3 +141,14 @@ Linux에서 fmt와 커밋 diff 공백 검사를 통과했다. Rust 1.96.0 `remot
 | RV-370 잔여 | 수용 | heartbeat 시험의 `age`를 허용 최대 10 s로 올렸다. 판정은 모두 주어진 시각이라 `age`를 늘려도 시험 시간은 그대로이고, 실제 시계로 하는 ACK의 여유가 60 ms에서 10 s(lease 전체)가 됐다 | 해당 시험 통과(0.00 s대) |
 
 **로컬 검사(18:47~19:02 KST):** fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **976 Pass**·5 ignored, feature 행렬 23/23, 통합 가드 52/60 Pass. **미확인:** macOS·Windows(브랜치 CI는 Pass 뒤), Miri.
+
+## 7. 2차 재확인 (2026-12-09)
+
+대상 `d9267e7..e883cea` 및 [EV-161](../verification_evidence.md#ev-161). 리뷰 시작 HEAD `4ec4477`에서 대상 이후 변경은 `project_state.md` 한 파일이었다. 판정 **Pass**, 신규·잔여 **P1 0·P2 0·P3 0**. RV-370·372를 포함해 RV-367~372의 조치를 모두 확인했다.
+
+| ID | 결과 | 독립 검증 |
+|---|---|---|
+| RV-370 | 조치 확인 | 유휴 반주기의 직전·도달·동일 시각 재호출은 주입 시각으로 판정한다. 기록의 ACK는 실제 시계를 쓰며 시험 구성의 허용 최대치인 10 s lease가 적용된다. 1차와 같은 위치인 `Subscription::ack` 진입 시 GDB로 100 ms 정지한 뒤 재개했고, heartbeat 시험이 통과했다. |
+| RV-372 | 조치 확인 | 운영 `next`는 ledger와 구독 상태를 잡은 뒤 시각을 읽는다. 같은 시각으로 lease 검사와 마지막 이벤트 갱신을 처리한다. 이전 독립 검증과 동일하게 실제 `next()`가 ledger 잠금에 경합한 것을 `HubLockContended` 증가로 확인한 뒤, 1초 lease가 만료된 다음 잠금을 놓았다. 결과는 `Gone`, `cut=1`, `sent=0`이었다. 저장소의 새 회귀 시험도 두 Rust에서 통과했다. |
+
+**독립 실행:** Linux fmt와 대상 diff 공백 검사 통과. Rust 1.96.0 `remote` 라이브러리 199개·`tc_015_observer` 15개, Rust 1.85.0 `remote`의 `ledger_tests` 28개 통과. **미확인** macOS·Windows 브랜치 CI, 전체 feature 행렬·Miri, EV-161 돌연변이 개별 재실행. 브랜치 CI와 최종 수락은 개발 세션에서 진행한다.

@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-094_REQUEST.md), `task-052-s2t`의 `2d7856f..8c8534e` 코드 범위, [TASK-052 S2-T](../../04_implementation/tasks/TASK-052.md#L41), [MS-013 §5.9](../../04_implementation/milestones/MS-013.md#L428), [EV-162](../verification_evidence.md#ev-162) |
-| 종합 판정 | 최초 **Conditional** |
-| 상태 | **Open** — RV-374~376 조치 대기 |
+| 종합 판정 | 최초·1차 재확인 **Conditional** |
+| 상태 | **Open** — RV-375·376 조치 확인, RV-374 잔여 조치 대기 |
 
 ## 1. 요약정리
 
@@ -41,9 +41,9 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-374 | P2 | [무응답 시험](../../../crates/dot-logger/src/logger/tests.rs#L1037), [수신 상한 계약](../../04_implementation/milestones/MS-013.md#L430) | 수신 상한보다 늦게 반환해도 통과한다 | 호출자의 실제 수신 상한을 독립적으로 검증 | — | Open |
-| RV-375 | P2 | [공용 종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L791), [늦은 host 시험](../../../crates/dot-logger/src/logger/tests.rs#L877) | 보고 수신과 기한 주입의 순서를 확인하지 않아, 늦은 host가 없이도 시험이 통과한다 | 보고 도착 시각을 즉시 저장하고 host 정지 진입·기한 적용·해제 순서를 검증 | — | Open |
-| RV-376 | P2 | [봉인 잠금 시험](../../../crates/dot-logger/src/logger/tests.rs#L976), [손실 파일 회수 시험](../../../crates/dot-logger/src/logger/tests.rs#L1445) | 범위 내 두 시험이 여전히 300 ms 시계로 보고를 요청하고, 보고가 의도한 네트워크 종료 단계에서 나왔는지 확인하지 않는다 | 필요한 종료 단계를 확인한 시점에 기한을 설정하고 단계·보고를 함께 검증 | — | Open |
+| RV-374 | P2 | [무응답 시험](../../../crates/dot-logger/src/logger/tests.rs#L1037), [수신 상한 계약](../../04_implementation/milestones/MS-013.md#L430) | 수신 상한보다 늦게 반환해도 통과한다 | 호출자의 실제 수신 상한을 독립적으로 검증 | 수용 · 채널 수신 상한 검증 잔여 | In Progress |
+| RV-375 | P2 | [공용 종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L791), [늦은 host 시험](../../../crates/dot-logger/src/logger/tests.rs#L877) | 보고 수신과 기한 주입의 순서를 확인하지 않아, 늦은 host가 없이도 시험이 통과한다 | 보고 도착 시각을 즉시 저장하고 host 정지 진입·기한 적용·해제 순서를 검증 | 수용 · 조치 확인 | Resolved |
+| RV-376 | P2 | [봉인 잠금 시험](../../../crates/dot-logger/src/logger/tests.rs#L976), [손실 파일 회수 시험](../../../crates/dot-logger/src/logger/tests.rs#L1445) | 범위 내 두 시험이 여전히 300 ms 시계로 보고를 요청하고, 보고가 의도한 네트워크 종료 단계에서 나왔는지 확인하지 않는다 | 필요한 종료 단계를 확인한 시점에 기한을 설정하고 단계·보고를 함께 검증 | 수용 · 조치 확인 | Resolved |
 
 ### RV-374 — 호출자의 기한과 유예 상한을 검출하지 않는다
 
@@ -80,3 +80,20 @@
 
 **후속 의견 2건:** legacy tap 통합 시험은 TASK-052 S2-T 계획의 「같은 가정이 남은 곳」에 이미 기록했다(처리 방법 별도 판단). 코어 종료 전 기한 주입 시험은 해당 시험이 생길 때 확인한다.
 
+## 6. 1차 재확인 (2026-12-09)
+
+대상 `6ab14a2..adabcae`와 [EV-162](../verification_evidence.md#ev-162). **Conditional 유지. 신규 P1·P2·P3 각 0건, 잔여 P2 1건(RV-374).**
+
+| ID | 결과 | 독립 근거 |
+|---|---|---|
+| RV-374 | 일부 확인 | `request_shutdown`의 대기 값에 3초를 더하는 경우를 기존 단정이 검출한다. 그러나 값은 채널 수신에 들어가기 전에 기록한다. 아래 잔여 참조. |
+| RV-375 | 조치 확인 | 보고 수신 시각을 보조 스레드의 `join` 전에 채취한다. 늦은 host 시험은 정지 루프 진입과 셀 게시 뒤에 기한을 지정하고, 해제 전 호출 상태와 해제 뒤 도착 시각을 확인한다. |
+| RV-376 | 조치 확인 | 봉인 시험은 core Closed 후 실제 봉인 시도와 미봉인을 확인한다. 손실 파일 시험은 실제 봉인 성공을 확인한다. 두 시험은 조건을 관측한 뒤 기한을 설정한다. |
+
+### RV-374 잔여 — 실제 채널 수신의 상한까지 검증하지 않는다
+
+**[리뷰어]** 현재 시험은 `request_shutdown`에서 `PendingShutdown::wait`에 전달할 값을 기록한다. 약속한 실제 수신 상한은 그 다음 단계인 `recv_timeout`에서 적용된다. 별도 원본 복사본에서 `recv_timeout`의 인자에만 3초를 추가했다. 기록은 6초로 남았고 무응답 시험은 9.00초에 통과했다. 호출자 측 하한 단정과 앞단 인자 단정을 유지해도 이 경로의 상한 회귀를 놓친다. [앞단 기록](../../../crates/dot-logger/src/logger/mod.rs#L2082), [실제 수신](../../../crates/dot-logger/src/logger/mod.rs#L599)
+
+채널 수신 경계에서 실제 인자를 관측하거나, 수신 경계에 시험용 대기를 주입해 상한을 판정한다. 채널 수신에만 3초를 더한 경우도 검출하는지 확인한다.
+
+**독립 실행:** Linux Rust 1.96.0 `remote`의 `logger::tests` 42개, fmt·코드 범위 diff 공백 검사 통과. 채널 수신 인자 돌연변이에서 위 잔여를 재현했다. Closed 뒤 `hold_report` 방어 분기는 §5에 적힌 검출 범위대로다. **미확인** Windows·macOS 브랜치 CI, 전체 feature 행렬·Miri 및 개발 세션 돌연변이 개별 재실행.

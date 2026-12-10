@@ -241,10 +241,10 @@ pub(crate) struct Shared {
     /// Test-only: the host is stopped at `hold_host` (REV-094 RV-375).
     #[cfg(test)]
     pub(crate) host_held: AtomicBool,
-    /// Test-only: the report wait `shutdown` gave its caller (REV-094
-    /// RV-374).
+    /// Test-only: the bound the last `PendingShutdown::wait` handed to its
+    /// channel receive (REV-094 RV-374).
     #[cfg(test)]
-    pub(crate) report_wait: Mutex<Option<Duration>>,
+    pub(crate) report_wait: std::sync::Arc<Mutex<Option<Duration>>>,
 }
 
 impl Shared {
@@ -312,7 +312,7 @@ impl Shared {
             #[cfg(test)]
             host_held: AtomicBool::new(false),
             #[cfg(test)]
-            report_wait: Mutex::new(None),
+            report_wait: std::sync::Arc::new(Mutex::new(None)),
         }
     }
 

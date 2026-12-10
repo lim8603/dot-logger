@@ -2826,4 +2826,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **같은 가정이 남은 곳:** 통합 시험 `tc_015_network.rs` `a_lingering_tap_client_delays_closed_but_not_the_file_verdict`(300 ms, `cfg(test)` 훅 사용 불가) — 범위 밖, 처리 방법 별도 판단.
 - **검사:** fmt, Clippy `-D warnings` 6조합 0, rustdoc 0, 두 Rust 워크스페이스 각 **977 Pass**·5 ignored, feature 행렬 23/23(22:00~22:13 KST), 통합 가드 52/60 Pass.
 - **REV-094 최초 Conditional(RV-374~376) 조치:** 호출자 대기 상한 기록·단정(`report_wait`), 보고 도착 시각을 join 전에 기록해 「설정 기한 뒤·상한 안」 단정, 늦은 host 시험은 `host_held` 신호·해제 전 무보고 확인, 봉인 잠금·손실 파일 시험(300 ms)도 `network_seal_tries`·`network_sealed` 준비 신호 + `expire_at`. 돌연변이 4종 중 3종 검출(상한 +3 s, host 정지 무효화, 스레드 종료 시 미봉인), 1종(Closed 뒤 `hold_report` 분기)은 방어 경로라 생존 — REV-094 §5.
-- **남은 것:** REV-094 재확인, 브랜치 CI.
+- **REV-094 1차 재확인 잔여 RV-374 조치(2026-12-10):** 대기 상한 기록을 `PendingShutdown::wait`의 실제 `recv_timeout` 인자로 옮기고, 무응답 시험에 실제 시간 상한 `기한 + 유예 + 2 s`(`RECEIVE_SLACK`)를 더함. 돌연변이 4종(수신만 +3 s·호출처 ±·수신만 −1 s) 모두 검출. 바쁜 루프 24개 부하 5/5 통과(묶음 최대 6.38 s). 남는 공백: 수신 인자만 2 s 미만으로 늘리는 회귀 — REV-094 §7.
+- **남은 것:** REV-094 2차 재확인, 브랜치 CI.

@@ -747,6 +747,9 @@ const LONG: Duration = Duration::from_secs(60);
 /// Bound for waiting on a readiness condition or a report after the set
 /// deadline; only a hang reaches it.
 const BOUND: Duration = Duration::from_secs(30);
+/// Real-time allowance past a receive bound that must be honoured (the one
+/// upper-bound timing test); below the 3 s stretch REV-094 RV-374 used.
+const RECEIVE_SLACK: Duration = Duration::from_secs(2);
 
 /// Once `ready` holds, make the shutdown deadline "now": a helper thread
 /// waits for it (bounded) and returns the instant it set.
@@ -1067,13 +1070,16 @@ fn an_unresponsive_host_returns_at_the_deadline_plus_the_grace() {
         other => panic!("{other:?}"),
     };
     let waited = begun.elapsed();
-    assert!(waited >= deadline + super::REPORT_GRACE, "{waited:?}");
-    // The caller's receive bound is exactly the deadline plus the grace
-    // (REV-094 RV-374); the lower bound above shows it was waited out.
-    assert_eq!(
-        *shared.report_wait.lock().unwrap(),
-        Some(deadline + super::REPORT_GRACE)
-    );
+    let bound = deadline + super::REPORT_GRACE;
+    // REV-094 RV-374: the bound the channel receive was given is exactly
+    // the deadline plus the grace (recorded inside `PendingShutdown::wait`,
+    // from the value it receives with), and the call really waited it out
+    // and no longer than `RECEIVE_SLACK` past it. The slack is real time for
+    // runner wake-up delays, so a receive stretched by less than it is
+    // caught only through the recorded value.
+    assert_eq!(*shared.report_wait.lock().unwrap(), Some(bound));
+    assert!(waited >= bound, "{waited:?}");
+    assert!(waited < bound + RECEIVE_SLACK, "{waited:?}");
     // Still silent about the deadline; once it runs, it closes.
     shared.hold_host.store(false, Ordering::Release);
     let Ok(super::Shutdown::Closed(last)) = pending.wait(BOUND) else {

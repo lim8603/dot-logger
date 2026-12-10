@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-094_REQUEST.md), `task-052-s2t`의 `2d7856f..8c8534e` 코드 범위, [TASK-052 S2-T](../../04_implementation/tasks/TASK-052.md#L41), [MS-013 §5.9](../../04_implementation/milestones/MS-013.md#L428), [EV-162](../verification_evidence.md#ev-162) |
 | 종합 판정 | 최초·1차 재확인 **Conditional** |
-| 상태 | **Open** — RV-375·376 조치 확인, RV-374 잔여 조치 대기 |
+| 상태 | **Open** — RV-375·376 조치 확인, RV-374 잔여 조치 완료·2차 재확인 대기(§7) |
 
 ## 1. 요약정리
 
@@ -97,3 +97,15 @@
 채널 수신 경계에서 실제 인자를 관측하거나, 수신 경계에 시험용 대기를 주입해 상한을 판정한다. 채널 수신에만 3초를 더한 경우도 검출하는지 확인한다.
 
 **독립 실행:** Linux Rust 1.96.0 `remote`의 `logger::tests` 42개, fmt·코드 범위 diff 공백 검사 통과. 채널 수신 인자 돌연변이에서 위 잔여를 재현했다. Closed 뒤 `hold_report` 방어 분기는 §5에 적힌 검출 범위대로다. **미확인** Windows·macOS 브랜치 CI, 전체 feature 행렬·Miri 및 개발 세션 돌연변이 개별 재실행.
+
+## 7. 처리담당 (개발 세션) — RV-374 잔여 조치 (2026-12-10)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-374 | 수용 | ① 기록을 수신 경계로 옮겼다: `PendingShutdown::wait`가 `recv_timeout`에 넘기는 바로 그 `timeout`을 시험 빌드에서 `report_wait`에 기록한다(`PendingShutdown`의 `cfg(test)` 필드로 `Shared`의 기록 자리를 공유). `request_shutdown`의 앞단 기록은 없앴다. ② 무응답 시험에 실제 시간 상한을 더했다: `waited < 기한 + 유예 + RECEIVE_SLACK`(2 s). S2-T 완료 조건의 「상한 대기 제외」에 해당하는 유일한 상한 시간 단정이다 | 돌연변이 4종 모두 검출 — 수신에만 +3 s(상한 단정, 9.00 s), 호출처 +3 s·−1 s(기록값), 수신에만 −1 s(하한) |
+
+**남는 검출 공백(숨기지 않음):** `recv_timeout` 인자만 2 s 미만으로 늘리는 회귀는 기록값과 시간 상한 모두에서 빠진다. 기록과 수신이 한 줄 간격으로 같은 바인딩을 쓰는 지점까지 좁혔고, 그보다 작은 늘림은 러너 지연과 구별할 수 없어 실제 시간으로는 잡지 않는다. `REPORT_GRACE` 값 자체의 변경은 시험이 같은 상수를 쓰므로 검출 대상이 아니다(계약은 「지금 5 s」).
+
+**결정성:** CPU 16개에 바쁜 루프 24개를 건 채 `logger::tests`(`remote`) 5회 반복 → 5/5 통과, 묶음 6.28~6.38 s(무부하 6.01 s) — 상한 여유 2 s 대비 초과분 약 0.3 s.
+
+**검사:** fmt, Clippy `-p dot-logger` 기본·`remote` `-D warnings` 0, `logger::tests` 기본 25·`remote` 42 Pass, `dot-logger --lib --features remote` 200 Pass. **미확인:** Windows·macOS(브랜치 CI 예정), 워크스페이스 전체·feature 행렬·Miri(대상 시험은 Miri 제외).

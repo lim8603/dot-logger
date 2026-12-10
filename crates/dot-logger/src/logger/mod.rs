@@ -576,6 +576,9 @@ impl Shutdown {
 #[derive(Debug)]
 pub struct PendingShutdown {
     progress: Receiver<Progress>,
+    /// Test-only: where `wait` records the bound it receives with.
+    #[cfg(test)]
+    report_wait: Arc<Mutex<Option<Duration>>>,
 }
 
 impl fmt::Debug for Progress {
@@ -597,6 +600,11 @@ impl PendingShutdown {
     /// means the worker has not closed yet, not a second `Incomplete`.
     /// [`ShutdownError::WorkerFailed`] when the worker ended without closing.
     pub fn wait(self, timeout: Duration) -> Result<Shutdown, ShutdownError> {
+        // The value recorded is the one the receive below is bounded by.
+        #[cfg(test)]
+        if let Ok(mut recorded) = self.report_wait.lock() {
+            *recorded = Some(timeout);
+        }
         match self.progress.recv_timeout(timeout) {
             Ok(Progress::Closed(report)) => Ok(Shutdown::Closed(report)),
             Ok(Progress::Incomplete(report)) => Ok(Shutdown::Incomplete {
@@ -2079,12 +2087,12 @@ impl Logger {
                 reply,
             })
             .map_err(|_| ShutdownError::WorkerFailed)?;
-        let wait = deadline.saturating_add(REPORT_GRACE);
-        #[cfg(test)]
-        if let Ok(mut recorded) = self.shared.report_wait.lock() {
-            *recorded = Some(wait);
+        PendingShutdown {
+            progress,
+            #[cfg(test)]
+            report_wait: Arc::clone(&self.shared.report_wait),
         }
-        PendingShutdown { progress }.wait(wait)
+        .wait(deadline.saturating_add(REPORT_GRACE))
     }
 }
 

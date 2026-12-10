@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-094_REQUEST.md), `task-052-s2t`의 `2d7856f..8c8534e` 코드 범위, [TASK-052 S2-T](../../04_implementation/tasks/TASK-052.md#L41), [MS-013 §5.9](../../04_implementation/milestones/MS-013.md#L428), [EV-162](../verification_evidence.md#ev-162) |
-| 종합 판정 | 최초·1차·2차 재확인 **Conditional** |
-| 상태 | **Open** — RV-375·376 조치 확인, RV-374 2차 잔여 조치 완료·3차 재확인 대기(§9) |
+| 종합 판정 | 최초·1차·2차·3차 재확인 **Conditional** |
+| 상태 | **Open** — RV-374~376 조치 확인, 신규 RV-377(P2) 조치 대기(§10) |
 
 ## 1. 요약정리
 
@@ -41,9 +41,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-374 | P2 | [무응답 시험](../../../crates/dot-logger/src/logger/tests.rs#L1037), [수신 상한 계약](../../04_implementation/milestones/MS-013.md#L430) | 수신 상한보다 늦게 반환해도 통과한다 | 호출자의 실제 수신 상한을 독립적으로 검증 | 수용 · 2차에서 +3 s 검출 확인, 수신 상한의 결정적 검증 잔여 | In Progress |
+| RV-374 | P2 | [무응답 시험](../../../crates/dot-logger/src/logger/tests.rs#L1037), [수신 상한 계약](../../04_implementation/milestones/MS-013.md#L430) | 수신 상한보다 늦게 반환해도 통과한다 | 호출자의 실제 수신 상한을 독립적으로 검증 | 수용 · 3차에서 실제 수신 인자 +1 s·+3 s 검출 확인 | Resolved |
 | RV-375 | P2 | [공용 종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L791), [늦은 host 시험](../../../crates/dot-logger/src/logger/tests.rs#L877) | 보고 수신과 기한 주입의 순서를 확인하지 않아, 늦은 host가 없이도 시험이 통과한다 | 보고 도착 시각을 즉시 저장하고 host 정지 진입·기한 적용·해제 순서를 검증 | 수용 · 조치 확인 | Resolved |
 | RV-376 | P2 | [봉인 잠금 시험](../../../crates/dot-logger/src/logger/tests.rs#L976), [손실 파일 회수 시험](../../../crates/dot-logger/src/logger/tests.rs#L1445) | 범위 내 두 시험이 여전히 300 ms 시계로 보고를 요청하고, 보고가 의도한 네트워크 종료 단계에서 나왔는지 확인하지 않는다 | 필요한 종료 단계를 확인한 시점에 기한을 설정하고 단계·보고를 함께 검증 | 수용 · 조치 확인 | Resolved |
+| RV-377 | P2 | [수신 주입 시험 후반부](../../../crates/dot-logger/src/logger/tests.rs#L1107) | 정상적인 기한 경과로 첫 보고가 `Incomplete`이면 실패한다 | 수신 검증에서 실제 파일 종료 시각에 대한 단정을 제거 | 처리 대기 | Open |
 
 ### RV-374 — 호출자의 기한과 유예 상한을 검출하지 않는다
 
@@ -134,3 +135,20 @@
 **남는 검출 공백:** 수신 호출은 두 빌드가 같은 코드이고, 바뀌는 것은 수신기 타입뿐이다(일반 빌드는 std `Receiver::recv_timeout`). 실제 시간 상한 단정이 남지 않는다.
 
 **검사:** fmt, Clippy `-p dot-logger` 기본·`remote` `-D warnings` 0, rustdoc `-D warnings` 0(`--document-private-items`의 기존 오류 3건 `output.rs`·`profiling.rs`는 변경 전과 같음), `logger::tests` 기본 26·`remote` 43 Pass, `dot-logger --lib --features remote` 201 Pass, 바쁜 루프 24개 부하 3/3. **미확인:** Windows·macOS(브랜치 CI 예정), 워크스페이스 전체·feature 행렬·Miri.
+
+## 10. 3차 재확인 (2026-12-10)
+
+대상 `f740a90..3a246d4`, [EV-162](../verification_evidence.md#ev-162). **Conditional. RV-374~376 조치 확인, 신규·잔여 P2 1건(RV-377). P1·P3 각 0건.**
+
+| 확인 | 독립 결과 |
+|---|---|
+| RV-374 수신 상한 | GDB에서 공용 `recv_timeout` 호출에 전달되는 초 인자만 12 → 13, 12 → 15로 각각 바꿨다. 주입 수신기는 즉시 `Timeout`을 반환했고 두 실험에서 0.01 s에 수신 인자 동등성 단정이 실패했다. 정상 실행은 `Unresponsive`와 정확한 12 s를 확인했다. 기존 무응답 시험의 실제 대기 하한은 유지되고 2 s 상한 여유는 제거됐다. |
+| 일반 빌드 및 `Debug` | 비시험 빌드에서 별칭은 `Receiver<Progress>`이고 `PendingShutdown`에 이 타입의 `progress` 필드 하나와 동일한 `derive(Debug)`를 사용한다. 따라서 수신·오류 변환·파생 `Debug`의 필드 구성 및 포맷은 main의 구현과 같다. 시험용 수신기·probe·잠금·`Arc` 복제는 `cfg(test)` 경로에만 있다. |
+
+### RV-377 — 수신 주입 시험이 파일 종료의 7초 기한에 기대어 실패한다
+
+**[리뷰어]** 새 시험은 주입 수신기가 `Timeout`을 반환한 뒤 같은 핸들의 첫 실제 보고를 `Closed`로 요구하고 파일 발행이 기한 안에 끝났어야 참인 `last.is_success()`도 단정한다. 수신 시작 직전 GDB로 프로세스를 7.2 s 정지시켜 이미 전달한 종료 기한을 넘겼다. `Unresponsive`와 12 s 인자 단정은 통과했으나 다음 실제 수신은 정상적인 `Incomplete`였고, 시험은 7.23 s에 `closes`에서 실패했다. 실제 CI에서 이 지연의 빈도는 미확인이다. [첫 실제 수신](../../../crates/dot-logger/src/logger/tests.rs#L1112) · [파일 성공 조건](../../../crates/dot-logger/src/logger/mod.rs#L450)
+
+주입 시험은 `Timeout` 변환과 정확한 수신 인자를 검증하는 데 그친다. 반환된 핸들의 실제 수신은 기존 무응답 시험에서 확인한다. 같은 시험에서 핸들의 재사용까지 검증하려면 준비된 보고를 시험 채널에 넣어 실제 파일 종료 시각과 분리한다.
+
+**독립 실행:** Linux Rust 1.96.0에서 `remote`의 `logger::tests` 43개, 일반 `remote` 빌드 검사, fmt 및 대상 diff 공백 검사 통과. 위 GDB 실험은 코드와 시험 파일을 그대로 사용했다. **미확인** Windows·macOS 브랜치 CI 및 전체 feature 행렬·Miri.

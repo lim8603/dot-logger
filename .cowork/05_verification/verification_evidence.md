@@ -2828,4 +2828,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **REV-094 최초 Conditional(RV-374~376) 조치:** 호출자 대기 상한 기록·단정(`report_wait`), 보고 도착 시각을 join 전에 기록해 「설정 기한 뒤·상한 안」 단정, 늦은 host 시험은 `host_held` 신호·해제 전 무보고 확인, 봉인 잠금·손실 파일 시험(300 ms)도 `network_seal_tries`·`network_sealed` 준비 신호 + `expire_at`. 돌연변이 4종 중 3종 검출(상한 +3 s, host 정지 무효화, 스레드 종료 시 미봉인), 1종(Closed 뒤 `hold_report` 분기)은 방어 경로라 생존 — REV-094 §5.
 - **REV-094 1차 재확인 잔여 RV-374 조치(2026-12-10):** 대기 상한 기록을 `PendingShutdown::wait`의 실제 `recv_timeout` 인자로 옮기고, 무응답 시험에 실제 시간 상한 `기한 + 유예 + 2 s`(`RECEIVE_SLACK`)를 더함. 돌연변이 4종(수신만 +3 s·호출처 ±·수신만 −1 s) 모두 검출. 바쁜 루프 24개 부하 5/5 통과(묶음 최대 6.38 s). 남는 공백: 수신 인자만 2 s 미만으로 늘리는 회귀 — REV-094 §7.
 - **REV-094 2차 재확인 잔여 RV-374 조치(2026-12-10):** 실제 시간 상한을 없애고 수신 경계에 시험용 수신기(`ObservedReceiver`·`ReceiveProbe`)를 주입 — 수신 호출이 넘긴 `Duration`을 받고, 요청 시 즉시 `Timeout`. 새 시험 1개(즉시 `Timeout` → `Unresponsive`, 같은 핸들로 `Closed`). 돌연변이 5종(수신만 ±·+3 s, 호출처 +1 s, `Timeout` 변환) 모두 검출, 부하 3/3 — REV-094 §9.
-- **남은 것:** REV-094 3차 재확인, 브랜치 CI.
+- **REV-094 3차 재확인 RV-377 조치(2026-12-10):** 주입 시험은 `Timeout` 변환과 넘긴 값만 단정, 뒤의 수신은 `Incomplete`도 받아 넘기는 정리 루프(기한 0 임시 재현 3/3 통과) — REV-094 §11.
+- **남은 것:** REV-094 4차 재확인, 브랜치 CI.

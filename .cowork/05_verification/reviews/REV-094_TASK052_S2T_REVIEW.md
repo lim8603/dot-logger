@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-094_REQUEST.md), `task-052-s2t`의 `2d7856f..8c8534e` 코드 범위, [TASK-052 S2-T](../../04_implementation/tasks/TASK-052.md#L41), [MS-013 §5.9](../../04_implementation/milestones/MS-013.md#L428), [EV-162](../verification_evidence.md#ev-162) |
 | 종합 판정 | 최초·1차·2차·3차 재확인 **Conditional** |
-| 상태 | **Open** — RV-374~376 조치 확인, 신규 RV-377(P2) 조치 대기(§10) |
+| 상태 | **Open** — RV-374~376 조치 확인, RV-377 조치 완료·4차 재확인 대기(§11) |
 
 ## 1. 요약정리
 
@@ -44,7 +44,7 @@
 | RV-374 | P2 | [무응답 시험](../../../crates/dot-logger/src/logger/tests.rs#L1037), [수신 상한 계약](../../04_implementation/milestones/MS-013.md#L430) | 수신 상한보다 늦게 반환해도 통과한다 | 호출자의 실제 수신 상한을 독립적으로 검증 | 수용 · 3차에서 실제 수신 인자 +1 s·+3 s 검출 확인 | Resolved |
 | RV-375 | P2 | [공용 종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L791), [늦은 host 시험](../../../crates/dot-logger/src/logger/tests.rs#L877) | 보고 수신과 기한 주입의 순서를 확인하지 않아, 늦은 host가 없이도 시험이 통과한다 | 보고 도착 시각을 즉시 저장하고 host 정지 진입·기한 적용·해제 순서를 검증 | 수용 · 조치 확인 | Resolved |
 | RV-376 | P2 | [봉인 잠금 시험](../../../crates/dot-logger/src/logger/tests.rs#L976), [손실 파일 회수 시험](../../../crates/dot-logger/src/logger/tests.rs#L1445) | 범위 내 두 시험이 여전히 300 ms 시계로 보고를 요청하고, 보고가 의도한 네트워크 종료 단계에서 나왔는지 확인하지 않는다 | 필요한 종료 단계를 확인한 시점에 기한을 설정하고 단계·보고를 함께 검증 | 수용 · 조치 확인 | Resolved |
-| RV-377 | P2 | [수신 주입 시험 후반부](../../../crates/dot-logger/src/logger/tests.rs#L1107) | 정상적인 기한 경과로 첫 보고가 `Incomplete`이면 실패한다 | 수신 검증에서 실제 파일 종료 시각에 대한 단정을 제거 | 처리 대기 | Open |
+| RV-377 | P2 | [수신 주입 시험 후반부](../../../crates/dot-logger/src/logger/tests.rs#L1107) | 정상적인 기한 경과로 첫 보고가 `Incomplete`이면 실패한다 | 수신 검증에서 실제 파일 종료 시각에 대한 단정을 제거 | 수용 · 조치(§11) | In Progress |
 
 ### RV-374 — 호출자의 기한과 유예 상한을 검출하지 않는다
 
@@ -152,3 +152,11 @@
 주입 시험은 `Timeout` 변환과 정확한 수신 인자를 검증하는 데 그친다. 반환된 핸들의 실제 수신은 기존 무응답 시험에서 확인한다. 같은 시험에서 핸들의 재사용까지 검증하려면 준비된 보고를 시험 채널에 넣어 실제 파일 종료 시각과 분리한다.
 
 **독립 실행:** Linux Rust 1.96.0에서 `remote`의 `logger::tests` 43개, 일반 `remote` 빌드 검사, fmt 및 대상 diff 공백 검사 통과. 위 GDB 실험은 코드와 시험 파일을 그대로 사용했다. **미확인** Windows·macOS 브랜치 CI 및 전체 feature 행렬·Miri.
+
+## 11. 처리담당 (개발 세션) — RV-377 조치 (2026-12-10)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-377 | 수용 | 주입 시험(`a_report_receive_that_times_out_returns_unresponsive`로 이름 변경)은 `Timeout` → `Unresponsive`와 넘긴 값(기한 + 유예)만 단정한다. `Closed`·`is_success`·두 번째 인자 단정은 없앴다. 반환된 핸들의 실제 수신은 무응답 시험이 맡는다. 뒤의 수신은 단정이 아닌 정리다 — 임시 디렉터리를 지우기 전에 종료를 끝내려고 `Closed`까지 기다리며, 기한을 넘겨 `Incomplete`가 먼저 와도 그 핸들로 계속 기다린다 | 기한을 임시로 0으로 바꿔 첫 실제 보고가 `Incomplete`인 경로를 3/3 재현 → 통과(되돌림). 돌연변이: 수신 인자만 +1 s, `Timeout` → `WorkerFailed` → 검출 |
+
+**검사:** fmt, Clippy `-p dot-logger` 기본·`remote` `-D warnings` 0, `logger::tests` 기본 26·`remote` 43 Pass. **미확인:** Windows·macOS(브랜치 CI 예정).

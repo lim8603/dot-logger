@@ -1082,12 +1082,13 @@ fn an_unresponsive_host_returns_at_the_deadline_plus_the_grace() {
 }
 
 /// REV-094 RV-374: the report receive is bounded by the deadline plus the
-/// grace, and a receive that times out becomes `Unresponsive` holding the
-/// wait; without real time: the injected receiver records the bound it was
-/// given and times out at once.
+/// grace, and a receive that times out becomes `Unresponsive`; without real
+/// time: the injected receiver records the bound it was given and times out
+/// at once. The returned handle's real receive is the unresponsive-host
+/// test's (RV-377).
 #[test]
 #[cfg_attr(miri, ignore)]
-fn a_report_receive_that_times_out_returns_unresponsive_with_the_wait() {
+fn a_report_receive_that_times_out_returns_unresponsive() {
     let temp = Temp::new();
     let logger = start(&temp);
     let shared = std::sync::Arc::clone(&logger.shared);
@@ -1104,16 +1105,21 @@ fn a_report_receive_that_times_out_returns_unresponsive_with_the_wait() {
         *shared.report_receive.bound.lock().unwrap(),
         Some(deadline + super::REPORT_GRACE)
     );
-    // The handle still receives once the receive is real again.
+    // Cleanup, not a check (RV-377): finish the shutdown before the
+    // directory goes. A thread delayed past the deadline gets `Incomplete`
+    // first, so either report is waited through.
     shared
         .report_receive
         .time_out
         .store(false, Ordering::Release);
-    let Ok(super::Shutdown::Closed(last)) = pending.wait(BOUND) else {
-        panic!("closes");
-    };
-    assert!(last.is_success(), "{last:?}");
-    assert_eq!(*shared.report_receive.bound.lock().unwrap(), Some(BOUND));
+    let mut pending = pending;
+    loop {
+        match pending.wait(BOUND) {
+            Ok(super::Shutdown::Closed(_)) => break,
+            Ok(super::Shutdown::Incomplete { pending: rest, .. }) => pending = rest,
+            Err(error) => panic!("{error:?}"),
+        }
+    }
 }
 
 /// Two file outputs on two IO threads (RV-265).

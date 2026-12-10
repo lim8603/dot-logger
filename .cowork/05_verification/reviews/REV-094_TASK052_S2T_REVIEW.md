@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-094_REQUEST.md), `task-052-s2t`의 `2d7856f..8c8534e` 코드 범위, [TASK-052 S2-T](../../04_implementation/tasks/TASK-052.md#L41), [MS-013 §5.9](../../04_implementation/milestones/MS-013.md#L428), [EV-162](../verification_evidence.md#ev-162) |
-| 종합 판정 | 최초·1차·2차·3차 재확인 **Conditional** |
-| 상태 | **Open** — RV-374~376 조치 확인, RV-377 조치 완료·4차 재확인 대기(§11) |
+| 종합 판정 | 최초·1차·2차·3차 재확인 **Conditional**, 4차 재확인 **Pass** |
+| 상태 | **Resolved** — RV-374~377 조치 확인, 브랜치 CI와 최종 수락 대기(§12) |
 
 ## 1. 요약정리
 
@@ -44,7 +44,7 @@
 | RV-374 | P2 | [무응답 시험](../../../crates/dot-logger/src/logger/tests.rs#L1037), [수신 상한 계약](../../04_implementation/milestones/MS-013.md#L430) | 수신 상한보다 늦게 반환해도 통과한다 | 호출자의 실제 수신 상한을 독립적으로 검증 | 수용 · 3차에서 실제 수신 인자 +1 s·+3 s 검출 확인 | Resolved |
 | RV-375 | P2 | [공용 종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L791), [늦은 host 시험](../../../crates/dot-logger/src/logger/tests.rs#L877) | 보고 수신과 기한 주입의 순서를 확인하지 않아, 늦은 host가 없이도 시험이 통과한다 | 보고 도착 시각을 즉시 저장하고 host 정지 진입·기한 적용·해제 순서를 검증 | 수용 · 조치 확인 | Resolved |
 | RV-376 | P2 | [봉인 잠금 시험](../../../crates/dot-logger/src/logger/tests.rs#L976), [손실 파일 회수 시험](../../../crates/dot-logger/src/logger/tests.rs#L1445) | 범위 내 두 시험이 여전히 300 ms 시계로 보고를 요청하고, 보고가 의도한 네트워크 종료 단계에서 나왔는지 확인하지 않는다 | 필요한 종료 단계를 확인한 시점에 기한을 설정하고 단계·보고를 함께 검증 | 수용 · 조치 확인 | Resolved |
-| RV-377 | P2 | [수신 주입 시험 후반부](../../../crates/dot-logger/src/logger/tests.rs#L1107) | 정상적인 기한 경과로 첫 보고가 `Incomplete`이면 실패한다 | 수신 검증에서 실제 파일 종료 시각에 대한 단정을 제거 | 수용 · 조치(§11) | In Progress |
+| RV-377 | P2 | [수신 주입 시험 후반부](../../../crates/dot-logger/src/logger/tests.rs#L1107) | 정상적인 기한 경과로 첫 보고가 `Incomplete`이면 실패한다 | 수신 검증에서 실제 파일 종료 시각에 대한 단정을 제거 | 수용 · 4차 조치 확인(§12) | Resolved |
 
 ### RV-374 — 호출자의 기한과 유예 상한을 검출하지 않는다
 
@@ -160,3 +160,14 @@
 | RV-377 | 수용 | 주입 시험(`a_report_receive_that_times_out_returns_unresponsive`로 이름 변경)은 `Timeout` → `Unresponsive`와 넘긴 값(기한 + 유예)만 단정한다. `Closed`·`is_success`·두 번째 인자 단정은 없앴다. 반환된 핸들의 실제 수신은 무응답 시험이 맡는다. 뒤의 수신은 단정이 아닌 정리다 — 임시 디렉터리를 지우기 전에 종료를 끝내려고 `Closed`까지 기다리며, 기한을 넘겨 `Incomplete`가 먼저 와도 그 핸들로 계속 기다린다 | 기한을 임시로 0으로 바꿔 첫 실제 보고가 `Incomplete`인 경로를 3/3 재현 → 통과(되돌림). 돌연변이: 수신 인자만 +1 s, `Timeout` → `WorkerFailed` → 검출 |
 
 **검사:** fmt, Clippy `-p dot-logger` 기본·`remote` `-D warnings` 0, `logger::tests` 기본 26·`remote` 43 Pass. **미확인:** Windows·macOS(브랜치 CI 예정).
+
+## 12. 4차 재확인 (2026-12-10)
+
+대상 `e9799aa..078d388`. **Pass. RV-374~377 조치 확인, 신규·잔여 P1·P2·P3 각 0건.**
+
+| 확인 | 독립 결과 |
+|---|---|
+| RV-377 지연 후 정리 | §10과 같이 첫 수신 직전 GDB로 7.2 s 정지했다. 정리에서 실제 `Incomplete`와 이어지는 `Closed`를 각각 확인했다. 시험은 7.23 s에 통과했다. 파일 발행의 기한 내 성공을 요구하던 단정은 제거됐다. 정리에서는 보고가 끊기거나 `BOUND`(30 s) 안에 오지 않으면 실패한다. |
+| RV-374 수신 인자 | GDB에서 수신 인자만 12 → 13 s로 바꿨다. `Unresponsive` 변환 뒤 인자 단정이 0.01 s에 실패했다. 실제 수신을 통한 재대기는 기존 무응답 시험이 계속 검사한다. |
+
+**독립 실행:** Linux Rust 1.96.0 `remote`의 `logger::tests` 43개, fmt 및 대상 diff 공백 검사 통과. GDB 실험에서 코드와 시험 파일은 그대로 사용했다. **미확인** Windows·macOS 브랜치 CI와 전체 feature 행렬·Miri. [주입 시험 정리](../../../crates/dot-logger/src/logger/tests.rs#L1108)

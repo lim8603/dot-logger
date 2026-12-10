@@ -16,7 +16,7 @@
 | 언어 | 대화·작업 문서 한국어. 공식 산출물 언어는 생성 전 확인 |
 | 보고 형식 | 요약정리 → 파일 변경표 → 클래스 변경표 → 리뷰 포인트 — [소통 규칙](../01_cowork_protocol/communication_convention.md) |
 | 갱신 | 2026-12-10 #001 — REV-094 RV-374·377 조치·4차 재확인 Pass, 브랜치 CI 19/19, TASK-052 S2-T Done·main 반영 / AI |
-| 세션 상태 | **진행 — 2026-12-10 #001(개발 세션 `ddbe2a38`).** S2-T Done·main 반영(브랜치 CI `48514515205` 19/19, main CI 확인 중). 리뷰 세션 `50189319`. RT 커널(7.0.0-44-realtime). |
+| 세션 상태 | **진행 — 2026-12-10 #001(개발 세션 `ddbe2a38`).** S2-T Done·main 반영(브랜치 CI `48514515205` 19/19, main CI `48528004086`(`c5514ae`) 19/19). 리뷰 세션 `50189319`. RT 커널(7.0.0-44-realtime). |
 | 최근 완료 세션 | [최근 작업·이력](#최근-작업이력) 참조 |
 
 ## 현재 결정과 제약
@@ -103,7 +103,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 
 ## 다음 시작점
 
-0. **다음 시작점(2026-12-10 #001):** ① main CI(S2-T 반영 커밋) 초록 확인 — 초록이 아니면 실패로 보고. ② S3(wire: 구독 요청 `epoch_markers`, 표시·heartbeat·End frame, 서버 heartbeat 타이머, 종료 표시, REV-093 후속 의견 2건 — TASK-052 S3 행). ③ 잔여 판단: 통합 시험 `tc_015_network.rs` `a_lingering_tap_client_delays_closed_but_not_the_file_verdict`의 300 ms 파일 게시 가정 — `cfg(test)` 훅을 쓸 수 없어 S2-T 범위 밖(TASK-052 S2-T 계획). ④ 기능 논의 안건 2건(아래 1번)은 TASK-052 뒤.
+0. **다음 시작점(2026-12-10 #001):** ① ~~main CI~~ `48528004086`(`c5514ae`) 19/19(2026-12-10). ② S3(wire: 구독 요청 `epoch_markers`, 표시·heartbeat·End frame, 서버 heartbeat 타이머, 종료 표시, REV-093 후속 의견 2건 — TASK-052 S3 행). ③ 잔여 판단: 통합 시험 `tc_015_network.rs` `a_lingering_tap_client_delays_closed_but_not_the_file_verdict`의 300 ms 파일 게시 가정 — `cfg(test)` 훅을 쓸 수 없어 S2-T 범위 밖(TASK-052 S2-T 계획). ④ 기능 논의 안건 2건(아래 1번)은 TASK-052 뒤.
    - 이력 **(2026-12-09 #002):** REV-093 발송 → 최초 Conditional(RV-367~371: 기록 자리·표시 깨우기·ledger 선행 조회·시각 주입 시험·backlog) → 조치(EV-161) → 1차 Conditional(RV-372 조치 중 회귀 `next` 잠금 전 시각, RV-370 잔여) → 조치 → 2차 Pass → 브랜치 CI `48277549201` 18/19(기존 시험 `a_consistent_read…` 진행 가정) → 시험 조치 → 3차 Conditional(RV-373 첫 게시·경계 결정화) → 조치 → 4차 Pass → 브랜치 CI `48290810845` 취소(새 커밋으로 대체) → `48292184312` 19/19 → S2 Done·main 반영.
    - 이력 **(2026-12-09 #001 S2):** S2-a~e 구현(EV-160: 링 제어 영역 K = 4·hub 배포·가입 fence·구독 큐 fence·`MarkerOverflow`·유휴 heartbeat 판정·예약), 새 시험 13개, 돌연변이 8종 검출, 두 Rust 각 972 Pass·feature 23/23. 설계 동작 확인: 빠른 연속 변경 때 표시 구독이 `MarkerOverflow`로 끝남(API §25.4 S2에 명시).
    - 이력 **(2026-12-08~09 #001):** main CI `47851855730` 실패(macOS 시험 훅 잠금 미예열·serde_json `RUSTSEC-2026-0649`·`0650`) 조치 → REV-092 3~10차(RV-349~366: 호출자 버퍼·늦은 반환 계수·host 잠금 무대기·빈 큐 이관·기한 판정 위치·늦은 입장 금지·시험 순서 통제) → 10차 Pass → 브랜치 CI 19/19 → main 반영. Human 결정: RV-349 호출자 버퍼, RV-351 「실패보고가 정확하다면 마지막 상태 반환」, 원칙 「RT는 빠르게, 비RT가 늦어도 SW가 터지지 않게 — 버릴 땐 버리고 보고를 정확히」.

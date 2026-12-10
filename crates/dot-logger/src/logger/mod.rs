@@ -575,10 +575,45 @@ impl Shutdown {
 /// finishes and frees everything on its own management thread.
 #[derive(Debug)]
 pub struct PendingShutdown {
-    progress: Receiver<Progress>,
-    /// Test-only: where `wait` records the bound it receives with.
-    #[cfg(test)]
-    report_wait: Arc<Mutex<Option<Duration>>>,
+    progress: ProgressReceiver,
+}
+
+/// The report channel. Test builds put `ObservedReceiver` here, so the one
+/// receive call in [`PendingShutdown::wait`] is the same code in both builds
+/// (REV-094 RV-374).
+#[cfg(not(test))]
+type ProgressReceiver = Receiver<Progress>;
+#[cfg(test)]
+type ProgressReceiver = ObservedReceiver;
+
+/// Test-only: what the report receive was bounded by, and whether to time it
+/// out at once instead of receiving.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(crate) struct ReceiveProbe {
+    pub(crate) bound: Mutex<Option<Duration>>,
+    pub(crate) time_out: std::sync::atomic::AtomicBool,
+}
+
+/// Test-only: the report channel behind a [`ReceiveProbe`].
+#[cfg(test)]
+#[derive(Debug)]
+struct ObservedReceiver {
+    channel: Receiver<Progress>,
+    probe: Arc<ReceiveProbe>,
+}
+
+#[cfg(test)]
+impl ObservedReceiver {
+    fn recv_timeout(&self, timeout: Duration) -> Result<Progress, RecvTimeoutError> {
+        if let Ok(mut bound) = self.probe.bound.lock() {
+            *bound = Some(timeout);
+        }
+        if self.probe.time_out.load(Ordering::Acquire) {
+            return Err(RecvTimeoutError::Timeout);
+        }
+        self.channel.recv_timeout(timeout)
+    }
 }
 
 impl fmt::Debug for Progress {
@@ -600,11 +635,6 @@ impl PendingShutdown {
     /// means the worker has not closed yet, not a second `Incomplete`.
     /// [`ShutdownError::WorkerFailed`] when the worker ended without closing.
     pub fn wait(self, timeout: Duration) -> Result<Shutdown, ShutdownError> {
-        // The value recorded is the one the receive below is bounded by.
-        #[cfg(test)]
-        if let Ok(mut recorded) = self.report_wait.lock() {
-            *recorded = Some(timeout);
-        }
         match self.progress.recv_timeout(timeout) {
             Ok(Progress::Closed(report)) => Ok(Shutdown::Closed(report)),
             Ok(Progress::Incomplete(report)) => Ok(Shutdown::Incomplete {
@@ -2087,12 +2117,12 @@ impl Logger {
                 reply,
             })
             .map_err(|_| ShutdownError::WorkerFailed)?;
-        PendingShutdown {
-            progress,
-            #[cfg(test)]
-            report_wait: Arc::clone(&self.shared.report_wait),
-        }
-        .wait(deadline.saturating_add(REPORT_GRACE))
+        #[cfg(test)]
+        let progress = ObservedReceiver {
+            channel: progress,
+            probe: Arc::clone(&self.shared.report_receive),
+        };
+        PendingShutdown { progress }.wait(deadline.saturating_add(REPORT_GRACE))
     }
 }
 

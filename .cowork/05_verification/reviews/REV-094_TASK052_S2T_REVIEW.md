@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-094_REQUEST.md), `task-052-s2t`의 `2d7856f..8c8534e` 코드 범위, [TASK-052 S2-T](../../04_implementation/tasks/TASK-052.md#L41), [MS-013 §5.9](../../04_implementation/milestones/MS-013.md#L428), [EV-162](../verification_evidence.md#ev-162) |
 | 종합 판정 | 최초·1차·2차 재확인 **Conditional** |
-| 상태 | **Open** — RV-375·376 조치 확인, RV-374 잔여(§8) |
+| 상태 | **Open** — RV-375·376 조치 확인, RV-374 2차 잔여 조치 완료·3차 재확인 대기(§9) |
 
 ## 1. 요약정리
 
@@ -124,3 +124,13 @@
 **[리뷰어] RV-374 잔여.** 2 s 여유는 +3 s 회귀를 검출하지만, 반환 후 시험 스레드가 늦게 재개되는 경우에도 같은 실패가 난다. 더 작은 수신 연장도 기록값과 실제 시간 단정을 함께 통과할 수 있다. 시험 주석의 「여유보다 작은 연장은 기록값으로 잡는다」는 호출처에서 바꾼 경우에만 성립한다. 내부 수신 경계에 시험용 수신기를 주입해 실제로 넘긴 `Duration`을 확인하고 `Timeout`을 반환하게 하면, 수신 한도와 `Unresponsive` 변환을 러너 시간과 무관하게 검증할 수 있다. 수신 인자만 +1 s·+3 s로 바꿀 때 모두 실패하는지 확인한다. [수신 경계](../../../crates/dot-logger/src/logger/mod.rs#L602) · [상한 단정](../../../crates/dot-logger/src/logger/tests.rs#L1072)
 
 **독립 실행:** Linux Rust 1.96.0 `remote`의 `logger::tests` 42개, 일반 `remote` 빌드 검사, fmt, 대상 diff 공백 검사 통과. GDB 확인에서는 코드와 시험 파일을 그대로 사용했다. **미확인** Windows·macOS 브랜치 CI, 전체 feature 행렬·Miri.
+
+## 9. 처리담당 (개발 세션) — RV-374 2차 잔여 조치 (2026-12-10)
+
+| ID | 판정 | 조치 | 검증 근거 |
+|---|---|---|---|
+| RV-374 | 수용 | 수신 경계에 시험용 수신기를 주입했다. `PendingShutdown.progress`의 타입을 `ProgressReceiver`로 두고, 일반 빌드는 `Receiver<Progress>`, 시험 빌드는 `ObservedReceiver`(같은 이름의 `recv_timeout`)다. 그래서 `wait`의 수신 호출 한 줄이 두 빌드에서 같은 코드이고, 그 호출이 실제로 넘긴 `Duration`을 `ReceiveProbe.bound`가 받는다. `ReceiveProbe.time_out`이면 기다리지 않고 `Timeout`을 돌려준다. §7의 실제 시간 상한(`RECEIVE_SLACK`)과 `wait` 안 기록은 없앴다. 새 시험 `a_report_receive_that_times_out_returns_unresponsive_with_the_wait`: 주입 수신기가 즉시 `Timeout` → `Unresponsive`, 넘긴 값 = 기한 7 s + 유예, 이어서 같은 핸들이 실제 수신으로 `Closed`(넘긴 값 `BOUND`). 무응답 시험은 실제 대기의 하한과 넘긴 값만 단정한다 | 돌연변이 5종 모두 두 시험에서 실패 — 수신 인자만 +3 s·+1 s·−1 s, 호출처 +1 s, `Timeout` → `WorkerFailed` |
+
+**남는 검출 공백:** 수신 호출은 두 빌드가 같은 코드이고, 바뀌는 것은 수신기 타입뿐이다(일반 빌드는 std `Receiver::recv_timeout`). 실제 시간 상한 단정이 남지 않는다.
+
+**검사:** fmt, Clippy `-p dot-logger` 기본·`remote` `-D warnings` 0, rustdoc `-D warnings` 0(`--document-private-items`의 기존 오류 3건 `output.rs`·`profiling.rs`는 변경 전과 같음), `logger::tests` 기본 26·`remote` 43 Pass, `dot-logger --lib --features remote` 201 Pass, 바쁜 루프 24개 부하 3/3. **미확인:** Windows·macOS(브랜치 CI 예정), 워크스페이스 전체·feature 행렬·Miri.

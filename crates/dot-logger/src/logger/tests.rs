@@ -747,9 +747,6 @@ const LONG: Duration = Duration::from_secs(60);
 /// Bound for waiting on a readiness condition or a report after the set
 /// deadline; only a hang reaches it.
 const BOUND: Duration = Duration::from_secs(30);
-/// Real-time allowance past a receive bound that must be honoured (the one
-/// upper-bound timing test); below the 3 s stretch REV-094 RV-374 used.
-const RECEIVE_SLACK: Duration = Duration::from_secs(2);
 
 /// Once `ready` holds, make the shutdown deadline "now": a helper thread
 /// waits for it (bounded) and returns the instant it set.
@@ -1071,21 +1068,52 @@ fn an_unresponsive_host_returns_at_the_deadline_plus_the_grace() {
     };
     let waited = begun.elapsed();
     let bound = deadline + super::REPORT_GRACE;
-    // REV-094 RV-374: the bound the channel receive was given is exactly
-    // the deadline plus the grace (recorded inside `PendingShutdown::wait`,
-    // from the value it receives with), and the call really waited it out
-    // and no longer than `RECEIVE_SLACK` past it. The slack is real time for
-    // runner wake-up delays, so a receive stretched by less than it is
-    // caught only through the recorded value.
-    assert_eq!(*shared.report_wait.lock().unwrap(), Some(bound));
+    // REV-094 RV-374: the channel receive itself was bounded by exactly the
+    // deadline plus the grace (seen by the receiver injected at that call,
+    // not by the clock), and the call really waited it out.
+    assert_eq!(*shared.report_receive.bound.lock().unwrap(), Some(bound));
     assert!(waited >= bound, "{waited:?}");
-    assert!(waited < bound + RECEIVE_SLACK, "{waited:?}");
     // Still silent about the deadline; once it runs, it closes.
     shared.hold_host.store(false, Ordering::Release);
     let Ok(super::Shutdown::Closed(last)) = pending.wait(BOUND) else {
         panic!("closes once the host runs");
     };
     assert!(last.core.is_success() && last.files_settled(), "{last:?}");
+}
+
+/// REV-094 RV-374: the report receive is bounded by the deadline plus the
+/// grace, and a receive that times out becomes `Unresponsive` holding the
+/// wait; without real time: the injected receiver records the bound it was
+/// given and times out at once.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_report_receive_that_times_out_returns_unresponsive_with_the_wait() {
+    let temp = Temp::new();
+    let logger = start(&temp);
+    let shared = std::sync::Arc::clone(&logger.shared);
+    shared
+        .report_receive
+        .time_out
+        .store(true, Ordering::Release);
+    let deadline = Duration::from_secs(7);
+    let pending = match logger.shutdown(deadline) {
+        Err(ShutdownError::Unresponsive(pending)) => pending,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        *shared.report_receive.bound.lock().unwrap(),
+        Some(deadline + super::REPORT_GRACE)
+    );
+    // The handle still receives once the receive is real again.
+    shared
+        .report_receive
+        .time_out
+        .store(false, Ordering::Release);
+    let Ok(super::Shutdown::Closed(last)) = pending.wait(BOUND) else {
+        panic!("closes");
+    };
+    assert!(last.is_success(), "{last:?}");
+    assert_eq!(*shared.report_receive.bound.lock().unwrap(), Some(BOUND));
 }
 
 /// Two file outputs on two IO threads (RV-265).

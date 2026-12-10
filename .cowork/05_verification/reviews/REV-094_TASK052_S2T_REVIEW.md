@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-094_REQUEST.md), `task-052-s2t`의 `2d7856f..8c8534e` 코드 범위, [TASK-052 S2-T](../../04_implementation/tasks/TASK-052.md#L41), [MS-013 §5.9](../../04_implementation/milestones/MS-013.md#L428), [EV-162](../verification_evidence.md#ev-162) |
-| 종합 판정 | 최초·1차 재확인 **Conditional** |
-| 상태 | **Open** — RV-375·376 조치 확인, RV-374 잔여 조치 완료·2차 재확인 대기(§7) |
+| 종합 판정 | 최초·1차·2차 재확인 **Conditional** |
+| 상태 | **Open** — RV-375·376 조치 확인, RV-374 잔여(§8) |
 
 ## 1. 요약정리
 
@@ -41,7 +41,7 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-374 | P2 | [무응답 시험](../../../crates/dot-logger/src/logger/tests.rs#L1037), [수신 상한 계약](../../04_implementation/milestones/MS-013.md#L430) | 수신 상한보다 늦게 반환해도 통과한다 | 호출자의 실제 수신 상한을 독립적으로 검증 | 수용 · 채널 수신 상한 검증 잔여 | In Progress |
+| RV-374 | P2 | [무응답 시험](../../../crates/dot-logger/src/logger/tests.rs#L1037), [수신 상한 계약](../../04_implementation/milestones/MS-013.md#L430) | 수신 상한보다 늦게 반환해도 통과한다 | 호출자의 실제 수신 상한을 독립적으로 검증 | 수용 · 2차에서 +3 s 검출 확인, 수신 상한의 결정적 검증 잔여 | In Progress |
 | RV-375 | P2 | [공용 종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L791), [늦은 host 시험](../../../crates/dot-logger/src/logger/tests.rs#L877) | 보고 수신과 기한 주입의 순서를 확인하지 않아, 늦은 host가 없이도 시험이 통과한다 | 보고 도착 시각을 즉시 저장하고 host 정지 진입·기한 적용·해제 순서를 검증 | 수용 · 조치 확인 | Resolved |
 | RV-376 | P2 | [봉인 잠금 시험](../../../crates/dot-logger/src/logger/tests.rs#L976), [손실 파일 회수 시험](../../../crates/dot-logger/src/logger/tests.rs#L1445) | 범위 내 두 시험이 여전히 300 ms 시계로 보고를 요청하고, 보고가 의도한 네트워크 종료 단계에서 나왔는지 확인하지 않는다 | 필요한 종료 단계를 확인한 시점에 기한을 설정하고 단계·보고를 함께 검증 | 수용 · 조치 확인 | Resolved |
 
@@ -109,3 +109,18 @@
 **결정성:** CPU 16개에 바쁜 루프 24개를 건 채 `logger::tests`(`remote`) 5회 반복 → 5/5 통과, 묶음 6.28~6.38 s(무부하 6.01 s) — 상한 여유 2 s 대비 초과분 약 0.3 s.
 
 **검사:** fmt, Clippy `-p dot-logger` 기본·`remote` `-D warnings` 0, `logger::tests` 기본 25·`remote` 42 Pass, `dot-logger --lib --features remote` 200 Pass. **미확인:** Windows·macOS(브랜치 CI 예정), 워크스페이스 전체·feature 행렬·Miri(대상 시험은 Miri 제외).
+
+## 8. 2차 재확인 (2026-12-10)
+
+대상 `3a6a66d..136d67e`, [EV-162](../verification_evidence.md#ev-162). **Conditional 유지. 신규 P1·P2·P3 각 0건, 잔여 P2 1건(RV-374).**
+
+| 확인 | 독립 결과 |
+|---|---|
+| 수신 인자 +3 s | GDB에서 기록 직후 `recv_timeout` 호출의 초 인자만 6 → 9로 바꿨다. 기록값 단정을 통과했고 실제 시간 상한 단정이 9.015 s에서 실패했다. |
+| 수신 인자 +1 s | 같은 호출의 초 인자만 6 → 7로 바꿨다. 7.01 s에 시험이 통과했다. 수신 직전 기록한 값은 뒤에서 바뀐 인자를 관측하지 못한다. |
+| 러너 지연 | 정상 수신이 반환한 직후부터 경과 시간을 읽기 전까지 GDB로 2.2 s 실행을 지연시켰다. 수신 인자를 바꾸지 않았고 같은 상한 단정이 8.210 s에서 실패했다. 실제 CI 러너에서 이 지연의 빈도는 미확인이다. |
+| 제품 빌드 | `PendingShutdown`의 필드·초기화, `Arc` 복제, 기록용 잠금은 모두 `cfg(test)`다. 일반 빌드에서는 기존과 같이 기한과 유예의 포화 합을 채널 수신에 넘긴다. |
+
+**[리뷰어] RV-374 잔여.** 2 s 여유는 +3 s 회귀를 검출하지만, 반환 후 시험 스레드가 늦게 재개되는 경우에도 같은 실패가 난다. 더 작은 수신 연장도 기록값과 실제 시간 단정을 함께 통과할 수 있다. 시험 주석의 「여유보다 작은 연장은 기록값으로 잡는다」는 호출처에서 바꾼 경우에만 성립한다. 내부 수신 경계에 시험용 수신기를 주입해 실제로 넘긴 `Duration`을 확인하고 `Timeout`을 반환하게 하면, 수신 한도와 `Unresponsive` 변환을 러너 시간과 무관하게 검증할 수 있다. 수신 인자만 +1 s·+3 s로 바꿀 때 모두 실패하는지 확인한다. [수신 경계](../../../crates/dot-logger/src/logger/mod.rs#L602) · [상한 단정](../../../crates/dot-logger/src/logger/tests.rs#L1072)
+
+**독립 실행:** Linux Rust 1.96.0 `remote`의 `logger::tests` 42개, 일반 `remote` 빌드 검사, fmt, 대상 diff 공백 검사 통과. GDB 확인에서는 코드와 시험 파일을 그대로 사용했다. **미확인** Windows·macOS 브랜치 CI, 전체 feature 행렬·Miri.

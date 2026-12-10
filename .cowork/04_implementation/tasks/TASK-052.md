@@ -8,9 +8,9 @@
 | 설계 | MS-013 §5.6·§6 wire·client 행·§8.1 FR-023 행 |
 | ADR | [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md) |
 | 담당 | AI |
-| 상태 | **In Progress**(2026-12-07 착수) — S1 Done(2026-12-09) |
-| 마지막 갱신일 | 2026-12-09 |
-| 다음 액션 | S2-T REV-094 재확인 → 브랜치 CI → push → S3 wire |
+| 상태 | **In Progress**(2026-12-07 착수) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10) |
+| 마지막 갱신일 | 2026-12-10 |
+| 다음 액션 | S3 wire |
 | 의존 | TASK-050(필수)·TASK-051(순서) |
 | 예상 소요 | 4.5~5.5 인일(TASK-048 S6 재산정 2026-11-29: host CAS 틈 결정적 훅 4곳·receipt 게시 순서·취소 셀 정리 — EV-140) |
 
@@ -66,6 +66,8 @@
 **같은 가정이 남은 곳(전수 조사 2026-12-09):** 통합 시험 `dot-logger-client/tests/tc_015_network.rs`의 `a_lingering_tap_client_delays_closed_but_not_the_file_verdict`(300 ms 안에 파일 게시 가정). 통합 시험은 `cfg(test)` 훅을 쓸 수 없어(크레이트 밖 컴파일) 이 단계 범위 밖이다 — 처리 방법(시험용 feature·단정 완화·기한 조정)은 따로 판단한다. 같은 파일의 `a_silent_subscriber_is_settled_at_the_deadline`(300 ms)은 ACK하지 않는 구독자라 시간과 무관하다.
 
 **완료 조건:** 위 시험에 실제 시간 여유 단정이 남지 않는다(상한 대기 제외). 돌연변이로 판정 경로 검출력 유지 확인, 독립 리뷰, 브랜치 CI(Windows 포함) 초록, push.
+
+**S2-T Done(2026-12-10):** [REV-094](../../05_verification/reviews/REV-094_TASK052_S2T_REVIEW.md) Closed(RV-374~377, 4차 재확인 Pass), 브랜치 CI `48514515205` 19/19, [EV-162](../../05_verification/verification_evidence.md#ev-162). 무응답 시험의 실제 시간 단정은 하한(다 기다렸는가)만 남고, 수신 상한은 시험 빌드에서 주입한 수신기가 넘긴 값으로 확인한다. 같은 가정이 남은 `tc_015_network.rs` legacy tap 시험은 범위 밖 잔여 그대로다.
 
 ## Human 확인 필요 사항
 

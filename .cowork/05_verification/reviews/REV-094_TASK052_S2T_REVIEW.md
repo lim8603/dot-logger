@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-09 / Codex |
 | 대상 | [요청서](REV-094_REQUEST.md), `task-052-s2t`의 `2d7856f..8c8534e` 코드 범위, [TASK-052 S2-T](../../04_implementation/tasks/TASK-052.md#L41), [MS-013 §5.9](../../04_implementation/milestones/MS-013.md#L428), [EV-162](../verification_evidence.md#ev-162) |
 | 종합 판정 | 최초·1차·2차·3차 재확인 **Conditional**, 4차 재확인 **Pass** |
-| 상태 | **Resolved** — RV-374~377 조치 확인, 브랜치 CI와 최종 수락 대기(§12) |
+| 상태 | **Closed**(2026-12-10) — RV-374~377 조치 확인(§12), 브랜치 CI `48514515205` 19/19(`42472ad`) |
 
 ## 1. 요약정리
 

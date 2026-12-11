@@ -320,7 +320,9 @@ impl Service<http::Request<tonic::body::Body>> for RpcService {
                 };
             }
             match method.as_deref() {
-                Some("Subscribe") => Ok(grpc!()
+                Some("Subscribe") => Ok(tonic::server::Grpc::new(SubscribeCodec { max })
+                    .max_decoding_message_size(max)
+                    .max_encoding_message_size(max)
                     .server_streaming(SubscribeRpc(service), request)
                     .await),
                 Some("Ack") => Ok(grpc!().unary(AckRpc(service), request).await),
@@ -340,6 +342,39 @@ impl Service<http::Request<tonic::body::Body>> for RpcService {
             }
         })
     }
+}
+/// Subscribe's codec (REV-095 RV-378): the default decoder, and an encoder
+/// that hands each frame to HTTP/2 as soon as it is encoded. Tonic's default
+/// encoder appends every ready frame to one buffer until 32 KiB; this one
+/// yields after each (threshold 0), and its buffer starts at one message.
+/// So per stream the server holds at most the event being encoded and one
+/// encoded message (`2 × message_bytes`, `RemoteLimits::reservation`).
+/// Frames handed to HTTP/2 wait in its send queue, bounded by the peer's
+/// flow-control window: the HTTP/2 row outside the reservation (MS-013
+/// §5.10), measured with the runtime.
+struct SubscribeCodec {
+    max: usize,
+}
+impl tonic::codec::Codec for SubscribeCodec {
+    type Encode = wire::Frame;
+    type Decode = wire::SubscribeRequest;
+    type Encoder = <tonic::codec::ProstCodec<wire::Frame, wire::SubscribeRequest> as tonic::codec::Codec>::Encoder;
+    type Decoder = <tonic::codec::ProstCodec<wire::Frame, wire::SubscribeRequest> as tonic::codec::Codec>::Decoder;
+    fn encoder(&mut self) -> Self::Encoder {
+        subscribe_encoder(self.max)
+    }
+    fn decoder(&mut self) -> Self::Decoder {
+        tonic::codec::ProstCodec::<wire::Frame, wire::SubscribeRequest>::default().decoder()
+    }
+}
+/// The Subscribe encoder for messages of at most `max` bytes.
+pub(super) fn subscribe_encoder(
+    max: usize,
+) -> <tonic::codec::ProstCodec<wire::Frame, wire::SubscribeRequest> as tonic::codec::Codec>::Encoder
+{
+    tonic::codec::ProstCodec::<wire::Frame, wire::SubscribeRequest>::raw_encoder(
+        tonic::codec::BufferSettings::new(max, 0),
+    )
 }
 struct UnaryRpc {
     service: RpcService,

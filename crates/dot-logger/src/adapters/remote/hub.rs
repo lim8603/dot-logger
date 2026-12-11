@@ -409,10 +409,11 @@ impl Subscription {
     /// is `cut`, never sent (REV-093 RV-372).
     ///
     /// A marker stream that ended gives one `End` event, then `Gone`
-    /// (MS-013 §5.6 End·ACK·EOF 순서). A forced end (`MarkerOverflow`,
-    /// window limit, lease) gives it at once; a normal end (shutdown) first
-    /// sends the marker and gap still waiting — its copies were already
-    /// cut or settled by the end, so nothing else follows them.
+    /// (MS-013 §5.6 End·ACK·EOF 순서). Before it go the gaps still waiting
+    /// (RV-380); a normal end (shutdown) also sends the waiting marker in
+    /// its place, a forced end (`MarkerOverflow`, window limit, lease) does
+    /// not. Its copies were already cut or settled by the end, so no record
+    /// follows.
     fn next_with(
         &self,
         waker: &Waker,
@@ -440,14 +441,34 @@ impl Subscription {
                     ledger.publish(&self.shared.published);
                 }
                 Some(end) => {
-                    s.end_sent = true;
+                    // A forced end drops the waiting marker but still
+                    // reports its gaps: every transfer number the stream
+                    // used is then a record, a gap or a count in the End
+                    // (REV-095 RV-380).
+                    let gap = s
+                        .marker
+                        .as_mut()
+                        .filter(|m| m.pending)
+                        .and_then(|m| m.gap.take())
+                        .or_else(|| s.gap.take());
+                    let event = match gap {
+                        Some((first, last)) => Event::Gap {
+                            subscription: self.id,
+                            first,
+                            last,
+                        },
+                        None => {
+                            s.end_sent = true;
+                            Event::End {
+                                subscription: self.id,
+                                end,
+                            }
+                        }
+                    };
                     drop(s);
                     ledger.publish(&self.shared.published);
                     span.cancel();
-                    return Ok(Some(Event::End {
-                        subscription: self.id,
-                        end,
-                    }));
+                    return Ok(Some(event));
                 }
                 None => {
                     drop(s);
@@ -888,6 +909,12 @@ impl RemoteHub {
                 }
                 OverflowPolicy::Disconnect => {
                     status.store(2, Ordering::Release);
+                    // The copy that overflowed is the stream's last gap, sent
+                    // before a marker stream's End (RV-380).
+                    s.gap = Some(
+                        s.gap
+                            .map_or((transfer, transfer), |(first, _)| (first, transfer)),
+                    );
                     sub.end(s, ledger, EndCause::Limit);
                 }
             }

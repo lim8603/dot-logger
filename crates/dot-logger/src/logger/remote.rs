@@ -505,6 +505,8 @@ mod imp {
             let hold_exit = Arc::clone(&status.hold_network_exit);
             #[cfg(test)]
             let at_exit = Arc::clone(&status.network_at_exit);
+            #[cfg(test)]
+            let draining = Arc::clone(&status.network_draining);
             // The record buffer, planned in the external partition.
             let reservation = ledger
                 .reserve(buffer)
@@ -540,7 +542,10 @@ mod imp {
                             &mut payload,
                             &mut owed,
                             #[cfg(test)]
-                            &fault,
+                            DrainHooks {
+                                fault: &fault,
+                                draining: &draining,
+                            },
                         );
                         drop(payload);
                         drop(reservation);
@@ -681,6 +686,14 @@ mod imp {
         }
     }
 
+    /// Test-only hooks of the thread body: an injected fault, and the signal
+    /// that the shutdown drain waits for ACKs (REV-095 RV-379).
+    #[cfg(test)]
+    struct DrainHooks<'a> {
+        fault: &'a AtomicBool,
+        draining: &'a AtomicBool,
+    }
+
     /// The thread body: take each ring item and account it through the hub
     /// (item start, one offer per owed subscription, item end). It ends when
     /// asked to after the ring is empty, or when the hub is sealed: `Ok`.
@@ -692,8 +705,10 @@ mod imp {
         cancel: &AtomicBool,
         payload: &mut [u8],
         owed: &mut [u64],
-        #[cfg(test)] fault: &AtomicBool,
+        #[cfg(test)] hooks: DrainHooks<'_>,
     ) -> Result<(), ()> {
+        #[cfg(test)]
+        let DrainHooks { fault, draining } = hooks;
         // The hub refuses once sealed (`Gone`): the host settled, not a fault.
         let ended = |e: RemoteError| {
             if e == RemoteError::Gone {
@@ -745,6 +760,8 @@ mod imp {
                     // The ring is empty after the last copy: wait for the
                     // subscribers to acknowledge what they hold, until the
                     // host cancels at the deadline or seals the hub.
+                    #[cfg(test)]
+                    draining.store(true, Ordering::Release);
                     while !cancel.load(Ordering::Acquire) {
                         // Totals only, without allocating (RV-300).
                         match hub.pending() {

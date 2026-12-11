@@ -2082,33 +2082,36 @@ fn a_marker_frame_too_long_for_the_message_size_is_an_invalid_budget() {
     assert!(matches!(plan(fit + 1), Err(StartError::InvalidBudget)));
 }
 
-/// MS-013 §5.6 End·ACK·EOF on the real logger: a marker stream that holds
-/// sent copies keeps them in the drain until the deadline, then the seal
-/// ends it with `End{Shutdown}` and its `unacked` count; once every copy is
-/// acknowledged the drain ends at once and the End counts nothing. After
-/// the End the stream is `Gone`.
+/// MS-013 §5.6 End·ACK·EOF on the real logger, at both sides of the
+/// boundary (REV-095 RV-379): once the shutdown drain waits for ACKs (the
+/// ring is empty after the stop request) the stream is still open and a
+/// valid ACK is taken. Then either the last ACK ends the drain at once —
+/// `End{Shutdown, 0, 0}` — or the deadline comes first and the seal ends
+/// the stream with the copy still out as `unacked`; that copy's late ACK is
+/// `Gone` and changes neither the End nor the hub's count.
 #[cfg(feature = "remote")]
 #[test]
 #[cfg_attr(miri, ignore)]
-fn shutdown_ends_a_marker_stream_with_the_end_and_its_counts() {
+fn the_shutdown_drain_takes_acks_until_the_end_and_refuses_them_after() {
     use crate::adapters::remote::{
         Ack, EndCause, Event, OverflowPolicy, RemoteError, Subscription, SubscriptionFilter,
     };
     let peer: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
-    /// The next event; waits for the network thread.
+    /// The next event; waits (bounded) for the network thread.
     fn next(s: &Subscription) -> Event {
         let begun = Instant::now();
         loop {
             if let Some(e) = s.next(std::task::Waker::noop()).unwrap() {
                 return e;
             }
-            assert!(begun.elapsed() < Duration::from_secs(10), "nothing came");
+            assert!(begun.elapsed() < BOUND, "nothing came");
             std::thread::sleep(Duration::from_millis(1));
         }
     }
-    for acknowledged in [false, true] {
+    for all_acknowledged in [true, false] {
         let logger = switched(true, None);
-        let hub = logger.shared.listener_hub.get().unwrap().clone();
+        let shared = std::sync::Arc::clone(&logger.shared);
+        let hub = shared.listener_hub.get().unwrap().clone();
         let stream = hub
             .subscribe(
                 peer,
@@ -2127,41 +2130,68 @@ fn shutdown_ends_a_marker_stream_with_the_end_and_its_counts() {
         assert!(matches!(next(&stream), Event::Marker { .. }), "initial");
         let blob = logger.channel::<[u8]>("blob").unwrap();
         let mut writer = logger.take_writer("control").unwrap();
+        let mut acks = Vec::new();
         for byte in [1u8, 2] {
             let begun = Instant::now();
             while writer.try_log(blob, &[byte; 4][..]).is_err() {
-                assert!(begun.elapsed() < Duration::from_secs(10), "ingress refused");
+                assert!(begun.elapsed() < BOUND, "ingress refused");
                 std::thread::yield_now();
             }
             let Event::Chunk(c) = next(&stream) else {
                 panic!("expected record {byte}");
             };
-            if acknowledged {
-                hub.ack_batch(
-                    vec![Ack {
-                        subscription: c.subscription,
-                        transfer: c.transfer,
-                        generation: c.generation,
-                        receipt: c.record.receipt,
-                    }],
-                    peer,
-                )
-                .unwrap();
-            }
+            acks.push(Ack {
+                subscription: c.subscription,
+                transfer: c.transfer,
+                generation: c.generation,
+                receipt: c.record.receipt,
+            });
         }
         drop(writer);
-        let _ = logger.shutdown(Duration::from_millis(500)).unwrap();
+        let closing = std::thread::spawn(move || logger.shutdown(LONG));
+        let begun = Instant::now();
+        while !shared.network_draining.load(Ordering::Acquire) {
+            assert!(begun.elapsed() < BOUND, "the drain never waited for ACKs");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // The shutdown started and the drain waits: the ACK window is open.
+        assert_eq!(stream.ended_by(), None, "open while the drain waits");
+        hub.ack_batch(vec![acks[0]], peer).unwrap(); // an ACK during the drain is taken
+        assert_eq!(stream.ended_by(), None, "one copy is still out");
+        if all_acknowledged {
+            hub.ack_batch(vec![acks[1]], peer).unwrap();
+        } else {
+            *shared.expire_at.lock().unwrap() = Some(Instant::now());
+        }
         let Event::End { end, .. } = next(&stream) else {
             panic!("expected the End");
         };
-        let unacked = if acknowledged { 0 } else { 2 };
+        let unacked = if all_acknowledged { 0 } else { 1 };
         assert_eq!(
             (end.cause, end.cut, end.unacked),
             (EndCause::Shutdown, 0, unacked)
         );
+        let counted = |hub: &crate::adapters::remote::RemoteHub| {
+            hub.counts()
+                .subscriptions
+                .iter()
+                .find(|e| e.0 == stream.id)
+                .map(|e| (e.2.acked.records, e.2.unacked.records))
+        };
+        let before = counted(&hub);
+        assert_eq!(before, Some((2 - unacked, unacked)));
+        if !all_acknowledged {
+            assert_eq!(
+                hub.ack_batch(vec![acks[1]], peer),
+                Err(RemoteError::Gone),
+                "after the End the window is closed"
+            );
+            assert_eq!(counted(&hub), before, "the late ACK changed no count");
+        }
         assert_eq!(
             stream.next(std::task::Waker::noop()).err(),
             Some(RemoteError::Gone)
         );
+        let _ = closing.join().unwrap().unwrap();
     }
 }

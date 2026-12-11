@@ -76,9 +76,12 @@ message SubscribeRequest {
   uint32 records = 6;
   uint64 bytes = 7;
   uint64 age_ms = 8;
-  // Switch markers, heartbeats and the End frame (MS-013 §5.6):
-  // 0 = off, 1 = preferred (none from a server without a switch),
-  // 2 = required (a server without one refuses with UNIMPLEMENTED).
+  // Switch markers, heartbeats and the End frame (MS-013 §5.6); a server
+  // without a switch gives none to preferred and refuses required with
+  // UNIMPLEMENTED. Codes (checked against both Rust copies):
+  // wire-code MARKERS_OFF = 0
+  // wire-code MARKERS_PREFERRED = 1
+  // wire-code MARKERS_REQUIRED = 2
   uint32 epoch_markers = 9;
 }
 message Frame {
@@ -95,10 +98,15 @@ message Frame {
   bool late = 11;
   uint64 gap_first = 12;
   uint64 gap_last = 13;
+  // Frame kinds; 3-5 only on a stream that asked for markers:
+  // wire-code KIND_HANDSHAKE = 0
+  // wire-code KIND_CHUNK = 1
+  // wire-code KIND_GAP = 2
+  // wire-code KIND_MARKER = 3
+  // wire-code KIND_HEARTBEAT = 4
+  // wire-code KIND_END = 5
   uint32 kind = 14;
   uint32 gap_reason = 15; // 1 = overflow of the bounded application queue
-  // Frame kinds: 0 = handshake, 1 = chunk, 2 = gap, and only on a stream
-  // that asked for markers: 3 = marker, 4 = heartbeat, 5 = end.
   bool epoch_markers = 16; // handshake: this stream gets markers
   EpochMarker marker = 17;
   StreamEnd end = 18;
@@ -112,7 +120,11 @@ message EpochMarker {
   bytes boundary = 4;
 }
 message StreamEnd {
-  // 1 = shutdown, 2 = marker overflow, 3 = window limit, 4 = lease expired.
+  // Reasons: shutdown, marker overflow, window limit, lease expired.
+  // wire-code END_SHUTDOWN = 1
+  // wire-code END_MARKER_OVERFLOW = 2
+  // wire-code END_LIMIT = 3
+  // wire-code END_LEASE = 4
   uint32 reason = 1;
   uint64 cut = 2;     // copies the server ended without sending
   uint64 unacked = 3; // copies sent but not acknowledged by then

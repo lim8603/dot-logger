@@ -1289,8 +1289,9 @@ fn a_shutdown_end_sends_the_waiting_marker_and_gaps_then_the_end() {
     assert_over(&idle);
 }
 
-/// A full window under `Disconnect` ends a marker stream with `Limit`; a
-/// lapsed lease with `Lease`. Each End has that stream's own counts.
+/// A full window under `Disconnect` ends a marker stream with `Limit`, the
+/// overflowing copy reported as its last gap; a lapsed lease ends with
+/// `Lease`. Each End has that stream's own counts.
 #[test]
 fn a_window_limit_and_a_lapsed_lease_end_with_their_own_reasons() {
     let (hub, _inbox, _b) = marker_hub(2, true);
@@ -1309,6 +1310,12 @@ fn a_window_limit_and_a_lapsed_lease_end_with_their_own_reasons() {
     item(&hub, 1, 7, &[1; 8]);
     let _sent = chunk(&lease);
     item(&hub, 2, 7, &[2; 8]); // strict: window of one is full
+    match event(&strict) {
+        Event::Gap { first, last, .. } => {
+            assert_eq!((first, last), (2, 2), "the copy over the limit")
+        }
+        _ => panic!("the overflowing copy is reported first (RV-380)"),
+    }
     let e = end(event(&strict));
     assert_eq!((e.cause, e.cut, e.unacked), (EndCause::Limit, 1, 0));
     assert_over(&strict);
@@ -1383,4 +1390,37 @@ fn a_marker_event_holds_the_packed_boundary_only() {
         }
         _ => panic!("expected a marker"),
     }
+}
+
+/// REV-095 RV-380: a forced end drops the waiting marker but still sends
+/// the gaps waiting — the marker's own and the one after it — before the
+/// End. Every transfer number the stream used is then a record sent, a gap
+/// frame or a count in the End, and the gap frames match the hub's `gap`.
+#[test]
+fn a_forced_end_still_reports_its_waiting_gaps_before_the_end() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let s = marker_sub(&hub, 1, Duration::from_secs(5));
+    let _ = marker(event(&s));
+    item(&hub, 1, 7, &[1; 8]); // queued
+    item(&hub, 2, 7, &[2; 8]); // window full: gap 2
+    take(&hub, 1, false, [3, 1]); // waits, closing gap 2
+    item(&hub, 3, 7, &[3; 8]); // gap 3, after the marker
+    take(&hub, 2, true, [4, 1]); // overflow: forced end
+    let mut gaps = Vec::new();
+    let e = loop {
+        match event(&s) {
+            Event::Gap { first, last, .. } => gaps.push((first, last)),
+            Event::End { end, .. } => break end,
+            _ => panic!("no marker or record after a forced end"),
+        }
+    };
+    assert_eq!(gaps, vec![(2, 2), (3, 3)]);
+    assert_eq!(
+        (e.cause, e.cut, e.unacked),
+        (EndCause::MarkerOverflow, 1, 0)
+    );
+    assert_over(&s);
+    let (_, c) = per(&hub.counts(), s.id);
+    assert_eq!(c.gap.records, 2, "the hub's gaps are the frames sent");
+    assert_eq!(c.cut.records, e.cut);
 }

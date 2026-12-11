@@ -232,6 +232,10 @@ pub(crate) struct Shared {
     /// (where `hold_network_exit` holds it).
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_at_exit: std::sync::Arc<AtomicBool>,
+    /// Test-only: the network thread emptied the ring after the stop
+    /// request and waits for ACKs (the shutdown drain, REV-095 RV-379).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) network_draining: std::sync::Arc<AtomicBool>,
     /// Test-only: the host's attempts to seal the network hub, and whether
     /// it is sealed (REV-094 RV-376).
     #[cfg(all(test, feature = "remote"))]
@@ -305,6 +309,8 @@ impl Shared {
             core_closed: AtomicBool::new(false),
             #[cfg(all(test, feature = "remote"))]
             network_at_exit: std::sync::Arc::new(AtomicBool::new(false)),
+            #[cfg(all(test, feature = "remote"))]
+            network_draining: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(all(test, feature = "remote"))]
             network_seal_tries: AtomicU64::new(0),
             #[cfg(all(test, feature = "remote"))]

@@ -151,6 +151,73 @@ fn the_worst_marker_frame_is_measured_and_bounds_every_real_one() {
     assert!(!marker_frames_fit(&l, usize::MAX));
 }
 
+/// REV-095 RV-378: Subscribe's encoder hands each frame to HTTP/2 alone,
+/// so its buffer never holds more than one encoded message. Three ready
+/// chunks and a marker at the smallest message size come out as four
+/// pieces, each within the limit; Tonic's default encoder would join them
+/// into one piece of more than two messages.
+#[test]
+// The stream items are `Result<Frame, Status>`, as Tonic takes them.
+#[allow(clippy::result_large_err)]
+fn the_subscribe_encoder_hands_each_ready_frame_on_alone() {
+    use std::task::{Context, Poll, Waker};
+    use tonic::codec::{Codec, EncodeBody, ProstCodec};
+    use tonic::codegen::{Body, tokio_stream};
+    let max = 2048;
+    let frames = || {
+        let mut v: Vec<Result<Frame, tonic::Status>> = (1..=3)
+            .map(|transfer| {
+                Ok(Frame {
+                    major: PROTOCOL_MAJOR,
+                    subscription: 1,
+                    transfer,
+                    record: Some(Record::default()),
+                    data: vec![7; 1024],
+                    kind: KIND_CHUNK,
+                    ..Frame::default()
+                })
+            })
+            .collect();
+        let boundary = vec![0xff; 166 * MARKER_ENTRY_BYTES];
+        v.push(Ok(Frame::marker(1, u64::MAX, true, u64::MAX, boundary)));
+        tokio_stream::iter(v)
+    };
+    fn pieces<E>(
+        encoder: E,
+        source: impl tokio_stream::Stream<Item = Result<Frame, tonic::Status>>,
+        max: usize,
+    ) -> Vec<usize>
+    where
+        E: tonic::codec::Encoder<Item = Frame, Error = tonic::Status>,
+    {
+        let body = EncodeBody::new_client(encoder, source, None, Some(max));
+        let mut body = std::pin::pin!(body);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut out = Vec::new();
+        loop {
+            match body.as_mut().poll_frame(&mut cx) {
+                Poll::Ready(Some(Ok(frame))) => {
+                    if let Ok(data) = frame.into_data() {
+                        out.push(data.len());
+                    }
+                }
+                Poll::Ready(None) => return out,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+    let ours = pieces(super::server::subscribe_encoder(max), frames(), max);
+    assert_eq!(ours.len(), 4, "{ours:?}");
+    assert!(ours.iter().all(|&n| n <= max), "{ours:?}");
+    let joined = pieces(
+        ProstCodec::<Frame, SubscribeRequest>::default().encoder(),
+        frames(),
+        max,
+    );
+    assert_eq!(joined.len(), 1, "the default joins them: {joined:?}");
+    assert!(joined[0] > 2 * max);
+}
+
 #[cfg(not(miri))]
 mod sockets {
     use super::*;

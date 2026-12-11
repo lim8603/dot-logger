@@ -105,6 +105,8 @@ jobs:
         run: python scripts/test_check_integration_surface.py
       - name: Self-test the soak drivers (REV-073)
         run: python scripts/test_soak_harness.py
+      - name: Self-test the protocol check (REV-095)
+        run: python scripts/test_check_remote_protocol.py
       - name: Check facade surface and recipes
         run: python scripts/check-integration-surface.py
 

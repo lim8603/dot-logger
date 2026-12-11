@@ -343,19 +343,15 @@ impl Service<http::Request<tonic::body::Body>> for RpcService {
         })
     }
 }
-/// Subscribe's codec (REV-095 RV-378): the default decoder, and an encoder
-/// that hands each frame to HTTP/2 as soon as it is encoded. Tonic's default
-/// encoder appends every ready frame to one buffer until 32 KiB; this one
-/// yields after each (threshold 0), and its buffer starts at one message.
-/// Per stream the frame being encoded, the encoding buffer and the piece
-/// HTTP/2 still holds fit `send_share` in `RemoteLimits::reservation`.
+/// Subscribe's codec (REV-095 RV-378): the default decoder and
+/// [`SubscribeEncoder`].
 struct SubscribeCodec {
     max: usize,
 }
 impl tonic::codec::Codec for SubscribeCodec {
     type Encode = wire::Frame;
     type Decode = wire::SubscribeRequest;
-    type Encoder = <tonic::codec::ProstCodec<wire::Frame, wire::SubscribeRequest> as tonic::codec::Codec>::Encoder;
+    type Encoder = SubscribeEncoder;
     type Decoder = <tonic::codec::ProstCodec<wire::Frame, wire::SubscribeRequest> as tonic::codec::Codec>::Decoder;
     fn encoder(&mut self) -> Self::Encoder {
         subscribe_encoder(self.max)
@@ -364,14 +360,39 @@ impl tonic::codec::Codec for SubscribeCodec {
         tonic::codec::ProstCodec::<wire::Frame, wire::SubscribeRequest>::default().decoder()
     }
 }
-/// The Subscribe encoder for messages of at most `max` bytes.
-pub(super) fn subscribe_encoder(
+/// Subscribe's encoder (REV-095 RV-378). Tonic's default joins every ready
+/// frame into one buffer of up to 32 KiB; this one hands each frame to
+/// HTTP/2 alone (yield threshold 0), and before writing a frame it reserves
+/// that frame's exact length, so the buffer never grows while prost writes
+/// (growth would double it and could move it, holding both blocks). The
+/// buffer then gets a new block only of one message (or the first block's
+/// size) while HTTP/2 still holds the piece before, or doubles in place of
+/// a block it alone holds. Per stream the frame being encoded, the buffer
+/// and that piece fit `send_share` in `RemoteLimits::reservation`; a test
+/// measures mixed frame sequences against it.
+pub(super) struct SubscribeEncoder {
     max: usize,
-) -> <tonic::codec::ProstCodec<wire::Frame, wire::SubscribeRequest> as tonic::codec::Codec>::Encoder
-{
-    tonic::codec::ProstCodec::<wire::Frame, wire::SubscribeRequest>::raw_encoder(
-        tonic::codec::BufferSettings::new(max, 0),
-    )
+}
+impl tonic::codec::Encoder for SubscribeEncoder {
+    type Item = wire::Frame;
+    type Error = Status;
+    fn encode(
+        &mut self,
+        item: Self::Item,
+        dst: &mut tonic::codec::EncodeBuf<'_>,
+    ) -> Result<(), Self::Error> {
+        use prost::Message;
+        dst.reserve(item.encoded_len());
+        item.encode(dst)
+            .map_err(|_| Status::internal("frame encoding"))
+    }
+    fn buffer_settings(&self) -> tonic::codec::BufferSettings {
+        tonic::codec::BufferSettings::new(self.max, 0)
+    }
+}
+/// The Subscribe encoder for messages of at most `max` bytes.
+pub(super) fn subscribe_encoder(max: usize) -> SubscribeEncoder {
+    SubscribeEncoder { max }
 }
 struct UnaryRpc {
     service: RpcService,

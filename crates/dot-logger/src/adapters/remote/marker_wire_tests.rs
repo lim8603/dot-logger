@@ -219,55 +219,17 @@ fn the_subscribe_encoder_hands_each_ready_frame_on_alone() {
 }
 
 /// The most bytes the Subscribe encoder path holds at once for messages of
-/// at most `max`: the frame being encoded (made when polled), the encoding
-/// buffer, and the piece before, which HTTP/2 may still hold (REV-095
-/// RV-378). Worst frames: markers with the most producers that fit, and
-/// chunks of the longest data, alternating.
+/// at most `max`, over `count` frames from `frame(i)` (each made when
+/// polled): the frame being encoded, the encoding buffer, and the piece
+/// before, which HTTP/2 may still hold (REV-095 RV-378).
 #[allow(clippy::result_large_err)]
-fn encoder_peak(max: usize) -> u64 {
+fn encoder_peak(max: usize, count: u64, frame: impl FnMut(u64) -> Frame) -> u64 {
     use std::task::{Context, Poll, Waker};
     use tonic::codec::EncodeBody;
     use tonic::codegen::{Body, Bytes, tokio_stream};
-    let limits = RemoteLimits {
-        message_bytes: max,
-        ..limits()
-    };
-    let producers = (0..100_000)
-        .take_while(|&p| marker_frames_fit(&limits, p))
-        .last()
-        .unwrap();
-    let data = limits.chunk_bytes();
-    let frame = move |i: u64| -> Result<Frame, tonic::Status> {
-        Ok(if i % 2 == 0 {
-            Frame::marker(
-                u64::MAX,
-                u64::MAX,
-                true,
-                u64::MAX,
-                vec![0xff; producers * MARKER_ENTRY_BYTES],
-            )
-        } else {
-            Frame {
-                major: PROTOCOL_MAJOR,
-                subscription: u64::MAX,
-                transfer: u64::MAX,
-                generation: u64::MAX,
-                record: Some(Record {
-                    session: vec![0xff; 16],
-                    schema: vec![0xff; 16],
-                    ..Record::default()
-                }),
-                total: u64::MAX,
-                offset: u64::MAX,
-                checksum: u32::MAX,
-                data: vec![7; data],
-                kind: KIND_CHUNK,
-                ..Frame::default()
-            }
-        })
-    };
+    let mut frame = frame;
     let (_, peak) = crate::test_alloc::peak_bytes(|| {
-        let source = tokio_stream::iter((0..12).map(frame));
+        let source = tokio_stream::iter((0..count).map(move |i| Ok::<_, tonic::Status>(frame(i))));
         let body = EncodeBody::new_client(
             super::server::subscribe_encoder(max),
             source,
@@ -276,7 +238,6 @@ fn encoder_peak(max: usize) -> u64 {
         );
         let mut body = std::pin::pin!(body);
         let mut cx = Context::from_waker(Waker::noop());
-        // HTTP/2 holds at most the piece before while it waits for window.
         let mut before: Option<Bytes> = None;
         loop {
             match body.as_mut().poll_frame(&mut cx) {
@@ -287,6 +248,8 @@ fn encoder_peak(max: usize) -> u64 {
                     }
                 }
                 Poll::Ready(None) => break,
+                // `tokio_stream::iter` yields every 32 items; poll again.
+                Poll::Pending => {}
                 other => panic!("{other:?}"),
             }
         }
@@ -294,16 +257,57 @@ fn encoder_peak(max: usize) -> u64 {
     });
     peak
 }
+/// Producers whose worst marker fits `max`.
+fn most_producers(max: usize) -> usize {
+    let limits = RemoteLimits {
+        message_bytes: max,
+        ..limits()
+    };
+    (0..100_000)
+        .take_while(|&p| marker_frames_fit(&limits, p))
+        .last()
+        .unwrap()
+}
+fn chunk_frame(transfer: u64, data: usize) -> Frame {
+    Frame {
+        major: PROTOCOL_MAJOR,
+        subscription: 1,
+        transfer,
+        generation: 1,
+        record: Some(Record {
+            session: vec![0xff; 16],
+            schema: vec![0xff; 16],
+            ..Record::default()
+        }),
+        checksum: u32::MAX,
+        data: vec![7; data],
+        kind: KIND_CHUNK,
+        ..Frame::default()
+    }
+}
+fn marker_frame(producers: usize, epoch: u64, enabled: bool, at_ns: u64) -> Frame {
+    // Exact capacity, as the hub's `packed` builds it.
+    let mut boundary = Vec::with_capacity(producers * MARKER_ENTRY_BYTES);
+    for p in 0..producers {
+        boundary.extend_from_slice(&(p as u32).to_le_bytes());
+        boundary.extend_from_slice(&1u64.to_le_bytes());
+    }
+    Frame::marker(1, epoch, enabled, at_ns, boundary)
+}
 
 /// REV-095 RV-378: at every message size the encoder path stays within the
 /// share each subscription reserves for sending (`send_share`, in
-/// `RemoteLimits::reservation`). Measured peaks are 3 to 5 times the
-/// message: the encoding buffer and the piece before can each have doubled.
+/// `RemoteLimits::reservation`): worst markers and chunks alternating, the
+/// reviewer's sequence at 2,115 B (it overran the share before the encoder
+/// reserved each frame's length), and mixed sequences of markers,
+/// heartbeats and chunks of any length.
 #[test]
 #[cfg_attr(miri, ignore)]
 fn the_encoder_path_stays_within_each_subscriptions_send_share() {
+    let share = |max: usize| super::types::send_share(max).unwrap() as u64;
     for max in [
         2048,
+        2115,
         2991,
         4096,
         32 * 1024,
@@ -311,17 +315,83 @@ fn the_encoder_path_stays_within_each_subscriptions_send_share() {
         MAX_CHUNK_BYTES + 1024,
         1024 * 1024,
     ] {
-        let peak = encoder_peak(max);
-        let share = super::types::send_share(max).unwrap();
+        let producers = most_producers(max);
+        let data = RemoteLimits {
+            message_bytes: max,
+            ..limits()
+        }
+        .chunk_bytes();
+        let worst = encoder_peak(max, 12, |i| {
+            if i % 2 == 0 {
+                Frame::marker(
+                    u64::MAX,
+                    u64::MAX,
+                    true,
+                    u64::MAX,
+                    vec![0xff; producers * MARKER_ENTRY_BYTES],
+                )
+            } else {
+                chunk_frame(u64::MAX, data)
+            }
+        });
         assert!(
-            peak <= share as u64,
-            "message {max}: peak {peak} > share {share}"
+            worst <= share(max),
+            "message {max}: peak {worst} > share {}",
+            share(max)
         );
-        assert!(
-            peak > 2 * max as u64,
-            "message {max}: the case is worst ({peak})"
-        );
+        // Mixed: a small generator, the same sequence on every run.
+        for seed in 1..=4u64 {
+            let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut next = move |bound: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % bound
+            };
+            let mut transfer = 0;
+            let peak = encoder_peak(max, 300, |i| {
+                if i == 0 {
+                    return Frame::handshake(1, true);
+                }
+                match next(4) {
+                    0 => marker_frame(producers, i, i % 2 == 0, i * 1_000_000_000),
+                    1 => Frame::heartbeat(1),
+                    _ => {
+                        transfer += 1;
+                        chunk_frame(transfer, next(data as u64 + 1) as usize)
+                    }
+                }
+            });
+            assert!(
+                peak <= share(max),
+                "message {max} seed {seed}: peak {peak} > share {}",
+                share(max)
+            );
+        }
     }
+    // The reviewer's sequence (REV-095 §6): 2,115 B, 172 producers.
+    let max = 2115;
+    let producers = most_producers(max);
+    assert_eq!(producers, 172);
+    let sequence = [
+        Frame::handshake(1, true),
+        marker_frame(producers, 0, true, 0),
+        chunk_frame(2, 1091),
+        marker_frame(producers, 3, false, 4_000_000_000),
+        marker_frame(producers, 4, true, 5_000_000_000),
+        Frame::heartbeat(1),
+        chunk_frame(7, 293),
+        Frame::heartbeat(1),
+        chunk_frame(9, 377),
+        chunk_frame(10, 1091),
+        marker_frame(producers, 10, true, 11_000_000_000),
+    ];
+    let peak = encoder_peak(max, sequence.len() as u64, |i| sequence[i as usize].clone());
+    assert!(
+        peak <= share(max),
+        "the reviewer's sequence: peak {peak} > share {}",
+        share(max)
+    );
 }
 
 #[cfg(not(miri))]

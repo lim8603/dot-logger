@@ -97,8 +97,11 @@ impl RemoteLimits {
 /// gRPC encoding buffer, and the piece before it that HTTP/2 may still hold
 /// while it waits for the peer's window. The Subscribe encoder hands on
 /// each frame alone, so each buffer holds one message (≤ M + 5 with gRPC's
-/// prefix), but a buffer that grows doubles: up to 2 (M + 5) each. Hence
-/// 5 M + 20; a test measures the encoder path against it.
+/// prefix). The encoder reserves each frame's length before writing it, so
+/// a buffer never doubles while prost writes; a new block is at most one
+/// message or the size of a block that once doubled in place, 2 (M + 5).
+/// Hence at most M + 2 (M + 5) + 2 (M + 5) = 5 M + 20; a test measures mixed
+/// frame sequences on the encoder path against it.
 pub(crate) fn send_share(message_bytes: usize) -> Option<usize> {
     message_bytes.checked_mul(5)?.checked_add(20)
 }

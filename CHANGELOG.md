@@ -149,7 +149,8 @@ version.
   logger's producers, measured with the real encoder, must fit
   `RemoteLimits::message_bytes` (otherwise `StartError::InvalidBudget`).
   Subscribe streams now hand each encoded frame to HTTP/2 on its own
-  instead of joining ready frames into one buffer of up to 32 KiB, and
+  instead of joining ready frames into one buffer of up to 32 KiB,
+  reserving each frame's length before writing it, and
   `RemoteLimits::reservation()` counts each subscription's sending as five
   messages plus 20 bytes (was two): the frame being encoded, the encoding
   buffer and the piece HTTP/2 still holds, each buffer able to double. The

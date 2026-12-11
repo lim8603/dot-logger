@@ -1,4 +1,30 @@
 //! Internal checked-in protocol; both copies are checked against logger.proto.
+/// `Frame.kind` (logger.proto). Kinds 3-5 go only to a stream that asked
+/// for markers (MS-013 §5.6).
+pub(crate) const KIND_HANDSHAKE: u32 = 0;
+pub(crate) const KIND_CHUNK: u32 = 1;
+pub(crate) const KIND_GAP: u32 = 2;
+#[allow(dead_code)] // The client reads markers in TASK-052 S4.
+pub(crate) const KIND_MARKER: u32 = 3;
+#[allow(dead_code)] // The client reads markers in TASK-052 S4.
+pub(crate) const KIND_HEARTBEAT: u32 = 4;
+#[allow(dead_code)] // The client reads markers in TASK-052 S4.
+pub(crate) const KIND_END: u32 = 5;
+/// `SubscribeRequest.epoch_markers`.
+pub(crate) const MARKERS_OFF: u32 = 0;
+#[allow(dead_code)] // The client reads markers in TASK-052 S4.
+pub(crate) const MARKERS_PREFERRED: u32 = 1;
+#[allow(dead_code)] // The client reads markers in TASK-052 S4.
+pub(crate) const MARKERS_REQUIRED: u32 = 2;
+/// `StreamEnd.reason`.
+#[allow(dead_code)] // The client reads markers in TASK-052 S4.
+pub(crate) const END_SHUTDOWN: u32 = 1;
+#[allow(dead_code)] // The client reads markers in TASK-052 S4.
+pub(crate) const END_MARKER_OVERFLOW: u32 = 2;
+#[allow(dead_code)] // The client reads markers in TASK-052 S4.
+pub(crate) const END_LIMIT: u32 = 3;
+#[allow(dead_code)] // The client reads markers in TASK-052 S4.
+pub(crate) const END_LEASE: u32 = 4;
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub(crate) struct Source {
     #[prost(sint64, tag = "1")]
@@ -141,6 +167,8 @@ pub(crate) struct SubscribeRequest {
     pub bytes: u64,
     #[prost(uint64, tag = "8")]
     pub age_ms: u64,
+    #[prost(uint32, tag = "9")]
+    pub epoch_markers: u32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub(crate) struct Frame {
@@ -174,6 +202,33 @@ pub(crate) struct Frame {
     pub kind: u32,
     #[prost(uint32, tag = "15")]
     pub gap_reason: u32,
+    #[prost(bool, tag = "16")]
+    pub epoch_markers: bool,
+    #[prost(message, optional, tag = "17")]
+    pub marker: Option<EpochMarker>,
+    #[prost(message, optional, tag = "18")]
+    pub end: Option<StreamEnd>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub(crate) struct EpochMarker {
+    #[prost(uint64, tag = "1")]
+    pub epoch: u64,
+    #[prost(bool, tag = "2")]
+    pub enabled: bool,
+    #[prost(uint64, tag = "3")]
+    pub at_ns: u64,
+    /// Per producer: LE `u32` producer id, then LE `u64` boundary.
+    #[prost(bytes = "vec", tag = "4")]
+    pub boundary: Vec<u8>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub(crate) struct StreamEnd {
+    #[prost(uint32, tag = "1")]
+    pub reason: u32,
+    #[prost(uint64, tag = "2")]
+    pub cut: u64,
+    #[prost(uint64, tag = "3")]
+    pub unacked: u64,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub(crate) struct AckRequest {

@@ -30,6 +30,8 @@ pub(crate) struct Shared {
     subs: Mutex<Registry>,
     pub commands: mpsc::Sender<Command>,
     pub command_permits: Arc<Semaphore>,
+    /// The hub has a transmit switch: it can give streams markers.
+    switch: bool,
     /// L2/L3 accounting; taken before the registry and any subscription
     /// state (lock order ledger → registry → state).
     ledger: Mutex<Ledger>,
@@ -72,12 +74,54 @@ impl MarkerValues {
         self.at_ns = other.at_ns;
         self.boundary.copy_from_slice(&other.boundary);
     }
+    /// The boundary in its wire form (MS-013 §5.6 표시 표현): per producer
+    /// `p`, little-endian `u32` `p` then little-endian `u64` boundary. This is
+    /// the only copy a marker event holds (REV-093 follow-up ①).
+    fn packed(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.boundary.len() * MARKER_ENTRY_BYTES);
+        for (producer, next) in self.boundary.iter().enumerate() {
+            out.extend_from_slice(&u32::try_from(producer).unwrap_or(u32::MAX).to_le_bytes());
+            out.extend_from_slice(&next.to_le_bytes());
+        }
+        out
+    }
 }
-/// Why the hub ended a subscription itself (kept for the End frame, S3).
+/// Wire bytes of one producer's boundary in a marker.
+pub(crate) const MARKER_ENTRY_BYTES: usize = 12;
+/// Test-only: a packed boundary back to one value per producer, checking
+/// that the entries carry producer IDs 0, 1, … in order.
+#[cfg(test)]
+pub(crate) fn unpack_boundary(packed: &[u8]) -> Vec<u64> {
+    assert_eq!(packed.len() % MARKER_ENTRY_BYTES, 0, "whole entries");
+    packed
+        .chunks_exact(MARKER_ENTRY_BYTES)
+        .enumerate()
+        .map(|(p, e)| {
+            let id = u32::from_le_bytes(e[..4].try_into().unwrap_or_default());
+            assert_eq!(id as usize, p, "producer IDs in order");
+            u64::from_le_bytes(e[4..].try_into().unwrap_or_default())
+        })
+        .collect()
+}
+/// Why a stream ended (the End frame's reason, MS-013 §5.6).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EndCause {
+    /// Logger shutdown, hub close or seal: the normal end.
+    Shutdown,
     /// A second marker came before the first was sent (MS-013 §5.6).
     MarkerOverflow,
+    /// The window overflowed under `OverflowPolicy::Disconnect`.
+    Limit,
+    /// A queued or sent copy's lease ran out.
+    Lease,
+}
+/// A stream's end as the hub counted it, right after ending it (MS-013
+/// §5.6 End 수치): copies never sent and copies sent but not acknowledged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct EndValues {
+    pub cause: EndCause,
+    pub cut: u64,
+    pub unacked: u64,
 }
 /// A subscription's one control place (MS-013 §5.6 「구독 큐 순서」),
 /// built at subscribe: a marker waits here, outside the ACK window.
@@ -224,8 +268,10 @@ struct SubState {
     marker: Option<MarkerPlace>,
     /// When the stream last got an event (heartbeat timing, H3).
     last_event: Instant,
-    /// Set when the hub ended the stream itself.
-    ended_by: Option<EndCause>,
+    /// How the stream ended, counted once at its end.
+    end: Option<EndValues>,
+    /// A marker stream's End event was given out.
+    end_sent: bool,
 }
 /// One copy to queue on a subscription.
 struct Queued<'a> {
@@ -248,17 +294,23 @@ pub(crate) enum Event {
         first: u64,
         last: u64,
     },
-    /// A transmit switch marker (MS-013 §5.6); wire frame in stage S3.
-    // The wire (S3) reads the fields; stage S2 tests read them now.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// A transmit switch marker (MS-013 §5.6). `boundary` is already in its
+    /// wire form ([`MARKER_ENTRY_BYTES`] per producer).
     Marker {
         subscription: u64,
-        values: MarkerValues,
+        epoch: u64,
+        enabled: bool,
+        at_ns: u64,
+        boundary: Vec<u8>,
     },
-    /// Nothing to send for half the stream's age (H3); wire frame in S3.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Nothing to send for half the stream's age (H3).
     Heartbeat {
         subscription: u64,
+    },
+    /// A marker stream's last event: after it the stream ends (EOF).
+    End {
+        subscription: u64,
+        end: EndValues,
     },
 }
 impl Subscription {
@@ -270,13 +322,14 @@ impl Subscription {
             return;
         };
         if let Ok(mut s) = self.state.lock() {
-            self.end(&mut s, &mut ledger);
+            self.end(&mut s, &mut ledger, EndCause::Shutdown);
         }
         ledger.publish(&self.shared.published);
     }
     /// End this stream: queued and partly sent copies are `cut`, sent ones
-    /// awaiting ACK are `unacked`. Once only, under the ledger lock.
-    fn end(&self, s: &mut SubState, ledger: &mut Ledger) {
+    /// awaiting ACK are `unacked`. Once only, under the ledger lock; the
+    /// first end's cause and counts are kept for the End frame.
+    fn end(&self, s: &mut SubState, ledger: &mut Ledger, cause: EndCause) {
         s.closed = true;
         for t in s.records.drain(..) {
             let _ = t
@@ -291,6 +344,14 @@ impl Subscription {
         if !self.ended.swap(true, Ordering::AcqRel) {
             ledger.end(self.slot);
         }
+        if s.end.is_none() {
+            let (cut, unacked) = ledger.end_counts(self.slot);
+            s.end = Some(EndValues {
+                cause,
+                cut,
+                unacked,
+            });
+        }
         if let Some(w) = s.waker.take() {
             w.wake();
         }
@@ -299,7 +360,7 @@ impl Subscription {
         if s.records.iter().any(|t| now >= t.expires) {
             // A lapsed lease ends the stream now with Gone, as `close`
             // does, not at a later record's timer (REV-071 RV-178).
-            self.end(s, ledger);
+            self.end(s, ledger, EndCause::Lease);
             return;
         }
         // Copies dropped by `discard_generations` leave the queue here.
@@ -315,8 +376,23 @@ impl Subscription {
         });
         s.used = s.records.iter().map(|t| t.chunk.data.len()).sum();
     }
+    #[cfg(test)]
     pub fn next(&self, waker: &Waker) -> Result<Option<Event>, RemoteError> {
-        self.next_with(waker, None)
+        self.next_with(waker, None, &mut None)
+    }
+    /// [`next`](Self::next) for the server's stream: with no event, `due`
+    /// is when a marker stream's heartbeat is due (its timer), else `None`.
+    /// One locked section, so the time matches the state just judged.
+    pub(crate) fn next_due(
+        &self,
+        waker: &Waker,
+        due: &mut Option<Instant>,
+    ) -> Result<Option<Event>, RemoteError> {
+        self.next_with(waker, None, due)
+    }
+    /// Whether this stream gets markers, heartbeats and the End event.
+    pub(crate) fn markers(&self) -> bool {
+        self.markers
     }
     /// [`next`](Self::next) judged at `now`: tests give the time, so a late
     /// scheduler cannot change a heartbeat's outcome (REV-093 RV-370).
@@ -326,22 +402,60 @@ impl Subscription {
         waker: &Waker,
         now: Instant,
     ) -> Result<Option<Event>, RemoteError> {
-        self.next_with(waker, Some(now))
+        self.next_with(waker, Some(now), &mut None)
     }
     /// `now: None` reads the clock only once both locks are held, so a
     /// lease that ran out while waiting for them is seen as lapsed: its copy
     /// is `cut`, never sent (REV-093 RV-372).
-    fn next_with(&self, waker: &Waker, now: Option<Instant>) -> Result<Option<Event>, RemoteError> {
+    ///
+    /// A marker stream that ended gives one `End` event, then `Gone`
+    /// (MS-013 §5.6 End·ACK·EOF 순서). A forced end (`MarkerOverflow`,
+    /// window limit, lease) gives it at once; a normal end (shutdown) first
+    /// sends the marker and gap still waiting — its copies were already
+    /// cut or settled by the end, so nothing else follows them.
+    fn next_with(
+        &self,
+        waker: &Waker,
+        now: Option<Instant>,
+        due: &mut Option<Instant>,
+    ) -> Result<Option<Event>, RemoteError> {
+        *due = None;
         let span = profiling::span(Section::ServerChunk);
         let mut ledger = self.shared.ledger()?;
         let mut s = self.state.lock().map_err(|_| RemoteError::Transport)?;
         let now = now.unwrap_or_else(Instant::now);
         self.expire(&mut s, &mut ledger, now);
-        if s.closed || self.shared.closed.load(Ordering::Acquire) {
-            drop(s);
-            ledger.publish(&self.shared.published);
-            span.cancel();
-            return Err(RemoteError::Gone);
+        let hub_closed = self.shared.closed.load(Ordering::Acquire);
+        if self.markers && hub_closed && !s.closed {
+            // The hub closed before its `try_close` reached this stream:
+            // end it here, so the End carries counts taken at its end.
+            self.end(&mut s, &mut ledger, EndCause::Shutdown);
+        }
+        if s.closed || hub_closed {
+            let end = s.end.filter(|_| self.markers && !s.end_sent);
+            let waiting = s.marker.as_ref().is_some_and(|m| m.pending) || s.gap.is_some();
+            match end {
+                Some(end) if end.cause == EndCause::Shutdown && waiting => {
+                    // Below: the waiting marker or gap; the End comes next.
+                    ledger.publish(&self.shared.published);
+                }
+                Some(end) => {
+                    s.end_sent = true;
+                    drop(s);
+                    ledger.publish(&self.shared.published);
+                    span.cancel();
+                    return Ok(Some(Event::End {
+                        subscription: self.id,
+                        end,
+                    }));
+                }
+                None => {
+                    drop(s);
+                    ledger.publish(&self.shared.published);
+                    span.cancel();
+                    return Err(RemoteError::Gone);
+                }
+            }
         }
         // Transfers queued after a waiting marker wait for it.
         let before = s.marker.as_ref().filter(|m| m.pending).map(|m| m.after);
@@ -400,7 +514,10 @@ impl Subscription {
             m.pending = false;
             return Ok(Some(Event::Marker {
                 subscription: self.id,
-                values: m.values.clone(),
+                epoch: m.values.epoch,
+                enabled: m.values.enabled,
+                at_ns: m.values.at_ns,
+                boundary: m.values.packed(),
             }));
         }
         if let Some((first, last)) = s.gap.take() {
@@ -420,26 +537,28 @@ impl Subscription {
             }));
         }
         s.waker = Some(waker.clone());
+        if s.marker.is_some() {
+            *due = s.last_event.checked_add(self.age / 2);
+        }
         Ok(None)
     }
-    /// When the next heartbeat is due for a marker stream (the server's
-    /// wake-up, S3); `None` for other streams. Like every state access it
-    /// takes the ledger first: the host's seal holds the ledger and then
-    /// locks each state, so no thread may hold a state without the ledger
-    /// (REV-093 RV-369).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// When the next heartbeat is due for a marker stream; `None` for other
+    /// streams. Like every state access it takes the ledger first: the
+    /// host's seal holds the ledger and then locks each state, so no thread
+    /// may hold a state without the ledger (REV-093 RV-369).
+    #[cfg(test)]
     pub(crate) fn heartbeat_at(&self) -> Option<Instant> {
         let _ledger = self.shared.ledger().ok()?;
         let s = self.state.lock().ok()?;
         s.marker.as_ref()?;
         s.last_event.checked_add(self.age / 2)
     }
-    /// Why the hub ended this stream itself, if it did (the End frame, S3).
+    /// Why this stream ended, if it did (the End frame's reason).
     /// Ledger first, as [`heartbeat_at`](Self::heartbeat_at).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn ended_by(&self) -> Option<EndCause> {
         let _ledger = self.shared.ledger().ok()?;
-        self.state.lock().ok()?.ended_by
+        self.state.lock().ok()?.end.map(|e| e.cause)
     }
     /// Queue a marker in the stream's control place (MS-013 §5.6). The place
     /// is free once the previous marker was sent; a marker arriving before
@@ -453,8 +572,7 @@ impl Subscription {
             return;
         };
         if place.pending {
-            s.ended_by = Some(EndCause::MarkerOverflow);
-            self.end(s, ledger);
+            self.end(s, ledger, EndCause::MarkerOverflow);
             return;
         }
         place.pending = true;
@@ -553,6 +671,10 @@ impl RemoteHub {
             .checked_add(size_of::<MarkerPlace>())?;
         limits.subscriptions.checked_add(1)?.checked_mul(each)
     }
+    /// The hub has a transmit switch, so a stream can ask for markers.
+    pub(crate) fn has_switch(&self) -> bool {
+        self.shared.switch
+    }
     /// External bytes `accounting` reserves beyond `limits.reservation()`.
     pub(crate) fn ledger_bytes(limits: &RemoteLimits) -> Result<usize, RemoteError> {
         ledger::ledger_bytes(limits.subscriptions).ok_or(RemoteError::Limit)
@@ -590,6 +712,7 @@ impl RemoteHub {
             }),
             commands,
             command_permits: permits,
+            switch: markers.is_some(),
             _reservation: reservation,
         });
         if let Ok(mut ledger) = shared.ledger.lock() {
@@ -689,7 +812,8 @@ impl RemoteHub {
                 last_mono: None,
                 marker,
                 last_event: Instant::now(),
-                ended_by: None,
+                end: None,
+                end_sent: false,
             }),
         });
         r.slots.push((id, Arc::downgrade(&sub)));
@@ -764,7 +888,7 @@ impl RemoteHub {
                 }
                 OverflowPolicy::Disconnect => {
                     status.store(2, Ordering::Release);
-                    sub.end(s, ledger);
+                    sub.end(s, ledger, EndCause::Limit);
                 }
             }
         } else {
@@ -1040,7 +1164,7 @@ impl RemoteHub {
     fn end_all(&self, registry: &Registry, ledger: &mut Ledger) {
         for sub in registry.slots.iter().filter_map(|(_, s)| s.upgrade()) {
             if let Ok(mut s) = sub.state.lock() {
-                sub.end(&mut s, ledger);
+                sub.end(&mut s, ledger, EndCause::Shutdown);
             } else {
                 sub.ended.store(true, Ordering::Release);
             }

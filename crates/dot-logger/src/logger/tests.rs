@@ -1918,12 +1918,18 @@ fn a_switch_marker_reaches_a_marker_stream_in_its_place() {
         let begun = Instant::now();
         loop {
             match s.next(std::task::Waker::noop()).unwrap() {
-                Some(Event::Marker { values, .. }) => {
+                Some(Event::Marker {
+                    epoch,
+                    enabled,
+                    at_ns,
+                    boundary,
+                    ..
+                }) => {
                     return Ok((
-                        values.epoch,
-                        values.enabled,
-                        values.at_ns,
-                        values.boundary.to_vec(),
+                        epoch,
+                        enabled,
+                        at_ns,
+                        crate::adapters::remote::unpack_boundary(&boundary),
                     ));
                 }
                 Some(Event::Chunk(c)) => return Err(c.data[0]),
@@ -2022,4 +2028,140 @@ fn a_switch_marker_reaches_a_marker_stream_in_its_place() {
     drop(writer);
     drop((stream, late));
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+// ---- TASK-052 S3 (MS-013 §5.6): the marker stream's wire on the facade.
+
+/// MS-013 §5.6 인코딩 상한: at start the worst marker frame for the
+/// logger's producers must fit one `message_bytes`. At the smallest
+/// message the largest producer count that fits starts; one more writer is
+/// `InvalidBudget` before anything runs.
+#[cfg(feature = "remote")]
+#[test]
+fn a_marker_frame_too_long_for_the_message_size_is_an_invalid_budget() {
+    use super::{NetworkOutput, StartError};
+    use crate::adapters::remote::{RemoteLimits, ServerConfig, marker_frames_fit};
+    let limits = RemoteLimits {
+        connections: 4,
+        subscriptions: 4,
+        commands: 4,
+        message_bytes: 2048,
+        record_bytes: 64,
+        subscription_records: 4,
+        subscription_bytes: 4096,
+        max_age: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(1),
+    };
+    let fit = (1..1000)
+        .take_while(|&p| marker_frames_fit(&limits, p))
+        .last()
+        .unwrap();
+    let plan = |writers: usize| {
+        let mut builder = Logger::builder()
+            .budget(
+                Budget::new()
+                    .memory_bytes(256 * MIB)
+                    .drop_deadline(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(4, 64)),
+            )
+            .network_output(
+                "n",
+                NetworkOutput::new(ServerConfig {
+                    enabled: true,
+                    ..Default::default()
+                })
+                .limits(limits.clone()),
+            )
+            .channel::<[u8]>("blob");
+        for w in 0..writers {
+            builder = builder.writer(&format!("w{w}"));
+        }
+        builder.plan()
+    };
+    assert!(plan(fit).is_ok(), "{fit} producers fit");
+    assert!(matches!(plan(fit + 1), Err(StartError::InvalidBudget)));
+}
+
+/// MS-013 §5.6 End·ACK·EOF on the real logger: a marker stream that holds
+/// sent copies keeps them in the drain until the deadline, then the seal
+/// ends it with `End{Shutdown}` and its `unacked` count; once every copy is
+/// acknowledged the drain ends at once and the End counts nothing. After
+/// the End the stream is `Gone`.
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn shutdown_ends_a_marker_stream_with_the_end_and_its_counts() {
+    use crate::adapters::remote::{
+        Ack, EndCause, Event, OverflowPolicy, RemoteError, Subscription, SubscriptionFilter,
+    };
+    let peer: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    /// The next event; waits for the network thread.
+    fn next(s: &Subscription) -> Event {
+        let begun = Instant::now();
+        loop {
+            if let Some(e) = s.next(std::task::Waker::noop()).unwrap() {
+                return e;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(10), "nothing came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    for acknowledged in [false, true] {
+        let logger = switched(true, None);
+        let hub = logger.shared.listener_hub.get().unwrap().clone();
+        let stream = hub
+            .subscribe(
+                peer,
+                SubscriptionFilter {
+                    channel: None,
+                    minimum_level: crate::capture::Level::Trace,
+                    originals: true,
+                    overflow: OverflowPolicy::Gap,
+                },
+                16,
+                4096,
+                Duration::from_secs(10),
+                true,
+            )
+            .unwrap();
+        assert!(matches!(next(&stream), Event::Marker { .. }), "initial");
+        let blob = logger.channel::<[u8]>("blob").unwrap();
+        let mut writer = logger.take_writer("control").unwrap();
+        for byte in [1u8, 2] {
+            let begun = Instant::now();
+            while writer.try_log(blob, &[byte; 4][..]).is_err() {
+                assert!(begun.elapsed() < Duration::from_secs(10), "ingress refused");
+                std::thread::yield_now();
+            }
+            let Event::Chunk(c) = next(&stream) else {
+                panic!("expected record {byte}");
+            };
+            if acknowledged {
+                hub.ack_batch(
+                    vec![Ack {
+                        subscription: c.subscription,
+                        transfer: c.transfer,
+                        generation: c.generation,
+                        receipt: c.record.receipt,
+                    }],
+                    peer,
+                )
+                .unwrap();
+            }
+        }
+        drop(writer);
+        let _ = logger.shutdown(Duration::from_millis(500)).unwrap();
+        let Event::End { end, .. } = next(&stream) else {
+            panic!("expected the End");
+        };
+        let unacked = if acknowledged { 0 } else { 2 };
+        assert_eq!(
+            (end.cause, end.cut, end.unacked),
+            (EndCause::Shutdown, 0, unacked)
+        );
+        assert_eq!(
+            stream.next(std::task::Waker::noop()).err(),
+            Some(RemoteError::Gone)
+        );
+    }
 }

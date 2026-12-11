@@ -883,15 +883,13 @@ fn marker(e: Event) -> (u64, bool, u64, Vec<u64>) {
     match e {
         Event::Marker {
             subscription,
-            values,
+            epoch,
+            enabled,
+            at_ns,
+            boundary,
         } => {
             assert_ne!(subscription, 0, "a stream's own ID");
-            (
-                values.epoch,
-                values.enabled,
-                values.at_ns,
-                values.boundary.to_vec(),
-            )
+            (epoch, enabled, at_ns, unpack_boundary(&boundary))
         }
         _ => panic!("expected a marker"),
     }
@@ -997,6 +995,10 @@ fn a_second_marker_before_the_first_was_sent_ends_the_stream() {
     assert_eq!(marker(event(&quick)).0, 1);
     take(&hub, 2, true, [2, 1]);
     assert_eq!(slow.ended_by(), Some(EndCause::MarkerOverflow));
+    assert!(
+        matches!(event(&slow), Event::End { .. }),
+        "End, then Gone (S3)"
+    );
     assert_eq!(slow.next(&waker()).err(), Some(RemoteError::Gone));
     assert_eq!(quick.ended_by(), None);
     assert_eq!(marker(event(&quick)).0, 2);
@@ -1175,4 +1177,210 @@ fn taking_a_marker_allocates_nothing_and_its_places_are_reserved() {
     let extra = RemoteHub::marker_bytes(&limits(2), P).unwrap();
     assert_eq!(b.used_bytes(), plain.used_bytes() + extra);
     drop(without);
+}
+
+// ------------------------------------------- TASK-052 S3: the End event
+
+/// The End event of a marker stream that ended, or a panic.
+fn end(e: Event) -> super::hub::EndValues {
+    match e {
+        Event::End { subscription, end } => {
+            assert_ne!(subscription, 0, "a stream's own ID");
+            end
+        }
+        _ => panic!("expected the End event"),
+    }
+}
+/// After its End a stream gives `Gone`, never a second End.
+fn assert_over(s: &Subscription) {
+    assert_eq!(s.next(&waker()).err(), Some(RemoteError::Gone));
+    assert_eq!(s.next(&waker()).err(), Some(RemoteError::Gone));
+}
+
+/// MS-013 §5.6 End 수치: the End carries the hub's counts for the stream
+/// right after its end — `cut` (queued, never sent) and `unacked` (sent,
+/// not acknowledged) — the same numbers the ledger publishes for it. A
+/// forced end (`MarkerOverflow`) gives it at once; then `Gone`.
+#[test]
+fn a_forced_end_carries_the_streams_own_cut_and_unacked() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let s = marker_sub(&hub, 4, Duration::from_secs(5));
+    let _ = marker(event(&s));
+    item(&hub, 1, 7, &[1; 8]);
+    item(&hub, 2, 7, &[2; 8]);
+    item(&hub, 3, 7, &[3; 8]);
+    let acked = chunk(&s);
+    ack(&hub, &acked).unwrap();
+    let _sent = chunk(&s); // record 2: sent, never acknowledged
+    take(&hub, 1, false, [4, 1]);
+    take(&hub, 2, true, [4, 1]); // before the first was sent
+    let e = end(event(&s));
+    assert_eq!(e.cause, EndCause::MarkerOverflow);
+    assert_eq!((e.cut, e.unacked), (1, 1), "record 3 cut, record 2 unacked");
+    let (ended, c) = per(&hub.counts(), s.id);
+    assert!(ended);
+    assert_eq!((c.cut.records, c.unacked.records), (e.cut, e.unacked));
+    assert_over(&s);
+}
+
+/// REV-093 follow-up ②: the End's place when the initial marker was not
+/// yet sent and when it was. A forced end never sends the marker left in
+/// the place: the stream's events stop at the End.
+#[test]
+fn a_marker_overflow_before_and_after_the_initial_marker_ends_with_one_end() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    // The initial marker still waits: the next marker overflows the place.
+    let unsent = marker_sub(&hub, 4, Duration::from_secs(5));
+    take(&hub, 1, false, [1, 1]);
+    let e = end(event(&unsent));
+    assert_eq!(
+        (e.cause, e.cut, e.unacked),
+        (EndCause::MarkerOverflow, 0, 0),
+        "End is the first event: no marker before it"
+    );
+    assert_over(&unsent);
+    // The initial marker went out; the next one waits, a third overflows.
+    let sent = marker_sub(&hub, 4, Duration::from_secs(5));
+    assert_eq!(marker(event(&sent)).0, 1, "starts from the ring position");
+    take(&hub, 2, true, [1, 1]);
+    take(&hub, 3, false, [1, 1]);
+    let e = end(event(&sent));
+    assert_eq!(e.cause, EndCause::MarkerOverflow, "epoch 2 is never sent");
+    assert_over(&sent);
+}
+
+/// A normal end (seal at shutdown) first sends the marker and the gaps
+/// still waiting, in their order, then the End: nothing the stream had
+/// placed before the end is lost. With nothing waiting the End is next.
+#[test]
+fn a_shutdown_end_sends_the_waiting_marker_and_gaps_then_the_end() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let narrow = marker_sub(&hub, 1, Duration::from_secs(5));
+    let idle = marker_sub(&hub, 4, Duration::from_secs(5));
+    let _ = (marker(event(&narrow)), marker(event(&idle)));
+    item(&hub, 1, 7, &[1; 8]);
+    item(&hub, 2, 7, &[2; 8]); // overflows: gap 2
+    take(&hub, 1, false, [3, 1]);
+    item(&hub, 3, 7, &[3; 8]); // overflows after the marker: gap 3
+    let c = chunk(&idle);
+    ack(&hub, &c).unwrap();
+    let c = chunk(&idle);
+    ack(&hub, &c).unwrap();
+    let _ = marker(event(&idle));
+    let c = chunk(&idle);
+    ack(&hub, &c).unwrap();
+    assert!(hub.try_seal(Volume::default()));
+    // narrow: record 1 queued is cut by the end; then gap 2, the marker,
+    // gap 3, and the End.
+    match event(&narrow) {
+        Event::Gap { first, last, .. } => assert_eq!((first, last), (2, 2)),
+        _ => panic!("the marker's gap first"),
+    }
+    assert_eq!(marker(event(&narrow)).0, 1);
+    match event(&narrow) {
+        Event::Gap { first, last, .. } => assert_eq!((first, last), (3, 3)),
+        _ => panic!("the gap after the marker"),
+    }
+    let e = end(event(&narrow));
+    assert_eq!((e.cause, e.cut, e.unacked), (EndCause::Shutdown, 1, 0));
+    assert_over(&narrow);
+    let e = end(event(&idle));
+    assert_eq!((e.cause, e.cut, e.unacked), (EndCause::Shutdown, 0, 0));
+    assert_over(&idle);
+}
+
+/// A full window under `Disconnect` ends a marker stream with `Limit`; a
+/// lapsed lease with `Lease`. Each End has that stream's own counts.
+#[test]
+fn a_window_limit_and_a_lapsed_lease_end_with_their_own_reasons() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let strict = hub
+        .subscribe(
+            peer(),
+            filter(None, OverflowPolicy::Disconnect),
+            1,
+            1024,
+            Duration::from_secs(5),
+            true,
+        )
+        .unwrap();
+    let lease = marker_sub(&hub, 4, Duration::from_secs(5));
+    let _ = (marker(event(&strict)), marker(event(&lease)));
+    item(&hub, 1, 7, &[1; 8]);
+    let _sent = chunk(&lease);
+    item(&hub, 2, 7, &[2; 8]); // strict: window of one is full
+    let e = end(event(&strict));
+    assert_eq!((e.cause, e.cut, e.unacked), (EndCause::Limit, 1, 0));
+    assert_over(&strict);
+    let later = Instant::now() + Duration::from_secs(60);
+    match lease.next_at(&waker(), later).unwrap() {
+        Some(Event::End { end, .. }) => {
+            assert_eq!((end.cause, end.cut, end.unacked), (EndCause::Lease, 1, 1));
+        }
+        _ => panic!("expected the lease's End"),
+    }
+    assert_over(&lease);
+}
+
+/// The hub closed (admission off) before `try_close` could end a marker
+/// stream: the stream ends itself with `Shutdown` at its next call, so its
+/// End still has counts taken at its end. A plain stream gets `Gone`.
+#[test]
+fn a_closed_hub_ends_a_marker_stream_at_its_next_call() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let s = marker_sub(&hub, 4, Duration::from_secs(5));
+    let plain = sub(&hub, None, 4, 1024);
+    let _ = marker(event(&s));
+    item(&hub, 1, 7, &[1; 8]);
+    let _sent = chunk(&s);
+    item(&hub, 2, 7, &[2; 8]);
+    hub.shared
+        .closed
+        .store(true, std::sync::atomic::Ordering::Release);
+    let e = end(event(&s));
+    assert_eq!((e.cause, e.cut, e.unacked), (EndCause::Shutdown, 1, 1));
+    let (ended, c) = per(&hub.counts(), s.id);
+    assert!(ended);
+    assert_eq!((c.cut.records, c.unacked.records), (1, 1));
+    assert_over(&s);
+    assert_eq!(plain.next(&waker()).err(), Some(RemoteError::Gone));
+}
+
+/// The server's timer: with nothing to send, `next_due` gives a marker
+/// stream's heartbeat time (the same as `heartbeat_at`) and nothing for a
+/// plain stream; a call that gives an event leaves it empty.
+#[test]
+fn next_due_gives_the_heartbeat_time_of_an_idle_marker_stream() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let s = marker_sub(&hub, 4, Duration::from_secs(10));
+    let plain = sub(&hub, None, 4, 1024);
+    let mut due = Some(Instant::now());
+    assert!(
+        s.next_due(&waker(), &mut due).unwrap().is_some(),
+        "the marker"
+    );
+    assert_eq!(due, None, "an event, no time");
+    assert!(s.next_due(&waker(), &mut due).unwrap().is_none());
+    assert_eq!(due, s.heartbeat_at());
+    assert!(due.is_some());
+    let mut due = Some(Instant::now());
+    assert!(plain.next_due(&waker(), &mut due).unwrap().is_none());
+    assert_eq!(due, None);
+}
+
+/// A marker event holds the boundary only in its wire form (REV-093
+/// follow-up ①): 12 bytes per producer, IDs in order — no second copy.
+#[test]
+fn a_marker_event_holds_the_packed_boundary_only() {
+    let (hub, _inbox, _b) = marker_hub(2, true);
+    let s = marker_sub(&hub, 4, Duration::from_secs(5));
+    let _ = marker(event(&s));
+    take(&hub, 1, false, [u64::MAX, 7]);
+    match event(&s) {
+        Event::Marker { boundary, .. } => {
+            assert_eq!(boundary.len(), P * super::hub::MARKER_ENTRY_BYTES);
+            assert_eq!(unpack_boundary(&boundary), vec![u64::MAX, 7]);
+        }
+        _ => panic!("expected a marker"),
+    }
 }

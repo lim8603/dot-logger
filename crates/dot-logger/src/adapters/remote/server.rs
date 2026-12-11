@@ -413,6 +413,16 @@ impl tonic::server::ServerStreamingService<wire::SubscribeRequest> for Subscribe
                 },
             };
             let age = Duration::from_millis(r.age_ms);
+            // MS-013 §5.6: markers, heartbeats and the End frame only on a
+            // stream that asked for them; a hub without a switch (the legacy
+            // tap) has none to give.
+            let markers = match r.epoch_markers {
+                wire::MARKERS_OFF => false,
+                wire::MARKERS_PREFERRED => s.hub.has_switch(),
+                wire::MARKERS_REQUIRED if s.hub.has_switch() => true,
+                wire::MARKERS_REQUIRED => return Err(status(RemoteError::Unsupported)),
+                _ => return Err(status(RemoteError::InvalidInput)),
+            };
             let sub = s
                 .hub
                 .subscribe(
@@ -421,8 +431,7 @@ impl tonic::server::ServerStreamingService<wire::SubscribeRequest> for Subscribe
                     r.records as usize,
                     usize::try_from(r.bytes).map_err(|_| status(RemoteError::Limit))?,
                     age,
-                    // The wire request field comes in TASK-052 S3.
-                    false,
+                    markers,
                 )
                 .map_err(status)?;
             Ok(Response::new(SubscriptionStream {
@@ -457,55 +466,74 @@ impl Stream for SubscriptionStream {
         }
         if !self.started {
             self.started = true;
-            return Poll::Ready(Some(Ok(wire::Frame {
-                major: PROTOCOL_MAJOR,
-                subscription: self.sub.id,
-                kind: 0,
-                ..wire::Frame::default()
-            })));
+            let markers = self.sub.markers();
+            return Poll::Ready(Some(Ok(wire::Frame::handshake(self.sub.id, markers))));
         }
-        match self.sub.next(cx.waker()) {
-            Ok(Some(event)) => {
-                let age = self.age;
-                self.timer.as_mut().reset(tokio::time::Instant::now() + age);
-                return Poll::Ready(Some(Ok(match event {
-                    Event::Chunk(c) => {
-                        let _encode =
-                            crate::profiling::span(crate::profiling::Section::ServerEncode);
-                        wire::Frame::chunk(c)
+        // A marker stream's timer is its next heartbeat: when it fires, the
+        // second pass gives the heartbeat. Other streams end after `age`
+        // without an event.
+        for _ in 0..2 {
+            let mut due = None;
+            match self.sub.next_due(cx.waker(), &mut due) {
+                Ok(Some(event)) => {
+                    if !self.sub.markers() {
+                        let age = self.age;
+                        self.timer.as_mut().reset(tokio::time::Instant::now() + age);
                     }
-                    Event::Gap {
-                        subscription,
-                        first,
-                        last,
-                    } => wire::Frame {
-                        major: PROTOCOL_MAJOR,
-                        subscription,
-                        gap_first: first,
-                        gap_last: last,
-                        gap_reason: 1,
-                        kind: 2,
-                        ..wire::Frame::default()
-                    },
-                    // Only marker streams get these, and no stream asks for
-                    // markers before the wire field (TASK-052 S3).
-                    Event::Marker { .. } | Event::Heartbeat { .. } => {
-                        self.finished = true;
-                        return Poll::Ready(Some(Err(status(RemoteError::Unsupported))));
-                    }
-                })));
+                    return Poll::Ready(Some(Ok(match event {
+                        Event::Chunk(c) => {
+                            let _encode =
+                                crate::profiling::span(crate::profiling::Section::ServerEncode);
+                            wire::Frame::chunk(c)
+                        }
+                        Event::Gap {
+                            subscription,
+                            first,
+                            last,
+                        } => wire::Frame::gap(subscription, first, last),
+                        Event::Marker {
+                            subscription,
+                            epoch,
+                            enabled,
+                            at_ns,
+                            boundary,
+                        } => wire::Frame::marker(subscription, epoch, enabled, at_ns, boundary),
+                        Event::Heartbeat { subscription } => wire::Frame::heartbeat(subscription),
+                        // The last frame; the stream then ends (EOF).
+                        Event::End { subscription, end } => {
+                            self.finished = true;
+                            wire::Frame::end(subscription, end)
+                        }
+                    })));
+                }
+                Err(e) => {
+                    self.finished = true;
+                    return Poll::Ready(Some(Err(status(e))));
+                }
+                Ok(None) => {}
             }
-            Err(e) => {
+            if self.sub.markers() {
+                let Some(due) = due else {
+                    return Poll::Pending;
+                };
+                self.timer
+                    .as_mut()
+                    .reset(tokio::time::Instant::from_std(due));
+                if self.timer.as_mut().poll(cx).is_pending() {
+                    return Poll::Pending;
+                }
+                continue;
+            }
+            if self.timer.as_mut().poll(cx).is_ready() {
+                self.sub.close();
                 self.finished = true;
-                return Poll::Ready(Some(Err(status(e))));
+                return Poll::Ready(Some(Err(status(RemoteError::TimedOut))));
             }
-            Ok(None) => {}
+            return Poll::Pending;
         }
-        if self.timer.as_mut().poll(cx).is_ready() {
-            self.sub.close();
-            self.finished = true;
-            return Poll::Ready(Some(Err(status(RemoteError::TimedOut))));
-        }
+        // The timer fired twice without a heartbeat being due (the clocks
+        // disagreed): wake again soon instead of spinning.
+        cx.waker().wake_by_ref();
         Poll::Pending
     }
 }

@@ -1,4 +1,5 @@
 //! Checked-in protocol declarations; schema lives in proto/logger.proto.
+use super::hub::{EndCause, EndValues, MARKER_ENTRY_BYTES};
 use super::types::*;
 use crate::{
     capture::*,
@@ -7,6 +8,23 @@ use crate::{
     replay::{ReplayState, Speed},
 };
 use prost::Message;
+/// `Frame.kind` (logger.proto). Kinds 3-5 go only to a stream that asked
+/// for markers (MS-013 §5.6).
+pub(crate) const KIND_HANDSHAKE: u32 = 0;
+pub(crate) const KIND_CHUNK: u32 = 1;
+pub(crate) const KIND_GAP: u32 = 2;
+pub(crate) const KIND_MARKER: u32 = 3;
+pub(crate) const KIND_HEARTBEAT: u32 = 4;
+pub(crate) const KIND_END: u32 = 5;
+/// `SubscribeRequest.epoch_markers`.
+pub(crate) const MARKERS_OFF: u32 = 0;
+pub(crate) const MARKERS_PREFERRED: u32 = 1;
+pub(crate) const MARKERS_REQUIRED: u32 = 2;
+/// `StreamEnd.reason`.
+pub(crate) const END_SHUTDOWN: u32 = 1;
+pub(crate) const END_MARKER_OVERFLOW: u32 = 2;
+pub(crate) const END_LIMIT: u32 = 3;
+pub(crate) const END_LEASE: u32 = 4;
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub(crate) struct Source {
     #[prost(sint64, tag = "1")]
@@ -149,6 +167,8 @@ pub(crate) struct SubscribeRequest {
     pub bytes: u64,
     #[prost(uint64, tag = "8")]
     pub age_ms: u64,
+    #[prost(uint32, tag = "9")]
+    pub epoch_markers: u32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub(crate) struct Frame {
@@ -182,6 +202,33 @@ pub(crate) struct Frame {
     pub kind: u32,
     #[prost(uint32, tag = "15")]
     pub gap_reason: u32,
+    #[prost(bool, tag = "16")]
+    pub epoch_markers: bool,
+    #[prost(message, optional, tag = "17")]
+    pub marker: Option<EpochMarker>,
+    #[prost(message, optional, tag = "18")]
+    pub end: Option<StreamEnd>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub(crate) struct EpochMarker {
+    #[prost(uint64, tag = "1")]
+    pub epoch: u64,
+    #[prost(bool, tag = "2")]
+    pub enabled: bool,
+    #[prost(uint64, tag = "3")]
+    pub at_ns: u64,
+    /// Per producer: LE `u32` producer id, then LE `u64` boundary.
+    #[prost(bytes = "vec", tag = "4")]
+    pub boundary: Vec<u8>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub(crate) struct StreamEnd {
+    #[prost(uint32, tag = "1")]
+    pub reason: u32,
+    #[prost(uint64, tag = "2")]
+    pub cut: u64,
+    #[prost(uint64, tag = "3")]
+    pub unacked: u64,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub(crate) struct AckRequest {
@@ -546,8 +593,11 @@ impl Frame {
             late: c.late,
             gap_first: 0,
             gap_last: 0,
-            kind: 1,
+            kind: KIND_CHUNK,
             gap_reason: 0,
+            epoch_markers: false,
+            marker: None,
+            end: None,
         }
     }
     #[cfg(test)]
@@ -566,6 +616,117 @@ impl Frame {
             late: self.late,
         })
     }
+}
+impl Frame {
+    /// The first frame: the stream's ID, and whether it gets markers.
+    pub fn handshake(subscription: u64, markers: bool) -> Self {
+        Self {
+            major: PROTOCOL_MAJOR,
+            subscription,
+            kind: KIND_HANDSHAKE,
+            epoch_markers: markers,
+            ..Self::default()
+        }
+    }
+    pub fn gap(subscription: u64, first: u64, last: u64) -> Self {
+        Self {
+            major: PROTOCOL_MAJOR,
+            subscription,
+            gap_first: first,
+            gap_last: last,
+            gap_reason: 1,
+            kind: KIND_GAP,
+            ..Self::default()
+        }
+    }
+    /// A switch marker; `boundary` is already packed (MS-013 §5.6).
+    pub fn marker(
+        subscription: u64,
+        epoch: u64,
+        enabled: bool,
+        at_ns: u64,
+        boundary: Vec<u8>,
+    ) -> Self {
+        Self {
+            major: PROTOCOL_MAJOR,
+            subscription,
+            kind: KIND_MARKER,
+            marker: Some(EpochMarker {
+                epoch,
+                enabled,
+                at_ns,
+                boundary,
+            }),
+            ..Self::default()
+        }
+    }
+    pub fn heartbeat(subscription: u64) -> Self {
+        Self {
+            major: PROTOCOL_MAJOR,
+            subscription,
+            kind: KIND_HEARTBEAT,
+            ..Self::default()
+        }
+    }
+    /// The End frame: the reason and the hub's counts at the stream's end.
+    pub fn end(subscription: u64, end: EndValues) -> Self {
+        Self {
+            major: PROTOCOL_MAJOR,
+            subscription,
+            kind: KIND_END,
+            end: Some(StreamEnd {
+                reason: match end.cause {
+                    EndCause::Shutdown => END_SHUTDOWN,
+                    EndCause::MarkerOverflow => END_MARKER_OVERFLOW,
+                    EndCause::Limit => END_LIMIT,
+                    EndCause::Lease => END_LEASE,
+                },
+                cut: end.cut,
+                unacked: end.unacked,
+            }),
+            ..Self::default()
+        }
+    }
+}
+/// gRPC's message prefix (compression flag and length) on every frame.
+const GRPC_PREFIX: usize = 5;
+/// The longest marker-stream control frame for `producers`, measured with
+/// the real encoder over worst values (every integer at its maximum, every
+/// flag set) plus gRPC's prefix (MS-013 §5.6 「표시 표현과 인코딩 상한」).
+/// `None` when the boundary length overflows.
+pub(crate) fn marker_frame_bytes(producers: usize) -> Option<usize> {
+    let boundary = producers.checked_mul(MARKER_ENTRY_BYTES)?;
+    let marker = Frame::marker(u64::MAX, u64::MAX, true, u64::MAX, vec![0xff; boundary]);
+    let end = Frame {
+        end: Some(StreamEnd {
+            reason: u32::MAX,
+            cut: u64::MAX,
+            unacked: u64::MAX,
+        }),
+        ..Frame::end(
+            u64::MAX,
+            EndValues {
+                cause: EndCause::Shutdown,
+                cut: u64::MAX,
+                unacked: u64::MAX,
+            },
+        )
+    };
+    let largest = [
+        marker,
+        end,
+        Frame::handshake(u64::MAX, true),
+        Frame::heartbeat(u64::MAX),
+    ]
+    .iter()
+    .map(Message::encoded_len)
+    .max()?;
+    largest.checked_add(GRPC_PREFIX)
+}
+/// Start check: every marker-stream control frame fits one message of
+/// `limits.message_bytes` (the facade maps `false` to `InvalidBudget`).
+pub(crate) fn marker_frames_fit(limits: &RemoteLimits, producers: usize) -> bool {
+    marker_frame_bytes(producers).is_some_and(|n| n <= limits.message_bytes)
 }
 impl AckRequest {
     /// The single-item form, or every batch item in order. A batch

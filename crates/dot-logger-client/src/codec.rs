@@ -307,7 +307,7 @@ pub(crate) fn reply(
 }
 pub(crate) fn chunk(f: wire::Frame) -> Result<Chunk, RemoteError> {
     version(f.major)?;
-    if f.kind != 1 || f.data.len() > MAX_CHUNK_BYTES {
+    if f.kind != wire::KIND_CHUNK || f.data.len() > MAX_CHUNK_BYTES {
         return Err(RemoteError::Corrupt);
     }
     Ok(Chunk {

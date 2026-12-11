@@ -76,6 +76,10 @@ message SubscribeRequest {
   uint32 records = 6;
   uint64 bytes = 7;
   uint64 age_ms = 8;
+  // Switch markers, heartbeats and the End frame (MS-013 §5.6):
+  // 0 = off, 1 = preferred (none from a server without a switch),
+  // 2 = required (a server without one refuses with UNIMPLEMENTED).
+  uint32 epoch_markers = 9;
 }
 message Frame {
   uint32 major = 1;
@@ -93,6 +97,25 @@ message Frame {
   uint64 gap_last = 13;
   uint32 kind = 14;
   uint32 gap_reason = 15; // 1 = overflow of the bounded application queue
+  // Frame kinds: 0 = handshake, 1 = chunk, 2 = gap, and only on a stream
+  // that asked for markers: 3 = marker, 4 = heartbeat, 5 = end.
+  bool epoch_markers = 16; // handshake: this stream gets markers
+  EpochMarker marker = 17;
+  StreamEnd end = 18;
+}
+message EpochMarker {
+  uint64 epoch = 1;
+  bool enabled = 2;
+  uint64 at_ns = 3;
+  // Per producer: little-endian u32 producer id, then little-endian u64
+  // lowest accepted_seq the change applies to (12 bytes each).
+  bytes boundary = 4;
+}
+message StreamEnd {
+  // 1 = shutdown, 2 = marker overflow, 3 = window limit, 4 = lease expired.
+  uint32 reason = 1;
+  uint64 cut = 2;     // copies the server ended without sending
+  uint64 unacked = 3; // copies sent but not acknowledged by then
 }
 message AckRequest {
   uint32 major = 1;

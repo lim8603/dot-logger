@@ -129,6 +129,23 @@ version.
   means the worker ended before publishing the epoch. File outputs and the
   `remote()` tap have no switch (`NotFound`). Option files accept
   `enabled = false` on a network output.
+- Switch markers on the remote protocol (MS-013 stage 4, TASK-052 S3,
+  protocol major unchanged): `SubscribeRequest.epoch_markers` (0 off,
+  1 preferred, 2 required) and the handshake's `epoch_markers` answer. Only
+  a stream that asks gets three new frame kinds: the switch marker (3:
+  `EpochMarker { epoch, enabled, at_ns, boundary }`, the boundary packed as
+  12 bytes per producer), the idle heartbeat (4, every half age, from the
+  server's timer — such a stream no longer ends after an idle age) and the
+  End frame (5: `StreamEnd { reason, cut, unacked }`, the hub's counts for
+  that stream at its end), after which the stream ends cleanly. A shutdown
+  sends the marker and gaps still waiting before the End; a marker
+  overflow, window limit or expired lease sends the End at once. A server
+  without a switch (the `remote()` tap) serves `preferred` without markers
+  and refuses `required` (`UNIMPLEMENTED`). Streams that do not ask, and
+  old clients, are unchanged. At start the longest marker frame for the
+  logger's producers, measured with the real encoder, must fit
+  `RemoteLimits::message_bytes` (otherwise `StartError::InvalidBudget`).
+  The client reads these frames in TASK-052 S4.
 
 ### Changed (breaking for direct users of the core routing types)
 

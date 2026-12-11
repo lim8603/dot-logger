@@ -1272,6 +1272,11 @@ impl LoggerBuilder {
                 // The network output's hub also keeps the accounting ledger
                 // and the switch markers' places (MS-013 §5.10).
                 if network.is_some() {
+                    // Every marker-stream control frame, at its worst values,
+                    // fits one message (MS-013 §5.6 인코딩 상한).
+                    if !crate::adapters::remote::marker_frames_fit(&limits, quotas.len()) {
+                        return Err(StartError::InvalidBudget);
+                    }
                     let hub = crate::adapters::remote::RemoteHub::ledger_bytes(&limits).ok();
                     let markers =
                         crate::adapters::remote::RemoteHub::marker_bytes(&limits, quotas.len());

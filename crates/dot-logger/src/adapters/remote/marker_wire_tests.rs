@@ -1,0 +1,453 @@
+//! TASK-052 S3: the marker stream's wire (MS-013 §5.6) — the subscribe
+//! request's `epoch_markers`, the handshake's answer, the marker, heartbeat
+//! and End frames, End → EOF, and the start check of the worst frame.
+#![allow(clippy::unwrap_used)]
+use super::hub::{EndCause, EndValues, MARKER_ENTRY_BYTES};
+use super::wire::*;
+use super::*;
+use crate::routing::Volume;
+use crate::{capture::*, config::*, platform::*, query::QueryBudget};
+use prost::Message;
+use std::time::Duration;
+
+/// Producers of the switch hubs here.
+const P: usize = 2;
+
+fn limits() -> RemoteLimits {
+    RemoteLimits {
+        connections: 4,
+        subscriptions: 4,
+        commands: 4,
+        message_bytes: MAX_CHUNK_BYTES + 1024,
+        record_bytes: 1024 * 1024,
+        subscription_records: 4,
+        subscription_bytes: 2 * 1024 * 1024,
+        max_age: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(1),
+    }
+}
+fn budget() -> QueryBudget {
+    let plan = SessionBuilder::new(SessionConfig {
+        memory: MemoryBudget {
+            total_bytes: 260 * 1024 * 1024,
+            input_bytes: 1024 * 1024,
+            raw_bytes: 0,
+            output_bytes: 1024 * 1024,
+            external_bytes: 256 * 1024 * 1024,
+            control_bytes: 1024 * 1024,
+            worker_bytes: 1024 * 1024,
+        },
+        producers: vec![ProducerQuota {
+            small: PoolQuota {
+                slots: 8,
+                slot_bytes: 256,
+                important_slots: 0,
+            },
+            raw: None,
+        }],
+        importance: ImportancePolicy::TreatEqually,
+        workers: WorkerThreadingConfig {
+            count: 1,
+            stack_bytes: 4096,
+            cpu_ids: vec![],
+            affinity: Requirement::Optional,
+        },
+        capabilities: vec![],
+    })
+    .validate(&PlatformCapabilities::default())
+    .unwrap();
+    QueryBudget::new(&plan)
+}
+
+/// Each `EndCause` has its own wire reason; the counts go as given.
+#[test]
+fn the_end_frame_carries_its_reason_code_and_counts() {
+    for (cause, code) in [
+        (EndCause::Shutdown, END_SHUTDOWN),
+        (EndCause::MarkerOverflow, END_MARKER_OVERFLOW),
+        (EndCause::Limit, END_LIMIT),
+        (EndCause::Lease, END_LEASE),
+    ] {
+        let f = Frame::end(
+            9,
+            EndValues {
+                cause,
+                cut: 3,
+                unacked: 4,
+            },
+        );
+        assert_eq!(
+            (f.major, f.subscription, f.kind),
+            (PROTOCOL_MAJOR, 9, KIND_END)
+        );
+        assert_eq!(
+            f.end,
+            Some(StreamEnd {
+                reason: code,
+                cut: 3,
+                unacked: 4,
+            }),
+            "{cause:?}"
+        );
+        assert!(f.record.is_none() && f.marker.is_none() && f.data.is_empty());
+    }
+}
+
+/// MS-013 §5.6 인코딩 상한: the start check measures the real encoder
+/// over worst values, gRPC prefix included. A real marker frame is never
+/// longer; the packed boundary is shorter than the frame it travels in, so
+/// one marker in flight — the frame and its encoding — fits the two
+/// messages each subscription reserves (REV-093 follow-up ①). At the
+/// smallest `message_bytes` there is a largest producer count that fits,
+/// and one more does not.
+#[test]
+fn the_worst_marker_frame_is_measured_and_bounds_every_real_one() {
+    for producers in [0, 1, P, 100] {
+        let worst = marker_frame_bytes(producers).unwrap();
+        let boundary: Vec<u8> = (0..producers)
+            .flat_map(|p| {
+                let mut e = (p as u32).to_le_bytes().to_vec();
+                e.extend_from_slice(&u64::MAX.to_le_bytes());
+                e
+            })
+            .collect();
+        assert_eq!(boundary.len(), producers * MARKER_ENTRY_BYTES);
+        let real = Frame::marker(1, u64::MAX, false, u64::MAX, boundary.clone());
+        assert!(real.encoded_len() + 5 <= worst, "{producers}");
+        assert!(boundary.len() < worst);
+        for other in [
+            Frame::handshake(u64::MAX, true),
+            Frame::heartbeat(u64::MAX),
+            Frame::end(
+                u64::MAX,
+                EndValues {
+                    cause: EndCause::Lease,
+                    cut: u64::MAX,
+                    unacked: u64::MAX,
+                },
+            ),
+        ] {
+            assert!(other.encoded_len() + 5 <= worst);
+        }
+    }
+    let mut l = limits();
+    l.message_bytes = 2048;
+    assert!(
+        l.reservation().is_ok(),
+        "the smallest message the limits allow"
+    );
+    let fit = (0..1000)
+        .take_while(|&p| marker_frames_fit(&l, p))
+        .last()
+        .unwrap();
+    // By hand: 5 prefix + 2 major + 11 subscription + 2 kind + 2 tag + 2
+    // length + 24 (epoch, enabled, at_ns) + 1 tag + 2 length + 12 × 166
+    // = 2043; one more producer is 2055.
+    assert_eq!(fit, 166, "producers that fit 2 KiB");
+    assert!(marker_frame_bytes(fit).unwrap() <= 2048);
+    assert!(marker_frame_bytes(fit + 1).unwrap() > 2048);
+    assert!(!marker_frames_fit(&l, fit + 1));
+    assert_eq!(marker_frame_bytes(usize::MAX), None, "overflow is refused");
+    assert!(!marker_frames_fit(&l, usize::MAX));
+}
+
+#[cfg(not(miri))]
+mod sockets {
+    use super::*;
+    use tonic::{
+        Request, Status, client::Grpc, codegen::http::uri::PathAndQuery, transport::Endpoint,
+    };
+    type Task = tokio::task::JoinHandle<Result<(), RemoteError>>;
+
+    struct Served {
+        hub: RemoteHub,
+        _inbox: CommandInbox,
+        address: std::net::SocketAddr,
+        stop: tokio::sync::oneshot::Sender<()>,
+        task: Task,
+        _budget: QueryBudget,
+    }
+    /// A server on a switch hub (`P` producers, switch on), or on a legacy
+    /// hub without one.
+    async fn serve(switch: bool) -> Served {
+        let b = budget();
+        let (hub, inbox) = if switch {
+            RemoteHub::accounting(&b, limits(), Some((P, true))).unwrap()
+        } else {
+            RemoteHub::new(&b, limits()).unwrap()
+        };
+        let server = RemoteServer::bind(
+            ServerConfig {
+                enabled: true,
+                ..ServerConfig::default()
+            },
+            hub.clone(),
+        )
+        .await
+        .unwrap();
+        let address = server.local_addr().unwrap();
+        let (stop, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(server.serve(async {
+            let _ = rx.await;
+        }));
+        Served {
+            hub,
+            _inbox: inbox,
+            address,
+            stop,
+            task,
+            _budget: b,
+        }
+    }
+    impl Served {
+        async fn stop(self) {
+            let _ = self.stop.send(());
+            tokio::time::timeout(Duration::from_secs(3), self.task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+        }
+        /// One whole ring item through the hub's accounting path.
+        fn item(&self, seq: u64) {
+            let r = CapturedRecord {
+                receipt: CaptureReceipt {
+                    session_id: 42,
+                    producer_id: 0,
+                    accepted_seq: seq,
+                },
+                metadata: RecordMetadata {
+                    channel_id: 7,
+                    schema_id: 99,
+                    schema_version: 1,
+                    mono_ns: seq,
+                    real_ns: seq as i64,
+                    source_time: None,
+                    level: Level::Info,
+                    importance: Some(Importance::Normal),
+                },
+                revision: 1,
+                payload_len: 4,
+            };
+            let mut owed = [0u64; 8];
+            let n = self.hub.begin_item(&r, false, &mut owed).unwrap();
+            for &id in &owed[..n] {
+                self.hub.offer_item(id, r, &[seq as u8; 4], false).unwrap();
+            }
+            self.hub.end_item().unwrap();
+        }
+        fn marker(&self, epoch: u64, enabled: bool, boundary: [u64; P]) {
+            let le: Vec<u8> = boundary.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let mut ids = [0u64; 8];
+            self.hub
+                .take_marker(epoch, enabled, epoch * 10, &le, &mut ids)
+                .unwrap();
+        }
+    }
+    async fn subscribe(
+        address: std::net::SocketAddr,
+        epoch_markers: u32,
+        age_ms: u64,
+    ) -> Result<tonic::Streaming<Frame>, Status> {
+        let mut c = Grpc::new(
+            Endpoint::from_shared(format!("http://{address}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap(),
+        );
+        c.ready().await.unwrap();
+        c.server_streaming(
+            Request::new(SubscribeRequest {
+                major: PROTOCOL_MAJOR,
+                originals: true,
+                records: 4,
+                bytes: 1024 * 1024,
+                age_ms,
+                epoch_markers,
+                ..SubscribeRequest::default()
+            }),
+            PathAndQuery::from_static("/dot_logger.remote.v1.Logger/Subscribe"),
+            tonic::codec::ProstCodec::default(),
+        )
+        .await
+        .map(tonic::Response::into_inner)
+    }
+    async fn frame(s: &mut tonic::Streaming<Frame>) -> Frame {
+        // A missing frame fails in time, and the end of stream is a failure.
+        tokio::time::timeout(Duration::from_secs(10), s.message())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+    }
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+    /// `(epoch, enabled, at_ns, boundary)` of a marker frame.
+    fn marker(f: &Frame) -> (u64, bool, u64, Vec<u64>) {
+        assert_eq!(f.kind, KIND_MARKER, "{f:?}");
+        assert!(f.record.is_none() && f.end.is_none());
+        let m = f.marker.as_ref().unwrap();
+        (m.epoch, m.enabled, m.at_ns, unpack_boundary(&m.boundary))
+    }
+
+    /// A stream that does not ask (an old client) gets no markers on a
+    /// switch hub; Preferred and Required get the handshake's `true` and the
+    /// ring-position marker first, then markers among the records.
+    #[test]
+    fn only_a_stream_that_asks_gets_markers() {
+        runtime().block_on(async {
+            let served = serve(true).await;
+            let mut off = subscribe(served.address, MARKERS_OFF, 5000).await.unwrap();
+            let mut preferred = subscribe(served.address, MARKERS_PREFERRED, 5000)
+                .await
+                .unwrap();
+            let mut required = subscribe(served.address, MARKERS_REQUIRED, 5000)
+                .await
+                .unwrap();
+            let hello = frame(&mut off).await;
+            assert_eq!((hello.kind, hello.epoch_markers), (KIND_HANDSHAKE, false));
+            for s in [&mut preferred, &mut required] {
+                let hello = frame(s).await;
+                assert_eq!((hello.kind, hello.epoch_markers), (KIND_HANDSHAKE, true));
+                assert_eq!(marker(&frame(s).await), (0, true, 0, vec![0; P]));
+            }
+            served.item(1);
+            served.marker(1, false, [2, 0]);
+            served.item(2);
+            let first = frame(&mut off).await;
+            assert_eq!(
+                (first.kind, first.record.unwrap().sequence),
+                (KIND_CHUNK, 1)
+            );
+            let second = frame(&mut off).await;
+            assert_eq!(
+                (second.kind, second.record.unwrap().sequence),
+                (KIND_CHUNK, 2),
+                "no marker between them"
+            );
+            for s in [&mut preferred, &mut required] {
+                assert_eq!(frame(s).await.record.unwrap().sequence, 1);
+                assert_eq!(marker(&frame(s).await), (1, false, 10, vec![2, 0]));
+                assert_eq!(frame(s).await.record.unwrap().sequence, 2);
+            }
+            drop((off, preferred, required));
+            served.stop().await;
+        });
+    }
+
+    /// A hub without a switch (the legacy tap): Preferred streams go on
+    /// without markers; Required is refused as UNIMPLEMENTED (the client's
+    /// `Unsupported`). An unknown mode is invalid on either hub.
+    #[test]
+    fn a_hub_without_a_switch_refuses_required_and_serves_preferred_plainly() {
+        runtime().block_on(async {
+            let served = serve(false).await;
+            let mut preferred = subscribe(served.address, MARKERS_PREFERRED, 5000)
+                .await
+                .unwrap();
+            let hello = frame(&mut preferred).await;
+            assert_eq!((hello.kind, hello.epoch_markers), (KIND_HANDSHAKE, false));
+            let refused = subscribe(served.address, MARKERS_REQUIRED, 5000)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(refused.code(), tonic::Code::Unimplemented);
+            let invalid = subscribe(served.address, 3, 5000).await.err().unwrap();
+            assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+            drop(preferred);
+            served.stop().await;
+            let switched = serve(true).await;
+            let invalid = subscribe(switched.address, 3, 5000).await.err().unwrap();
+            assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+            switched.stop().await;
+        });
+    }
+
+    /// MS-013 §5.6 End·ACK·EOF: at the seal a marker stream gets the End
+    /// frame — reason and the hub's own counts — and then a clean end of
+    /// stream (EOF, no error status). A stream that did not ask keeps
+    /// today's ending: an error status, no End.
+    #[test]
+    fn the_end_frame_is_the_last_frame_then_the_stream_ends_cleanly() {
+        runtime().block_on(async {
+            let served = serve(true).await;
+            let mut marked = subscribe(served.address, MARKERS_REQUIRED, 5000)
+                .await
+                .unwrap();
+            let mut plain = subscribe(served.address, MARKERS_OFF, 5000).await.unwrap();
+            let _ = (frame(&mut marked).await, frame(&mut plain).await);
+            let _ = marker(&frame(&mut marked).await);
+            served.item(1);
+            let sent = frame(&mut marked).await;
+            assert_eq!(sent.kind, KIND_CHUNK, "sent, never acknowledged");
+            let _ = frame(&mut plain).await;
+            assert!(served.hub.try_seal(Volume::default()));
+            let end = frame(&mut marked).await;
+            assert_eq!(end.kind, KIND_END);
+            assert_eq!(
+                end.end,
+                Some(StreamEnd {
+                    reason: END_SHUTDOWN,
+                    cut: 0,
+                    unacked: 1,
+                })
+            );
+            let eof = tokio::time::timeout(Duration::from_secs(10), marked.message())
+                .await
+                .unwrap();
+            assert!(matches!(eof, Ok(None)), "EOF after the End: {eof:?}");
+            let gone = tokio::time::timeout(Duration::from_secs(10), plain.message())
+                .await
+                .unwrap()
+                .err()
+                .unwrap();
+            assert_eq!(gone.code(), tonic::Code::NotFound, "today's Gone");
+            served.stop().await;
+        });
+    }
+
+    /// H3 on the wire: an idle marker stream gets heartbeats from the
+    /// server's timer and outlives its age; a plain stream with the same age
+    /// ends with DEADLINE_EXCEEDED. Waits are upper bounds only.
+    #[test]
+    fn an_idle_marker_stream_gets_heartbeats_and_outlives_its_age() {
+        runtime().block_on(async {
+            let served = serve(true).await;
+            let age_ms = 200;
+            let mut marked = subscribe(served.address, MARKERS_REQUIRED, age_ms)
+                .await
+                .unwrap();
+            let mut plain = subscribe(served.address, MARKERS_OFF, age_ms)
+                .await
+                .unwrap();
+            let _ = (frame(&mut marked).await, frame(&mut plain).await);
+            let _ = marker(&frame(&mut marked).await);
+            // Heartbeats come at least half an age apart, so four of them
+            // mean the stream lived two ages with nothing else to send.
+            for _ in 0..4 {
+                let f = frame(&mut marked).await;
+                assert_eq!(
+                    (f.kind, f.subscription != 0),
+                    (KIND_HEARTBEAT, true),
+                    "{f:?}"
+                );
+            }
+            let timed_out = tokio::time::timeout(Duration::from_secs(10), plain.message())
+                .await
+                .unwrap()
+                .err()
+                .unwrap();
+            assert_eq!(timed_out.code(), tonic::Code::DeadlineExceeded);
+            served.item(1);
+            assert_eq!(frame(&mut marked).await.kind, KIND_CHUNK, "still open");
+            drop((marked, plain));
+            served.stop().await;
+        });
+    }
+}

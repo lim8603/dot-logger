@@ -481,6 +481,8 @@ impl RemoteClient {
             records,
             bytes: bytes as u64,
             age_ms,
+            // Markers, heartbeats and the End frame come with TASK-052 S4.
+            epoch_markers: wire::MARKERS_OFF,
         };
         let mut stream = cancel
             .guard(self.timeout, async {
@@ -510,7 +512,7 @@ impl RemoteClient {
             })
             .await?;
         codec::version(first.major).map_err(ClientError::Remote)?;
-        if first.kind != 0 || first.subscription == 0 {
+        if first.kind != wire::KIND_HANDSHAKE || first.subscription == 0 {
             return Err(ClientError::Remote(RemoteError::Corrupt));
         }
         Ok(RemoteSubscription {
@@ -817,7 +819,7 @@ impl RemoteSubscription {
                 return Err(ClientError::Remote(RemoteError::Corrupt));
             }
             match frame.kind {
-                1 => {
+                wire::KIND_CHUNK => {
                     #[cfg(feature = "profiling")]
                     let _frame = {
                         use dot_logger::profiling::{Counter, Section, add, span};
@@ -832,9 +834,10 @@ impl RemoteSubscription {
                         return Ok(Some(RemoteEvent::Record(record)));
                     }
                 }
-                2 if frame.gap_reason == 1
-                    && frame.gap_first > 0
-                    && frame.gap_last >= frame.gap_first =>
+                wire::KIND_GAP
+                    if frame.gap_reason == 1
+                        && frame.gap_first > 0
+                        && frame.gap_last >= frame.gap_first =>
                 {
                     return Ok(Some(RemoteEvent::Gap {
                         first: frame.gap_first,

@@ -368,6 +368,14 @@ impl Ledger {
         }
     }
 
+    /// `(cut, unacked)` copies counted for the subscription in `slot` (the
+    /// End frame's server-side numbers, MS-013 §5.6); zero without a slot.
+    pub(crate) fn end_counts(&self, slot: usize) -> (u64, u64) {
+        self.slots
+            .get(slot)
+            .map_or((0, 0), |s| (s.counts.cut.records, s.counts.unacked.records))
+    }
+
     /// End a subscription's slot; the oldest ended beyond `RECENT` retires.
     pub(crate) fn end(&mut self, slot: usize) {
         if !self.accounting || self.sealed {

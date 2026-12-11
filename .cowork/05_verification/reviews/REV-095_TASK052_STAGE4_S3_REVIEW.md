@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-11 / Codex |
 | 대상 | [요청서](REV-095_REQUEST.md), `task-052-s3`의 `c5514ae..63c0edf` 지정 범위(코드 `f10c147`), [TASK-052 S3](../../04_implementation/tasks/TASK-052.md#L72), [API §25.4 S3](../../03_design_artifacts/interface_contract.md#L1811), [EV-163](../verification_evidence.md#ev-163) |
-| 종합 판정 | **Conditional** — P1 0건, P2 2건, P3 2건 |
-| 상태 | **Open** — RV-378~381 처리담당 조치 완료, 재확인 대기 |
+| 종합 판정 | 최초 **Conditional** — P1 0건, P2 2건, P3 2건. 1차 재확인 **Conditional** — 잔여 P2 1건, 신규 P2 1건 (§5) |
+| 상태 | **Open** — RV-378 잔여·RV-382 신규 조치 대기. RV-379~381 최초 지적 조치 확인 |
 
 ## 1. 요약정리
 
@@ -42,10 +42,11 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-378 | P2 | [서버 codec](../../../crates/dot-logger/src/adapters/remote/server.rs#L315), [구독 예약](../../../crates/dot-logger/src/adapters/remote/types.rs#L59), [API 예약](../../03_design_artifacts/interface_contract.md#L1825) | 개별 메시지 한도로 합산 인코딩 버퍼를 제한하지 못한다 | Subscribe codec의 배치·버퍼를 제한하거나 실제 동시 보유 상한을 예약한다 | 수용 — 조치 | 조치(재확인 대기) |
-| RV-379 | P2 | [종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L2093), [MS-013 종료 순서](../../04_implementation/milestones/MS-013.md#L373) | ACK 창을 닫는 시점을 시험이 구별하지 못한다 | 종료 중 유효한 ACK의 성공과 종결 뒤 거절을 경계 양쪽에서 검증한다 | 수용 — 조치 | 조치(재확인 대기) |
-| RV-380 | P3 | [강제 종결 계약](../../03_design_artifacts/interface_contract.md#L1821), [End 발행](../../../crates/dot-logger/src/adapters/remote/hub.rs#L434), [Gap 회계](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1006) | 미전송 Gap에 해당하는 사본은 End에서 복원할 수 없다 | 서버 보고에만 남는 사본 범위를 계약에 명시하고 경계 사례로 고정한다 | 수용 — 코드로 조치(대기 Gap을 End 앞에 송신) | 조치(재확인 대기) |
-| RV-381 | P3 | [프로토콜 검사](../../../scripts/check-remote-protocol.py#L12), [proto 선언](../../../proto/logger.proto#L98) | 두 Rust 사본이 같이 어긋난 코드값과 잘못된 중첩 타입을 통과시킨다 | 기준 번호표와 중첩 메시지 이름까지 비교하고 음성 시험을 추가한다 | 수용 — 조치 | 조치(재확인 대기) |
+| RV-378 | P2 | [서버 codec](../../../crates/dot-logger/src/adapters/remote/server.rs#L315), [구독 예약](../../../crates/dot-logger/src/adapters/remote/types.rs#L59), [API 예약](../../03_design_artifacts/interface_contract.md#L1825) | 개별 메시지 한도로 합산 인코딩 버퍼를 제한하지 못한다 | Subscribe codec의 배치·버퍼를 제한하거나 실제 동시 보유 상한을 예약한다 | 수용 — 조치 | Open · 용량 잔여 |
+| RV-379 | P2 | [종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L2093), [MS-013 종료 순서](../../04_implementation/milestones/MS-013.md#L373) | ACK 창을 닫는 시점을 시험이 구별하지 못한다 | 종료 중 유효한 ACK의 성공과 종결 뒤 거절을 경계 양쪽에서 검증한다 | 수용 — 조치 | Resolved |
+| RV-380 | P3 | [강제 종결 계약](../../03_design_artifacts/interface_contract.md#L1821), [End 발행](../../../crates/dot-logger/src/adapters/remote/hub.rs#L434), [Gap 회계](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1006) | 미전송 Gap에 해당하는 사본은 End에서 복원할 수 없다 | 서버 보고에만 남는 사본 범위를 계약에 명시하고 경계 사례로 고정한다 | 수용 — 코드로 조치(대기 Gap을 End 앞에 송신) | Resolved · 신규 RV-382 |
+| RV-381 | P3 | [프로토콜 검사](../../../scripts/check-remote-protocol.py#L12), [proto 선언](../../../proto/logger.proto#L98) | 두 Rust 사본이 같이 어긋난 코드값과 잘못된 중첩 타입을 통과시킨다 | 기준 번호표와 중첩 메시지 이름까지 비교하고 음성 시험을 추가한다 | 수용 — 조치 | Resolved |
+| RV-382 | P2 | [가입 계약](../../04_implementation/milestones/MS-013.md#L359), [종결 송신](../../../crates/dot-logger/src/adapters/remote/hub.rs#L443) | 초기 표시 전 강제 종결 때 Gap이 첫 이벤트가 된다 | 가입 계약에 맞춰 첫 이벤트를 정하고 세 종결 이유를 시험한다 | 대기 | Open |
 
 ### RV-378 — 인코딩 버퍼는 한 메시지 길이보다 클 수 있다
 
@@ -78,3 +79,28 @@
 ### 후속 의견
 
 - S4가 새 End를 해석할 때 실제 소켓에서 읽지 않는 표시 구독을 한 건 포함하면 기한 보고, 리스너 종료 유예, End를 전달하지 못한 경우를 함께 검증할 수 있다. 이번 리뷰는 host의 비차단 종료와 유예 타이머를 코드로 확인했다. [리스너 종료](../../../crates/dot-logger/src/logger/remote.rs#L852)
+
+## 5. 1차 재확인 (2026-12-11)
+
+대상 `256886b..b60e9eb`(제품 조치 `d7510b5`). **Conditional — P1 0건, P2 2건(잔여 1·신규 1), P3 0건.**
+
+| 항목 | 독립 확인 |
+|---|---|
+| RV-378 · Open | Subscribe 경로에 전용 codec이 연결됐고, 2,048 B 시험에서 조각 네 개가 각각 한 메시지로 나간다. 메시지 한도 2,991 B에서 실제 인코딩 버퍼가 4,096 B로 커지는 사례가 남았다. |
+| RV-379 · Resolved | 실제 logger가 정지 요청 뒤 링을 비운 시점에 시험 신호를 관측한다. 유효한 ACK와 계수를 확인한 뒤 마지막 ACK와 시험용 기한 도래를 각각 실행한다. 기한으로 끝난 경우 End 이후 ACK는 `Gone`이고 게시 계수가 불변이다. 서버 ACK RPC가 같은 `ack_batch`를 부르고 `Gone`을 `NOT_FOUND`로 변환하는 경로도 확인했다. |
+| RV-380 · Resolved | 초기 표시 이후 강제 종결에서 표시 앞뒤 Gap을 송신하고, `Disconnect`의 초과 사본도 Gap으로 보고한다. 초기 표시를 아직 못 낸 경우의 순서 회귀는 RV-382에 기록했다. |
+| RV-381 · Resolved | schema 기준 코드표와 두 Rust 사본을 각각 대조하고, 중첩 메시지 이름을 포함한다. 원래 통과했던 세 변형을 포함한 자가 시험 7건이 통과했고 CI 실행 위치를 확인했다. |
+
+### RV-378 잔여 (P2) — 프레임별 전송에서도 인코딩 버퍼 용량이 커진다
+
+**[리뷰어]** `BufferSettings::new(max, 0)`은 초기 용량과 반환 시점을 정한다. Tonic 0.13.1은 내보낸 DATA를 `split_to(...).freeze()`로 같은 할당에서 분리한다. 이전 조각이 살아 있으면 다음 프레임을 쓰는 `BytesMut`가 새 버퍼를 할당할 수 있고, 추가 쓰기에는 `bytes` 1.12.1의 용량 증가가 적용된다. [Subscribe codec](../../../crates/dot-logger/src/adapters/remote/server.rs#L346) · [API 예약](../../03_design_artifacts/interface_contract.md#L1825) · [bytes 버전](../../../Cargo.lock#L116)
+
+저장소 밖에서 두 의존성의 고정 버전과 같은 encoder 설정으로 실행했다. `message_bytes=2,991`(245명 최악 표시가 시작 검증에 맞는 크기), 구독 ID 1, 245명 packed 경계를 담은 표시 두 개를 준비했다. 첫 DATA 조각을 보유한 상태에서 둘째를 폴링하면 각각의 wire 길이는 2,982 B였으며 둘째를 인코딩하는 동안 allocator에 **4,096 B** 재할당을 요청했다. 현재 인코딩 버퍼와 현재 표시의 경계 2,940 B만으로 **7,036 B**이며 예약 5,982 B를 초과한다. 앞서 내보낸 DATA 조각의 할당은 합계에서 제외했다. 기존 시험은 `data.len()`을 보고 첫 DATA를 보관하지 않아 이 사례를 검출하지 못한다. 실제 버퍼 상한을 제한하거나 용량 증가까지 예약에 포함하고 이전 DATA가 보유된 상태에서 현재 인코딩 할당을 검증한다. HTTP/2 계약 문구도 Hyper가 DATA 한 조각을 먼저 받아 흐름 제어 용량이 날 때까지 보유할 수 있는 동작에 맞춘다. [길이 시험](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L185)
+
+### RV-382 신규 (P2) — 초기 표시 없이 Gap이 첫 구독 이벤트가 된다
+
+**[리뷰어]** 승인된 가입 계약은 초기 표시를 핸드셰이크 직후 첫 이벤트로 둔다. REV-093 후속 시험은 초기 표시를 보내기 전에 MarkerOverflow로 끝나면 End가 첫 이벤트인 경우를 따로 확인한다. 이번 조치는 초기 표시 이전에도 `s.gap`을 반환한다. 별도 소스 복제본의 hub 시험에서 창 1에 기록 1을 쌓고 기록 2로 Gap을 만든 뒤 첫 이벤트 전에 종결했다. **MarkerOverflow·Limit·Lease 세 경우 모두 `Gap{2,2} → End{cut=1, unacked=0}`**이고 초기 표시는 생략됐다. 기존 초기 표시 전 시험은 대기 Gap을 만들지 않는다. [승인 설계](../../04_implementation/milestones/MS-013.md#L359) · [API 가입](../../03_design_artifacts/interface_contract.md#L1803) · [강제 종결](../../../crates/dot-logger/src/adapters/remote/hub.rs#L443) · [기존 시험](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1230)
+
+가입 계약에 맞춰 첫 표시가 아직 나가지 않은 경우의 순서를 정하고, 대기 Gap이 있는 세 강제 종결의 첫 이벤트와 End를 시험한다. 예를 들어 Gap을 전송하는 경우에는 초기 표시를 앞에 내보낼 수 있다. Gap을 첫 이벤트로 채택하려면 승인된 가입 계약과 S4 클라이언트의 첫 이벤트 처리를 함께 갱신한다.
+
+**독립 실행:** Linux Rust 1.96.0·1.85.0에서 각각 원격 어댑터 61개와 facade 지정 시험 2개 통과. fmt, diff 공백 검사, 프로토콜 검사와 자가 시험 7개 통과. 위 두 경계를 저장소와 분리해 재현했다. **미확인** Windows·macOS 브랜치 CI, 실제 HTTP/2 송신 창 포화 시 전체 heap, 조치 돌연변이 4종 전체 재실행.

@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-11 / Codex |
 | 대상 | [요청서](REV-095_REQUEST.md), `task-052-s3`의 `c5514ae..63c0edf` 지정 범위(코드 `f10c147`), [TASK-052 S3](../../04_implementation/tasks/TASK-052.md#L72), [API §25.4 S3](../../03_design_artifacts/interface_contract.md#L1811), [EV-163](../verification_evidence.md#ev-163) |
-| 종합 판정 | 최초·1차·2차 재확인 **Conditional**. 2차 재확인 P1 0건, P2 1건(잔여), P3 1건(신규) (§6) |
-| 상태 | **Open** — RV-378 잔여와 RV-383 조치 대기. RV-379~382 조치 확인 |
+| 종합 판정 | 최초·1~3차 재확인 **Conditional**. 3차 재확인 P1 0건, P2 1건(잔여), P3 0건 (§7) |
+| 상태 | **Open** — RV-378 잔여 조치 대기. RV-379~383 조치 확인 |
 
 ## 1. 요약정리
 
@@ -47,7 +47,7 @@
 | RV-380 | P3 | [강제 종결 계약](../../03_design_artifacts/interface_contract.md#L1821), [End 발행](../../../crates/dot-logger/src/adapters/remote/hub.rs#L434), [Gap 회계](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1006) | 미전송 Gap에 해당하는 사본은 End에서 복원할 수 없다 | 서버 보고에만 남는 사본 범위를 계약에 명시하고 경계 사례로 고정한다 | 수용 — 코드로 조치(대기 Gap을 End 앞에 송신) | Resolved · 신규 RV-382 |
 | RV-381 | P3 | [프로토콜 검사](../../../scripts/check-remote-protocol.py#L12), [proto 선언](../../../proto/logger.proto#L98) | 두 Rust 사본이 같이 어긋난 코드값과 잘못된 중첩 타입을 통과시킨다 | 기준 번호표와 중첩 메시지 이름까지 비교하고 음성 시험을 추가한다 | 수용 — 조치 | Resolved |
 | RV-382 | P2 | [가입 계약](../../04_implementation/milestones/MS-013.md#L359), [종결 송신](../../../crates/dot-logger/src/adapters/remote/hub.rs#L435) | 초기 표시 전 강제 종결 때 Gap이 첫 이벤트가 된다 | 가입 계약에 맞춰 첫 이벤트를 정하고 세 종결 이유를 시험한다 | 수용 — 조치 확인 | Resolved |
-| RV-383 | P3 | [API §25.4 S3](../../03_design_artifacts/interface_contract.md#L1821), [TASK-052 결정](../../04_implementation/tasks/TASK-052.md#L87) | 초기 종료 예시가 Gap 조건을 빠뜨렸고 다섯 번째 자리 결정이 미결로 남았다 | 예시에 대기 Gap 조건을 표시하고 S5 결정과 맞춘다 | 대기 | Open |
+| RV-383 | P3 | [API §25.4 S3](../../03_design_artifacts/interface_contract.md#L1821), [TASK-052 결정](../../04_implementation/tasks/TASK-052.md#L87) | 초기 종료 예시가 Gap 조건을 빠뜨렸고 다섯 번째 자리 결정이 미결로 남았다 | 예시에 대기 Gap 조건을 표시하고 S5 결정과 맞춘다 | 수용 — 조치 확인 | Resolved |
 
 ### RV-378 — 인코딩 버퍼는 한 메시지 길이보다 클 수 있다
 
@@ -137,3 +137,22 @@
 **[처리담당]** 수용. API 「End 앞 순서」 행 끝을 「초기 표시 전 `MarkerOverflow`는 대기 Gap이 없으면 초기 표시 → End, 있으면 초기 표시 → Gap → End」로, S3 결정 요약을 「S3에서는 예약 유지, S5 마감 때 지움(2026-12-11 Human); 표시 요청 구독 수는 공개하지 않음」으로 고쳤다. [API 순서와 요약](../../03_design_artifacts/interface_contract.md#L1821) · [S5 결정](../../04_implementation/tasks/TASK-052.md#L87)
 
 **독립 실행:** Linux Rust 1.96.0·1.85.0에서 각각 원격 어댑터 63개와 골든 4개, 1.96.0에서 facade 지정 시험 2개 통과. fmt, diff 공백 검사, 프로토콜 검사와 자가 시험 7개 통과. **미확인** Windows·macOS 브랜치 CI(Apple 골든은 계산값), 소켓 포화 시 전체 heap, 개발 측 돌연변이 2종 개별 재실행.
+
+## 7. 3차 재확인 (2026-12-11)
+
+대상 `825c509..2b5c338`(제품 조치 `773e2b6`). **Conditional — P1 0건, P2 1건(잔여), P3 0건.**
+
+| 항목 | 독립 확인 |
+|---|---|
+| RV-378 · Open | 이전 2,115 B 사례는 실제 서버 encoder에서 10,338 B로 예약 10,595 B 이내였다. 새 사례에서는 Tonic 헤더 확보 뒤 본문 사전 확보가 재할당을 일으켜 최고점이 예약을 넘는다. |
+| RV-383 · Resolved | API는 초기 MarkerOverflow에서 대기 Gap이 있을 때와 없을 때의 순서를 모두 명시한다. S3에서 다섯 번째 제어 자리의 예약을 유지하고 S5에서 제거한다는 결정과 표시 요청 구독 수 비공개 결정도 TASK-052와 일치한다. |
+
+### RV-378 잔여 (P2) — gRPC 헤더와 본문을 따로 확보하면 재할당이 남는다
+
+**[리뷰어]** 새 encoder는 prost가 본문을 쓰는 도중의 증가를 막는다. 그 앞의 `EncodeBuf::reserve` 자체는 재할당할 수 있다. Tonic 0.13.1이 encoder를 부르기 전에 gRPC 헤더 5 B를 확보한다. 직전 DATA가 버퍼 꼬리까지 차지하고 아직 살아 있으면 이때 별도 블록을 할당한다. 현재 본문이 그 블록보다 큰 경우, encoder의 사전 확보가 다시 버퍼를 키운다. 이 순서에서는 인코딩 중의 프레임과 앞 DATA 외에, 작은 블록과 확장할 블록을 함께 셈해야 한다. [SubscribeEncoder](../../../crates/dot-logger/src/adapters/remote/server.rs#L379) · [송신 몫](../../../crates/dot-logger/src/adapters/remote/types.rs#L95) · [이동 재할당 계측](../../../crates/dot-logger/src/test_alloc.rs#L40)
+
+조치 커밋을 별도 복제해 실제 `SubscribeEncoder`와 Tonic 서버 `EncodeBody`를 사용했다. 한 번에 직전 DATA 한 조각만 보유하고 저장소의 `peak_bytes`로 측정했다. **M=4,806 B, 구독 ID 1, 생산자 396명에서 최고점 25,272 B > 예약 24,050 B**였다. 할당 위치를 계측하자 헤더 단계에서 4,096 B 블록이 생기고 본문 사전 확보에서 8,192 B로 증가했다. 같은 배열에서 해당 크기의 이동 재할당도 관측됐다. 최고점은 프로젝트 시험과 같이 이동을 허용하는 경우의 옛 블록과 새 블록을 모두 센 보수적 값이다.
+
+재현 배열은 표시 협상 핸드셰이크 → 초기 표시 → 2,909 B chunk → 표시 → 표시 → 3,345 B chunk → 표시다. 표시의 epoch·활성·시각(ns)은 각각 `(0, true, 0)`, `(1, true, 21e9)`, `(2, false, 22e9)`, `(3, true, 24e9)`이며 생산자 경계는 초기 표시에서 0, 이후 1이다. chunk는 transfer 1·2, generation 1, checksum `u32::MAX`, total은 각각 데이터 길이, session·schema 각 16 B다. 두 할당이 겹치는 경로까지 상한을 증명하거나 헤더와 본문을 한 번에 제한된 공간에 확보하고, 이 배열을 회귀 시험에 포함한다.
+
+**독립 실행:** Linux Rust 1.96.0·1.85.0에서 각각 원격 어댑터 63개와 골든 4개 통과. fmt, diff 공백 검사, 프로토콜 검사·자가 시험 7개 통과. **미확인** Windows·macOS 브랜치 CI, 실제 소켓 송신 중 전체 heap, 개발 측 사전 확보 제거 돌연변이의 개별 재실행.

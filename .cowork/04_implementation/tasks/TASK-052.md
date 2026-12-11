@@ -8,9 +8,9 @@
 | 설계 | MS-013 §5.6·§6 wire·client 행·§8.1 FR-023 행 |
 | ADR | [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md) |
 | 담당 | AI |
-| 상태 | **In Progress**(2026-12-07 착수) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10) |
-| 마지막 갱신일 | 2026-12-10 |
-| 다음 액션 | S3 wire |
+| 상태 | **In Progress**(2026-12-07 착수) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10), S3 구현·로컬 검증(2026-12-11, REV-095 대기) |
+| 마지막 갱신일 | 2026-12-11 |
+| 다음 액션 | S3 REV-095 → 지적 조치 → push → S4 client |
 | 의존 | TASK-050(필수)·TASK-051(순서) |
 | 예상 소요 | 4.5~5.5 인일(TASK-048 S6 재산정 2026-11-29: host CAS 틈 결정적 훅 4곳·receipt 게시 순서·취소 셀 정리 — EV-140) |
 
@@ -20,7 +20,7 @@
 |---|---|---|---|
 | S1 | 스위치 API·명령 셀 | API §25.4. `set_output_enabled`·`output_state`·`switch_status`, `SwitchReceipt`·`SwitchError`·`CommandId`·`SwitchStatus`, 명령 셀 CAS·명령 자리 5·이력 8, epoch 마지막 게시, `host_exited` 종결. 명령 결과표 경로별 시험 Green. spike에서 넘긴 것(EV-140, REV-084): host 쪽 결정적 훅 4곳(판정 뒤 자기 CAS 직전·커밋 직후·epoch 게시 직전·직후)의 경합 시험, receipt는 상태 CAS·epoch 게시 전에 Release 기록, 취소된 셀 큐 정리, **처리 자리 → 이력 이관 중 `switch_status`에 공백 없음**(이력 먼저 — RV-272) | **Done**(2026-12-09 — REV-092 10차 Pass·브랜치 CI `48073635741` 19/19, EV-159) |
 | S2 | 링 제어 영역·hub fence | 제어 영역 K = 4·일련번호 공유, 표시 fence(Gap 먼저 닫기·멀티 chunk 사이 없음), 구독 가입 fence·초기 표시, 구독 큐 제어 자리·`MarkerOverflow`, 유휴 heartbeat(H3) | **Done**(2026-12-09 — EV-160·161, REV-093 Closed(RV-367~373), 브랜치 CI `48292184312` 19/19) |
-| S3 | wire | 구독 요청 `epoch_markers`·응답 지원 표시, 새 frame 3종, End 수치, End·ACK·EOF 순서, 최악 표시 인코딩 길이 시작 검증. `check-remote-protocol.py` 갱신. **REV-093 후속 의견 2건:** ① `Subscription::next()`가 잠금 안에서 경계 Box를 복제하므로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증·예약에 맞춘다 ② 초기 표시가 아직 나가기 전 종결과 나간 뒤 종결(`MarkerOverflow`)의 End 순서를 각각 시험 | Planned |
+| S3 | wire | 구독 요청 `epoch_markers`·응답 지원 표시, 새 frame 3종, End 수치, End·ACK·EOF 순서, 최악 표시 인코딩 길이 시작 검증. `check-remote-protocol.py` 갱신. **REV-093 후속 의견 2건:** ① `Subscription::next()`가 잠금 안에서 경계 Box를 복제하므로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증·예약에 맞춘다 ② 초기 표시가 아직 나가기 전 종결과 나간 뒤 종결(`MarkerOverflow`)의 End 순서를 각각 시험 | **구현·로컬 검증**(2026-12-11, EV-163, REV-095 대기) |
 | S4 | client | `epoch_markers(..)`, `RemoteEvent::Epoch`·`End`, `EndReason`, Q7 `#[non_exhaustive]`(`RemoteEvent`·`ClientError`·`EndReason`, 저장소 안 `_` 팔 6곳 — API §25.2, 2026-11-29 Human 승인), ACK 실패 원인 보관, 구독 상태 `Open`/`AckGone`/`Ended`/`Failed`(`next`·`handoff`·`flush`·`acknowledged`), `ack_unknown` 확정 경계, `AckGone` 기한·호출 기한. §5.6 wire 시험 목록 Green | Planned |
 | S5 | 호환·마감 | wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰 | Planned |
 
@@ -68,6 +68,19 @@
 **완료 조건:** 위 시험에 실제 시간 여유 단정이 남지 않는다(상한 대기 제외). 돌연변이로 판정 경로 검출력 유지 확인, 독립 리뷰, 브랜치 CI(Windows 포함) 초록, push.
 
 **S2-T Done(2026-12-10):** [REV-094](../../05_verification/reviews/REV-094_TASK052_S2T_REVIEW.md) Closed(RV-374~377, 4차 재확인 Pass), 브랜치 CI `48514515205` 19/19, [EV-162](../../05_verification/verification_evidence.md#ev-162). 무응답 시험의 실제 시간 단정은 하한(다 기다렸는가)만 남고, 수신 상한은 시험 빌드에서 주입한 수신기가 넘긴 값으로 확인한다. 같은 가정이 남은 `tc_015_network.rs` legacy tap 시험은 범위 밖 잔여 그대로다.
+
+## S3 wire (2026-12-11)
+
+근거: MS-013 §5.6 wire·End 수치·End·ACK·EOF 순서·표시 표현과 인코딩 상한·H3, §6 wire 행(2026-11-28 Human 승인). 계약은 [API §25.4 S3](../../03_design_artifacts/interface_contract.md#254-전송-스위치-task-052-단계-4). 새 승인 사항 없음.
+
+| 묶음 | 내용 |
+|---|---|
+| S3-a proto·wire 선언 | `SubscribeRequest.epoch_markers`(9), Frame `epoch_markers`(16)·`marker`(17)·`end`(18), 새 메시지 `EpochMarker`·`StreamEnd`. 서버·client 두 사본에 kind·모드·이유 상수, `check-remote-protocol.py`가 상수 일치까지 검사. client는 S4 전까지 `MARKERS_OFF`를 보낸다 |
+| S3-b hub End | 종결 이유 4종(`Shutdown`·`MarkerOverflow`·`Limit`·`Lease`)과 종결 직후 그 구독의 `cut`·`unacked`(ledger `end_counts`)를 한 번 보관. 표시 구독은 종결 뒤 End 이벤트 1회 → 이후 `Gone`. 정상 종료는 대기 표시·Gap 먼저, 강제 종료는 즉시. hub 닫힘 뒤 `try_close`가 못 끝낸 표시 구독은 다음 호출에서 자기 종결 |
+| S3-c 서버 | 요청 모드 판정(Preferred·Required·스위치 없는 hub·잘못된 값), 핸드셰이크 답, 표시·heartbeat·End frame, End 뒤 EOF, 표시 구독 타이머 = heartbeat 시각(`next_due`) |
+| S3-d 인코딩 상한·후속 ① | `marker_frame_bytes(P)`(실제 encoder, 최악값, gRPC 머리 5 B) ≤ `message_bytes`를 facade 시작에서 검사(`InvalidBudget`). hub 표시 이벤트는 12P wire 바이트만 든다(`Box` 복제 제거) |
+
+**남은 판단(S3 범위 밖):** ① 링 제어 자리 5번째(「종료 표시」 예약)는 §25.2에서 정지 플래그로 대체돼 쓰이지 않는다 — 예약을 지울지(Plan 수치 변화). ② API §25.4 S1 「표시 요청 구독 수를 따로 둘지 S3에서 정한다」 — 이번 구현에는 넣지 않았다(사용처 요구 없음). 둘 다 Human 판단으로 넘긴다.
 
 ## Human 확인 필요 사항
 

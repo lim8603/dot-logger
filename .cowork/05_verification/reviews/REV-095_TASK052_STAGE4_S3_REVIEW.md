@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-11 / Codex |
 | 대상 | [요청서](REV-095_REQUEST.md), `task-052-s3`의 `c5514ae..63c0edf` 지정 범위(코드 `f10c147`), [TASK-052 S3](../../04_implementation/tasks/TASK-052.md#L72), [API §25.4 S3](../../03_design_artifacts/interface_contract.md#L1811), [EV-163](../verification_evidence.md#ev-163) |
-| 종합 판정 | 최초·1~3차 재확인 **Conditional**. 3차 재확인 P1 0건, P2 1건(잔여), P3 0건 (§7) |
-| 상태 | **Open** — RV-378 잔여 조치 대기. RV-379~383 조치 확인 |
+| 종합 판정 | 최초·1~3차 재확인 **Conditional**. 4차 재확인 **Pass** — P1 0건, P2 0건, P3 0건 (§8) |
+| 상태 | **Resolved** — RV-378~383 조치 확인. 브랜치 CI와 최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -42,7 +42,7 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-378 | P2 | [서버 codec](../../../crates/dot-logger/src/adapters/remote/server.rs#L315), [구독 예약](../../../crates/dot-logger/src/adapters/remote/types.rs#L59), [API 예약](../../03_design_artifacts/interface_contract.md#L1825) | 개별 메시지 한도로 합산 인코딩 버퍼를 제한하지 못한다 | Subscribe codec의 배치·버퍼를 제한하거나 실제 동시 보유 상한을 예약한다 | 수용 — 조치 | Open · 용량 잔여 |
+| RV-378 | P2 | [서버 codec](../../../crates/dot-logger/src/adapters/remote/server.rs#L323), [구독 예약](../../../crates/dot-logger/src/adapters/remote/types.rs#L59), [API 예약](../../03_design_artifacts/interface_contract.md#L1825) | 개별 메시지 한도로 합산 인코딩 버퍼를 제한하지 못한다 | Subscribe codec의 배치·버퍼를 제한하거나 실제 동시 보유 상한을 예약한다 | 수용 — 조치 확인 (§8) | Resolved |
 | RV-379 | P2 | [종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L2093), [MS-013 종료 순서](../../04_implementation/milestones/MS-013.md#L373) | ACK 창을 닫는 시점을 시험이 구별하지 못한다 | 종료 중 유효한 ACK의 성공과 종결 뒤 거절을 경계 양쪽에서 검증한다 | 수용 — 조치 | Resolved |
 | RV-380 | P3 | [강제 종결 계약](../../03_design_artifacts/interface_contract.md#L1821), [End 발행](../../../crates/dot-logger/src/adapters/remote/hub.rs#L434), [Gap 회계](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1006) | 미전송 Gap에 해당하는 사본은 End에서 복원할 수 없다 | 서버 보고에만 남는 사본 범위를 계약에 명시하고 경계 사례로 고정한다 | 수용 — 코드로 조치(대기 Gap을 End 앞에 송신) | Resolved · 신규 RV-382 |
 | RV-381 | P3 | [프로토콜 검사](../../../scripts/check-remote-protocol.py#L12), [proto 선언](../../../proto/logger.proto#L98) | 두 Rust 사본이 같이 어긋난 코드값과 잘못된 중첩 타입을 통과시킨다 | 기준 번호표와 중첩 메시지 이름까지 비교하고 음성 시험을 추가한다 | 수용 — 조치 | Resolved |
@@ -158,3 +158,16 @@
 **[처리담당]** 수용 — `bytes`의 재할당 경로를 하나씩 막는 대신 원인인 블록 공유를 없앴다. Subscribe 응답 body를 `CopyData`로 감싸 DATA 조각마다 정확한 크기의 복사본(`Bytes::copy_from_slice`)을 넘기고 Tonic이 잘라 낸 조각은 바로 놓는다. 그래서 다음 frame의 헤더 확보 때 encoder 버퍼는 혼자 쥔 블록이라 제자리로 돌아가고(새 블록 없음), 처음 크기를 `M + 5`로 두어 정확 확보한 어떤 frame도 그 안에 들어가므로 커지지 않는다. 한 스트림이 한때 쥐는 것 = 인코딩 중 frame 또는 새 복사본 + encoder 블록 + HTTP/2가 쥔 앞 복사본(각 ≤ M + 5) + 고정 스트림 상태 → 3(M + 5) + 1 KiB. 실측: 모든 크기에서 3(M + 5)보다 최대 490 B 많음(상자에 든 body·`Bytes` 머리 — 크기와 무관). 시험은 리뷰 재현 배열(4,806 B·생산자 396, 위 순서·값 그대로)과 정확히 M B인 frame을 더해, 몫 `5M + 20`과 설계 상한 3(M + 5) + 1 KiB 중 작은 쪽 이하를 단정한다. 돌연변이 3종(복사 제거, 정확 확보 제거, 시작 크기 M)이 각각 실패한다 — 시작 크기 M은 정확히 M B인 frame을 넣은 뒤에야 잡혔다. 비용은 frame마다 메시지 하나 이하의 복사이고 처리량 영향은 TASK-053 측정 항목이다. `http_body::Frame`을 이름으로 쓰려고 tonic이 이미 쓰는 `http-body` 1.1.0을 직접 의존성으로 연결했다(새 package 없음, tech_stack 기록). 예약 몫은 Human 결정값 `5M + 20` 그대로다(상한보다 넉넉).
 
 **독립 실행:** Linux Rust 1.96.0·1.85.0에서 각각 원격 어댑터 63개와 골든 4개 통과. fmt, diff 공백 검사, 프로토콜 검사·자가 시험 7개 통과. **미확인** Windows·macOS 브랜치 CI, 실제 소켓 송신 중 전체 heap, 개발 측 사전 확보 제거 돌연변이의 개별 재실행.
+
+## 8. 4차 재확인 (2026-12-11)
+
+대상 `6857838..fa2f3db`(제품 조치 `6d4ca37`). **Pass — 신규·잔여 P1 0건, P2 0건, P3 0건. RV-378 Resolved.**
+
+| 확인 | 독립 결과 |
+|---|---|
+| 소유권과 상한 | 실제 Subscribe 경로는 새 body로 감싼다. `CopyData`가 Tonic DATA 조각을 독립 `Bytes`로 복사하고 원래 조각을 반환 전에 해제한다. 이전 조각 길이가 gRPC 헤더 5 B 이상이므로, 다음 헤더 또는 본문 공간을 확보할 때 Tonic 버퍼는 단독 소유 블록의 앞 공간을 회수할 수 있다. 초기 용량 `M + 5`에 헤더와 본문이 들어가며 사전 확보 뒤 prost 쓰기 중 증가도 없다. 앞 복사본을 보유한 경우에도 해당 경로의 크기 의존 할당은 세 메시지분 이하다. h2 내부 송신 대기열은 기존과 같이 별도 측정 범위다. [실제 Subscribe 연결](../../../crates/dot-logger/src/adapters/remote/server.rs#L323) · [인코더와 body](../../../crates/dot-logger/src/adapters/remote/server.rs#L376) · [API 예약](../../03_design_artifacts/interface_contract.md#L1825) |
+| 경계 재현 | 브랜치 시험에서 기존 2,115 B 및 4,806 B 배열과 본문 길이가 정확히 M인 합성 프레임이 예약과 설계 상한을 통과했다. 별도 복제본에서 서버 `EncodeBody`를 실제 응답 body와 같은 방식으로 감싸 M=2,048 / 4,806 / 32,768 / 16,777,216 B에서 비교했다. 직전 DATA 한 조각을 보유한 채 최대 길이 프레임을 보냈을 때 가장 긴 DATA는 각각 M + 5였고 인코딩 블록은 재할당되지 않았다. 4,806 B의 최고점은 14,977 B, 16 MiB는 50,332,207 B로 각각 `3(M + 5) + 1 KiB` 이내였다. [할당 검증](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L305) |
+| 전송 의미와 검출력 | 저장소의 실제 소켓 시험에서 협상·End 뒤 EOF·평문 구독 오류를 재확인했다. 별도 서버 body 시험에서는 오류 트레일러의 gRPC 상태와 메시지도 전달됐다. 같은 복제본에서 DATA 복사만 빼자 브랜치의 최고점 시험이 2,115 B 설정에서 10,864 B > 설계 한도 7,384 B로 실패했다. |
+| 의존성 | `http-body`는 `remote` feature로만 연결된다. 잠금 파일에는 기존 1.1.0 패키지로 향하는 의존 연결 한 줄이 추가됐고 Rust 1.85.0에서 기본 feature 없이 빌드 검사가 통과했다. [feature 연결](../../../crates/dot-logger/Cargo.toml#L11) · [기술 스택](../../03_design_artifacts/tech_stack.md#L76) |
+
+**독립 실행:** Linux Rust 1.96.0·1.85.0에서 각각 원격 어댑터 63개와 골든 4개 통과. fmt, diff 공백, 프로토콜 검사·자가 시험 7개 통과. **미확인** Windows·macOS 브랜치 CI, HTTP/2 실제 포화 시 전체 heap과 복사 처리량(TASK-053), 나머지 돌연변이 2종의 개별 재실행.

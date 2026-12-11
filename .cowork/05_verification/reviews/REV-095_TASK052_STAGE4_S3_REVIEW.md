@@ -171,3 +171,13 @@
 | 의존성 | `http-body`는 `remote` feature로만 연결된다. 잠금 파일에는 기존 1.1.0 패키지로 향하는 의존 연결 한 줄이 추가됐고 Rust 1.85.0에서 기본 feature 없이 빌드 검사가 통과했다. [feature 연결](../../../crates/dot-logger/Cargo.toml#L11) · [기술 스택](../../03_design_artifacts/tech_stack.md#L76) |
 
 **독립 실행:** Linux Rust 1.96.0·1.85.0에서 각각 원격 어댑터 63개와 골든 4개 통과. fmt, diff 공백, 프로토콜 검사·자가 시험 7개 통과. **미확인** Windows·macOS 브랜치 CI, HTTP/2 실제 포화 시 전체 heap과 복사 처리량(TASK-053), 나머지 돌연변이 2종의 개별 재실행.
+
+## 9. 처리담당 (개발 세션) — 브랜치 CI 실패 조치 (2026-12-11)
+
+4차 Pass 뒤 `169c433`을 push하고 수동 브랜치 CI run `48791600725`를 돌렸다. **실패, 16/19:** Windows contracts 0번 조각 2개(1.96.0·1.85.0) 실패, macOS 1.85.0 0번 조각 취소(「not acquired by Runner」 — 러너 부족, 코드와 무관). 나머지 16개 Pass(macOS 1.96.0 0번 조각 포함 — Apple 골든 계산값 확인).
+
+**원인:** `check-feature-matrix.py`가 0번 조각에서 부르는 `check-remote-protocol.py`가 `read_text()`를 인코딩 없이 썼다. Windows 기본 인코딩은 cp1252라 S3에서 처음 들어간 비ASCII 문자(`wire.rs` 두 사본 `f10c147`, `logger.proto` `d7510b5`)에서 `UnicodeDecodeError`로 멈췄다. 로컬은 Linux(UTF-8 기본)라 드러나지 않았다.
+
+**조치(`cf12577`) — 한 곳이 아니라 공통 정책:** CI가 실행하는 스크립트 7개(`check-remote-protocol`·`test_check_remote_protocol`·`check-feature-matrix`·`check-external-consumer`·`check-integration-surface`·`test_check_integration_surface`·`test_soak_harness`)의 `read_text`·`write_text`와 텍스트 모드 `subprocess` 출력에 `encoding="utf-8"`을 명시했다(28줄, 동작 변화 없음). Linux 전용 측정 도구(`soak-*`·`check-influxdb`·`summarize-perf-s3`·`check-test-profile`)는 범위 밖이다 — `test_soak_harness`가 부르는 `soak-mixed.py`의 파일 열기도 그대로다.
+
+**검증:** `python3 -X warn_default_encoding -W error::EncodingWarning`(기본 인코딩 사용을 오류로 만듦)로 `check-remote-protocol`(Pass)·자가 시험 2종(7개·통합 가드 OK)·`check-integration-surface`(NFR-008 Pass)·`check-external-consumer`(TC-001 Pass) 실행. 고치기 전에는 같은 옵션에서 자가 시험이 7/7 오류였다. `check-feature-matrix`는 문법 검사와 바뀐 `cargo tree` 호출만 따로 실행했다(64줄). `test_soak_harness` 평소 실행 33개 OK. **미확인:** 실제 Windows에서의 재실행 — 리뷰 뒤 브랜치 CI.

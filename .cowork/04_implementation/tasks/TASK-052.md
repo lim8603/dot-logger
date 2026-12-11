@@ -22,7 +22,7 @@
 | S2 | 링 제어 영역·hub fence | 제어 영역 K = 4·일련번호 공유, 표시 fence(Gap 먼저 닫기·멀티 chunk 사이 없음), 구독 가입 fence·초기 표시, 구독 큐 제어 자리·`MarkerOverflow`, 유휴 heartbeat(H3) | **Done**(2026-12-09 — EV-160·161, REV-093 Closed(RV-367~373), 브랜치 CI `48292184312` 19/19) |
 | S3 | wire | 구독 요청 `epoch_markers`·응답 지원 표시, 새 frame 3종, End 수치, End·ACK·EOF 순서, 최악 표시 인코딩 길이 시작 검증. `check-remote-protocol.py` 갱신. **REV-093 후속 의견 2건:** ① `Subscription::next()`가 잠금 안에서 경계 Box를 복제하므로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증·예약에 맞춘다 ② 초기 표시가 아직 나가기 전 종결과 나간 뒤 종결(`MarkerOverflow`)의 End 순서를 각각 시험 | **구현·로컬 검증**(2026-12-11, EV-163, REV-095 대기) |
 | S4 | client | `epoch_markers(..)`, `RemoteEvent::Epoch`·`End`, `EndReason`, Q7 `#[non_exhaustive]`(`RemoteEvent`·`ClientError`·`EndReason`, 저장소 안 `_` 팔 6곳 — API §25.2, 2026-11-29 Human 승인), ACK 실패 원인 보관, 구독 상태 `Open`/`AckGone`/`Ended`/`Failed`(`next`·`handoff`·`flush`·`acknowledged`), `ack_unknown` 확정 경계, `AckGone` 기한·호출 기한. §5.6 wire 시험 목록 Green | Planned |
-| S5 | 호환·마감 | wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰 | Planned |
+| S5 | 호환·마감 | 링 제어 자리 5번째(종료 표시 예약) 제거(2026-12-11 Human), wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰 | Planned |
 
 ## S2 구현 계획 (2026-12-09)
 
@@ -82,7 +82,9 @@
 
 **REV-095 최초 Conditional 조치(2026-12-11, RV-378~381):** Subscribe 전용 codec(frame별 넘김, 버퍼 시작 = `message_bytes`), 강제 종결도 대기 Gap을 End 앞에 송신·`Disconnect` 넘침 사본 Gap, 종료 drain 중 ACK 접수·종결 뒤 거절 시험(`network_draining` 신호), proto 코드 기준표·중첩 타입 대조·자가 시험(CI). EV-163 「REV-095 조치」 줄.
 
-**남은 판단(S3 범위 밖):** ① 링 제어 자리 5번째(「종료 표시」 예약)는 §25.2에서 정지 플래그로 대체돼 쓰이지 않는다 — 예약을 지울지(Plan 수치 변화). ② API §25.4 S1 「표시 요청 구독 수를 따로 둘지 S3에서 정한다」 — 이번 구현에는 넣지 않았다(사용처 요구 없음). 둘 다 Human 판단으로 넘긴다.
+**REV-095 1차 재확인 Conditional 조치(2026-12-11, RV-378 잔여·RV-382):** 구독당 송신 몫을 `2M` → `5M + 20`(Human 「예약 산식에 포함」, 골든 `l1_remote` 1회 갱신), encoder 경로 최고 바이트 시험. End 앞 순서를 종료 이유와 무관하게 「대기 표시·Gap 먼저」로 통일(초기 표시가 언제나 첫 이벤트).
+
+**S3에서 넘긴 판단 — 결정(2026-12-11 Human, 세션 관리자 전달):** ① 링 제어 자리 5번째(「종료 표시」 예약, §25.2에서 정지 플래그로 대체돼 쓰이지 않음)는 **S5 마감 때 지운다**(Plan 수치 변화는 S5에서). ② 표시 요청 구독 수는 **공개하지 않는다**(`OutputState::subscribers`는 표시 요청 여부와 무관한 전체 수 그대로).
 
 ## Human 확인 필요 사항
 

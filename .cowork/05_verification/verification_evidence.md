@@ -2850,3 +2850,8 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - RV-381: proto 기준표 `// wire-code` 13줄, 검사기가 기준표·중첩 타입 이름까지 대조(`--root`), 자가 시험 7건(`scripts/test_check_remote_protocol.py`, CI `integration-surface`).
   - 검출력: 돌연변이 4종(대기 Gap 생략, `Disconnect` Gap 생략, 문턱 32 KiB, drain 진입 전 봉인) 모두 검출.
   - 검사(19:24~19:57 KST, 두 Rust 각각): 워크스페이스 **995 Pass**·5 ignored(993 + 2), Clippy 4조합(`--workspace --all-features`, `-p dot-logger` 없음·`remote`, client) 0, client·CLI·viewer·network-heap Pass, rustdoc 0, 외부 소비자 Pass, feature 행렬 23/23, 통합 가드 Pass·자가 시험 OK, 프로토콜 자가 시험 7/7.
+- **REV-095 1차 재확인 Conditional(RV-378 잔여·RV-382) 조치(2026-12-11):**
+  - RV-378: Human 「예약 산식에 포함」 — 구독당 송신 몫 `send_share(M) = 5M + 20`(`RemoteLimits::reservation`). 시험 할당기에 스레드별 최고 바이트(`peak_bytes`), encoder 경로 최고 바이트 시험(M 7가지, 실측 3.0~4.99 M, 몫 이하·2M 초과). 골든 `l1_remote` 1회 갱신(external +393,296 B, preset 10 %; Apple 줄은 산식 계산 — CI 확인 대기).
+  - RV-382: End 앞 순서 통일(대기 표시·Gap 먼저, 원인 무관), 초기 표시 전 세 강제 종료 시험, 기존 4개 기대값 수정.
+  - 검출력: 몫 4M + 20, 「강제 종결은 대기 표시를 건너뜀」 돌연변이 모두 검출.
+  - 검사(20:23~20:56 KST, 두 Rust 각각): 워크스페이스 **997 Pass**·5 ignored(995 + 2), Clippy 4조합 0(골든 주석의 `doc_lazy_continuation` 1건은 고친 뒤 재실행), client·CLI·viewer·network-heap Pass, rustdoc 0, 외부 소비자 Pass, feature 행렬 23/23, 통합 가드 Pass·두 자가 시험 OK. **미확인:** macOS 골든 Apple 줄(산식 계산값 — CI), Windows·macOS 전체.

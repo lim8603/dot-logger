@@ -59,7 +59,7 @@ impl RemoteLimits {
         self.subscription_records
             .checked_mul(1024)
             .and_then(|n| n.checked_add(self.subscription_bytes))
-            .and_then(|n| n.checked_add(self.message_bytes.checked_mul(2)?))
+            .and_then(|n| n.checked_add(send_share(self.message_bytes)?))
             .and_then(|n| n.checked_mul(self.subscriptions))
             .and_then(|n| {
                 n.checked_add(
@@ -91,6 +91,16 @@ impl RemoteLimits {
     pub(crate) fn chunk_bytes(&self) -> usize {
         MAX_CHUNK_BYTES.min(self.message_bytes - 1024)
     }
+}
+/// Bytes one subscription's sending holds at once for messages of at most
+/// `message_bytes` M (REV-095 RV-378): the frame being encoded (≤ M), the
+/// gRPC encoding buffer, and the piece before it that HTTP/2 may still hold
+/// while it waits for the peer's window. The Subscribe encoder hands on
+/// each frame alone, so each buffer holds one message (≤ M + 5 with gRPC's
+/// prefix), but a buffer that grows doubles: up to 2 (M + 5) each. Hence
+/// 5 M + 20; a test measures the encoder path against it.
+pub(crate) fn send_share(message_bytes: usize) -> Option<usize> {
+    message_bytes.checked_mul(5)?.checked_add(20)
 }
 /// Observation and mutation permissions are distinct.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

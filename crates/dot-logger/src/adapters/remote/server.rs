@@ -347,11 +347,8 @@ impl Service<http::Request<tonic::body::Body>> for RpcService {
 /// that hands each frame to HTTP/2 as soon as it is encoded. Tonic's default
 /// encoder appends every ready frame to one buffer until 32 KiB; this one
 /// yields after each (threshold 0), and its buffer starts at one message.
-/// So per stream the server holds at most the event being encoded and one
-/// encoded message (`2 × message_bytes`, `RemoteLimits::reservation`).
-/// Frames handed to HTTP/2 wait in its send queue, bounded by the peer's
-/// flow-control window: the HTTP/2 row outside the reservation (MS-013
-/// §5.10), measured with the runtime.
+/// Per stream the frame being encoded, the encoding buffer and the piece
+/// HTTP/2 still holds fit `send_share` in `RemoteLimits::reservation`.
 struct SubscribeCodec {
     max: usize,
 }

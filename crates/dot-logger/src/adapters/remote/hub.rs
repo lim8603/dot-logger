@@ -409,11 +409,11 @@ impl Subscription {
     /// is `cut`, never sent (REV-093 RV-372).
     ///
     /// A marker stream that ended gives one `End` event, then `Gone`
-    /// (MS-013 §5.6 End·ACK·EOF 순서). Before it go the gaps still waiting
-    /// (RV-380); a normal end (shutdown) also sends the waiting marker in
-    /// its place, a forced end (`MarkerOverflow`, window limit, lease) does
-    /// not. Its copies were already cut or settled by the end, so no record
-    /// follows.
+    /// (MS-013 §5.6 End·ACK·EOF 순서). Whatever the cause, the marker and
+    /// gaps still waiting go first, in their order (REV-095 RV-380·382): an
+    /// unsent initial marker stays the first event after the handshake, and
+    /// every transfer number is a record, a gap or a count in the End. The
+    /// copies were already cut or settled by the end, so no record follows.
     fn next_with(
         &self,
         waker: &Waker,
@@ -436,39 +436,20 @@ impl Subscription {
             let end = s.end.filter(|_| self.markers && !s.end_sent);
             let waiting = s.marker.as_ref().is_some_and(|m| m.pending) || s.gap.is_some();
             match end {
-                Some(end) if end.cause == EndCause::Shutdown && waiting => {
-                    // Below: the waiting marker or gap; the End comes next.
+                Some(_) if waiting => {
+                    // Below: the waiting marker (an unsent initial one stays
+                    // the first event) and gaps; the End comes after them.
                     ledger.publish(&self.shared.published);
                 }
                 Some(end) => {
-                    // A forced end drops the waiting marker but still
-                    // reports its gaps: every transfer number the stream
-                    // used is then a record, a gap or a count in the End
-                    // (REV-095 RV-380).
-                    let gap = s
-                        .marker
-                        .as_mut()
-                        .filter(|m| m.pending)
-                        .and_then(|m| m.gap.take())
-                        .or_else(|| s.gap.take());
-                    let event = match gap {
-                        Some((first, last)) => Event::Gap {
-                            subscription: self.id,
-                            first,
-                            last,
-                        },
-                        None => {
-                            s.end_sent = true;
-                            Event::End {
-                                subscription: self.id,
-                                end,
-                            }
-                        }
-                    };
+                    s.end_sent = true;
                     drop(s);
                     ledger.publish(&self.shared.published);
                     span.cancel();
-                    return Ok(Some(event));
+                    return Ok(Some(Event::End {
+                        subscription: self.id,
+                        end,
+                    }));
                 }
                 None => {
                     drop(s);

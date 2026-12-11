@@ -137,19 +137,24 @@ version.
   12 bytes per producer), the idle heartbeat (4, every half age, from the
   server's timer — such a stream no longer ends after an idle age) and the
   End frame (5: `StreamEnd { reason, cut, unacked }`, the hub's counts for
-  that stream at its end), after which the stream ends cleanly. The gaps
-  still waiting always go before the End (and, under `Disconnect`, the
-  copy over the limit as the last gap), so every transfer number is a
-  record, a gap or a count in the End; a shutdown also sends the waiting
-  marker, a marker overflow, window limit or expired lease does not. A server
+  that stream at its end), after which the stream ends cleanly. Whatever
+  the reason, the marker and gaps still waiting go before the End (under
+  `Disconnect`, the copy over the limit is the last gap), so an unsent
+  initial marker is still the first event and every transfer number is a
+  record, a gap or a count in the End; the marker that overflowed is never
+  sent. A server
   without a switch (the `remote()` tap) serves `preferred` without markers
   and refuses `required` (`UNIMPLEMENTED`). Streams that do not ask, and
   old clients, are unchanged. At start the longest marker frame for the
   logger's producers, measured with the real encoder, must fit
   `RemoteLimits::message_bytes` (otherwise `StartError::InvalidBudget`).
   Subscribe streams now hand each encoded frame to HTTP/2 on its own
-  instead of joining ready frames into one buffer of up to 32 KiB, so the
-  server's encoding buffer holds one message. The protocol check also
+  instead of joining ready frames into one buffer of up to 32 KiB, and
+  `RemoteLimits::reservation()` counts each subscription's sending as five
+  messages plus 20 bytes (was two): the frame being encoded, the encoding
+  buffer and the piece HTTP/2 still holds, each buffer able to double. The
+  external reservation grows accordingly (393,296 bytes with the default
+  limits of four 32 KiB subscriptions). The protocol check also
   compares the schema's wire-code table and nested message types, with a
   self-test in CI. The client reads these frames in TASK-052 S4.
 

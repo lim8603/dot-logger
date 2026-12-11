@@ -995,6 +995,7 @@ fn a_second_marker_before_the_first_was_sent_ends_the_stream() {
     assert_eq!(marker(event(&quick)).0, 1);
     take(&hub, 2, true, [2, 1]);
     assert_eq!(slow.ended_by(), Some(EndCause::MarkerOverflow));
+    assert_eq!(marker(event(&slow)).0, 1, "the waiting marker (S3 RV-382)");
     assert!(
         matches!(event(&slow), Event::End { .. }),
         "End, then Gone (S3)"
@@ -1200,7 +1201,8 @@ fn assert_over(s: &Subscription) {
 /// MS-013 §5.6 End 수치: the End carries the hub's counts for the stream
 /// right after its end — `cut` (queued, never sent) and `unacked` (sent,
 /// not acknowledged) — the same numbers the ledger publishes for it. A
-/// forced end (`MarkerOverflow`) gives it at once; then `Gone`.
+/// forced end (`MarkerOverflow`) sends the waiting marker, then the End,
+/// then `Gone`.
 #[test]
 fn a_forced_end_carries_the_streams_own_cut_and_unacked() {
     let (hub, _inbox, _b) = marker_hub(2, true);
@@ -1214,6 +1216,7 @@ fn a_forced_end_carries_the_streams_own_cut_and_unacked() {
     let _sent = chunk(&s); // record 2: sent, never acknowledged
     take(&hub, 1, false, [4, 1]);
     take(&hub, 2, true, [4, 1]); // before the first was sent
+    assert_eq!(marker(event(&s)).0, 1, "the waiting marker, not the second");
     let e = end(event(&s));
     assert_eq!(e.cause, EndCause::MarkerOverflow);
     assert_eq!((e.cut, e.unacked), (1, 1), "record 3 cut, record 2 unacked");
@@ -1224,19 +1227,24 @@ fn a_forced_end_carries_the_streams_own_cut_and_unacked() {
 }
 
 /// REV-093 follow-up ②: the End's place when the initial marker was not
-/// yet sent and when it was. A forced end never sends the marker left in
-/// the place: the stream's events stop at the End.
+/// yet sent and when it was. The marker waiting in the place goes before
+/// the End (REV-095 RV-382), so an unsent initial marker is still the first
+/// event; the marker that overflowed is never sent.
 #[test]
 fn a_marker_overflow_before_and_after_the_initial_marker_ends_with_one_end() {
     let (hub, _inbox, _b) = marker_hub(2, true);
     // The initial marker still waits: the next marker overflows the place.
     let unsent = marker_sub(&hub, 4, Duration::from_secs(5));
     take(&hub, 1, false, [1, 1]);
+    assert_eq!(
+        marker(event(&unsent)),
+        (0, true, 0, vec![0, 0]),
+        "the initial marker is still the first event"
+    );
     let e = end(event(&unsent));
     assert_eq!(
         (e.cause, e.cut, e.unacked),
-        (EndCause::MarkerOverflow, 0, 0),
-        "End is the first event: no marker before it"
+        (EndCause::MarkerOverflow, 0, 0)
     );
     assert_over(&unsent);
     // The initial marker went out; the next one waits, a third overflows.
@@ -1244,8 +1252,9 @@ fn a_marker_overflow_before_and_after_the_initial_marker_ends_with_one_end() {
     assert_eq!(marker(event(&sent)).0, 1, "starts from the ring position");
     take(&hub, 2, true, [1, 1]);
     take(&hub, 3, false, [1, 1]);
+    assert_eq!(marker(event(&sent)).0, 2, "the waiting marker");
     let e = end(event(&sent));
-    assert_eq!(e.cause, EndCause::MarkerOverflow, "epoch 2 is never sent");
+    assert_eq!(e.cause, EndCause::MarkerOverflow, "epoch 3 is never sent");
     assert_over(&sent);
 }
 
@@ -1392,9 +1401,8 @@ fn a_marker_event_holds_the_packed_boundary_only() {
     }
 }
 
-/// REV-095 RV-380: a forced end drops the waiting marker but still sends
-/// the gaps waiting — the marker's own and the one after it — before the
-/// End. Every transfer number the stream used is then a record sent, a gap
+/// REV-095 RV-380: a forced end still sends what was waiting — the
+/// marker's gap, the marker, the gap after it — before the End. Every transfer number the stream used is then a record sent, a gap
 /// frame or a count in the End, and the gap frames match the hub's `gap`.
 #[test]
 fn a_forced_end_still_reports_its_waiting_gaps_before_the_end() {
@@ -1406,15 +1414,16 @@ fn a_forced_end_still_reports_its_waiting_gaps_before_the_end() {
     take(&hub, 1, false, [3, 1]); // waits, closing gap 2
     item(&hub, 3, 7, &[3; 8]); // gap 3, after the marker
     take(&hub, 2, true, [4, 1]); // overflow: forced end
-    let mut gaps = Vec::new();
-    let e = loop {
-        match event(&s) {
-            Event::Gap { first, last, .. } => gaps.push((first, last)),
-            Event::End { end, .. } => break end,
-            _ => panic!("no marker or record after a forced end"),
-        }
-    };
-    assert_eq!(gaps, vec![(2, 2), (3, 3)]);
+    match event(&s) {
+        Event::Gap { first, last, .. } => assert_eq!((first, last), (2, 2)),
+        _ => panic!("the marker's gap first"),
+    }
+    assert_eq!(marker(event(&s)).0, 1, "the waiting marker");
+    match event(&s) {
+        Event::Gap { first, last, .. } => assert_eq!((first, last), (3, 3)),
+        _ => panic!("the gap after the marker"),
+    }
+    let e = end(event(&s));
     assert_eq!(
         (e.cause, e.cut, e.unacked),
         (EndCause::MarkerOverflow, 1, 0)
@@ -1423,4 +1432,49 @@ fn a_forced_end_still_reports_its_waiting_gaps_before_the_end() {
     let (_, c) = per(&hub.counts(), s.id);
     assert_eq!(c.gap.records, 2, "the hub's gaps are the frames sent");
     assert_eq!(c.cut.records, e.cut);
+}
+
+/// REV-095 RV-382: a stream ended by any forced cause before its initial
+/// marker went out still gives the initial marker first (MS-013 §5.6
+/// 「구독 가입 fence」), then the gap that was waiting, then the End.
+#[test]
+fn an_end_before_the_initial_marker_keeps_the_initial_marker_first() {
+    for cause in [EndCause::MarkerOverflow, EndCause::Limit, EndCause::Lease] {
+        let (hub, _inbox, _b) = marker_hub(2, true);
+        let policy = if cause == EndCause::Limit {
+            OverflowPolicy::Disconnect
+        } else {
+            OverflowPolicy::Gap
+        };
+        let s = hub
+            .subscribe(
+                peer(),
+                filter(None, policy),
+                1,
+                1024,
+                Duration::from_secs(5),
+                true,
+            )
+            .unwrap();
+        item(&hub, 1, 7, &[1; 8]); // queued behind the initial marker
+        item(&hub, 2, 7, &[2; 8]); // window full: gap 2 (Limit: ends here)
+        let mut first = None;
+        match cause {
+            EndCause::MarkerOverflow => take(&hub, 1, false, [1, 1]),
+            EndCause::Lease => {
+                let later = Instant::now() + Duration::from_secs(60);
+                first = s.next_at(&waker(), later).unwrap();
+            }
+            _ => {}
+        }
+        let first = first.unwrap_or_else(|| event(&s));
+        assert_eq!(marker(first), (0, true, 0, vec![0, 0]), "{cause:?}");
+        match event(&s) {
+            Event::Gap { first, last, .. } => assert_eq!((first, last), (2, 2), "{cause:?}"),
+            _ => panic!("{cause:?}: the waiting gap"),
+        }
+        let e = end(event(&s));
+        assert_eq!((e.cause, e.cut, e.unacked), (cause, 1, 0));
+        assert_over(&s);
+    }
 }

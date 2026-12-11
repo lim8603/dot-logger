@@ -218,6 +218,112 @@ fn the_subscribe_encoder_hands_each_ready_frame_on_alone() {
     assert!(joined[0] > 2 * max);
 }
 
+/// The most bytes the Subscribe encoder path holds at once for messages of
+/// at most `max`: the frame being encoded (made when polled), the encoding
+/// buffer, and the piece before, which HTTP/2 may still hold (REV-095
+/// RV-378). Worst frames: markers with the most producers that fit, and
+/// chunks of the longest data, alternating.
+#[allow(clippy::result_large_err)]
+fn encoder_peak(max: usize) -> u64 {
+    use std::task::{Context, Poll, Waker};
+    use tonic::codec::EncodeBody;
+    use tonic::codegen::{Body, Bytes, tokio_stream};
+    let limits = RemoteLimits {
+        message_bytes: max,
+        ..limits()
+    };
+    let producers = (0..100_000)
+        .take_while(|&p| marker_frames_fit(&limits, p))
+        .last()
+        .unwrap();
+    let data = limits.chunk_bytes();
+    let frame = move |i: u64| -> Result<Frame, tonic::Status> {
+        Ok(if i % 2 == 0 {
+            Frame::marker(
+                u64::MAX,
+                u64::MAX,
+                true,
+                u64::MAX,
+                vec![0xff; producers * MARKER_ENTRY_BYTES],
+            )
+        } else {
+            Frame {
+                major: PROTOCOL_MAJOR,
+                subscription: u64::MAX,
+                transfer: u64::MAX,
+                generation: u64::MAX,
+                record: Some(Record {
+                    session: vec![0xff; 16],
+                    schema: vec![0xff; 16],
+                    ..Record::default()
+                }),
+                total: u64::MAX,
+                offset: u64::MAX,
+                checksum: u32::MAX,
+                data: vec![7; data],
+                kind: KIND_CHUNK,
+                ..Frame::default()
+            }
+        })
+    };
+    let (_, peak) = crate::test_alloc::peak_bytes(|| {
+        let source = tokio_stream::iter((0..12).map(frame));
+        let body = EncodeBody::new_client(
+            super::server::subscribe_encoder(max),
+            source,
+            None,
+            Some(max),
+        );
+        let mut body = std::pin::pin!(body);
+        let mut cx = Context::from_waker(Waker::noop());
+        // HTTP/2 holds at most the piece before while it waits for window.
+        let mut before: Option<Bytes> = None;
+        loop {
+            match body.as_mut().poll_frame(&mut cx) {
+                Poll::Ready(Some(Ok(piece))) => {
+                    if let Ok(data) = piece.into_data() {
+                        assert!(data.len() <= max, "one message per piece");
+                        before = Some(data);
+                    }
+                }
+                Poll::Ready(None) => break,
+                other => panic!("{other:?}"),
+            }
+        }
+        drop(before);
+    });
+    peak
+}
+
+/// REV-095 RV-378: at every message size the encoder path stays within the
+/// share each subscription reserves for sending (`send_share`, in
+/// `RemoteLimits::reservation`). Measured peaks are 3 to 5 times the
+/// message: the encoding buffer and the piece before can each have doubled.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn the_encoder_path_stays_within_each_subscriptions_send_share() {
+    for max in [
+        2048,
+        2991,
+        4096,
+        32 * 1024,
+        64 * 1024,
+        MAX_CHUNK_BYTES + 1024,
+        1024 * 1024,
+    ] {
+        let peak = encoder_peak(max);
+        let share = super::types::send_share(max).unwrap();
+        assert!(
+            peak <= share as u64,
+            "message {max}: peak {peak} > share {share}"
+        );
+        assert!(
+            peak > 2 * max as u64,
+            "message {max}: the case is worst ({peak})"
+        );
+    }
+}
+
 #[cfg(not(miri))]
 mod sockets {
     use super::*;

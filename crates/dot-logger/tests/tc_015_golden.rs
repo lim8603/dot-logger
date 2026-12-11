@@ -208,6 +208,11 @@ fn flatten(plan: &Plan) -> String {
 /// its std allocates a lock's storage on first use, which the facade counts
 /// (64 bytes per warmed lock), and a few partitions differ by a few more
 /// bytes there. Captured at `ed2b66a` (v0.1.1); an Intel Mac is not covered.
+/// One approved change since (2026-12-11, REV-095 RV-378, Human 「예약
+/// 산식에 포함」): each subscription's send share grew from two messages to
+/// five messages and 20 B, so `l1_remote` (4 subscriptions of 32 KiB) has
+/// 393,296 B more external and the preset's 10 % on top. The Apple line is that same step
+/// computed from its old values (`need + ceil(need / 10)`); CI confirms it.
 const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     (
         "l1_control_1khz",
@@ -231,8 +236,8 @@ const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     ),
     (
         "l1_remote",
-        "total=27771171 input=520992 raw=0 output=11373312 external=9365504 control=182219 worker=6329144 required=25246519 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
-        "total=27771893 input=520992 raw=0 output=11373450 external=9365824 control=182291 worker=6329336 required=25247175 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=28203797 input=520992 raw=0 output=11412642 external=9758800 control=182219 worker=6329144 required=25639815 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=28204519 input=520992 raw=0 output=11412780 external=9759120 control=182291 worker=6329336 required=25640471 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
     ),
     (
         "l1_tracing",

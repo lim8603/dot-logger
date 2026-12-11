@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-11 / Codex |
 | 대상 | [요청서](REV-095_REQUEST.md), `task-052-s3`의 `c5514ae..63c0edf` 지정 범위(코드 `f10c147`), [TASK-052 S3](../../04_implementation/tasks/TASK-052.md#L72), [API §25.4 S3](../../03_design_artifacts/interface_contract.md#L1811), [EV-163](../verification_evidence.md#ev-163) |
-| 종합 판정 | 최초 **Conditional** — P1 0건, P2 2건, P3 2건. 1차 재확인 **Conditional** — 잔여 P2 1건, 신규 P2 1건 (§5) |
-| 상태 | **Open** — RV-378 잔여·RV-382 신규 조치 대기. RV-379~381 최초 지적 조치 확인 |
+| 종합 판정 | 최초·1차·2차 재확인 **Conditional**. 2차 재확인 P1 0건, P2 1건(잔여), P3 1건(신규) (§6) |
+| 상태 | **Open** — RV-378 잔여와 RV-383 조치 대기. RV-379~382 조치 확인 |
 
 ## 1. 요약정리
 
@@ -46,7 +46,8 @@
 | RV-379 | P2 | [종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L2093), [MS-013 종료 순서](../../04_implementation/milestones/MS-013.md#L373) | ACK 창을 닫는 시점을 시험이 구별하지 못한다 | 종료 중 유효한 ACK의 성공과 종결 뒤 거절을 경계 양쪽에서 검증한다 | 수용 — 조치 | Resolved |
 | RV-380 | P3 | [강제 종결 계약](../../03_design_artifacts/interface_contract.md#L1821), [End 발행](../../../crates/dot-logger/src/adapters/remote/hub.rs#L434), [Gap 회계](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1006) | 미전송 Gap에 해당하는 사본은 End에서 복원할 수 없다 | 서버 보고에만 남는 사본 범위를 계약에 명시하고 경계 사례로 고정한다 | 수용 — 코드로 조치(대기 Gap을 End 앞에 송신) | Resolved · 신규 RV-382 |
 | RV-381 | P3 | [프로토콜 검사](../../../scripts/check-remote-protocol.py#L12), [proto 선언](../../../proto/logger.proto#L98) | 두 Rust 사본이 같이 어긋난 코드값과 잘못된 중첩 타입을 통과시킨다 | 기준 번호표와 중첩 메시지 이름까지 비교하고 음성 시험을 추가한다 | 수용 — 조치 | Resolved |
-| RV-382 | P2 | [가입 계약](../../04_implementation/milestones/MS-013.md#L359), [종결 송신](../../../crates/dot-logger/src/adapters/remote/hub.rs#L443) | 초기 표시 전 강제 종결 때 Gap이 첫 이벤트가 된다 | 가입 계약에 맞춰 첫 이벤트를 정하고 세 종결 이유를 시험한다 | 대기 | Open |
+| RV-382 | P2 | [가입 계약](../../04_implementation/milestones/MS-013.md#L359), [종결 송신](../../../crates/dot-logger/src/adapters/remote/hub.rs#L435) | 초기 표시 전 강제 종결 때 Gap이 첫 이벤트가 된다 | 가입 계약에 맞춰 첫 이벤트를 정하고 세 종결 이유를 시험한다 | 수용 — 조치 확인 | Resolved |
+| RV-383 | P3 | [API §25.4 S3](../../03_design_artifacts/interface_contract.md#L1821), [TASK-052 결정](../../04_implementation/tasks/TASK-052.md#L87) | 초기 종료 예시가 Gap 조건을 빠뜨렸고 다섯 번째 자리 결정이 미결로 남았다 | 예시에 대기 Gap 조건을 표시하고 S5 결정과 맞춘다 | 대기 | Open |
 
 ### RV-378 — 인코딩 버퍼는 한 메시지 길이보다 클 수 있다
 
@@ -108,3 +109,27 @@
 **[처리담당]** 수용. 정상·강제를 나누지 않고 End 앞 순서를 하나로 했다: 종결 때 기다리던 표시와 Gap을 원래 순서(표시의 Gap → 표시 → 표시 뒤 Gap)대로 보낸 뒤 End. 그래서 아직 나가지 않은 초기 표시는 어느 종료에서도 첫 이벤트로 남는다(가입 계약 그대로, S4 client 계약 변경 없음). 넘쳐서 종결을 일으킨 표시는 보내지 않는다. 표시는 payload가 아니므로 「강제: 새 payload 즉시 중지」와 충돌하지 않는다. 시험 `an_end_before_the_initial_marker_keeps_the_initial_marker_first`(MarkerOverflow·Limit·Lease 각각 초기 표시 → Gap 2 → End{cut 1})를 더했고, 기존 강제 종결 시험 4개는 대기 표시가 End 앞에 오도록 기대값을 고쳤다. 「강제 종결은 대기 표시를 건너뜀」 돌연변이에서 새 시험이 실패한다. API §25.4 S3 「End 앞 순서」 행·CHANGELOG 반영.
 
 **독립 실행:** Linux Rust 1.96.0·1.85.0에서 각각 원격 어댑터 61개와 facade 지정 시험 2개 통과. fmt, diff 공백 검사, 프로토콜 검사와 자가 시험 7개 통과. 위 두 경계를 저장소와 분리해 재현했다. **미확인** Windows·macOS 브랜치 CI, 실제 HTTP/2 송신 창 포화 시 전체 heap, 조치 돌연변이 4종 전체 재실행.
+
+## 6. 2차 재확인 (2026-12-11)
+
+대상 `263b39d..d6a58b5`(제품 조치 `39b7006`). **Conditional — P1 0건, P2 1건(잔여), P3 1건(신규).**
+
+| 항목 | 독립 확인 |
+|---|---|
+| RV-378 · Open | 새 예약은 실제 `RemoteLimits::reservation()`에 구독당 한 번 반영된다. Linux 골든의 external 증가 393,296 B와 preset의 10% 증가를 확인했다. 기존 시험의 일곱 메시지 한도는 통과했으나 다른 프레임 배열에서 새 예약을 초과했다. |
+| RV-382 · Resolved | MarkerOverflow·Limit·Lease 모두 초기 표시 → Gap → End 순서이며 이후 `Gone`이다. 이미 초기 표시를 보낸 강제 종료도 대기 Gap → 표시 → 표시 뒤 Gap → End로 진행한다. 종결된 기록은 보내지 않고, MarkerOverflow를 일으킨 다음 표시는 큐에 들어가지 않는다. |
+| RV-383 · Open | API의 종료 예시와 S5 결정 표기에 아래 두 가지 문서 불일치가 남았다. |
+
+### RV-378 잔여 (P2) — 새 송신 몫이 재할당 중 최고점을 덮지 못한다
+
+**[리뷰어]** 조치 커밋의 소스 복제본에서 실제 `SubscribeCodec` encoder, Tonic 서버 `EncodeBody`, 저장소의 `test_alloc::peak_bytes`를 사용했다. 초기화부터 폴링 때마다 직전 DATA 한 조각만 보유했다. `message_bytes=2,115`, 구독 ID 1, 생산자 172명(`marker_frames_fit` 통과)에서 아래 순서로 송신하면 최고점은 **12,344 B**였다. 구독당 예약 **10,595 B**보다 **1,749 B** 크다. 조각은 각각 메시지 한도를 지켰고, 같은 실행에서 2,048 B 블록이 4,096 B 블록으로 이동 재할당된 것도 확인했다. 조치의 할당기와 같은 방식으로, 이동 재할당 동안 원본과 새 블록을 함께 센 값이다. [송신 몫](../../../crates/dot-logger/src/adapters/remote/types.rs#L95) · [기존 최고점 시험](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L218) · [이동 재할당 측정](../../../crates/dot-logger/src/test_alloc.rs#L42)
+
+재현 순서는 핸드셰이크(`markers=true`) → 초기 표시 → chunk 1,091 B → 표시 → 표시 → heartbeat → chunk 293 B → heartbeat → chunk 377 B → chunk 1,091 B → 표시다. chunk 수치는 데이터 길이다. 표시의 epoch·활성·시각(ns)은 각각 `(0, true, 0)`, `(3, false, 4e9)`, `(4, true, 5e9)`, `(10, true, 11e9)`이며 각 생산자 경계는 1이다. chunk transfer 번호는 2·7·9·10, generation은 1, checksum은 `u32::MAX`로 둘 수 있다. 시험에서는 기존 최고점 시험과 같이 session·schema 각 16 B를 넣었다.
+
+현재 산식은 같은 순간에 현재 프레임, 인코딩 버퍼, 앞 조각의 세 항목을 센다. 위 경계에서는 기존 인코딩 할당과 새 인코딩 할당의 동시 보유도 발생한다. 이 경우를 포함한 상한을 산출하거나 codec에서 이동 재할당을 없애고, 표시·chunk뿐 아니라 작은 heartbeat와 가변 길이 chunk를 섞은 배열을 회귀 시험에 추가한다.
+
+### RV-383 신규 (P3) — API의 종료 예시와 S5 결정 표기를 맞춰야 한다
+
+**[리뷰어]** End 순서 표 마지막 문장은 초기 표시 전 MarkerOverflow를 `초기 표시 → End`로 적었다. 대기 Gap이 있으면 코드와 새 시험은 `초기 표시 → Gap → End`다. Gap 없는 예시임을 명시한다. 같은 절의 S3 결정 요약은 다섯 번째 제어 자리를 「정리 여부는 미결」로 둔다. TASK-052에 기록된 Human 결정대로 S3에는 예약을 유지하고 S5에서 제거하는 것으로 맞춘다. [API 순서와 요약](../../03_design_artifacts/interface_contract.md#L1821) · [S5 결정](../../04_implementation/tasks/TASK-052.md#L87)
+
+**독립 실행:** Linux Rust 1.96.0·1.85.0에서 각각 원격 어댑터 63개와 골든 4개, 1.96.0에서 facade 지정 시험 2개 통과. fmt, diff 공백 검사, 프로토콜 검사와 자가 시험 7개 통과. **미확인** Windows·macOS 브랜치 CI(Apple 골든은 계산값), 소켓 포화 시 전체 heap, 개발 측 돌연변이 2종 개별 재실행.

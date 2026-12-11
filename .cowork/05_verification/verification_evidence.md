@@ -2855,3 +2855,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
   - RV-382: End 앞 순서 통일(대기 표시·Gap 먼저, 원인 무관), 초기 표시 전 세 강제 종료 시험, 기존 4개 기대값 수정.
   - 검출력: 몫 4M + 20, 「강제 종결은 대기 표시를 건너뜀」 돌연변이 모두 검출.
   - 검사(20:23~20:56 KST, 두 Rust 각각): 워크스페이스 **997 Pass**·5 ignored(995 + 2), Clippy 4조합 0(골든 주석의 `doc_lazy_continuation` 1건은 고친 뒤 재실행), client·CLI·viewer·network-heap Pass, rustdoc 0, 외부 소비자 Pass, feature 행렬 23/23, 통합 가드 Pass·두 자가 시험 OK. **미확인:** macOS 골든 Apple 줄(산식 계산값 — CI), Windows·macOS 전체.
+- **REV-095 2차 재확인 Conditional(RV-378 잔여·RV-383) 조치(2026-12-11):** `SubscribeEncoder`가 쓰기 전에 frame 길이를 정확히 확보(쓰는 도중 두 배 증가·이동 재할당 제거), 몫 `5M + 20` 유지와 상한 근거를 API·`send_share` 주석에 기록. 최고 바이트 시험에 M 2,115 B, 의사난수 혼합 배열 4종(표시·heartbeat·가변 chunk), 리뷰 재현 배열 추가(실측 최대 4.89 M). 돌연변이(정확 확보 제거) 검출. RV-383 API 문구 2곳. 검사는 아래 줄.
+  - 검사(21:05~21:38 KST, 두 Rust 각각): 워크스페이스 **997 Pass**·5 ignored(시험 수 불변 — 기존 최고 바이트 시험 확장), Clippy 4조합 0, client·CLI·viewer·network-heap Pass, rustdoc 0, 외부 소비자 Pass, feature 행렬 23/23, 통합 가드 Pass·두 자가 시험 OK. **미확인:** Windows·macOS(Apple 골든 계산값 포함).

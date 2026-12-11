@@ -128,8 +128,12 @@
 
 현재 산식은 같은 순간에 현재 프레임, 인코딩 버퍼, 앞 조각의 세 항목을 센다. 위 경계에서는 기존 인코딩 할당과 새 인코딩 할당의 동시 보유도 발생한다. 이 경우를 포함한 상한을 산출하거나 codec에서 이동 재할당을 없애고, 표시·chunk뿐 아니라 작은 heartbeat와 가변 길이 chunk를 섞은 배열을 회귀 시험에 추가한다.
 
+**[처리담당]** 수용 — 이동 재할당을 codec에서 없앴다. Subscribe 전용 encoder(`SubscribeEncoder`)가 prost로 쓰기 전에 `EncodeBuf::reserve(frame.encoded_len())`로 그 frame 길이를 정확히 확보한다(넘김 문턱 0·시작 크기 `message_bytes`는 그대로). 그래서 쓰는 도중 두 배 증가·이동이 없고, 새 블록은 `bytes` 1.12의 두 경로에서만 생긴다: ① 앞 조각을 HTTP/2가 쥔 동안(공유) — 새 블록 = max(이 frame + 5, 첫 블록 크기 하한) ≤ 2(M + 5), 옛 블록은 그 조각이 쥔다 → frame M + 2(M + 5) + 2(M + 5) = 5M + 20 ② 혼자 쥔 블록이 모자랄 때 — 두 배 제자리 확장(옛 < M + 5, 새 < 2(M + 5)), 이때 앞 조각은 없다 → 4M + 15 미만. 몫 `5M + 20`은 그대로다. 시험 `the_encoder_path_stays_within_each_subscriptions_send_share`를 넓혔다: M 8가지(2,048·2,115·2,991·4,096 B, 32·64 KiB, 257 KiB, 1 MiB)에서 최악 표시·chunk 교대, 핸드셰이크 뒤 표시·heartbeat·길이 0~최대 chunk의 의사난수 배열 4종(300개씩, 고정 seed), 리뷰 재현 배열(2,115 B·생산자 172, 위 순서 그대로) — 모두 몫 이하. 실측 최대 10,342 B / 10,595 B(2,115 B, 4.89 M). 정확 확보를 빼는 돌연변이는 257 KiB에서 1,496,125 B > 1,315,860 B로 실패한다. 시험의 표시 경계는 hub `packed`처럼 정확한 크기로 만든다(처음 `collect`로 만든 시험 쪽 두 배 증가가 잡음이었다).
+
 ### RV-383 신규 (P3) — API의 종료 예시와 S5 결정 표기를 맞춰야 한다
 
-**[리뷰어]** End 순서 표 마지막 문장은 초기 표시 전 MarkerOverflow를 `초기 표시 → End`로 적었다. 대기 Gap이 있으면 코드와 새 시험은 `초기 표시 → Gap → End`다. Gap 없는 예시임을 명시한다. 같은 절의 S3 결정 요약은 다섯 번째 제어 자리를 「정리 여부는 미결」로 둔다. TASK-052에 기록된 Human 결정대로 S3에는 예약을 유지하고 S5에서 제거하는 것으로 맞춘다. [API 순서와 요약](../../03_design_artifacts/interface_contract.md#L1821) · [S5 결정](../../04_implementation/tasks/TASK-052.md#L87)
+**[리뷰어]** End 순서 표 마지막 문장은 초기 표시 전 MarkerOverflow를 `초기 표시 → End`로 적었다. 대기 Gap이 있으면 코드와 새 시험은 `초기 표시 → Gap → End`다. Gap 없는 예시임을 명시한다. 같은 절의 S3 결정 요약은 다섯 번째 제어 자리를 「정리 여부는 미결」로 둔다. TASK-052에 기록된 Human 결정대로 S3에는 예약을 유지하고 S5에서 제거하는 것으로 맞춘다.
+
+**[처리담당]** 수용. API 「End 앞 순서」 행 끝을 「초기 표시 전 `MarkerOverflow`는 대기 Gap이 없으면 초기 표시 → End, 있으면 초기 표시 → Gap → End」로, S3 결정 요약을 「S3에서는 예약 유지, S5 마감 때 지움(2026-12-11 Human); 표시 요청 구독 수는 공개하지 않음」으로 고쳤다. [API 순서와 요약](../../03_design_artifacts/interface_contract.md#L1821) · [S5 결정](../../04_implementation/tasks/TASK-052.md#L87)
 
 **독립 실행:** Linux Rust 1.96.0·1.85.0에서 각각 원격 어댑터 63개와 골든 4개, 1.96.0에서 facade 지정 시험 2개 통과. fmt, diff 공백 검사, 프로토콜 검사와 자가 시험 7개 통과. **미확인** Windows·macOS 브랜치 CI(Apple 골든은 계산값), 소켓 포화 시 전체 heap, 개발 측 돌연변이 2종 개별 재실행.

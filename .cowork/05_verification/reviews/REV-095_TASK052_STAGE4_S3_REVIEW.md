@@ -4,7 +4,7 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-11 / Codex |
 | 대상 | [요청서](REV-095_REQUEST.md), `task-052-s3`의 `c5514ae..63c0edf` 지정 범위(코드 `f10c147`), [TASK-052 S3](../../04_implementation/tasks/TASK-052.md#L72), [API §25.4 S3](../../03_design_artifacts/interface_contract.md#L1811), [EV-163](../verification_evidence.md#ev-163) |
-| 종합 판정 | 최초·1~3차 재확인 **Conditional**. 4차 재확인 **Pass** — P1 0건, P2 0건, P3 0건 (§8) |
+| 종합 판정 | 최초·1~3차 재확인 **Conditional**. 4·5차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§8·§10) |
 | 상태 | **Resolved** — RV-378~383 조치 확인. 브랜치 CI와 최종 수락 대기 |
 
 ## 1. 요약정리
@@ -181,3 +181,11 @@
 **조치(`cf12577`) — 한 곳이 아니라 공통 정책:** CI가 실행하는 스크립트 7개(`check-remote-protocol`·`test_check_remote_protocol`·`check-feature-matrix`·`check-external-consumer`·`check-integration-surface`·`test_check_integration_surface`·`test_soak_harness`)의 `read_text`·`write_text`와 텍스트 모드 `subprocess` 출력에 `encoding="utf-8"`을 명시했다(28줄, 동작 변화 없음). Linux 전용 측정 도구(`soak-*`·`check-influxdb`·`summarize-perf-s3`·`check-test-profile`)는 범위 밖이다 — `test_soak_harness`가 부르는 `soak-mixed.py`의 파일 열기도 그대로다.
 
 **검증:** `python3 -X warn_default_encoding -W error::EncodingWarning`(기본 인코딩 사용을 오류로 만듦)로 `check-remote-protocol`(Pass)·자가 시험 2종(7개·통합 가드 OK)·`check-integration-surface`(NFR-008 Pass)·`check-external-consumer`(TC-001 Pass) 실행. 고치기 전에는 같은 옵션에서 자가 시험이 7/7 오류였다. `check-feature-matrix`는 문법 검사와 바뀐 `cargo tree` 호출만 따로 실행했다(64줄). `test_soak_harness` 평소 실행 33개 OK. **미확인:** 실제 Windows에서의 재실행 — 리뷰 뒤 브랜치 CI.
+
+## 10. 5차 재확인 (2026-12-11)
+
+대상 `169c433..0447015`(코드 조치 `cf12577`). **Pass — 신규·잔여 P1 0건, P2 0건, P3 0건.** Windows CI 실패를 일으킨 기본 인코딩 의존을 제거했다. 브랜치 CI 재실행 결과가 필요하다.
+
+- Linux에 CP1252 로캘을 만들어 Python의 기본 인코딩이 `CP1252`임을 확인했다. `169c433`의 스크립트와 입력 파일 복제본은 두 Rust 사본을 읽는 코드에서 `UnicodeDecodeError`(`0x9d`)로 실패했다. 수정본은 같은 환경에서 명시적 인코딩 누락을 오류로 처리하도록 설정한 상태에서도 프로토콜 검사(12 메시지·100 필드·13 코드), 프로토콜 자가 시험 7개, 통합 가드 자가 시험 18개를 통과했다. [프로토콜 파일 읽기](../../../scripts/check-remote-protocol.py#L20) · [자가 시험](../../../scripts/test_check_remote_protocol.py#L27)
+- CI 호출과 변경된 7개 파일을 대조했다. 바뀐 `cargo tree` UTF-8 디코딩 경로는 같은 로캘에서 64줄을 읽었다. Ubuntu 전용 soak 자가 시험은 기존 실행 조건에서 33개를 통과했다. 이 자가 시험이 호출하는 Linux 측정 스크립트의 기본 인코딩 사용은 §9에 적은 범위대로 유지된다. [CI 호출](../../../.github/workflows/ci.yml#L62) · [통합 가드 작업](../../../.github/workflows/ci.yml#L93)
+- diff 공백 검사 통과. **미확인:** 실제 Windows와 macOS 러너의 재실행, 전체 feature 행렬과 외부 소비자 검사의 독립 재실행.

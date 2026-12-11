@@ -55,7 +55,7 @@ def main():
         (project / "Cargo.toml").write_text(MANIFEST.format(
             core=(ROOT / "crates/dot-logger").as_posix(),
             client=(ROOT / "crates/dot-logger-client").as_posix(),
-        ))
+        ), encoding="utf-8")
         env = dict(os.environ)
         target = env.get("CARGO_TARGET_DIR")
         env["CARGO_TARGET_DIR"] = (

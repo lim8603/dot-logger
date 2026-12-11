@@ -43,11 +43,11 @@ class FillPaths(unittest.TestCase):
             root = Path(tmp)
             # "decoy" is what an unquoted path's first word would name.
             decoy = root / "decoy"
-            decoy.write_text("keep")
+            decoy.write_text("keep", encoding="utf-8")
             parent = root / "decoy dir [x]*"
             parent.mkdir()
             outside = root / "fill-outside"
-            outside.write_text("keep")
+            outside.write_text("keep", encoding="utf-8")
 
             self.run_script(faults.TAKE_INODES, parent)
             made = sorted(p.name for p in parent.iterdir())
@@ -56,11 +56,11 @@ class FillPaths(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in root.iterdir()),
                              ["decoy", "decoy dir [x]*", "fill-outside"])
 
-            (parent / "segment.mcap").write_text("keep")
+            (parent / "segment.mcap").write_text("keep", encoding="utf-8")
             self.run_script(faults.REMOVE_FILLS, parent)
             self.assertEqual([p.name for p in parent.iterdir()], ["segment.mcap"])
-            self.assertEqual(decoy.read_text(), "keep")
-            self.assertEqual(outside.read_text(), "keep")
+            self.assertEqual(decoy.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
 
     def test_no_fill_file_is_not_an_error(self):
         with tempfile.TemporaryDirectory(dir=SCRATCH, prefix="rv202-") as tmp:
@@ -161,7 +161,7 @@ mixed = load("soak_mixed", "soak-mixed.py")
 def fake_cli(directory, body):
     """A stand-in for the `dot-logger` CLI: an sh script with `body`."""
     path = Path(directory) / "fake-cli"
-    path.write_text("#!/bin/sh\n" + body + "\n")
+    path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
     path.chmod(0o755)
     return path
 

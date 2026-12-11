@@ -29,12 +29,12 @@ def crate_lines(source):
     """Surface lines of `pub mod logger` in a one-file crate."""
     with tempfile.TemporaryDirectory(prefix="dot-logger-surface-test-") as tmp:
         lib = Path(tmp) / "lib.rs"
-        lib.write_text(source)
+        lib.write_text(source, encoding="utf-8")
         subprocess.run(["rustdoc", f"+{guard.NIGHTLY}", "-Z", "unstable-options",
                         "--output-format", "json", "--edition", "2024", "--crate-type", "lib",
                         "--crate-name", "probe", "-o", tmp, str(lib)],
-                       check=True, capture_output=True, text=True)
-        doc = json.loads((Path(tmp) / "probe.json").read_text())
+                       check=True, capture_output=True, text=True, encoding="utf-8")
+        doc = json.loads((Path(tmp) / "probe.json").read_text(encoding="utf-8"))
     assert doc["format_version"] == guard.FORMAT_VERSION
     surface = guard.Surface(doc)
     return surface.lines(surface.logger_items())
@@ -124,7 +124,7 @@ class SurfaceContract(unittest.TestCase):
         self.assertEqual(crate_lines(render(body="        1 + 1")), self.base)
 
 
-L1 = (guard.RECIPES / "l1_file.rs").read_text()
+L1 = (guard.RECIPES / "l1_file.rs").read_text(encoding="utf-8")
 L1_IMPORT = "use dot_logger::logger::{EncodeError, Logger, Preset, Record, Retention, Schema};"
 L1_MATCH = "shutdown if shutdown.is_success() => Ok(()),"
 

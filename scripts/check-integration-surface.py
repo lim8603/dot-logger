@@ -49,13 +49,13 @@ L3_EXTRA_LINES = 6
 def rustdoc_json():
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
-        cwd=ROOT, check=True, capture_output=True, text=True).stdout)
+        cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout)
     target = Path(meta["target_directory"]) / "api-surface"
     env = dict(os.environ, RUSTDOCFLAGS="-Z unstable-options --output-format json")
     subprocess.run(["cargo", f"+{NIGHTLY}", "doc", "-p", "dot-logger", "--all-features",
                     "--no-deps", "--locked", "--target-dir", str(target)],
                    cwd=ROOT, env=env, check=True)
-    doc = json.loads((target / "doc" / "dot_logger.json").read_text())
+    doc = json.loads((target / "doc" / "dot_logger.json").read_text(encoding="utf-8"))
     if doc["format_version"] != FORMAT_VERSION:
         sys.exit(f"rustdoc JSON format {doc['format_version']}, expected {FORMAT_VERSION}")
     return doc
@@ -401,10 +401,10 @@ def check_surface(surface, bless, snapshot):
         ok = False
     if bless:
         snapshot.parent.mkdir(parents=True, exist_ok=True)
-        snapshot.write_text(text)
+        snapshot.write_text(text, encoding="utf-8")
         print(f"blessed {snapshot} ({len(lines)} lines)")
-    elif not snapshot.exists() or snapshot.read_text() != text:
-        old = snapshot.read_text().splitlines() if snapshot.exists() else []
+    elif not snapshot.exists() or snapshot.read_text(encoding="utf-8") != text:
+        old = snapshot.read_text(encoding="utf-8").splitlines() if snapshot.exists() else []
         print(f"FAIL: facade surface differs from {snapshot} "
               f"(review, then rerun with --bless)")
         for x in difflib.unified_diff(old, lines, "snapshot", "current", n=2, lineterm=""):
@@ -603,9 +603,9 @@ def check_recipes(surface, run):
             print(f"FAIL: {f.name} has no limits in this script")
             ok = False
             continue
-        source = f.read_text()
+        source = f.read_text(encoding="utf-8")
         fmt = subprocess.run(["rustfmt", "--check", "--edition", "2024", str(f)],
-                             cwd=ROOT, capture_output=True, text=True)
+                             cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
         if fmt.returncode != 0:
             print(f"FAIL: {f.name} is not rustfmt-clean")
             ok = False
@@ -647,7 +647,7 @@ def check_recipes(surface, run):
 
 def check_readme():
     """The README quickstart is the L1 recipe verbatim."""
-    text = (ROOT / "README.md").read_text()
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
     blocks = re.findall(r"<!-- recipe:([\w.]+) -->\n```rust\n(.*?)```\n<!-- /recipe -->",
                         text, re.S)
     if not blocks:
@@ -655,7 +655,7 @@ def check_readme():
         return False
     ok = True
     for name, body in blocks:
-        if body != (RECIPES / name).read_text():
+        if body != (RECIPES / name).read_text(encoding="utf-8"):
             print(f"FAIL: README.md block differs from examples/recipes/{name}")
             ok = False
     print(f"README recipe blocks: {len(blocks)}")

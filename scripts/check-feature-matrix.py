@@ -70,7 +70,7 @@ def main():
         tree = subprocess.check_output(cargo + [
             "tree", "--locked", "-p", consumer, "--no-default-features",
             "--edges", "normal,build", "--prefix", "none", "--format", "{p}"
-        ], text=True)
+        ], text=True, encoding="utf-8")
         reached = {line.split()[0] for line in tree.splitlines() if line.strip()}
         unexpected = forbidden.intersection(reached)
         if unexpected:

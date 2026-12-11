@@ -27,13 +27,13 @@ def run(changes):
             (tree / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / path, tree / path)
         for path, edits in changes.items():
-            text = (tree / path).read_text()
+            text = (tree / path).read_text(encoding="utf-8")
             for old, new in edits:
                 assert text.count(old) == 1, (path, old)
                 text = text.replace(old, new)
-            (tree / path).write_text(text)
+            (tree / path).write_text(text, encoding="utf-8")
         return subprocess.run([sys.executable, str(CHECK), '--root', str(tree)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, encoding="utf-8")
 
 
 class ProtocolCheck(unittest.TestCase):

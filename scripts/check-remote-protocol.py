@@ -17,7 +17,7 @@ import tempfile
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
 ROOT = parser.parse_args().root.resolve()
-proto = (ROOT / 'proto/logger.proto').read_text()
+proto = (ROOT / 'proto/logger.proto').read_text(encoding="utf-8")
 paths = ['crates/dot-logger/src/adapters/remote/wire.rs', 'crates/dot-logger-client/src/wire.rs']
 scalars = {'uint32', 'uint64', 'sint64', 'bool', 'bytes'}
 GROUPS = ('KIND_', 'MARKERS_', 'END_')
@@ -54,7 +54,7 @@ for fields in expected.values():
 schema_codes = codes_of(re.findall(r'(?m)^\s*//\s*wire-code\s+((?:KIND|MARKERS|END)_\w+)\s*=\s*(\d+)\s*$', proto),
                         'proto/logger.proto')
 for path in paths:
-    rust = (ROOT / path).read_text()
+    rust = (ROOT / path).read_text(encoding="utf-8")
     # Frame kinds, marker modes and end reasons: the schema's numbering.
     codes = codes_of(re.findall(r'(?m)^pub\(crate\) const ((?:KIND|MARKERS|END)_\w+): u32 = (\d+);', rust), path)
     assert codes == schema_codes, f'wire codes differ from logger.proto: {path}'

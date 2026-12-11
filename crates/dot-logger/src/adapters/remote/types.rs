@@ -92,16 +92,12 @@ impl RemoteLimits {
         MAX_CHUNK_BYTES.min(self.message_bytes - 1024)
     }
 }
-/// Bytes one subscription's sending holds at once for messages of at most
-/// `message_bytes` M (REV-095 RV-378): the frame being encoded (≤ M), the
-/// gRPC encoding buffer, and the piece before it that HTTP/2 may still hold
-/// while it waits for the peer's window. The Subscribe encoder hands on
-/// each frame alone, so each buffer holds one message (≤ M + 5 with gRPC's
-/// prefix). The encoder reserves each frame's length before writing it, so
-/// a buffer never doubles while prost writes; a new block is at most one
-/// message or the size of a block that once doubled in place, 2 (M + 5).
-/// Hence at most M + 2 (M + 5) + 2 (M + 5) = 5 M + 20; a test measures mixed
-/// frame sequences on the encoder path against it.
+/// Bytes reserved for one subscription's sending, for messages of at most
+/// `message_bytes` M (REV-095 RV-378, 2026-12-11 Human decision): 5 M + 20.
+/// The Subscribe path holds less: the frame being encoded or a new copy,
+/// the encoder's one block and the copy of the piece before that HTTP/2 may
+/// still hold, each ≤ M + 5, plus fixed stream state — 3 (M + 5) + 1 KiB,
+/// which a test measures on mixed frame sequences.
 pub(crate) fn send_share(message_bytes: usize) -> Option<usize> {
     message_bytes.checked_mul(5)?.checked_add(20)
 }

@@ -72,3 +72,5 @@ TASK-012(2026-10-31): 선택 remote에서 tonic/tls-ring을 활성화했다. 기
 2026-11-01 TASK-019 S3 EV-039: 기존 reqwest/Tokio와 원 Router Delivery를 일반 worker의 명시 동기 한 건 API로 연결했다. current-thread runtime의 실제 로컬 IO/DNS 정리가 끝날 때까지 guard를 유지한다. 별도 daemon/자동 worker·외부 runtime 타입을 공개 API에 강제하지 않으며 신규 의존성/버전 변경 없음. 로컬 파일 격리/기능 관측과 실앱·정량 성능/다른 OS/native 수락을 구분한다.
 
 2026-11-03 TASK-023 S1 EV-046: 성능 harness 전용으로 Linux dev-dependency의 기존 rustix 1.1.4에 `thread`/`time` feature를 추가했다(per-thread `sched_setaffinity`, `clock_nanosleep` 절대 release). 새 crate·lock·MSRV 변경 없음, 제품 normal 그래프는 std/fs 유지(당시 기준. 이후 facade worker CPU 배치로 제품에도 `thread`를 켰다 — 2026-11-21 F-09 점검 때 위 rustix 행에 반영). RT 행의 SCHED_FIFO/메모리 잠금 방법은 RT 요청 때 정한다.
+
+2026-12-11 TASK-052 S3 REV-095 RV-378 EV-163: Subscribe 응답 body(`CopyData`)가 DATA 조각을 정확한 크기로 복사하려고 `http_body::Frame`을 이름으로 쓰므로, tonic이 이미 쓰는 `http-body` 1.1.0을 feature `remote`의 직접 의존성으로 연결했다. 새 package·버전 변경 없음(lock은 의존 연결 1줄). MSRV 1.85·개발 1.96 회귀 통과.

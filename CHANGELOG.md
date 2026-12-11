@@ -150,10 +150,13 @@ version.
   `RemoteLimits::message_bytes` (otherwise `StartError::InvalidBudget`).
   Subscribe streams now hand each encoded frame to HTTP/2 on its own
   instead of joining ready frames into one buffer of up to 32 KiB,
-  reserving each frame's length before writing it, and
+  reserving each frame's length before writing it and sending each piece
+  as its own copy (so the encoding buffer never grows), and
   `RemoteLimits::reservation()` counts each subscription's sending as five
-  messages plus 20 bytes (was two): the frame being encoded, the encoding
-  buffer and the piece HTTP/2 still holds, each buffer able to double. The
+  messages plus 20 bytes (was two), above the three messages and fixed
+  stream state the path holds (the frame being encoded, the encoding
+  buffer and the copy HTTP/2 still holds). `http-body` (already a tonic
+  dependency, same version) is now a direct dependency of `remote`. The
   external reservation grows accordingly (393,296 bytes with the default
   limits of four 32 KiB subscriptions). The protocol check also
   compares the schema's wire-code table and nested message types, with a

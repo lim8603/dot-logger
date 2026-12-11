@@ -294,6 +294,7 @@ dependencies = [
  "crc32fast",
  "dot-logger-mcap",
  "fs4",
+ "http-body",
  "log",
  "prost",
  "reqwest",

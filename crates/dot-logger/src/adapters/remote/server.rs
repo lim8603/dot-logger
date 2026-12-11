@@ -324,7 +324,8 @@ impl Service<http::Request<tonic::body::Body>> for RpcService {
                     .max_decoding_message_size(max)
                     .max_encoding_message_size(max)
                     .server_streaming(SubscribeRpc(service), request)
-                    .await),
+                    .await
+                    .map(|body| tonic::body::Body::new(CopyData::new(body)))),
                 Some("Ack") => Ok(grpc!().unary(AckRpc(service), request).await),
                 Some(
                     name @ ("GetStatus" | "Query" | "ReadBlob" | "Replay" | "GetCompletion"
@@ -362,14 +363,13 @@ impl tonic::codec::Codec for SubscribeCodec {
 }
 /// Subscribe's encoder (REV-095 RV-378). Tonic's default joins every ready
 /// frame into one buffer of up to 32 KiB; this one hands each frame to
-/// HTTP/2 alone (yield threshold 0), and before writing a frame it reserves
-/// that frame's exact length, so the buffer never grows while prost writes
-/// (growth would double it and could move it, holding both blocks). The
-/// buffer then gets a new block only of one message (or the first block's
-/// size) while HTTP/2 still holds the piece before, or doubles in place of
-/// a block it alone holds. Per stream the frame being encoded, the buffer
-/// and that piece fit `send_share` in `RemoteLimits::reservation`; a test
-/// measures mixed frame sequences against it.
+/// HTTP/2 alone (yield threshold 0). Its buffer starts at one whole message
+/// with gRPC's prefix (`max + 5`) and it reserves each frame's length before
+/// prost writes it. With [`CopyData`] releasing every piece, the buffer is
+/// always its own block again before the next frame, so it never grows or
+/// gets a second block: one stream holds the frame being encoded (≤ max),
+/// this buffer (max + 5) and the copy HTTP/2 holds (≤ max + 5), within
+/// `send_share` in `RemoteLimits::reservation`.
 pub(super) struct SubscribeEncoder {
     max: usize,
 }
@@ -387,7 +387,46 @@ impl tonic::codec::Encoder for SubscribeEncoder {
             .map_err(|_| Status::internal("frame encoding"))
     }
     fn buffer_settings(&self) -> tonic::codec::BufferSettings {
-        tonic::codec::BufferSettings::new(self.max, 0)
+        tonic::codec::BufferSettings::new(self.max.saturating_add(GRPC_PREFIX), 0)
+    }
+}
+/// gRPC's message prefix (compression flag and length).
+const GRPC_PREFIX: usize = 5;
+/// The Subscribe response body (REV-095 RV-378): each DATA piece goes on as
+/// an exact copy and the encoder's piece is dropped at once. Tonic cuts a
+/// piece from its encoding buffer, sharing that block; while HTTP/2 held
+/// it, the next frame needed a new block, which `bytes` sizes and grows by
+/// its own rules (up to doubling, with a moving reallocation). The copy
+/// costs one `memcpy` of at most one message per frame.
+pub(super) struct CopyData<B>(Pin<Box<B>>);
+impl<B> CopyData<B> {
+    pub(super) fn new(body: B) -> Self {
+        Self(Box::pin(body))
+    }
+}
+impl<B> tonic::codegen::Body for CopyData<B>
+where
+    B: tonic::codegen::Body<Data = tonic::codegen::Bytes>,
+{
+    type Data = tonic::codegen::Bytes;
+    type Error = B::Error;
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        self.0.as_mut().poll_frame(cx).map(|frame| {
+            frame.map(|frame| {
+                frame.map(|frame| {
+                    frame.map_data(|data| tonic::codegen::Bytes::copy_from_slice(&data))
+                })
+            })
+        })
+    }
+    fn is_end_stream(&self) -> bool {
+        self.0.is_end_stream()
+    }
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.0.size_hint()
     }
 }
 /// The Subscribe encoder for messages of at most `max` bytes.

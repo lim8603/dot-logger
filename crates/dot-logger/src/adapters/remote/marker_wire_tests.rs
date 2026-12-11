@@ -220,8 +220,8 @@ fn the_subscribe_encoder_hands_each_ready_frame_on_alone() {
 
 /// The most bytes the Subscribe encoder path holds at once for messages of
 /// at most `max`, over `count` frames from `frame(i)` (each made when
-/// polled): the frame being encoded, the encoding buffer, and the piece
-/// before, which HTTP/2 may still hold (REV-095 RV-378).
+/// polled): the frame being encoded, the encoding buffer, and the copied
+/// piece before, which HTTP/2 may still hold (REV-095 RV-378).
 #[allow(clippy::result_large_err)]
 fn encoder_peak(max: usize, count: u64, frame: impl FnMut(u64) -> Frame) -> u64 {
     use std::task::{Context, Poll, Waker};
@@ -230,12 +230,13 @@ fn encoder_peak(max: usize, count: u64, frame: impl FnMut(u64) -> Frame) -> u64 
     let mut frame = frame;
     let (_, peak) = crate::test_alloc::peak_bytes(|| {
         let source = tokio_stream::iter((0..count).map(move |i| Ok::<_, tonic::Status>(frame(i))));
-        let body = EncodeBody::new_client(
+        // As the server sends it: each piece copied, the encoder's dropped.
+        let body = super::server::CopyData::new(EncodeBody::new_client(
             super::server::subscribe_encoder(max),
             source,
             None,
             Some(max),
-        );
+        ));
         let mut body = std::pin::pin!(body);
         let mut cx = Context::from_waker(Waker::noop());
         let mut before: Option<Bytes> = None;
@@ -243,7 +244,7 @@ fn encoder_peak(max: usize, count: u64, frame: impl FnMut(u64) -> Frame) -> u64 
             match body.as_mut().poll_frame(&mut cx) {
                 Poll::Ready(Some(Ok(piece))) => {
                     if let Ok(data) = piece.into_data() {
-                        assert!(data.len() <= max, "one message per piece");
+                        assert!(data.len() <= max + 5, "one message per piece");
                         before = Some(data);
                     }
                 }
@@ -304,7 +305,15 @@ fn marker_frame(producers: usize, epoch: u64, enabled: bool, at_ns: u64) -> Fram
 #[test]
 #[cfg_attr(miri, ignore)]
 fn the_encoder_path_stays_within_each_subscriptions_send_share() {
-    let share = |max: usize| super::types::send_share(max).unwrap() as u64;
+    // Within the reservation, and within the design's own bound (REV-095
+    // RV-378 §7): the frame or the new copy, the encoder's one block and the
+    // copied piece before — three messages with gRPC's prefix — plus fixed
+    // stream state (the boxed body, `Bytes` headers: measured under 500 B
+    // at every size).
+    let share = |max: usize| {
+        let share = super::types::send_share(max).unwrap() as u64;
+        share.min(3 * (max as u64 + 5) + 1024)
+    };
     for max in [
         2048,
         2115,
@@ -321,8 +330,16 @@ fn the_encoder_path_stays_within_each_subscriptions_send_share() {
             ..limits()
         }
         .chunk_bytes();
+        // A frame of exactly `max` bytes, the longest the encoder takes.
+        let full = (0..max)
+            .rev()
+            .find(|&d| chunk_frame(1, d).encoded_len() <= max)
+            .unwrap();
+        assert_eq!(chunk_frame(1, full).encoded_len(), max);
         let worst = encoder_peak(max, 12, |i| {
-            if i % 2 == 0 {
+            if i % 3 == 2 {
+                chunk_frame(1, full)
+            } else if i % 3 == 0 {
                 Frame::marker(
                     u64::MAX,
                     u64::MAX,
@@ -385,6 +402,38 @@ fn the_encoder_path_stays_within_each_subscriptions_send_share() {
         chunk_frame(9, 377),
         chunk_frame(10, 1091),
         marker_frame(producers, 10, true, 11_000_000_000),
+    ];
+    let peak = encoder_peak(max, sequence.len() as u64, |i| sequence[i as usize].clone());
+    assert!(
+        peak <= share(max),
+        "the reviewer's sequence: peak {peak} > share {}",
+        share(max)
+    );
+    // The reviewer's third sequence (REV-095 §7): 4,806 B, 396 producers;
+    // the header's block and the body's growth overran the share before.
+    let max = 4806;
+    let producers = most_producers(max);
+    assert_eq!(producers, 396);
+    let marker_at = |epoch: u64, enabled: bool, at_ns: u64, seq: u64| {
+        let mut boundary = Vec::with_capacity(producers * MARKER_ENTRY_BYTES);
+        for p in 0..producers {
+            boundary.extend_from_slice(&(p as u32).to_le_bytes());
+            boundary.extend_from_slice(&seq.to_le_bytes());
+        }
+        Frame::marker(1, epoch, enabled, at_ns, boundary)
+    };
+    let chunk_at = |transfer: u64, data: usize| Frame {
+        total: data as u64,
+        ..chunk_frame(transfer, data)
+    };
+    let sequence = [
+        Frame::handshake(1, true),
+        marker_at(0, true, 0, 0),
+        chunk_at(1, 2909),
+        marker_at(1, true, 21_000_000_000, 1),
+        marker_at(2, false, 22_000_000_000, 1),
+        chunk_at(2, 3345),
+        marker_at(3, true, 24_000_000_000, 1),
     ];
     let peak = encoder_peak(max, sequence.len() as u64, |i| sequence[i as usize].clone());
     assert!(

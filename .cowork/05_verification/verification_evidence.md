@@ -2843,3 +2843,10 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검출력(돌연변이 11종, 모두 검출):** 강제 종료도 대기 표시 송신, 정상 종료 송신 생략, End 수치 0, Lease 이유 → Shutdown, End 뒤 EOF 없음, 스위치 없는 hub의 Preferred 표시, heartbeat 타이머 없음, gRPC 머리 제외, facade 검사 제거, hub 닫힘 뒤 자기 종결 제거, 핸드셰이크 답 거짓.
 - **검사:** fmt, 두 Rust 워크스페이스(`--workspace --all-features`) 각 **993 Pass**·5 ignored(978 + 15, 18:37~18:40 KST). CI와 같은 검사(18:40~19:11 KST, 두 Rust 각각): Clippy `--workspace --all-targets --all-features -D warnings` 0(그 밖에 `-p dot-logger` feature 없음·`remote`, `-p dot-logger-client` 0), client `--no-default-features`·client/CLI/viewer `--all-features`·network-heap Pass, rustdoc `-D warnings`(워크스페이스·core 단독) 0, 외부 소비자 Pass, feature 행렬 23/23(프로토콜 대조 포함). 통합 가드 52/60 Pass(facade 표면 변화 없음)·자가 시험 18개 OK. 프로토콜 대조 음성 시험: client 상수 하나를 바꾸면 「wire code constants differ」로 실패.
 - **미확인:** Windows·macOS(브랜치 CI는 리뷰 통과 뒤 push 때). client가 새 frame을 해석하는 경로는 S4라 이번 시험은 서버 frame을 raw gRPC로 확인했다.
+- **REV-095 최초 Conditional(RV-378~381) 조치(2026-12-11):**
+  - RV-378: Subscribe 전용 codec — encoder `BufferSettings::new(message_bytes, 0)`(frame별 넘김). 같은 입력(2,048 B, chunk 3 + 생산자 166개 표시)이 조각 4개·각 ≤ 2,048 B, 기본 encoder는 4,096 B 초과 한 조각(시험이 차이 구별). API의 「2개 메시지분 상한」을 「서버 코드가 쥐는 양 = 2 × `message_bytes`, HTTP/2 송신 대기열은 §5.10 예약 밖 행」으로 고침. 처리량 영향 미측정(TASK-053).
+  - RV-379: 시험 신호 `network_draining`, facade 시험을 종료 drain 경계로 교체(drain 중 ACK 반영 → 마지막 ACK면 `End{0, 0}` / 기한이 먼저면 `End{unacked 1}`·남은 ACK `Gone`·계수 불변).
+  - RV-380: 강제 종결도 대기 Gap을 End 앞에 송신, `Disconnect` 넘침 사본은 마지막 Gap. 새 시험(Gap 2 → Gap 3 → End, hub `gap` 2).
+  - RV-381: proto 기준표 `// wire-code` 13줄, 검사기가 기준표·중첩 타입 이름까지 대조(`--root`), 자가 시험 7건(`scripts/test_check_remote_protocol.py`, CI `integration-surface`).
+  - 검출력: 돌연변이 4종(대기 Gap 생략, `Disconnect` Gap 생략, 문턱 32 KiB, drain 진입 전 봉인) 모두 검출.
+  - 검사(19:24~19:57 KST, 두 Rust 각각): 워크스페이스 **995 Pass**·5 ignored(993 + 2), Clippy 4조합(`--workspace --all-features`, `-p dot-logger` 없음·`remote`, client) 0, client·CLI·viewer·network-heap Pass, rustdoc 0, 외부 소비자 Pass, feature 행렬 23/23, 통합 가드 Pass·자가 시험 OK, 프로토콜 자가 시험 7/7.

@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | **In Progress**(2026-12-07 착수) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10), S3 구현·로컬 검증(2026-12-11, REV-095 대기) |
 | 마지막 갱신일 | 2026-12-11 |
-| 다음 액션 | S3 REV-095 → 지적 조치 → push → S4 client |
+| 다음 액션 | S3 REV-095 재확인 → push → S4 client |
 | 의존 | TASK-050(필수)·TASK-051(순서) |
 | 예상 소요 | 4.5~5.5 인일(TASK-048 S6 재산정 2026-11-29: host CAS 틈 결정적 훅 4곳·receipt 게시 순서·취소 셀 정리 — EV-140) |
 
@@ -79,6 +79,8 @@
 | S3-b hub End | 종결 이유 4종(`Shutdown`·`MarkerOverflow`·`Limit`·`Lease`)과 종결 직후 그 구독의 `cut`·`unacked`(ledger `end_counts`)를 한 번 보관. 표시 구독은 종결 뒤 End 이벤트 1회 → 이후 `Gone`. 정상 종료는 대기 표시·Gap 먼저, 강제 종료는 즉시. hub 닫힘 뒤 `try_close`가 못 끝낸 표시 구독은 다음 호출에서 자기 종결 |
 | S3-c 서버 | 요청 모드 판정(Preferred·Required·스위치 없는 hub·잘못된 값), 핸드셰이크 답, 표시·heartbeat·End frame, End 뒤 EOF, 표시 구독 타이머 = heartbeat 시각(`next_due`) |
 | S3-d 인코딩 상한·후속 ① | `marker_frame_bytes(P)`(실제 encoder, 최악값, gRPC 머리 5 B) ≤ `message_bytes`를 facade 시작에서 검사(`InvalidBudget`). hub 표시 이벤트는 12P wire 바이트만 든다(`Box` 복제 제거) |
+
+**REV-095 최초 Conditional 조치(2026-12-11, RV-378~381):** Subscribe 전용 codec(frame별 넘김, 버퍼 시작 = `message_bytes`), 강제 종결도 대기 Gap을 End 앞에 송신·`Disconnect` 넘침 사본 Gap, 종료 drain 중 ACK 접수·종결 뒤 거절 시험(`network_draining` 신호), proto 코드 기준표·중첩 타입 대조·자가 시험(CI). EV-163 「REV-095 조치」 줄.
 
 **남은 판단(S3 범위 밖):** ① 링 제어 자리 5번째(「종료 표시」 예약)는 §25.2에서 정지 플래그로 대체돼 쓰이지 않는다 — 예약을 지울지(Plan 수치 변화). ② API §25.4 S1 「표시 요청 구독 수를 따로 둘지 S3에서 정한다」 — 이번 구현에는 넣지 않았다(사용처 요구 없음). 둘 다 Human 판단으로 넘긴다.
 

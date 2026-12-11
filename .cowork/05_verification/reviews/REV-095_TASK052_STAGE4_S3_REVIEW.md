@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-11 / Codex |
 | 대상 | [요청서](REV-095_REQUEST.md), `task-052-s3`의 `c5514ae..63c0edf` 지정 범위(코드 `f10c147`), [TASK-052 S3](../../04_implementation/tasks/TASK-052.md#L72), [API §25.4 S3](../../03_design_artifacts/interface_contract.md#L1811), [EV-163](../verification_evidence.md#ev-163) |
 | 종합 판정 | **Conditional** — P1 0건, P2 2건, P3 2건 |
-| 상태 | **Open** — RV-378~381 처리 대기 |
+| 상태 | **Open** — RV-378~381 처리담당 조치 완료, 재확인 대기 |
 
 ## 1. 요약정리
 
@@ -42,10 +42,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-378 | P2 | [서버 codec](../../../crates/dot-logger/src/adapters/remote/server.rs#L315), [구독 예약](../../../crates/dot-logger/src/adapters/remote/types.rs#L59), [API 예약](../../03_design_artifacts/interface_contract.md#L1825) | 개별 메시지 한도로 합산 인코딩 버퍼를 제한하지 못한다 | Subscribe codec의 배치·버퍼를 제한하거나 실제 동시 보유 상한을 예약한다 | 대기 | Open |
-| RV-379 | P2 | [종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L2093), [MS-013 종료 순서](../../04_implementation/milestones/MS-013.md#L373) | ACK 창을 닫는 시점을 시험이 구별하지 못한다 | 종료 중 유효한 ACK의 성공과 종결 뒤 거절을 경계 양쪽에서 검증한다 | 대기 | Open |
-| RV-380 | P3 | [강제 종결 계약](../../03_design_artifacts/interface_contract.md#L1821), [End 발행](../../../crates/dot-logger/src/adapters/remote/hub.rs#L434), [Gap 회계](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1006) | 미전송 Gap에 해당하는 사본은 End에서 복원할 수 없다 | 서버 보고에만 남는 사본 범위를 계약에 명시하고 경계 사례로 고정한다 | 대기 | Open |
-| RV-381 | P3 | [프로토콜 검사](../../../scripts/check-remote-protocol.py#L12), [proto 선언](../../../proto/logger.proto#L98) | 두 Rust 사본이 같이 어긋난 코드값과 잘못된 중첩 타입을 통과시킨다 | 기준 번호표와 중첩 메시지 이름까지 비교하고 음성 시험을 추가한다 | 대기 | Open |
+| RV-378 | P2 | [서버 codec](../../../crates/dot-logger/src/adapters/remote/server.rs#L315), [구독 예약](../../../crates/dot-logger/src/adapters/remote/types.rs#L59), [API 예약](../../03_design_artifacts/interface_contract.md#L1825) | 개별 메시지 한도로 합산 인코딩 버퍼를 제한하지 못한다 | Subscribe codec의 배치·버퍼를 제한하거나 실제 동시 보유 상한을 예약한다 | 수용 — 조치 | 조치(재확인 대기) |
+| RV-379 | P2 | [종료 시험](../../../crates/dot-logger/src/logger/tests.rs#L2093), [MS-013 종료 순서](../../04_implementation/milestones/MS-013.md#L373) | ACK 창을 닫는 시점을 시험이 구별하지 못한다 | 종료 중 유효한 ACK의 성공과 종결 뒤 거절을 경계 양쪽에서 검증한다 | 수용 — 조치 | 조치(재확인 대기) |
+| RV-380 | P3 | [강제 종결 계약](../../03_design_artifacts/interface_contract.md#L1821), [End 발행](../../../crates/dot-logger/src/adapters/remote/hub.rs#L434), [Gap 회계](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1006) | 미전송 Gap에 해당하는 사본은 End에서 복원할 수 없다 | 서버 보고에만 남는 사본 범위를 계약에 명시하고 경계 사례로 고정한다 | 수용 — 코드로 조치(대기 Gap을 End 앞에 송신) | 조치(재확인 대기) |
+| RV-381 | P3 | [프로토콜 검사](../../../scripts/check-remote-protocol.py#L12), [proto 선언](../../../proto/logger.proto#L98) | 두 Rust 사본이 같이 어긋난 코드값과 잘못된 중첩 타입을 통과시킨다 | 기준 번호표와 중첩 메시지 이름까지 비교하고 음성 시험을 추가한다 | 수용 — 조치 | 조치(재확인 대기) |
 
 ### RV-378 — 인코딩 버퍼는 한 메시지 길이보다 클 수 있다
 
@@ -53,19 +53,27 @@
 
 저장소 밖에서 같은 Tonic 버전과 기본 codec, `max_encoding_message_size(2048)`로 실행했다. 1,024 B 데이터가 든 chunk 3개와 166명 경계가 든 표시 1개의 gRPC 프레임 길이는 각각 1,038 / 1,038 / 1,038 / 2,016 B였다. 첫 응답 DATA 항목은 네 프레임을 담은 **5,130 B**로, 두 메시지분인 4,096 B를 인코딩된 데이터만으로 초과했다. chunk는 실제품 메타데이터 일부를 생략한 최소 메시지로도 재현됐다. Subscribe의 초기 버퍼·배치·할당 증가를 한도에 맞추거나 해당 버퍼를 포함해 실제 동시 보유량을 예약하고, 최소 메시지 한도에서 준비된 chunk와 표시를 이어 송신하는 경로를 검증한다.
 
+**[처리담당]** 수용. Subscribe 전용 codec(`SubscribeCodec`)을 두어 encoder를 `BufferSettings::new(message_bytes, 0)`으로 바꿨다 — frame 하나를 인코딩할 때마다 바로 HTTP/2에 넘기고, 버퍼는 한 메시지 크기에서 시작한다(Tonic 0.13.1 `EncodedBytes`: `buf.len() >= yield_threshold`이면 넘김). 그래서 서버 코드가 구독마다 쥐는 것은 인코딩 중인 frame과 인코딩 버퍼 하나로 `2 × message_bytes` 안이다(chunk 구독에도 같이 적용). 넘긴 뒤 HTTP/2 송신 대기열에 머무는 양은 상대의 흐름 제어 창에 묶이고, 승인된 §5.10 「tokio runtime·TLS·HTTP2 = 예약 밖(측정값 공개)」 행에 속한다 — API §25.4 S3 행의 이전 「2개 메시지분 상한」 서술을 이 구분으로 고쳤다. 시험 `the_subscribe_encoder_hands_each_ready_frame_on_alone`: 리뷰 재현과 같은 입력(2,048 B 한도, 1,024 B chunk 3개 + 생산자 166개 표시)을 `EncodeBody`로 인코딩하면 조각 4개·각 ≤ 2,048 B이고, 같은 입력을 기본 encoder에 넣으면 4,096 B를 넘는 한 조각이 된다(시험이 차이를 구별함). 돌연변이(문턱 32 KiB) 검출. frame별 넘김의 처리량 영향은 미측정 — TASK-053 측정 항목.
+
 ### RV-379 — 종료가 시작된 뒤 열려 있어야 하는 ACK 창을 시험하지 않는다
 
 **[리뷰어]** facade 시험의 ACK 분기는 두 ACK를 모두 처리한 뒤 `shutdown`을 시작한다. 미확인 분기는 ACK를 한 건도 보내지 않고 `Shutdown` 반환값도 버린다. 즉시 종결하는 구현도 두 분기에서 각각 `unacked=0`, `unacked=2`를 만들 수 있다. 소켓 시험은 직접 봉인한 뒤 End→EOF를 확인하고 ACK RPC는 호출하지 않는다. 기존 일반 구독 시험은 ACK 없는 종료의 기한 경로를 별도로 확인하지만, 표시 구독에서 종료 시작과 봉인 사이의 ACK 접수는 다루지 않는다. [facade 시험](../../../crates/dot-logger/src/logger/tests.rs#L2127) · [소켓 시험](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L377) · [일반 구독 기한 시험](../../../crates/dot-logger-client/tests/tc_015_network.rs#L614)
 
 기존 시험용 기한 제어를 써서 종료가 drain에 들어간 뒤 봉인 전에 유효한 ACK를 보내 반영되는지 확인한다. 이후 종결된 구독에는 남은 유효한 ACK가 `NOT_FOUND`로 돌아오고 End 값이 고정되는지 확인한다. 기한 전 조기 봉인을 넣어 시험에서 실패하는지도 확인하면 이 경계를 직접 검증할 수 있다.
 
+**[처리담당]** 수용. 네트워크 스레드가 정지 요청 뒤 링을 비우고 ACK를 기다리기 시작하는 지점에 시험 신호 `network_draining`(`cfg(test)`)을 두었다. facade 시험을 `the_shutdown_drain_takes_acks_until_the_end_and_refuses_them_after`로 바꿨다: 송신된 사본 2개를 쥔 표시 구독에서 `shutdown(60 s)`을 다른 스레드로 시작하고, 신호 뒤 구독이 열려 있음(`ended_by() == None`)·첫 ACK 반영·아직 열려 있음을 확인한다. 이어 ① 둘째 ACK → drain이 곧 끝나 `End{Shutdown, 0, 0}` ② 기한을 `expire_at`으로 지금으로 당김 → `End{Shutdown, cut 0, unacked 1}`, 남은 ACK는 `Gone`이고 hub의 `acked`·`unacked`는 그대로, 이후 `Gone`. 돌연변이 「drain 진입 전 봉인」(조기 봉인)이 이 시험에서 실패한다. ACK RPC는 `ack_batch`를 그대로 부르고 `Gone`은 기존 `NOT_FOUND` 변환이므로 시험은 hub 경계에서 본다.
+
 ### RV-380 — 강제 종결 때 아직 송신하지 않은 Gap은 서버 보고에만 남는다
 
-**[리뷰어]** API의 강제 종료 문구는 미전송 Gap의 손실도 End와 앞서 받은 Gap으로 알 수 있다고 읽힌다. 창 크기 1인 구독에서 초기 표시를 읽고, 기록 1을 큐에 넣고, 기록 2를 포화로 버린 뒤 새 표시 두 개를 소비 없이 넣으면 `MarkerOverflow`가 된다. 기록 2는 첫 대기 표시의 Gap에 있지만 종결 뒤 바로 End를 내므로 클라이언트에 Gap은 가지 않는다. End의 `cut=1, unacked=0`은 기록 1만 나타내고 기록 2는 서버의 `gap`에 남는다. `Disconnect`로 한도를 넘긴 사본도 별도 `gap`으로 정산된다. 승인된 End 의미에 맞춰 API와 CHANGELOG에서 이 범위를 명시하고, 대기 Gap을 가진 강제 종결 시험에서 이벤트 순서와 서버 계수를 함께 확인한다. [Gap 배치](../../../crates/dot-logger/src/adapters/remote/hub.rs#L574) · [계수 전이](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1006) · [L3 보존식](../../04_implementation/milestones/MS-013.md#L250)
+**[리뷰어]** API의 강제 종료 문구는 미전송 Gap의 손실도 End와 앞서 받은 Gap으로 알 수 있다고 읽힌다. 창 크기 1인 구독에서 초기 표시를 읽고, 기록 1을 큐에 넣고, 기록 2를 포화로 버린 뒤 새 표시 두 개를 소비 없이 넣으면 `MarkerOverflow`가 된다. 기록 2는 첫 대기 표시의 Gap에 있지만 종결 뒤 바로 End를 내므로 클라이언트에 Gap은 가지 않는다. End의 `cut=1, unacked=0`은 기록 1만 나타내고 기록 2는 서버의 `gap`에 남는다. `Disconnect`로 한도를 넘긴 사본도 별도 `gap`으로 정산된다. 승인된 End 의미에 맞춰 API와 CHANGELOG에서 이 범위를 명시하고, 대기 Gap을 가진 강제 종결 시험에서 이벤트 순서와 서버 계수를 함께 확인한다.
+
+**[처리담당]** 수용하되 문구가 아니라 코드로 막았다(원칙 「버릴 땐 버리고 보고를 정확히」). 강제 종결에서도 기다리던 Gap — 대기 표시의 Gap, 표시 뒤 Gap — 을 End 앞에 보낸다(대기 표시는 여전히 보내지 않음). `Disconnect` 한도를 넘긴 사본도 종결 전에 마지막 Gap으로 둔다. 그래서 표시 구독의 transfer 번호는 모두 받은 기록·Gap·End 수치로 설명되고 Gap frame의 사본 수 = hub `gap`이다. 시험: 리뷰의 경우를 그대로 만든 `a_forced_end_still_reports_its_waiting_gaps_before_the_end`(Gap 2 → Gap 3 → `End{MarkerOverflow, cut 1, unacked 0}`, hub `gap` 2), `a_window_limit…`(Gap 2 → `End{Limit}`). 돌연변이 2종(Gap 생략, `Disconnect` Gap 생략) 검출. 표시를 요청하지 않은 구독은 지금처럼 종결이 오류 상태라 Gap도 없다(변경 없음). API §25.4 S3 「End 앞 순서」 행·CHANGELOG 반영. [Gap 배치](../../../crates/dot-logger/src/adapters/remote/hub.rs#L574) · [계수 전이](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1006) · [L3 보존식](../../04_implementation/milestones/MS-013.md#L250)
 
 ### RV-381 — 프로토콜 검사에서 코드값과 메시지 연결이 빠져 있다
 
-**[리뷰어]** 검사기는 두 Rust 사본의 코드값이 같은지 본다. proto의 코드 번호는 주석에만 있고 검사 입력에 들어가지 않는다. 또한 중첩 필드는 모두 `message`라는 동일한 분류로 비교하므로 그 필드가 가리키는 타입 이름이 달라도 통과한다. 임시 복제본에서 각각 ① 두 Rust 사본의 `KIND_MARKER`를 3에서 9로 변경, ② proto의 17번 필드 타입만 `StreamEnd`로 변경, ③ 클라이언트의 17번 필드 타입만 `Option<StreamEnd>`로 변경했다. 세 경우가 모두 종료 코드 0과 protoc Pass를 반환했다. Rust 한쪽의 코드값만 바꾼 대조군은 실패했다. 필드 번호·현행 wire 형식은 유지하며 공통 코드값의 기준표와 중첩 타입 이름을 대조하도록 한다. [스크립트](../../../scripts/check-remote-protocol.py#L12) · [proto 필드](../../../proto/logger.proto#L100)
+**[리뷰어]** 검사기는 두 Rust 사본의 코드값이 같은지 본다. proto의 코드 번호는 주석에만 있고 검사 입력에 들어가지 않는다. 또한 중첩 필드는 모두 `message`라는 동일한 분류로 비교하므로 그 필드가 가리키는 타입 이름이 달라도 통과한다. 임시 복제본에서 각각 ① 두 Rust 사본의 `KIND_MARKER`를 3에서 9로 변경, ② proto의 17번 필드 타입만 `StreamEnd`로 변경, ③ 클라이언트의 17번 필드 타입만 `Option<StreamEnd>`로 변경했다. 세 경우가 모두 종료 코드 0과 protoc Pass를 반환했다. Rust 한쪽의 코드값만 바꾼 대조군은 실패했다. 필드 번호·현행 wire 형식은 유지하며 공통 코드값의 기준표와 중첩 타입 이름을 대조하도록 한다.
+
+**[처리담당]** 수용. `logger.proto`에 기계가 읽는 기준표(`// wire-code 이름 = 값` 13줄)를 두고, 검사기가 각 Rust 사본의 상수 전체를 그 표와 대조한다(이름·값·그룹 안 중복). 중첩 필드는 `message 타입이름`으로 비교하고(proto의 타입, Rust의 `Option<…>`/`Vec<…>` 안 타입), proto가 모르는 메시지를 가리키면 실패한다. `--root`로 다른 트리를 검사할 수 있게 했고, 자가 시험 `scripts/test_check_remote_protocol.py` 7건(그대로 통과, 두 사본 함께 3→9, 한 사본만, 기준표 값 변경, 기준표 항목 누락, proto 17번 타입 `StreamEnd`, client 17번 `Option<StreamEnd>`)이 모두 기대대로다. CI `integration-surface` 작업에 자가 시험 단계를 추가했다. [스크립트](../../../scripts/check-remote-protocol.py#L12) · [proto 필드](../../../proto/logger.proto#L100)
 
 ### 후속 의견
 

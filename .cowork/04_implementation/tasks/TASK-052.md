@@ -22,7 +22,7 @@
 | S2 | 링 제어 영역·hub fence | 제어 영역 K = 4·일련번호 공유, 표시 fence(Gap 먼저 닫기·멀티 chunk 사이 없음), 구독 가입 fence·초기 표시, 구독 큐 제어 자리·`MarkerOverflow`, 유휴 heartbeat(H3) | **Done**(2026-12-09 — EV-160·161, REV-093 Closed(RV-367~373), 브랜치 CI `48292184312` 19/19) |
 | S3 | wire | 구독 요청 `epoch_markers`·응답 지원 표시, 새 frame 3종, End 수치, End·ACK·EOF 순서, 최악 표시 인코딩 길이 시작 검증. `check-remote-protocol.py` 갱신. **REV-093 후속 의견 2건:** ① `Subscription::next()`가 잠금 안에서 경계 Box를 복제하므로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증·예약에 맞춘다 ② 초기 표시가 아직 나가기 전 종결과 나간 뒤 종결(`MarkerOverflow`)의 End 순서를 각각 시험 | **Done**(2026-12-12 — REV-095 Closed·브랜치 CI `48801228602`(`5f7bb5f`) 19/19, EV-163) |
 | S4 | client | `epoch_markers(..)`, `RemoteEvent::Epoch`·`End`, `EndReason`, Q7 `#[non_exhaustive]`(`RemoteEvent`·`ClientError`·`EndReason`, 저장소 안 `_` 팔 6곳 — API §25.2, 2026-11-29 Human 승인), ACK 실패 원인 보관, 구독 상태 `Open`/`AckGone`/`Ended`/`Failed`(`next`·`handoff`·`flush`·`acknowledged`), `ack_unknown` 확정 경계, `AckGone` 기한·호출 기한. §5.6 wire 시험 목록 Green | **구현·로컬 검증**(2026-12-12, EV-164, REV-096 대기) |
-| S5 | 호환·마감 | 링 제어 자리 5번째(종료 표시 예약) 제거(2026-12-11 Human), wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰 | Planned |
+| S5 | 호환·마감 | 링 제어 자리 5번째(종료 표시 예약) 제거(2026-12-11 Human), wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰. REV-096 후속 의견(비차단): client `after_end()`가 End 뒤 스트림 전송 오류(RST 등)까지 `Corrupt`로 접는 부분 — `rpc_error()`로 나눌지 검토 | Planned |
 
 ## S2 구현 계획 (2026-12-09)
 

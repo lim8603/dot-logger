@@ -8,9 +8,9 @@
 | 설계 | MS-013 §5.6·§6 wire·client 행·§8.1 FR-023 행 |
 | ADR | [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md) |
 | 담당 | AI |
-| 상태 | **In Progress**(2026-12-07 착수) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10), S3 Done(2026-12-12) |
+| 상태 | **In Progress**(2026-12-07 착수) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10), S3 Done(2026-12-12), S4 구현·로컬 검증(2026-12-12, REV-096 대기) |
 | 마지막 갱신일 | 2026-12-12 |
-| 다음 액션 | main CI 확인 → serde 1.0.230 갱신(S4 리뷰 범위) → S4 client |
+| 다음 액션 | S4 REV-096 → 지적 조치·재확인 Pass → 브랜치 CI → push → S5 |
 | 의존 | TASK-050(필수)·TASK-051(순서) |
 | 예상 소요 | 4.5~5.5 인일(TASK-048 S6 재산정 2026-11-29: host CAS 틈 결정적 훅 4곳·receipt 게시 순서·취소 셀 정리 — EV-140) |
 
@@ -21,7 +21,7 @@
 | S1 | 스위치 API·명령 셀 | API §25.4. `set_output_enabled`·`output_state`·`switch_status`, `SwitchReceipt`·`SwitchError`·`CommandId`·`SwitchStatus`, 명령 셀 CAS·명령 자리 5·이력 8, epoch 마지막 게시, `host_exited` 종결. 명령 결과표 경로별 시험 Green. spike에서 넘긴 것(EV-140, REV-084): host 쪽 결정적 훅 4곳(판정 뒤 자기 CAS 직전·커밋 직후·epoch 게시 직전·직후)의 경합 시험, receipt는 상태 CAS·epoch 게시 전에 Release 기록, 취소된 셀 큐 정리, **처리 자리 → 이력 이관 중 `switch_status`에 공백 없음**(이력 먼저 — RV-272) | **Done**(2026-12-09 — REV-092 10차 Pass·브랜치 CI `48073635741` 19/19, EV-159) |
 | S2 | 링 제어 영역·hub fence | 제어 영역 K = 4·일련번호 공유, 표시 fence(Gap 먼저 닫기·멀티 chunk 사이 없음), 구독 가입 fence·초기 표시, 구독 큐 제어 자리·`MarkerOverflow`, 유휴 heartbeat(H3) | **Done**(2026-12-09 — EV-160·161, REV-093 Closed(RV-367~373), 브랜치 CI `48292184312` 19/19) |
 | S3 | wire | 구독 요청 `epoch_markers`·응답 지원 표시, 새 frame 3종, End 수치, End·ACK·EOF 순서, 최악 표시 인코딩 길이 시작 검증. `check-remote-protocol.py` 갱신. **REV-093 후속 의견 2건:** ① `Subscription::next()`가 잠금 안에서 경계 Box를 복제하므로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증·예약에 맞춘다 ② 초기 표시가 아직 나가기 전 종결과 나간 뒤 종결(`MarkerOverflow`)의 End 순서를 각각 시험 | **Done**(2026-12-12 — REV-095 Closed·브랜치 CI `48801228602`(`5f7bb5f`) 19/19, EV-163) |
-| S4 | client | `epoch_markers(..)`, `RemoteEvent::Epoch`·`End`, `EndReason`, Q7 `#[non_exhaustive]`(`RemoteEvent`·`ClientError`·`EndReason`, 저장소 안 `_` 팔 6곳 — API §25.2, 2026-11-29 Human 승인), ACK 실패 원인 보관, 구독 상태 `Open`/`AckGone`/`Ended`/`Failed`(`next`·`handoff`·`flush`·`acknowledged`), `ack_unknown` 확정 경계, `AckGone` 기한·호출 기한. §5.6 wire 시험 목록 Green | Planned |
+| S4 | client | `epoch_markers(..)`, `RemoteEvent::Epoch`·`End`, `EndReason`, Q7 `#[non_exhaustive]`(`RemoteEvent`·`ClientError`·`EndReason`, 저장소 안 `_` 팔 6곳 — API §25.2, 2026-11-29 Human 승인), ACK 실패 원인 보관, 구독 상태 `Open`/`AckGone`/`Ended`/`Failed`(`next`·`handoff`·`flush`·`acknowledged`), `ack_unknown` 확정 경계, `AckGone` 기한·호출 기한. §5.6 wire 시험 목록 Green | **구현·로컬 검증**(2026-12-12, EV-164, REV-096 대기) |
 | S5 | 호환·마감 | 링 제어 자리 5번째(종료 표시 예약) 제거(2026-12-11 Human), wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰 | Planned |
 
 ## S2 구현 계획 (2026-12-09)
@@ -87,6 +87,19 @@
 **S3에서 넘긴 판단 — 결정(2026-12-11 Human, 세션 관리자 전달):** ① 링 제어 자리 5번째(「종료 표시」 예약, §25.2에서 정지 플래그로 대체돼 쓰이지 않음)는 **S5 마감 때 지운다**(Plan 수치 변화는 S5에서). ② 표시 요청 구독 수는 **공개하지 않는다**(`OutputState::subscribers`는 표시 요청 여부와 무관한 전체 수 그대로).
 
 **S3 Done(2026-12-12):** [REV-095](../../05_verification/reviews/REV-095_TASK052_STAGE4_S3_REVIEW.md) Closed(RV-378~383, 5차 재확인 Pass), 브랜치 CI `48801228602`(`5f7bb5f`) 19/19(3 OS × 2 Rust·exchange·audit·Miri·integration-surface — macOS 골든 `l1_remote` Apple 줄의 산식 계산값도 이 run에서 확인), [EV-163](../../05_verification/verification_evidence.md#ev-163). 처리량 영향은 TASK-053.
+
+## S4 client (2026-12-12)
+
+근거: MS-013 §5.6 「End 수치」·「`ack_unknown` 확정 경계」·「End와 ACK 오류의 우선순위」·「구독 상태와 공개 메서드」·「`AckGone` 기한」·wire 시험 목록, §6 client 행, API §25.2 Q7(2026-11-28·29 Human 승인). 새 승인 사항 없음. 아래 「정한 것」은 승인 설계 안의 구현 세부다.
+
+| 단계 | 내용 |
+|---|---|
+| S4-a 공개 타입 | `EpochMarkers { Off(기본), Preferred, Required }`, `RemoteClient::epoch_markers(mode)`(이후 `subscribe`에 적용), `RemoteSubscription::has_epoch_markers()`(핸드셰이크 답), `RemoteEvent::Epoch { epoch, enabled, at_ns, boundary: Vec<u64> }`·`RemoteEvent::End { reason, server_cut, server_unacked, ack_unknown }`, `EndReason { Shutdown, MarkerOverflow, Limit, Lease }`. `EpochMarkers`·`EndReason`·`RemoteEvent`·`ClientError`와 새 두 변형에 `#[non_exhaustive]`, 저장소 안 `_` 팔 |
+| S4-b 핸드셰이크·frame | Required인데 답이 거짓(옛 서버) → `RemoteError::Unsupported`, Off인데 참 → `Corrupt`. 표시 구독만 kind 3·4·5를 받고 아니면 `Corrupt`. heartbeat는 내부에서 소비(돌려주지 않음). 경계는 12 B 단위·생산자 0, 1, … 연속이어야 하고 아니면 `Corrupt`. 알 수 없는 End 이유도 `Corrupt` |
+| S4-c 구독 상태 | `lost` 플래그를 상태 `Open`·`AckGone { 기한 }`·`Ended { ack_unknown, acknowledged }`·`Failed`로 바꾼다. 표시 구독에서만 `Gone` ACK 실패가 `AckGone`(기한 = 처음 관측 + `timeout`, 재설정 없음, 대기 ACK 버림, 새 ACK 없음)으로 가고, 그 밖의 실패·표시 안 한 구독은 지금처럼 `Failed`. End를 읽으면 `acknowledged`를 고정하고 `ack_unknown = handoff 수 − 고정값`, 응답 대기 RPC 중단, 스트림 닫음. 메서드별 동작은 MS-013 §5.6 구독 상태 표 그대로, `next()` 대기 상한은 호출 기한과 `AckGone` 기한 중 이른 쪽(같으면 `AckGone` 우선 → `Failed`) |
+| S4-d 시험 | 단위(결정적): 시험 빌드에서만 frame 원천을 주입 채널로, ACK RPC를 시험이 응답 시점·결과를 정하는 채널로 바꾸고, tokio 정지 시계로 기한을 진행한다(실제 시간 단정 없음). §5.6 wire 시험 목록 경우마다 1건 이상. 실제 gRPC(facade): Preferred 구독의 초기 표시·토글 표시·종료 End{Shutdown}·`Ok(None)`, legacy tap에 Required → `Unsupported`·Preferred → 표시 없음, Off는 지금과 같음 |
+
+dev-dependency: `tokio`에 `test-util`(정지 시계) — 이미 쓰는 패키지의 기능만 켬, 새 패키지 없음.
 
 ## Human 확인 필요 사항
 

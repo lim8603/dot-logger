@@ -885,6 +885,9 @@ pub async fn remote(ctx: &Context, out: &mut Output) -> Result<Value, Failure> {
                                 return Ok(json!({"gaps":gaps,"stopped":"record_limit"}));
                             }
                         }
+                        // Marker events come only to subscriptions that ask
+                        // for them; `tail` does not.
+                        _ => {}
                     }
                 }
                 Err(Failure::Unknown)

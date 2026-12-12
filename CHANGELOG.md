@@ -161,6 +161,32 @@ version.
   limits of four 32 KiB subscriptions). The protocol check also
   compares the schema's wire-code table and nested message types, with a
   self-test in CI. The client reads these frames in TASK-052 S4.
+- Client switch markers (MS-013 stage 4, TASK-052 S4):
+  `RemoteClient::epoch_markers(EpochMarkers::{Off, Preferred, Required})`
+  chooses what later `subscribe` calls ask for (default `Off`, unchanged);
+  `RemoteSubscription::has_epoch_markers()` tells what the server granted.
+  `Required` against a server without markers (old server or the
+  `remote()` tap) fails with `RemoteError::Unsupported`. A marker
+  subscription yields `RemoteEvent::Epoch { epoch, enabled, at_ns,
+  boundary }` (the boundary per producer id) in its stream place, consumes
+  heartbeats itself, and ends with `RemoteEvent::End { reason: EndReason,
+  server_cut, server_unacked, ack_unknown }`, after which `next` returns
+  `Ok(None)`. `ack_unknown` is the client's count when it read End —
+  handed-off records whose acknowledgement was not confirmed — and is fixed
+  then: later replies change neither it nor `acknowledged()`, and
+  `acknowledged() + ack_unknown` equals the records handed off. On a marker
+  subscription an ACK refused because the server already ended it (`Gone`)
+  no longer closes the stream: `handoff` and `flush` report
+  `AcknowledgementUnknown` (a later `handoff` still delivers the data, sends
+  no ACK and counts it unknown), and `next` keeps reading until End, EOF or
+  `timeout` after that first refusal, then fails. Every other ACK failure,
+  and every failure on a plain subscription, closes the stream as before.
+
+### Changed (breaking for client users)
+
+- `#[non_exhaustive]` on `dot_logger_client::RemoteEvent` (new `Epoch` and
+  `End` variants, themselves non-exhaustive) and `ClientError`: matches
+  need a wildcard arm. A plain subscription never yields the new events.
 
 ### Changed (breaking for direct users of the core routing types)
 

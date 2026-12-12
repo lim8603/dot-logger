@@ -27,6 +27,8 @@ serde_json = { workspace = true, optional = true }
 workspace = true
 
 [dev-dependencies]
+# Paused clock for deterministic deadline tests (TASK-052 S4).
+tokio = { workspace = true, features = ["test-util"] }
 serde_json.workspace = true
 log.workspace = true
 mcap.workspace = true

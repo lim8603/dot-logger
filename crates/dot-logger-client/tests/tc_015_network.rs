@@ -21,8 +21,8 @@ use dot_logger::logger::{
 use dot_logger::platform::{PlatformCapabilities, Requirement};
 use dot_logger::query::QueryBudget;
 use dot_logger_client::{
-    Cancellation, ClientError, ReceiverConfig, RemoteClient, RemoteConfig, RemoteEvent,
-    RemoteSubscription,
+    Cancellation, ClientError, EpochMarkers, ReceiverConfig, RemoteClient, RemoteConfig,
+    RemoteEvent, RemoteSubscription,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -112,34 +112,106 @@ impl Subscriber {
         record_bytes: usize,
         records: usize,
     ) -> Self {
+        Self::connect_mode(logger, budget, record_bytes, records, EpochMarkers::Off).unwrap()
+    }
+    fn connect_mode(
+        logger: &Logger,
+        budget: &QueryBudget,
+        record_bytes: usize,
+        records: usize,
+        markers: EpochMarkers,
+    ) -> Result<Self, ClientError> {
+        Self::connect_full(
+            logger,
+            budget,
+            record_bytes,
+            records,
+            markers,
+            OverflowPolicy::Gap,
+        )
+    }
+    fn connect_full(
+        logger: &Logger,
+        budget: &QueryBudget,
+        record_bytes: usize,
+        records: usize,
+        markers: EpochMarkers,
+        overflow: OverflowPolicy,
+    ) -> Result<Self, ClientError> {
         let address = logger.remote_addr().expect("remote declared");
         let rt = runtime();
         let cancel = Cancellation::new();
         let mut config = RemoteConfig::new(format!("http://{address}"));
         config.timeout = Duration::from_millis(200);
         let mut client = rt.block_on(RemoteClient::connect(config, &cancel)).unwrap();
-        let stream = rt
-            .block_on(client.subscribe(
-                budget,
-                SubscriptionFilter {
-                    channel: None,
-                    minimum_level: Level::Trace,
-                    originals: true,
-                    overflow: OverflowPolicy::Gap,
-                },
-                ReceiverConfig {
-                    records,
-                    record_bytes,
-                    ttl: Duration::from_secs(10),
-                },
-                &cancel,
-            ))
-            .unwrap();
-        Self {
+        client.epoch_markers(markers);
+        let stream = rt.block_on(client.subscribe(
+            budget,
+            SubscriptionFilter {
+                channel: None,
+                minimum_level: Level::Trace,
+                originals: true,
+                overflow,
+            },
+            ReceiverConfig {
+                records,
+                record_bytes,
+                ttl: Duration::from_secs(10),
+            },
+            &cancel,
+        ))?;
+        Ok(Self {
             rt,
             cancel,
             _client: client,
             stream,
+        })
+    }
+
+    /// The next event other than a local wait timeout, within five seconds.
+    /// A record is handed off (accepted) and shown as `Record(payload)`.
+    fn event(&mut self) -> String {
+        let begun = Instant::now();
+        loop {
+            assert!(begun.elapsed() < Duration::from_secs(5), "no event");
+            match self.rt.block_on(self.stream.next(&self.cancel)) {
+                Err(ClientError::Remote(RemoteError::TimedOut)) => {}
+                Ok(Some(RemoteEvent::Record(record))) => {
+                    let mut payload = Vec::new();
+                    self.rt
+                        .block_on(self.stream.handoff(
+                            record,
+                            |_, bytes| {
+                                payload = bytes.to_vec();
+                                true
+                            },
+                            &self.cancel,
+                        ))
+                        .unwrap();
+                    return format!("Record({payload:?})");
+                }
+                Ok(Some(RemoteEvent::Epoch {
+                    epoch,
+                    enabled,
+                    boundary,
+                    ..
+                })) => return format!("Epoch({epoch}, {enabled}, {boundary:?})"),
+                Ok(Some(RemoteEvent::Gap { first, last })) => {
+                    return format!("Gap({first}, {last})");
+                }
+                Ok(Some(RemoteEvent::End {
+                    reason,
+                    server_cut,
+                    server_unacked,
+                    ack_unknown,
+                    ..
+                })) => {
+                    return format!(
+                        "End({reason:?}, {server_cut}, {server_unacked}, {ack_unknown})"
+                    );
+                }
+                other => return format!("{:?}", other.map(|e| e.map(|_| "event"))),
+            }
         }
     }
 
@@ -168,6 +240,10 @@ impl Subscriber {
             }
             Ok(Some(RemoteEvent::Gap { first, last })) => {
                 panic!("paced subscriber saw a gap {first}..={last}")
+            }
+            // A plain subscription gets records and gaps only.
+            Ok(Some(_)) => {
+                panic!("plain subscription saw a marker event")
             }
             Err(ClientError::Remote(RemoteError::TimedOut)) => None,
             Ok(None) => panic!("subscription ended"),
@@ -741,4 +817,147 @@ fn the_switch_gates_a_real_subscriber_and_counts_it() {
     assert_eq!(state(&logger).subscribers, 0);
     drop(writer);
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+/// TASK-052 S4 (MS-013 §5.6): a Preferred marker subscription on a network
+/// output. The first event is the initial marker; each switch arrives as a
+/// marker with the receipt's boundary, between the records before and after
+/// it; records logged while off never arrive; shutdown ends the stream with
+/// End{Shutdown, 0, 0} and nothing unknown, then `next` is `Ok(None)`.
+#[test]
+fn a_marker_subscription_sees_switches_in_place_and_ends_with_end() {
+    let logger = network_only();
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let budget = client_budget();
+    let mut subscriber =
+        Subscriber::connect_mode(&logger, &budget, 64, 16, EpochMarkers::Preferred).unwrap();
+    assert!(subscriber.stream.has_epoch_markers());
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    let producers = logger.output_state("n").unwrap().producers;
+    let initial = subscriber.event();
+    assert!(initial.starts_with("Epoch(0, true, "), "{initial}");
+
+    send(&mut writer, net, &[1; 4]);
+    assert_eq!(subscriber.event(), "Record([1, 1, 1, 1])");
+    let mut off = vec![0; producers];
+    logger
+        .set_output_enabled("n", false, Duration::from_secs(1), &mut off)
+        .unwrap();
+    send(&mut writer, net, &[2; 4]);
+    until(&logger, "off", |n| n.observed.switched_off.records == 1);
+    let mut on = vec![0; producers];
+    logger
+        .set_output_enabled("n", true, Duration::from_secs(1), &mut on)
+        .unwrap();
+    send(&mut writer, net, &[3; 4]);
+    assert_eq!(subscriber.event(), format!("Epoch(1, false, {off:?})"));
+    assert_eq!(subscriber.event(), format!("Epoch(2, true, {on:?})"));
+    assert_eq!(subscriber.event(), "Record([3, 3, 3, 3])");
+    subscriber
+        .rt
+        .block_on(subscriber.stream.flush(&subscriber.cancel))
+        .unwrap();
+    drop(writer);
+
+    let closing = std::thread::spawn(move || logger.shutdown(Duration::from_secs(5)));
+    assert_eq!(subscriber.event(), "End(Shutdown, 0, 0, 0)");
+    assert!(matches!(
+        subscriber
+            .rt
+            .block_on(subscriber.stream.next(&subscriber.cancel)),
+        Ok(None)
+    ));
+    assert_eq!(subscriber.stream.acknowledged(), 2);
+    let Ok(Shutdown::Closed(report)) = closing.join().unwrap() else {
+        panic!("closes");
+    };
+    assert!(report.is_lossless(), "{report:?}");
+}
+
+/// TASK-052 S4 (MS-013 §5.6 RV-254·264): the server ends a Required marker
+/// subscription whose ACK window overflowed under the Disconnect policy. The
+/// held record's ACK is then refused (Gone): handoff or flush reports
+/// AcknowledgementUnknown, the stream stays open, and the client still reads
+/// the overflow Gap and End{Limit} with the record counted unknown on both
+/// sides.
+#[test]
+fn a_refused_ack_after_the_server_ended_the_subscription_still_reads_end() {
+    let logger = network_only();
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let budget = client_budget();
+    let mut subscriber = Subscriber::connect_full(
+        &logger,
+        &budget,
+        64,
+        1,
+        EpochMarkers::Required,
+        OverflowPolicy::Disconnect,
+    )
+    .unwrap();
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    assert!(subscriber.event().starts_with("Epoch(0, true, "));
+    send(&mut writer, net, &[1; 4]);
+    let record = loop {
+        match subscriber
+            .rt
+            .block_on(subscriber.stream.next(&subscriber.cancel))
+        {
+            Ok(Some(RemoteEvent::Record(record))) => break record,
+            Err(ClientError::Remote(RemoteError::TimedOut)) => {}
+            _ => panic!("record expected"),
+        }
+    };
+    // The window of one holds the unacknowledged record: the next overflows.
+    send(&mut writer, net, &[2; 4]);
+    until(&logger, "ended", |n| {
+        n.recent.first().is_some_and(|r| r.ended)
+    });
+    let Subscriber {
+        rt, stream, cancel, ..
+    } = &mut subscriber;
+    let handed = rt.block_on(stream.handoff(record, |_, _| true, cancel));
+    let flushed = rt.block_on(stream.flush(cancel));
+    assert!(
+        [handed, flushed].contains(&Err(ClientError::AcknowledgementUnknown)),
+        "{handed:?} {flushed:?}"
+    );
+    assert_eq!(subscriber.event(), "Gap(2, 2)");
+    assert_eq!(subscriber.event(), "End(Limit, 0, 1, 1)");
+    assert_eq!(subscriber.stream.acknowledged(), 0);
+    drop(writer);
+    let _ = logger.shutdown(Duration::from_secs(5)).unwrap();
+}
+
+/// TASK-052 S4 (API §25.4 S3): on a logger with only the legacy `remote()`
+/// tap (no switch), Required fails with Unsupported and Preferred falls back
+/// to a plain subscription.
+#[test]
+fn the_legacy_tap_refuses_required_and_downgrades_preferred() {
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .remote(server())
+        .channel::<[u8]>("net")
+        .writer("w")
+        .start()
+        .unwrap();
+    let budget = client_budget();
+    assert!(matches!(
+        Subscriber::connect_mode(&logger, &budget, 64, 16, EpochMarkers::Required),
+        Err(ClientError::Remote(RemoteError::Unsupported))
+    ));
+    let preferred =
+        Subscriber::connect_mode(&logger, &budget, 64, 16, EpochMarkers::Preferred).unwrap();
+    assert!(!preferred.stream.has_epoch_markers());
+    drop(preferred);
+    let _ = logger.shutdown(Duration::from_secs(5)).unwrap();
 }

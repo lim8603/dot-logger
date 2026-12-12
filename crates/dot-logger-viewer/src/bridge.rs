@@ -331,6 +331,9 @@ impl Upstream {
                 Err(ClientError::AcknowledgementUnknown) => {
                     return "upstream acknowledgement was unconfirmed";
                 }
+                // Marker events come only to subscriptions that ask for them;
+                // the live feed does not.
+                Ok(Some(_)) => {}
                 Ok(None) | Err(_) => return "upstream stream ended",
             }
         }

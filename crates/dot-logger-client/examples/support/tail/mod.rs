@@ -246,7 +246,10 @@ pub async fn receive(
             }
             Ok(Step::Gap)
         }
-        Err(ClientError::Remote(dot_logger::adapters::remote::RemoteError::TimedOut)) => {
+        // Marker events come only to subscriptions that ask for them (this
+        // one does not); a later event kind is waited past like a timeout.
+        Ok(Some(_))
+        | Err(ClientError::Remote(dot_logger::adapters::remote::RemoteError::TimedOut)) => {
             if screen.wait(segment).is_err() {
                 screen.end(segment, EndReason::Client(ClientError::ConsumerRejected))?;
                 return Ok(Step::Ended);

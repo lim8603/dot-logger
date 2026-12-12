@@ -275,6 +275,7 @@ pub struct RemoteClient {
     state: Arc<ConnectionState>,
     timeout: Duration,
     max: usize,
+    markers: EpochMarkers,
 }
 impl Drop for RemoteClient {
     fn drop(&mut self) {
@@ -377,7 +378,14 @@ impl RemoteClient {
             state,
             timeout: config.timeout,
             max: config.message_bytes,
+            markers: EpochMarkers::Off,
         })
+    }
+    /// Choose whether later [`Self::subscribe`] calls ask for epoch markers,
+    /// heartbeats and the End event. Subscriptions already open keep theirs.
+    pub fn epoch_markers(&mut self, mode: EpochMarkers) -> &mut Self {
+        self.markers = mode;
+        self
     }
     /// Close the actual connection, including subscription IO; pending remote work
     /// may remain host-owned. No reconnect is started.
@@ -481,8 +489,11 @@ impl RemoteClient {
             records,
             bytes: bytes as u64,
             age_ms,
-            // Markers, heartbeats and the End frame come with TASK-052 S4.
-            epoch_markers: wire::MARKERS_OFF,
+            epoch_markers: match self.markers {
+                EpochMarkers::Off => wire::MARKERS_OFF,
+                EpochMarkers::Preferred => wire::MARKERS_PREFERRED,
+                EpochMarkers::Required => wire::MARKERS_REQUIRED,
+            },
         };
         let mut stream = cancel
             .guard(self.timeout, async {
@@ -515,8 +526,9 @@ impl RemoteClient {
         if first.kind != wire::KIND_HANDSHAKE || first.subscription == 0 {
             return Err(ClientError::Remote(RemoteError::Corrupt));
         }
+        let markers = granted_markers(self.markers, first.epoch_markers)?;
         Ok(RemoteSubscription {
-            stream: Some(stream),
+            stream: Some(Frames::Grpc(stream)),
             grpc: self.grpc.clone(),
             token: self.token.clone(),
             state: self.state.clone(),
@@ -528,14 +540,125 @@ impl RemoteClient {
             oldest: None,
             in_flight: std::collections::VecDeque::new(),
             batch: ACK_BATCH.min(limits.records),
-            lost: false,
+            markers,
+            phase: Phase::Open,
+            handed: 0,
             confirmed: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            ack_script: None,
         })
     }
+}
+// The handshake's answer against the requested mode. An old server never
+// sends the flag, so Required learns it has no markers (MS-013 §5.6 wire).
+fn granted_markers(mode: EpochMarkers, granted: bool) -> Result<bool, ClientError> {
+    match (mode, granted) {
+        (EpochMarkers::Off, true) => Err(ClientError::Remote(RemoteError::Corrupt)),
+        (EpochMarkers::Required, false) => Err(ClientError::Remote(RemoteError::Unsupported)),
+        (_, granted) => Ok(granted),
+    }
+}
+// Marker frame fields → event. The boundary is 12 B per producer: LE u32 id
+// (0, 1, … in order), then LE u64 lower bound.
+fn epoch_event(frame: wire::Frame) -> Result<RemoteEvent, RemoteError> {
+    let marker = frame.marker.ok_or(RemoteError::Corrupt)?;
+    if marker.boundary.len() % 12 != 0 {
+        return Err(RemoteError::Corrupt);
+    }
+    let mut boundary = Vec::with_capacity(marker.boundary.len() / 12);
+    for (index, entry) in marker.boundary.chunks_exact(12).enumerate() {
+        let (id, seq) = entry.split_at(4);
+        let id = u32::from_le_bytes(id.try_into().map_err(|_| RemoteError::Corrupt)?);
+        if usize::try_from(id).ok() != Some(index) {
+            return Err(RemoteError::Corrupt);
+        }
+        boundary.push(u64::from_le_bytes(
+            seq.try_into().map_err(|_| RemoteError::Corrupt)?,
+        ));
+    }
+    Ok(RemoteEvent::Epoch {
+        epoch: marker.epoch,
+        enabled: marker.enabled,
+        at_ns: marker.at_ns,
+        boundary,
+    })
+}
+fn end_reason(code: u32) -> Result<EndReason, RemoteError> {
+    Ok(match code {
+        wire::END_SHUTDOWN => EndReason::Shutdown,
+        wire::END_MARKER_OVERFLOW => EndReason::MarkerOverflow,
+        wire::END_LIMIT => EndReason::Limit,
+        wire::END_LEASE => EndReason::Lease,
+        _ => return Err(RemoteError::Corrupt),
+    })
+}
+// Frame source: the gRPC stream, or in unit tests a scripted channel so the
+// order of frames and ACK replies is fixed (MS-013 §5.6 wire tests). The
+// scripted variant exists only in test builds, so its size gap is moot.
+#[cfg_attr(test, allow(clippy::large_enum_variant))]
+enum Frames {
+    Grpc(tonic::Streaming<wire::Frame>),
+    #[cfg(test)]
+    Script(tokio::sync::mpsc::UnboundedReceiver<Result<wire::Frame, tonic::Status>>),
+}
+impl Frames {
+    // Cancel-safe: tonic keeps decoder state in the stream; mpsc recv is too.
+    async fn message(&mut self) -> Result<Option<wire::Frame>, tonic::Status> {
+        match self {
+            Self::Grpc(stream) => stream.message().await,
+            #[cfg(test)]
+            Self::Script(frames) => frames.recv().await.transpose(),
+        }
+    }
+}
+// Subscription state (MS-013 §5.6 「구독 상태와 공개 메서드」). Only marker
+// subscriptions reach AckGone and Ended; others go Open → Failed as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Open,
+    // An ACK RPC failed with Gone. No further ACK is sent; `next` reads on
+    // until End, EOF or this absolute deadline (first Gone + timeout, fixed).
+    AckGone { deadline: tokio::time::Instant },
+    // End was read: the confirmed count frozen then and the rest unknown.
+    Ended { acknowledged: u64, ack_unknown: u64 },
+    // Sticky AcknowledgementUnknown: some handed-off record's ACK failed or
+    // was never sent, and the stream is closed.
+    Failed,
+}
+/// Whether a subscription asks the server for epoch markers, idle heartbeats
+/// and the End event (set with [`RemoteClient::epoch_markers`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EpochMarkers {
+    /// No markers; the stream behaves as before 0.2 (default).
+    #[default]
+    Off,
+    /// Markers when the server offers them; otherwise a plain subscription.
+    /// [`RemoteSubscription::has_epoch_markers`] tells which one was granted.
+    Preferred,
+    /// Markers or no subscription: a server without them fails `subscribe`
+    /// with `RemoteError::Unsupported`.
+    Required,
+}
+/// Why the server ended a marker subscription ([`RemoteEvent::End`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EndReason {
+    /// The logger shut down or closed its network output; queued copies were
+    /// drained and acknowledgements accepted until the drain finished.
+    Shutdown,
+    /// The output was switched again before this subscription received the
+    /// previous marker.
+    MarkerOverflow,
+    /// The `Disconnect` overflow policy's window was exceeded.
+    Limit,
+    /// A queued or sent copy outlived the subscription's age lease.
+    Lease,
 }
 /// One bounded native subscription event; transport/wire types remain private.
 // Keep the bounded record owner inline rather than allocate a box per handoff.
 #[allow(clippy::large_enum_variant)]
+#[non_exhaustive]
 pub enum RemoteEvent {
     /// Verified complete record, without an acknowledgement until consumer handoff.
     Record(PendingRecord),
@@ -546,6 +669,42 @@ pub enum RemoteEvent {
         /// Last discarded position.
         last: u64,
     },
+    /// The network output's transmission state at this point of the stream
+    /// (marker subscriptions only). The first event after subscribing is the
+    /// state that applies to the records that follow; later ones mark a switch
+    /// between the records before and after it.
+    #[non_exhaustive]
+    Epoch {
+        /// Switch epoch: 0 for the initial state, then one more per change.
+        epoch: u64,
+        /// Whether records after this marker are copied to the network.
+        enabled: bool,
+        /// Logger monotonic time of the switch, in nanoseconds.
+        at_ns: u64,
+        /// Per producer (index = producer id): a lower bound of the first
+        /// `accepted_seq` the switch applied to.
+        boundary: Vec<u64>,
+    },
+    /// The server ended this marker subscription; the next `next` returns
+    /// `Ok(None)`. `server_cut` and `server_unacked` are the server's counts
+    /// right after it ended the subscription: copies it never sent, and copies
+    /// it sent without an applied acknowledgement. `ack_unknown` is this
+    /// client's view when it read End: records handed off whose
+    /// acknowledgement was not confirmed (queued, awaiting a reply, or failed).
+    /// The two views may differ, e.g. when the server applied an
+    /// acknowledgement whose reply never arrived. After End,
+    /// `acknowledged() + ack_unknown` equals the records handed off.
+    #[non_exhaustive]
+    End {
+        /// Why the server ended the subscription.
+        reason: EndReason,
+        /// Copies the server never sent.
+        server_cut: u64,
+        /// Copies sent whose acknowledgement the server did not apply.
+        server_unacked: u64,
+        /// Handed-off records without a confirmed acknowledgement.
+        ack_unknown: u64,
+    },
 }
 // ADR-015 ACK pipeline: at most this many queued ACKs per RPC, the longest a
 // queued ACK waits while `next` blocks, and the concurrent ACK RPCs.
@@ -553,10 +712,27 @@ const ACK_BATCH: usize = 64;
 const ACK_DELAY: Duration = Duration::from_millis(5);
 const ACK_IN_FLIGHT: usize = 4;
 type AckRpc = tokio::task::JoinHandle<Result<(), ClientError>>;
+type AckResult = Result<Result<(), ClientError>, tokio::task::JoinError>;
+// Test-only ACK RPC stand-in: each RPC sends its record count and a reply slot.
+#[cfg(test)]
+type AckScript = tokio::sync::mpsc::UnboundedSender<(
+    u64,
+    tokio::sync::oneshot::Sender<Result<(), ClientError>>,
+)>;
 /// Stream/receiver/ACK owner bound to the originating actual connection.
 /// Drop closes only this stream; dropping its parent client closes all connection IO.
+///
+/// On a marker subscription ([`Self::has_epoch_markers`]) the server ends the
+/// stream with [`RemoteEvent::End`]. An ACK RPC refused because the server
+/// already ended the subscription (`Gone`) then does not close the stream:
+/// every method reports `AcknowledgementUnknown` for the records involved, no
+/// further ACK is sent, and `next` keeps reading until End, EOF, or the
+/// configured `timeout` after that first `Gone` (fixed, never extended), and
+/// then fails. Read End with `next` before that deadline to see it. Any other
+/// ACK failure, and any ACK failure on a plain subscription, closes the stream
+/// with a sticky `AcknowledgementUnknown` as before.
 pub struct RemoteSubscription {
-    stream: Option<tonic::Streaming<wire::Frame>>,
+    stream: Option<Frames>,
     grpc: Grpc<Channel>,
     token: Option<MetadataValue<Ascii>>,
     state: Arc<ConnectionState>,
@@ -565,13 +741,21 @@ pub struct RemoteSubscription {
     id: ConnectionId,
     subscription: u64,
     acks: Vec<wire::AckItem>,
-    oldest: Option<Instant>,
+    oldest: Option<tokio::time::Instant>,
     in_flight: std::collections::VecDeque<AckRpc>,
     batch: usize,
-    // Sticky: some handed-off record's ACK failed or was never sent.
-    lost: bool,
+    // The server granted markers, heartbeats and End for this stream.
+    markers: bool,
+    phase: Phase,
+    // Records the consumer accepted; each was queued for one ACK or counted
+    // unknown.
+    handed: u64,
     // Records in ACK RPCs the server confirmed, counted by each RPC task.
     confirmed: Arc<AtomicU64>,
+    // Unit tests answer ACK RPCs themselves: each RPC sends its record count
+    // and a reply slot, so the test fixes the reply's timing and outcome.
+    #[cfg(test)]
+    ack_script: Option<AckScript>,
 }
 impl Drop for RemoteSubscription {
     fn drop(&mut self) {
@@ -583,21 +767,56 @@ impl RemoteSubscription {
         self.stream = None;
         // Unsent ACKs are never claimed; the server settles them as Unknown,
         // and every later flush reports AcknowledgementUnknown.
-        self.lost |= !self.acks.is_empty();
+        if !self.acks.is_empty() {
+            self.phase = Phase::Failed;
+        }
         self.acks.clear();
         self.oldest = None;
         let _ = self.receiver.end_connection(&self.id);
     }
     // Any failed ACK RPC makes its records' outcome unknown and ends the stream.
     fn unknown(&mut self) -> ClientError {
-        self.lost = true;
+        self.phase = Phase::Failed;
         self.close();
         ClientError::AcknowledgementUnknown
+    }
+    // One ACK RPC's outcome. On a marker subscription a Gone refusal keeps the
+    // stream so its End can still be read (AckGone); every other failure
+    // closes it as before (MS-013 §5.6, RV-254·264).
+    fn settle(&mut self, result: AckResult) -> Result<(), ClientError> {
+        match result {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(ClientError::Remote(RemoteError::Gone)))
+                if self.markers && self.phase != Phase::Failed =>
+            {
+                self.ack_gone();
+                Ok(())
+            }
+            _ => Err(self.unknown()),
+        }
+    }
+    fn ack_gone(&mut self) {
+        // The deadline is set once, at the first Gone (RV-267).
+        if self.phase == Phase::Open {
+            self.phase = Phase::AckGone {
+                deadline: tokio::time::Instant::now() + self.timeout,
+            };
+        }
+        // Queued ACKs are never sent now; their records stay unconfirmed.
+        self.acks.clear();
+        self.oldest = None;
+    }
+    fn gone_expired(&self) -> bool {
+        matches!(self.phase, Phase::AckGone { deadline } if tokio::time::Instant::now() >= deadline)
     }
     // Whether handed-off ACKs are not yet settled (or one already failed).
     // These outrank a stream or connection error (REV-071 RV-177, RV-191).
     fn unsettled(&mut self) -> bool {
-        self.reap().is_err() || !self.acks.is_empty() || !self.in_flight.is_empty()
+        let failed = self.reap().is_err();
+        failed
+            || matches!(self.phase, Phase::AckGone { .. })
+            || !self.acks.is_empty()
+            || !self.in_flight.is_empty()
     }
     // Check finished ACK RPCs without waiting; the first failure is reported.
     fn reap(&mut self) -> Result<(), ClientError> {
@@ -607,10 +826,10 @@ impl RemoteSubscription {
             };
             // A finished JoinHandle is ready; a no-op waker is never stored.
             let mut cx = Context::from_waker(Waker::noop());
-            match std::future::Future::poll(Pin::new(&mut rpc), &mut cx) {
-                Poll::Ready(Ok(Ok(()))) => {}
-                _ => return Err(self.unknown()),
-            }
+            let Poll::Ready(result) = std::future::Future::poll(Pin::new(&mut rpc), &mut cx) else {
+                return Err(self.unknown());
+            };
+            self.settle(result)?;
         }
         Ok(())
     }
@@ -622,19 +841,20 @@ impl RemoteSubscription {
         };
         let result = rpc.await;
         self.in_flight.pop_front();
-        match result {
-            Ok(Ok(())) => Ok(()),
-            _ => Err(self.unknown()),
-        }
+        self.settle(result)
     }
     // Send every queued ACK as one RPC, after making room in the bounded window.
+    // Nothing is sent once the subscription left Open.
     async fn send_acks(&mut self) -> Result<(), ClientError> {
         self.reap()?;
-        if self.acks.is_empty() {
+        if self.acks.is_empty() || self.phase != Phase::Open {
             return Ok(());
         }
         while self.in_flight.len() >= ACK_IN_FLIGHT {
             self.settle_one().await?;
+            if self.phase != Phase::Open {
+                return Ok(());
+            }
         }
         if self.state.closed.load(Ordering::Acquire) {
             return Err(self.unknown());
@@ -646,12 +866,29 @@ impl RemoteSubscription {
             add(Counter::ClientAckRequests, 1);
             add(Counter::ClientAcks, records);
         }
+        let confirmed = self.confirmed.clone();
+        #[cfg(test)]
+        if let Some(script) = self.ack_script.clone() {
+            self.acks.clear();
+            self.oldest = None;
+            let (reply, replied) = tokio::sync::oneshot::channel();
+            let _ = script.send((records, reply));
+            self.in_flight.push_back(tokio::spawn(async move {
+                let result = replied
+                    .await
+                    .unwrap_or(Err(ClientError::Remote(RemoteError::Transport)));
+                if result.is_ok() {
+                    confirmed.fetch_add(records, Ordering::Relaxed);
+                }
+                result
+            }));
+            return Ok(());
+        }
         let request = codec::acks(self.subscription, std::mem::take(&mut self.acks));
         self.oldest = None;
         let mut grpc = self.grpc.clone();
         let request = auth(request, &self.token, self.timeout);
         let timeout = self.timeout;
-        let confirmed = self.confirmed.clone();
         let rpc = tokio::spawn(async move {
             tokio::time::timeout(timeout, async move {
                 grpc.ready()
@@ -679,19 +916,66 @@ impl RemoteSubscription {
         self.in_flight.push_back(rpc);
         Ok(())
     }
+    // End was read (RV-259): freeze the confirmed count, stop waiting for ACK
+    // replies (a later reply changes nothing), and close the stream.
+    fn end(&mut self, frame: wire::Frame) -> Result<RemoteEvent, ClientError> {
+        let end = frame.end.ok_or(ClientError::Remote(RemoteError::Corrupt))?;
+        let reason = end_reason(end.reason).map_err(ClientError::Remote)?;
+        let acknowledged = self.confirmed.load(Ordering::Relaxed);
+        let ack_unknown = self.handed.saturating_sub(acknowledged);
+        for rpc in self.in_flight.drain(..) {
+            rpc.abort();
+        }
+        self.acks.clear();
+        self.phase = Phase::Ended {
+            acknowledged,
+            ack_unknown,
+        };
+        self.close();
+        Ok(RemoteEvent::End {
+            reason,
+            server_cut: end.cut,
+            server_unacked: end.unacked,
+            ack_unknown,
+        })
+    }
+    /// Whether the server granted epoch markers, heartbeats and End for this
+    /// subscription (see [`RemoteClient::epoch_markers`]).
+    pub fn has_epoch_markers(&self) -> bool {
+        self.markers
+    }
     /// Send queued ACKs and wait for every ACK RPC of this subscription. Ok means
     /// the server confirmed every record handed off so far. A failure closes the
     /// stream with AcknowledgementUnknown; no ACK is retried. Once an
     /// ACK failed or a queued ACK was dropped by the stream closing, every
-    /// later flush reports AcknowledgementUnknown too.
+    /// later flush reports AcknowledgementUnknown too. On a marker subscription
+    /// a `Gone` refusal reports AcknowledgementUnknown at once and leaves the
+    /// stream open for End; after End, flush is Ok exactly when End's
+    /// `ack_unknown` was 0.
     pub async fn flush(&mut self, cancel: &Cancellation) -> Result<(), ClientError> {
-        if self.lost {
-            return Err(self.unknown());
+        match self.phase {
+            Phase::Failed => return Err(self.unknown()),
+            Phase::Ended { ack_unknown, .. } => {
+                return if ack_unknown == 0 {
+                    Ok(())
+                } else {
+                    Err(ClientError::AcknowledgementUnknown)
+                };
+            }
+            Phase::AckGone { .. } => {
+                if self.gone_expired() {
+                    return Err(self.unknown());
+                }
+                // No new ACK and no wait; a non-Gone failure still fails.
+                self.reap()?;
+                return Err(ClientError::AcknowledgementUnknown);
+            }
+            Phase::Open => {}
         }
         let result = cancel
             .guard(self.timeout, async {
                 self.send_acks().await?;
-                while !self.in_flight.is_empty() {
+                while self.phase == Phase::Open && !self.in_flight.is_empty() {
                     self.settle_one().await?;
                 }
                 Ok(())
@@ -700,14 +984,21 @@ impl RemoteSubscription {
         if result.is_err() {
             return Err(self.unknown());
         }
+        if self.phase != Phase::Open {
+            return Err(ClientError::AcknowledgementUnknown);
+        }
         Ok(())
     }
     /// Records handed off on this subscription whose ACK the server has
     /// confirmed so far, including RPCs no later call has collected yet. After
     /// a successful `flush` it equals every handoff; a record whose outcome is
-    /// unknown is never counted.
+    /// unknown is never counted. After End it is the value fixed when End was
+    /// read; a later reply does not change it.
     pub fn acknowledged(&self) -> u64 {
-        self.confirmed.load(Ordering::Relaxed)
+        match self.phase {
+            Phase::Ended { acknowledged, .. } => acknowledged,
+            _ => self.confirmed.load(Ordering::Relaxed),
+        }
     }
     /// Invalidate queued/ready fragments before accepting a newer replay generation.
     /// Host replay/stream generation must be advanced separately by its owner.
@@ -719,13 +1010,18 @@ impl RemoteSubscription {
     /// A local wait timeout returns TimedOut without closing the stream. Retry on
     /// this same subscription explicitly; no reconnect is performed. Server errors
     /// (including its idle lease timeout) and cancellation close the stream.
+    /// A marker subscription also yields [`RemoteEvent::Epoch`] and finally
+    /// [`RemoteEvent::End`], after which `next` returns `Ok(None)`.
     pub async fn next(
         &mut self,
         cancel: &Cancellation,
     ) -> Result<Option<RemoteEvent>, ClientError> {
         // An earlier ACK failure stays reported, never as a clean end (RV-177).
-        if self.lost {
-            return Err(self.unknown());
+        match self.phase {
+            Phase::Failed => return Err(self.unknown()),
+            Phase::Ended { .. } => return Ok(None),
+            Phase::AckGone { .. } if self.gone_expired() => return Err(self.unknown()),
+            _ => {}
         }
         if self.state.closed.load(Ordering::Acquire) {
             if self.unsettled() {
@@ -734,14 +1030,29 @@ impl RemoteSubscription {
             self.close();
             return Err(ClientError::Disconnected);
         }
+        // In AckGone the wait also ends at the fixed AckGone deadline when it
+        // comes first or at the same time; that fails the subscription instead
+        // of a retryable TimedOut (RV-269).
+        let (wait, gone_bound) = match self.phase {
+            Phase::AckGone { deadline } => {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if left <= self.timeout {
+                    (left, true)
+                } else {
+                    (self.timeout, false)
+                }
+            }
+            _ => (self.timeout, false),
+        };
         // Keep server errors inside Ok so they cannot be confused with the local
         // timer. Streaming::message's decoder state and our partial records are
         // owned by self, not by the dropped wait future (tonic 0.13.1).
         match cancel
-            .guard(self.timeout, async { Ok(self.next_inner().await) })
+            .guard(wait, async { Ok(self.next_inner().await) })
             .await
         {
             Ok(Ok(event)) => Ok(event),
+            Err(ClientError::Remote(RemoteError::TimedOut)) if gone_bound => Err(self.unknown()),
             Err(ClientError::Remote(RemoteError::TimedOut)) => {
                 Err(ClientError::Remote(RemoteError::TimedOut))
             }
@@ -758,6 +1069,8 @@ impl RemoteSubscription {
     }
     async fn next_inner(&mut self) -> Result<Option<RemoteEvent>, ClientError> {
         loop {
+            // Finished ACK RPCs first: with an ACK result and End both ready,
+            // the ACK result is observed first (MS-013 §5.6).
             self.reap()?;
             // Send queued ACKs once the pipeline is idle or the oldest is due, so
             // a stream that keeps delivering frames cannot starve them.
@@ -766,9 +1079,7 @@ impl RemoteSubscription {
             {
                 self.send_acks().await?;
             }
-            let deadline = self
-                .oldest
-                .map(|t| tokio::time::Instant::from_std(t + ACK_DELAY));
+            let deadline = self.oldest.map(|t| t + ACK_DELAY);
             let Some(stream) = self.stream.as_mut() else {
                 return Ok(None);
             };
@@ -795,9 +1106,7 @@ impl RemoteSubscription {
             };
             if let Some(result) = settled {
                 self.in_flight.pop_front();
-                if !matches!(result, Ok(Ok(()))) {
-                    return Err(self.unknown());
-                }
+                self.settle(result)?;
                 continue;
             }
             let Some(message) = message else {
@@ -806,10 +1115,14 @@ impl RemoteSubscription {
             };
             let Some(frame) = message.map_err(rpc_error)? else {
                 // The server ended the stream: settle what was handed off, so
-                // an unconfirmed ACK is reported instead of a clean end.
+                // an unconfirmed ACK is reported instead of a clean end. EOF
+                // after a Gone refusal, with no End, fails (RV-264).
                 self.send_acks().await?;
-                while !self.in_flight.is_empty() {
+                while self.phase == Phase::Open && !self.in_flight.is_empty() {
                     self.settle_one().await?;
+                }
+                if self.phase != Phase::Open {
+                    return Err(self.unknown());
                 }
                 self.close();
                 return Ok(None);
@@ -844,6 +1157,12 @@ impl RemoteSubscription {
                         last: frame.gap_last,
                     }));
                 }
+                wire::KIND_MARKER if self.markers => {
+                    return Ok(Some(epoch_event(frame).map_err(ClientError::Remote)?));
+                }
+                // Heartbeats only keep the server's idle lease; nothing to report.
+                wire::KIND_HEARTBEAT if self.markers => {}
+                wire::KIND_END if self.markers => return self.end(frame).map(Some),
                 _ => return Err(ClientError::Remote(RemoteError::Corrupt)),
             }
         }
@@ -854,6 +1173,9 @@ impl RemoteSubscription {
     /// acceptance, or a failure of an earlier ACK RPC, reports
     /// AcknowledgementUnknown, never successful receiving-application completion.
     /// Use [`Self::flush`] to learn that the server confirmed the handoffs.
+    /// On a marker subscription after a `Gone` refusal the consumer still gets
+    /// the data, but no ACK is sent and the call reports AcknowledgementUnknown;
+    /// after End the consumer is not called and the call reports Disconnected.
     pub async fn handoff(
         &mut self,
         record: PendingRecord,
@@ -863,8 +1185,11 @@ impl RemoteSubscription {
         if cancel.is_cancelled() {
             return Err(ClientError::Cancelled);
         }
-        if self.lost {
-            return Err(self.unknown());
+        match self.phase {
+            Phase::Failed => return Err(self.unknown()),
+            Phase::Ended { .. } => return Err(ClientError::Disconnected),
+            Phase::AckGone { .. } if self.gone_expired() => return Err(self.unknown()),
+            _ => {}
         }
         if self.stream.is_none() || self.state.closed.load(Ordering::Acquire) {
             if self.unsettled() {
@@ -889,26 +1214,40 @@ impl RemoteSubscription {
                 }
             })?;
         let ack = self.receiver.take_ack(&self.id, receipt)?;
+        self.handed += 1;
+        if self.phase != Phase::Open {
+            // AckGone: delivered, but its ACK is never sent (RV-264).
+            self.reap()?;
+            return Err(ClientError::AcknowledgementUnknown);
+        }
         if cancel.is_cancelled() || self.state.closed.load(Ordering::Acquire) {
             return Err(self.unknown());
         }
         self.acks.push(codec::ack_item(ack));
-        self.oldest.get_or_insert_with(Instant::now);
+        self.oldest.get_or_insert_with(tokio::time::Instant::now);
         #[cfg(feature = "profiling")]
         drop(handoff);
         self.reap()?;
         // Send at once while no ACK RPC is outstanding; otherwise queue until a
         // full batch, the next idle moment, or the ACK delay in `next`.
-        if self.in_flight.is_empty() || self.acks.len() >= self.batch {
+        if self.phase == Phase::Open && (self.in_flight.is_empty() || self.acks.len() >= self.batch)
+        {
             let sent = cancel.guard(self.timeout, self.send_acks()).await;
             if sent.is_err() {
                 return Err(self.unknown());
             }
         }
+        if self.phase != Phase::Open {
+            // This call observed a Gone refusal; the stream stays open.
+            return Err(ClientError::AcknowledgementUnknown);
+        }
         Ok(())
     }
 }
 
+#[cfg(test)]
+#[path = "transport_marker_tests.rs"]
+mod marker_tests;
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -937,8 +1276,11 @@ mod tests {
             oldest: None,
             in_flight: std::collections::VecDeque::new(),
             batch: ACK_BATCH,
-            lost: false,
+            markers: false,
+            phase: Phase::Open,
+            handed: 0,
             confirmed: Arc::new(AtomicU64::new(0)),
+            ack_script: None,
         }
     }
     fn finished(result: Result<(), ClientError>) -> AckRpc {
@@ -959,7 +1301,7 @@ mod tests {
             let cancel = Cancellation::new();
             let mut queued = detached();
             queued.acks.push(wire::AckItem::default());
-            queued.oldest = Some(Instant::now());
+            queued.oldest = Some(tokio::time::Instant::now());
             queued.state.close();
             assert_eq!(
                 queued.next(&cancel).await.map(|_| ()),
@@ -988,41 +1330,6 @@ mod tests {
     }
     // A record ready for handoff on `sub`'s own receiver connection.
     fn pending(sub: &mut RemoteSubscription) -> PendingRecord {
-        use dot_logger::{
-            capture::*,
-            config::*,
-            platform::{PlatformCapabilities, Requirement},
-        };
-        let mib = 1024 * 1024;
-        let plan = SessionBuilder::new(SessionConfig {
-            memory: MemoryBudget {
-                total_bytes: 8 * mib,
-                input_bytes: mib,
-                raw_bytes: 0,
-                output_bytes: mib,
-                external_bytes: 4 * mib,
-                control_bytes: mib,
-                worker_bytes: mib,
-            },
-            producers: vec![ProducerQuota {
-                small: PoolQuota {
-                    slots: 8,
-                    slot_bytes: 256,
-                    important_slots: 0,
-                },
-                raw: None,
-            }],
-            importance: ImportancePolicy::TreatEqually,
-            workers: WorkerThreadingConfig {
-                count: 1,
-                stack_bytes: 4096,
-                cpu_ids: vec![],
-                affinity: Requirement::Optional,
-            },
-            capabilities: vec![],
-        })
-        .validate(&PlatformCapabilities::default())
-        .unwrap();
         let config = ReceiverConfig {
             records: 2,
             record_bytes: 8,
@@ -1030,27 +1337,9 @@ mod tests {
         };
         sub.id = sub
             .receiver
-            .begin_connection(&QueryBudget::new(&plan), config)
+            .begin_connection(&QueryBudget::new(&super::marker_tests::plan()), config)
             .unwrap();
-        let record = CapturedRecord {
-            receipt: CaptureReceipt {
-                session_id: 42,
-                producer_id: 0,
-                accepted_seq: 1,
-            },
-            metadata: RecordMetadata {
-                channel_id: 7,
-                schema_id: 99,
-                schema_version: 1,
-                mono_ns: 1,
-                real_ns: 1,
-                source_time: None,
-                level: Level::Info,
-                importance: Some(Importance::Normal),
-            },
-            revision: 1,
-            payload_len: 1,
-        };
+        let record = super::marker_tests::record(1, 1);
         let chunk = Chunk::single(1, 1, 1, record, &[9], false);
         sub.receiver
             .push(&sub.id, chunk, Instant::now())
@@ -1071,7 +1360,7 @@ mod tests {
             let mut queued = detached();
             let record = pending(&mut queued);
             queued.acks.push(wire::AckItem::default());
-            queued.oldest = Some(Instant::now());
+            queued.oldest = Some(tokio::time::Instant::now());
             queued.state.close();
             let result = queued
                 .handoff(record, |_, _| std::mem::replace(&mut called, true), &cancel)
@@ -1117,7 +1406,7 @@ mod tests {
             let cancel = Cancellation::new();
             let mut sub = detached();
             sub.acks.push(wire::AckItem::default());
-            sub.oldest = Some(Instant::now());
+            sub.oldest = Some(tokio::time::Instant::now());
             sub.close();
             assert_eq!(
                 sub.flush(&cancel).await,

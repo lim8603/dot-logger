@@ -92,10 +92,38 @@ Waits and leases:
   connection error closes the stream; the next `next` returns `None`.
 - `ReceiverConfig::ttl` is both the lifetime of incomplete or unaccepted
   records and the idle lease requested from the server (capped by the
-  server). There is no heartbeat.
+  server). A plain subscription has no heartbeat; a marker subscription
+  (below) gets one from the server every half lease while idle, consumed by
+  the client.
 - **Records missed between two subscriptions are not reported as a Gap.**
   Show the end of one subscription and the start of the next as a
   discontinuity, not as one lossless stream.
+
+Switch markers (0.2, a logger with `network_output`):
+
+- `client.epoch_markers(EpochMarkers::Preferred)` before `subscribe` asks
+  for markers; `Required` fails with `Remote(Unsupported)` when the server
+  has none (an older server, or a logger with only the `remote()` tap).
+  `has_epoch_markers()` on the subscription tells what was granted. The
+  default `Off` keeps the stream exactly as before.
+- The first event is `RemoteEvent::Epoch` with the output's current state;
+  each later switch arrives as another `Epoch` between the records before
+  and after it. `boundary[producer]` is a lower bound of the first
+  `accepted_seq` the switch applied to.
+- The server ends the stream with `RemoteEvent::End { reason, server_cut,
+  server_unacked, ack_unknown }`; `next` then returns `None`. The server's
+  counts and the client's `ack_unknown` (handed off, not confirmed when End
+  was read) are separate views. After End, `acknowledged() + ack_unknown` is
+  every record handed off, `flush` is `Ok` only if `ack_unknown` is 0, and
+  `handoff` returns `Disconnected` without calling the consumer.
+- An acknowledgement the server refuses because it already ended the
+  subscription (`Gone`) makes `handoff`/`flush` return
+  `AcknowledgementUnknown` but leaves the stream open: keep calling `next`
+  to read End. A later `handoff` still gives the consumer the data, sends no
+  acknowledgement and counts it unknown. Without End or EOF within
+  `timeout` of that first refusal, `next` fails with
+  `AcknowledgementUnknown`. Every other acknowledgement failure closes the
+  stream as described above.
 
 `ClientReceiver` is the low-level receiver for hosts that attach their own
 transport. Keep the `ConnectionId` from `begin_connection` for each real
@@ -133,6 +161,8 @@ returned after the reader finishes.
 | Replay transition | Apply the confirmed generation and state. After a seek, update the host and receiver gates together |
 | `RemoteEvent::Record` | Accept the handoff only if your bounded queue took the record |
 | `RemoteEvent::Gap` | The inclusive transfer range lost to overflow. Do not count it as received |
+| `RemoteEvent::Epoch` | Mark the switch in place: records after it follow `enabled`. Records logged while off never arrive and are not a Gap |
+| `RemoteEvent::End` | The stream's last event. Show the reason and both views: the server's `server_cut` and `server_unacked`, and `ack_unknown` handed-off records whose acknowledgement is unknown |
 | Cancelled, TimedOut, AcknowledgementUnknown | Incomplete or unknown. It does not mean the host's IO ended |
 | Completion | Distinguish Complete, Pending, Failed, Dropped, Unknown, Expired, NotRouted and Busy |
 

@@ -107,6 +107,8 @@ impl From<ClientError> for Failure {
             ClientError::ConsumerRejected
             | ClientError::Disconnected
             | ClientError::Remote(RemoteError::Transport) => Self::Io,
+            // A client error kind added later: reported as an IO failure.
+            _ => Self::Io,
         }
     }
 }

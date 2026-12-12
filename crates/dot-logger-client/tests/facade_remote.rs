@@ -570,6 +570,7 @@ fn f13_tap_copies_every_record_the_file_holds_after_a_full_retention() {
                     .unwrap();
                 }
                 Ok(Some(RemoteEvent::Gap { first, last })) => panic!("gap {first}..={last}"),
+                Ok(Some(_)) => panic!("plain subscription saw a marker event"),
                 Err(ClientError::Remote(RemoteError::TimedOut)) => {}
                 Ok(None) => panic!("subscription ended"),
                 Err(error) => panic!("subscription failed: {error:?}"),

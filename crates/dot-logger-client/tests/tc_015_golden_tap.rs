@@ -169,6 +169,10 @@ impl Subscriber {
             Ok(Some(RemoteEvent::Gap { first, last })) => {
                 panic!("paced subscriber saw a gap {first}..={last}")
             }
+            // A plain subscription gets records and gaps only.
+            Ok(Some(_)) => {
+                panic!("plain subscription saw a marker event")
+            }
             Err(ClientError::Remote(RemoteError::TimedOut)) => None,
             Ok(None) => panic!("subscription ended"),
             Err(error) => panic!("subscription failed: {error:?}"),

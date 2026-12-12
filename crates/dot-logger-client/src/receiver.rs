@@ -58,6 +58,7 @@ pub struct Acknowledgement {
 
 /// Client lifecycle failures; messages contain no credential or payload data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ClientError {
     /// Local cancellation; an already posted host operation may still be running.
     Cancelled,

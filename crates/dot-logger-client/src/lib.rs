@@ -20,7 +20,9 @@ mod transport;
 #[cfg(feature = "remote")]
 mod wire;
 #[cfg(feature = "remote")]
-pub use transport::{RemoteClient, RemoteConfig, RemoteEvent, RemoteSubscription};
+pub use transport::{
+    EndReason, EpochMarkers, RemoteClient, RemoteConfig, RemoteEvent, RemoteSubscription,
+};
 
 #[cfg(feature = "remote")]
 mod receiver;

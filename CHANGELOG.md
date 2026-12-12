@@ -170,8 +170,10 @@ version.
   subscription yields `RemoteEvent::Epoch { epoch, enabled, at_ns,
   boundary }` (the boundary per producer id) in its stream place, consumes
   heartbeats itself, and ends with `RemoteEvent::End { reason: EndReason,
-  server_cut, server_unacked, ack_unknown }`, after which `next` returns
-  `Ok(None)`. `ack_unknown` is the client's count when it read End —
+  server_cut, server_unacked, ack_unknown }`; the next `next` reads the
+  stream's end and returns `Ok(None)` (`Corrupt` once if the server sent
+  anything else after End). A marker stream that ends without End fails
+  with `RemoteError::Transport`. `ack_unknown` is the client's count when it read End —
   handed-off records whose acknowledgement was not confirmed — and is fixed
   then: later replies change neither it nor `acknowledged()`, and
   `acknowledged() + ack_unknown` equals the records handed off. On a marker

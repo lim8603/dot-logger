@@ -818,10 +818,16 @@ impl RemoteSubscription {
             || !self.acks.is_empty()
             || !self.in_flight.is_empty()
     }
-    // Check finished ACK RPCs without waiting; the first failure is reported.
+    // Check every finished ACK RPC without waiting, also behind one still
+    // pending (REV-096 RV-384); the first failure is reported.
     fn reap(&mut self) -> Result<(), ClientError> {
-        while self.in_flight.front().is_some_and(|rpc| rpc.is_finished()) {
-            let Some(mut rpc) = self.in_flight.pop_front() else {
+        let mut index = 0;
+        while index < self.in_flight.len() {
+            if !self.in_flight[index].is_finished() {
+                index += 1;
+                continue;
+            }
+            let Some(mut rpc) = self.in_flight.remove(index) else {
                 break;
             };
             // A finished JoinHandle is ready; a no-op waker is never stored.
@@ -916,8 +922,9 @@ impl RemoteSubscription {
         self.in_flight.push_back(rpc);
         Ok(())
     }
-    // End was read (RV-259): freeze the confirmed count, stop waiting for ACK
-    // replies (a later reply changes nothing), and close the stream.
+    // End was read (RV-259): freeze the confirmed count and stop waiting for
+    // ACK replies (a later reply changes nothing). The stream stays until the
+    // next call reads the EOF that follows End (REV-096 RV-387).
     fn end(&mut self, frame: wire::Frame) -> Result<RemoteEvent, ClientError> {
         let end = frame.end.ok_or(ClientError::Remote(RemoteError::Corrupt))?;
         let reason = end_reason(end.reason).map_err(ClientError::Remote)?;
@@ -927,17 +934,54 @@ impl RemoteSubscription {
             rpc.abort();
         }
         self.acks.clear();
+        self.oldest = None;
         self.phase = Phase::Ended {
             acknowledged,
             ack_unknown,
         };
-        self.close();
+        let _ = self.receiver.end_connection(&self.id);
         Ok(RemoteEvent::End {
             reason,
             server_cut: end.cut,
             server_unacked: end.unacked,
             ack_unknown,
         })
+    }
+    // After End the server ends the stream cleanly: read that EOF and close
+    // (MS-013 §5.6 「EOF까지 읽고 닫음」). A frame or an error status after End
+    // breaks the protocol and is reported once as Corrupt; End's counts stay.
+    async fn after_end(
+        &mut self,
+        cancel: &Cancellation,
+    ) -> Result<Option<RemoteEvent>, ClientError> {
+        let Some(stream) = self.stream.as_mut() else {
+            return Ok(None);
+        };
+        if self.state.closed.load(Ordering::Acquire) {
+            self.close();
+            return Ok(None);
+        }
+        let read = cancel
+            .guard(self.timeout, async { Ok(stream.message().await) })
+            .await;
+        match read {
+            // A local wait: the EOF may still come; the stream stays.
+            Err(ClientError::Remote(RemoteError::TimedOut)) => {
+                Err(ClientError::Remote(RemoteError::TimedOut))
+            }
+            Ok(Ok(None)) => {
+                self.close();
+                Ok(None)
+            }
+            Ok(Ok(Some(_)) | Err(_)) => {
+                self.close();
+                Err(ClientError::Remote(RemoteError::Corrupt))
+            }
+            Err(error) => {
+                self.close();
+                Err(error)
+            }
+        }
     }
     /// Whether the server granted epoch markers, heartbeats and End for this
     /// subscription (see [`RemoteClient::epoch_markers`]).
@@ -1011,7 +1055,9 @@ impl RemoteSubscription {
     /// this same subscription explicitly; no reconnect is performed. Server errors
     /// (including its idle lease timeout) and cancellation close the stream.
     /// A marker subscription also yields [`RemoteEvent::Epoch`] and finally
-    /// [`RemoteEvent::End`], after which `next` returns `Ok(None)`.
+    /// [`RemoteEvent::End`]; the next call reads the stream's end and returns
+    /// `Ok(None)` (`Corrupt` once if the server sent anything else after End).
+    /// A marker stream that ends without End fails with `Remote(Transport)`.
     pub async fn next(
         &mut self,
         cancel: &Cancellation,
@@ -1019,7 +1065,7 @@ impl RemoteSubscription {
         // An earlier ACK failure stays reported, never as a clean end (RV-177).
         match self.phase {
             Phase::Failed => return Err(self.unknown()),
-            Phase::Ended { .. } => return Ok(None),
+            Phase::Ended { .. } => return self.after_end(cancel).await,
             Phase::AckGone { .. } if self.gone_expired() => return Err(self.unknown()),
             _ => {}
         }
@@ -1030,19 +1076,17 @@ impl RemoteSubscription {
             self.close();
             return Err(ClientError::Disconnected);
         }
-        // In AckGone the wait also ends at the fixed AckGone deadline when it
-        // comes first or at the same time; that fails the subscription instead
-        // of a retryable TimedOut (RV-269).
-        let (wait, gone_bound) = match self.phase {
-            Phase::AckGone { deadline } => {
-                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if left <= self.timeout {
-                    (left, true)
-                } else {
-                    (self.timeout, false)
-                }
-            }
-            _ => (self.timeout, false),
+        // The wait ends at the call's own deadline or, in AckGone, at the fixed
+        // AckGone deadline when that comes first. When it ends, the AckGone
+        // deadline — also one set by a Gone this call observed — that is not
+        // after the call's deadline fails the subscription instead of a
+        // retryable TimedOut (RV-269, REV-096 RV-386).
+        let call_end = tokio::time::Instant::now() + self.timeout;
+        let wait = match self.phase {
+            Phase::AckGone { deadline } => deadline
+                .min(call_end)
+                .saturating_duration_since(tokio::time::Instant::now()),
+            _ => self.timeout,
         };
         // Keep server errors inside Ok so they cannot be confused with the local
         // timer. Streaming::message's decoder state and our partial records are
@@ -1052,7 +1096,9 @@ impl RemoteSubscription {
             .await
         {
             Ok(Ok(event)) => Ok(event),
-            Err(ClientError::Remote(RemoteError::TimedOut)) if gone_bound => Err(self.unknown()),
+            Err(ClientError::Remote(RemoteError::TimedOut)) if matches!(self.phase, Phase::AckGone { deadline } if deadline <= call_end) => {
+                Err(self.unknown())
+            }
             Err(ClientError::Remote(RemoteError::TimedOut)) => {
                 Err(ClientError::Remote(RemoteError::TimedOut))
             }
@@ -1073,13 +1119,17 @@ impl RemoteSubscription {
             // the ACK result is observed first (MS-013 §5.6).
             self.reap()?;
             // Send queued ACKs once the pipeline is idle or the oldest is due, so
-            // a stream that keeps delivering frames cannot starve them.
-            if self.oldest.is_some_and(|t| t.elapsed() >= ACK_DELAY)
-                || (!self.acks.is_empty() && self.in_flight.is_empty())
+            // a stream that keeps delivering frames cannot starve them. With
+            // the ACK window full, wait for the stream or the oldest RPC
+            // instead of for room, so a ready End is still read (RV-385).
+            let room = self.in_flight.len() < ACK_IN_FLIGHT;
+            if room
+                && (self.oldest.is_some_and(|t| t.elapsed() >= ACK_DELAY)
+                    || (!self.acks.is_empty() && self.in_flight.is_empty()))
             {
                 self.send_acks().await?;
             }
-            let deadline = self.oldest.map(|t| t + ACK_DELAY);
+            let deadline = self.oldest.filter(|_| room).map(|t| t + ACK_DELAY);
             let Some(stream) = self.stream.as_mut() else {
                 return Ok(None);
             };
@@ -1114,6 +1164,12 @@ impl RemoteSubscription {
                 continue;
             };
             let Some(frame) = message.map_err(rpc_error)? else {
+                // A marker stream ends with End then EOF; EOF without End means
+                // the stream broke (MS-013 §5.6: no End, a transport error).
+                // Unsettled handoffs still outrank it in `next`.
+                if self.markers {
+                    return Err(ClientError::Remote(RemoteError::Transport));
+                }
                 // The server ended the stream: settle what was handed off, so
                 // an unconfirmed ACK is reported instead of a clean end. EOF
                 // after a Gone refusal, with no End, fails (RV-264).
@@ -1127,6 +1183,9 @@ impl RemoteSubscription {
                 self.close();
                 return Ok(None);
             };
+            // An ACK RPC that finished while the frame arrived is observed
+            // before the frame, as at the top of the loop (REV-096 RV-384).
+            self.reap()?;
             codec::version(frame.major).map_err(ClientError::Remote)?;
             if frame.subscription != self.subscription {
                 return Err(ClientError::Remote(RemoteError::Corrupt));

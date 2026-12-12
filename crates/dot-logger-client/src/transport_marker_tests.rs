@@ -221,6 +221,11 @@ impl Script {
     fn send(&self, frame: wire::Frame) {
         self.frames.send(Ok(frame)).unwrap();
     }
+    // The server ends the stream (EOF) after the frames already sent.
+    fn eof(&mut self) {
+        let (closed, _) = mpsc::unbounded_channel();
+        drop(std::mem::replace(&mut self.frames, closed));
+    }
     async fn next(&mut self) -> String {
         show(self.sub.next(&self.cancel).await)
     }
@@ -303,7 +308,10 @@ fn end_while_an_ack_reply_is_pending_freezes_the_counts() {
         tokio::task::yield_now().await;
         s.sub.confirmed.fetch_add(1, Ordering::Relaxed);
         assert_eq!(s.sub.acknowledged(), 0);
+        // The EOF after End is read by the next call (REV-096 RV-387).
+        s.eof();
         assert_eq!(s.next().await, "None");
+        assert!(s.sub.stream.is_none());
         assert_eq!(s.next().await, "None");
         assert_eq!(
             s.sub.flush(&s.cancel).await,
@@ -475,9 +483,7 @@ fn eof_after_gone_fails() {
         let (_, reply) = s.rpc().await;
         reply.send(gone()).unwrap();
         s.settle().await;
-        let Script { frames, .. } = &mut s;
-        let (closed, _) = mpsc::unbounded_channel();
-        drop(std::mem::replace(frames, closed));
+        s.eof();
         assert_eq!(s.next().await, "AcknowledgementUnknown");
         assert_eq!(s.next().await, "AcknowledgementUnknown");
     });
@@ -681,6 +687,7 @@ fn markers_and_a_multi_chunk_record_come_in_stream_order_before_end() {
         assert_eq!(s.next().await, "Epoch(1, false, [2, 0])");
         assert_eq!(s.next().await, "Record");
         assert_eq!(s.next().await, ended(EndReason::Shutdown, 0, 0, 0));
+        s.eof();
         assert_eq!(s.next().await, "None");
     });
 }
@@ -770,4 +777,176 @@ fn the_handshake_answer_is_checked_against_the_mode() {
     ] {
         assert_eq!(granted_markers(mode, granted), expected, "{mode:?}");
     }
+}
+
+// Wait until the ACK RPC at `index` has finished (no clock movement).
+async fn finished(s: &Script, index: usize) {
+    while !s.sub.in_flight[index].is_finished() {
+        tokio::task::yield_now().await;
+    }
+}
+// Two ACK RPCs in flight: hand off two records and send the second ACK as its
+// own RPC while the first is pending. Returns both reply slots.
+async fn two_rpcs(s: &mut Script) -> (Reply, Reply) {
+    let mut records = s.records(2).await.into_iter();
+    assert_eq!(s.handoff(records.next().unwrap()).await.0, Ok(()));
+    assert_eq!(s.handoff(records.next().unwrap()).await.0, Ok(()));
+    s.sub.send_acks().await.unwrap();
+    let (_, first) = s.rpc().await;
+    let (_, second) = s.rpc().await;
+    (first, second)
+}
+
+// REV-096 RV-384: a failed ACK RPC that finished behind one still pending is
+// observed before End (plain: before the next frame). A Gone there is
+// absorbed into End.
+#[test]
+fn a_finished_failure_behind_a_pending_rpc_comes_before_end() {
+    paused().block_on(async {
+        for (markers, failure, expected) in [
+            (
+                true,
+                Err(ClientError::Remote(RemoteError::Transport)),
+                "AcknowledgementUnknown".to_string(),
+            ),
+            (true, gone(), ended(EndReason::Shutdown, 0, 2, 2)),
+            (
+                false,
+                Err(ClientError::Remote(RemoteError::Transport)),
+                "AcknowledgementUnknown".to_string(),
+            ),
+        ] {
+            let mut s = script(markers);
+            let (_first, second) = two_rpcs(&mut s).await;
+            second.send(failure).unwrap();
+            finished(&s, 1).await;
+            s.send(if markers {
+                end(wire::END_SHUTDOWN, 0, 2)
+            } else {
+                chunk(3)
+            });
+            assert_eq!(s.next().await, expected, "markers {markers}, {failure:?}");
+        }
+    });
+}
+
+// REV-096 RV-384: the ACK RPC fails while `next` is already waiting, and End
+// arrives before `next` is polled again: the ACK result still comes first.
+#[test]
+fn an_ack_failure_that_lands_with_end_during_a_wait_comes_first() {
+    paused().block_on(async {
+        for (failure, expected) in [
+            (
+                Err(ClientError::Remote(RemoteError::Transport)),
+                "AcknowledgementUnknown".to_string(),
+            ),
+            (gone(), ended(EndReason::Shutdown, 0, 1, 1)),
+        ] {
+            let mut s = script(true);
+            let record = s.records(1).await.pop().unwrap();
+            assert_eq!(s.handoff(record).await.0, Ok(()));
+            let (_, reply) = s.rpc().await;
+            let Script {
+                sub,
+                frames,
+                cancel,
+                ..
+            } = &mut s;
+            let mut waiting = std::pin::pin!(sub.next(cancel));
+            let first = std::future::poll_fn(|cx| Poll::Ready(waiting.as_mut().poll(cx))).await;
+            assert!(first.is_pending());
+            reply.send(failure).unwrap();
+            frames.send(Ok(end(wire::END_SHUTDOWN, 0, 1))).unwrap();
+            // Let the RPC task finish before the wait is polled again.
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(show(waiting.await), expected, "{failure:?}");
+        }
+    });
+}
+
+// REV-096 RV-385: with four ACK RPCs pending and a fifth ACK due, `next` does
+// not wait for window room: the End already sent is read at once and every
+// handoff is unknown.
+#[test]
+fn a_full_ack_window_does_not_hold_back_end() {
+    paused().block_on(async {
+        let mut s = script(true);
+        let records = s.records(5).await;
+        let mut replies = Vec::new();
+        for (index, record) in records.into_iter().enumerate() {
+            assert_eq!(s.handoff(record).await.0, Ok(()));
+            if index < 4 {
+                s.sub.send_acks().await.unwrap();
+                replies.push(s.rpc().await.1);
+            }
+        }
+        assert_eq!((s.sub.in_flight.len(), s.sub.acks.len()), (4, 1));
+        tokio::time::advance(ACK_DELAY).await;
+        s.send(end(wire::END_SHUTDOWN, 0, 5));
+        let start = tokio::time::Instant::now();
+        assert_eq!(s.next().await, ended(EndReason::Shutdown, 0, 5, 5));
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert!(s.acks.try_recv().is_err(), "no fifth RPC");
+    });
+}
+
+// REV-096 RV-386: `next` itself observes the first Gone at the instant it
+// starts, so both deadlines are equal: it fails at that instant, not TimedOut.
+#[test]
+fn a_gone_observed_by_next_at_its_start_fails_at_the_equal_deadline() {
+    paused().block_on(async {
+        let mut s = script(true);
+        let record = s.records(1).await.pop().unwrap();
+        assert_eq!(s.handoff(record).await.0, Ok(()));
+        let (_, reply) = s.rpc().await;
+        reply.send(gone()).unwrap();
+        s.settle().await;
+        let start = tokio::time::Instant::now();
+        assert_eq!(s.next().await, "AcknowledgementUnknown");
+        assert_eq!(start.elapsed(), TIMEOUT);
+        assert_eq!(s.sub.phase, Phase::Failed);
+    });
+}
+
+// REV-096 RV-387: a marker stream that ends without End is a transport
+// failure (no handoff pending); after End, an error status or a further
+// frame instead of the EOF is Corrupt once, then None; End's counts stay.
+#[test]
+fn a_marker_stream_must_end_with_end_then_eof() {
+    paused().block_on(async {
+        let mut s = script(true);
+        s.send(marker(0, true, &[]));
+        s.eof();
+        assert_eq!(s.next().await, "Epoch(0, true, [])");
+        assert_eq!(s.next().await, "Remote(Transport)");
+
+        for after in [
+            Err(tonic::Status::internal("after end")),
+            Ok(marker(1, false, &[])),
+        ] {
+            let mut s = script(true);
+            let record = s.records(1).await.pop().unwrap();
+            assert_eq!(s.handoff(record).await.0, Ok(()));
+            let (_, reply) = s.rpc().await;
+            reply.send(Ok(())).unwrap();
+            s.settle().await;
+            s.send(end(wire::END_SHUTDOWN, 0, 0));
+            s.frames.send(after).unwrap();
+            assert_eq!(s.next().await, ended(EndReason::Shutdown, 0, 0, 0));
+            assert_eq!(s.next().await, "Remote(Corrupt)");
+            assert_eq!(s.next().await, "None");
+            assert_eq!(s.sub.acknowledged(), 1);
+            assert_eq!(s.sub.flush(&s.cancel).await, Ok(()));
+        }
+
+        // The EOF after End not here yet: a retryable local wait.
+        let mut s = script(true);
+        s.send(end(wire::END_LEASE, 0, 0));
+        assert_eq!(s.next().await, ended(EndReason::Lease, 0, 0, 0));
+        assert_eq!(s.next().await, "Remote(TimedOut)");
+        s.eof();
+        assert_eq!(s.next().await, "None");
+    });
 }

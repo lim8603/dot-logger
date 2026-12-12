@@ -111,7 +111,9 @@ Switch markers (0.2, a logger with `network_output`):
   and after it. `boundary[producer]` is a lower bound of the first
   `accepted_seq` the switch applied to.
 - The server ends the stream with `RemoteEvent::End { reason, server_cut,
-  server_unacked, ack_unknown }`; `next` then returns `None`. The server's
+  server_unacked, ack_unknown }`; the next `next` reads the end of the stream
+  and returns `None` (a marker stream that ends without End fails with
+  `Remote(Transport)`). The server's
   counts and the client's `ack_unknown` (handed off, not confirmed when End
   was read) are separate views. After End, `acknowledged() + ack_unknown` is
   every record handed off, `flush` is `Ok` only if `ack_unknown` is 0, and

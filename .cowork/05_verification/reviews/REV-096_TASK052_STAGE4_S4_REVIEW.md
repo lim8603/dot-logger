@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-12 / Codex |
 | 대상 | [요청서](REV-096_REQUEST.md), `task-052-s4`의 `fca37c6..f271ad6`(코드 `11583a4`, serde 잠금 `cccf978`), [TASK-052](../../04_implementation/tasks/TASK-052.md), [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L361), [EV-164](../verification_evidence.md#ev-164) |
-| 종합 판정 | **Conditional** — P1 0건, P2 4건, P3 0건 |
-| 상태 | **Open** — RV-384~387 조치 대기 |
+| 종합 판정 | 최초 **Conditional**(P1 0건, P2 4건, P3 0건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved**(2026-12-12) — RV-384~387 조치 확인(1차 재확인 Pass), 브랜치 CI·마감 대기 |
 
 ## 1. 요약정리
 
@@ -42,10 +42,10 @@ ACK와 End가 동시에 준비될 때의 우선순위, ACK 창이 포화됐을 �
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-384 | P2 | [ACK 수거](../../../crates/dot-logger-client/src/transport.rs#L822), [대기 우선순위](../../../crates/dot-logger-client/src/transport.rs#L1091), [MS-013 우선순위](../../04_implementation/milestones/MS-013.md#L382) | 앞 RPC가 대기 중이면 이미 끝난 뒤 RPC의 실패가 숨고, 대기 중 동시에 준비된 ACK보다 End를 먼저 처리한다 | 완료된 모든 ACK를 확인하고 프레임을 채택하는 경계에서도 같은 순서를 보장한다 | 수용 — 조치(재확인 대기) | Open |
-| RV-385 | P2 | [ACK 송신 대기](../../../crates/dot-logger-client/src/transport.rs#L848), [프레임 수신 앞](../../../crates/dot-logger-client/src/transport.rs#L1074) | ACK 창이 가득 차면 이미 준비된 End를 읽기 전에 ACK 자리를 기다린다 | `next`는 ACK 창과 스트림을 함께 기다리고, End를 받으면 대기·미확인 ACK를 확정하도록 한다 | 수용 — 조치(재확인 대기) | Open |
-| RV-386 | P2 | [호출 기한 계산](../../../crates/dot-logger-client/src/transport.rs#L1033), [MS-013 두 기한](../../04_implementation/milestones/MS-013.md#L400) | `next` 안에서 시작된 AckGone의 기한이 호출 기한과 같아도 `TimedOut`으로 끝난다 | 첫 `Gone` 관측을 호출 중 기한 판정에 반영하고 같은 시각에는 `Failed`로 전이한다 | 수용 — 조치(재확인 대기) | Open |
-| RV-387 | P2 | [End 처리](../../../crates/dot-logger-client/src/transport.rs#L919), [EOF 처리](../../../crates/dot-logger-client/src/transport.rs#L1116), [MS-013 종료 순서](../../04_implementation/milestones/MS-013.md#L373) | 표시 구독에서 End 없는 EOF를 정상으로 보고하고, End 뒤에는 EOF를 읽기 전에 스트림을 버린다 | 표시 구독의 정상 종료를 End 및 후속 EOF에 연결하고, End 시점 계수와 오류 처리 계약을 유지한다 | 수용 — 조치(재확인 대기) | Open |
+| RV-384 | P2 | [ACK 수거](../../../crates/dot-logger-client/src/transport.rs#L823), [대기 우선순위](../../../crates/dot-logger-client/src/transport.rs#L1188), [MS-013 우선순위](../../04_implementation/milestones/MS-013.md#L382) | 앞 RPC가 대기 중이면 이미 끝난 뒤 RPC의 실패가 숨고, 대기 중 동시에 준비된 ACK보다 End를 먼저 처리한다 | 완료된 모든 ACK를 확인하고 프레임을 채택하는 경계에서도 같은 순서를 보장한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-385 | P2 | [ACK 송신 대기](../../../crates/dot-logger-client/src/transport.rs#L854), [프레임 수신 앞](../../../crates/dot-logger-client/src/transport.rs#L1125) | ACK 창이 가득 차면 이미 준비된 End를 읽기 전에 ACK 자리를 기다린다 | `next`는 ACK 창과 스트림을 함께 기다리고, End를 받으면 대기·미확인 ACK를 확정하도록 한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-386 | P2 | [호출 기한 계산](../../../crates/dot-logger-client/src/transport.rs#L1084), [MS-013 두 기한](../../04_implementation/milestones/MS-013.md#L400) | `next` 안에서 시작된 AckGone의 기한이 호출 기한과 같아도 `TimedOut`으로 끝난다 | 첫 `Gone` 관측을 호출 중 기한 판정에 반영하고 같은 시각에는 `Failed`로 전이한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-387 | P2 | [End 처리](../../../crates/dot-logger-client/src/transport.rs#L928), [EOF 처리](../../../crates/dot-logger-client/src/transport.rs#L1166), [MS-013 종료 순서](../../04_implementation/milestones/MS-013.md#L373) | 표시 구독에서 End 없는 EOF를 정상으로 보고하고, End 뒤에는 EOF를 읽기 전에 스트림을 버린다 | 표시 구독의 정상 종료를 End 및 후속 EOF에 연결하고, End 시점 계수와 오류 처리 계약을 유지한다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-384 — 완료된 ACK 실패가 End보다 늦게 처리된다
 
@@ -76,3 +76,30 @@ ACK 한 개만 있어도 대기 도중 재현된다. `next()`를 한 번 폴링�
 **[처리담당] 조치 검사(2026-12-12):** client 단위 34개(표시 시험 25), 실제 gRPC 파일 3회 13/13, Clippy 4조합 0, fmt. 새 시험 5개를 수정 전 `transport.rs`(`11583a4`)에 대고 돌리면 5개 모두 실패(나머지 20개 통과). 전체 회귀는 EV-164 조치 줄. 커밋은 아래 회신에 적는다.
 
 **독립 실행:** Linux Rust 1.85.0·1.96.0에서 client 원격 단위 시험 각 20개, 1.96.0에서 대상 실제 gRPC 시험 3개와 client `remote` Clippy `-D warnings` 통과. fmt·diff 공백 검사 통과. 소스 복제본에서 정지 시계·주입 응답으로 위 여섯 경계를 재현했다. **미확인** Windows·macOS 브랜치 CI, S5의 구버전 호환 행렬, EV-164 전체 시험 및 돌연변이의 개별 재실행.
+
+## 5. 1차 재확인 (2026-12-12)
+
+대상 `7b00ba8..3a23d09`(조치 코드 `efa9158`, 문서 `99676c3`·`3a23d09`). **Pass — 신규·잔여 P1 0건, P2 0건, P3 0건.** RV-384~387 4건의 해소와 회귀 없음을 확인했다. 브랜치 CI 실행 및 최종 마감이 남았다.
+
+### 해소 확인
+
+- **RV-384 (Resolved):** `reap()`이 `in_flight` 전체를 순회하며 대기 중인 앞 RPC 뒤의 완료 RPC까지 수거한다. `next_inner()`가 루프 머리뿐 아니라 프레임을 받아 채택하기 직전에도 `reap()`을 호출해, 대기 중 동시에 도착한 ACK 실패(전송 오류 → `AcknowledgementUnknown`, 표시 구독 `Gone` → `AckGone` 흡수 후 End)가 프레임보다 먼저 관측된다. [reap](../../../crates/dot-logger-client/src/transport.rs#L823) · [프레임 채택 전 reap](../../../crates/dot-logger-client/src/transport.rs#L1188) · [단위 시험 2건](../../../crates/dot-logger-client/src/transport_marker_tests.rs#L803)
+- **RV-385 (Resolved):** `next_inner()`가 `in_flight.len() < ACK_IN_FLIGHT`일 때만 대기 ACK 전송과 지연 타이머를 걸고, 창이 가득 차면 스트림과 가장 오래된 RPC를 함께 기다린다. 창 포화 상태에서도 준비된 End가 즉시 읽혀 5건 모두 미확인으로 확정된다. [창 여유 판정](../../../crates/dot-logger-client/src/transport.rs#L1125) · [창 포화 시험](../../../crates/dot-logger-client/src/transport_marker_tests.rs#L873)
+- **RV-386 (Resolved):** 호출 입구의 `gone_bound` 플래그를 제거하고, `call_end`와 대기 종료 시점의 `Phase::AckGone { deadline }`을 직접 비교(`deadline <= call_end`)한다. `next()` 시작 시점에 첫 `Gone`을 관측해 두 기한이 같은 경우 `Failed`(`AcknowledgementUnknown`)로 전이하며, 호출 기한이 먼저인 재시도 사례도 유지된다. [기한 판정](../../../crates/dot-logger-client/src/transport.rs#L1084) · [동일 기한 시험](../../../crates/dot-logger-client/src/transport_marker_tests.rs#L898)
+- **RV-387 (Resolved):** 표시 구독에서 End 없는 EOF는 `Remote(Transport)`로 보고한다(미정산 handoff가 있으면 `next()`의 `unsettled()`가 `AcknowledgementUnknown`을 우선). End를 읽으면 계수를 고정하고 응답 대기 RPC를 중단하되 스트림은 유지하며, 다음 `next()`가 `after_end()`에서 EOF를 읽어 닫고 `Ok(None)`을 반환한다. [end](../../../crates/dot-logger-client/src/transport.rs#L928) · [after_end](../../../crates/dot-logger-client/src/transport.rs#L953) · [EOF 분기](../../../crates/dot-logger-client/src/transport.rs#L1170) · [종료 순서 시험](../../../crates/dot-logger-client/src/transport_marker_tests.rs#L917)
+
+### RV-387 세부 경계 검토 의견 (승인 표 대조)
+
+- **End 없는 EOF → `Remote(Transport)`:** MS-013 §5.6 「End를 보낼 수 없음(스트림 끊김) → transport 오류, End 없음」 및 미정산 handoff 우선순위와 일치한다.
+- **End 뒤 다음 `next()`가 EOF를 읽고 `Ok(None)`:** MS-013 §5.6 「EOF까지 읽고 닫음, 다음 `next()`는 `Ok(None)`」과 일치한다.
+- **End 뒤 EOF 자리의 오류·추가 frame → `Corrupt` 한 번 뒤 `Ok(None)`, EOF 지연 → 재시도 가능한 `TimedOut`:** 승인 표(`Ended` 행)는 정상 종료(End → EOF)만 다루며, 규약을 지키는 서버에서는 공개 동작이 승인 표와 동일하다. End 시점에 고정한 `acknowledged()`·`flush()` 계수를 훼손하지 않으면서 규약 위반을 숨기지 않고, EOF 지연은 기존 `next()` 로컬 대기 시간 초과 계약과 맞춘 합리적 보완으로 판단한다(API §25.4 S4·README·CHANGELOG 동기화 확인).
+
+### 후속 의견 (Pass를 막지 않음)
+
+- **End와 EOF 사이 전송 끊김의 오류 분류:** [after_end](../../../crates/dot-logger-client/src/transport.rs#L976)는 End 뒤 추가 frame(`Ok(Some(_))`)과 스트림 오류(`Err(_)`)를 모두 `Remote(Corrupt)`로 접는다. 규약 위반 frame이나 서버 오류 상태는 `Corrupt`가 자연스럽지만, 정상 서버가 End를 보낸 직후 네트워크 단절(RST 등)로 `tonic::Status` 전송 오류가 발생한 경우까지 `Corrupt`로 보일 수 있다. `Err(status)`를 `rpc_error(status)`로 매핑해 전송 오류와 규약 위반을 구분할지는 후속 정리(S5 또는 기능 논의)에서 판단해도 무방하다.
+
+### 독립 실행
+
+- Linux Rust 1.96.0·1.85.0에서 `cargo test -p dot-logger-client --features remote --lib transport::marker_tests` 각 25/25 통과.
+- Linux Rust 1.96.0에서 `cargo test -p dot-logger-client --features remote --test tc_015_network -- marker refused legacy_tap` 3/3 통과, `cargo clippy -p dot-logger-client --features remote --all-targets -- -D warnings` 경고 0, `cargo +1.96.0 fmt --all --check`·`git diff --check 7b00ba8..HEAD` 통과.
+- **미확인:** Windows·macOS 브랜치 CI, 워크스페이스 전체 회귀 및 feature 행렬의 독립 재실행, S5 구버전 호환 행렬.

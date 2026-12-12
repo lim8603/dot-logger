@@ -15,8 +15,8 @@
 | 상태 | 47/54 Task Done(TASK-018 Cancelled, TASK-041 2026-11-28, TASK-048·049 2026-11-29, TASK-050 2026-12-03, TASK-051 2026-12-04), MS-009 Done. CI(3 OS × 2 Rust·exchange·audit·Miri) 최신 코드 커밋 Pass(`18f989f` run `46888975192` 19/19, 2026-12-03 — macOS 2개 러너 부족 취소 뒤 재실행 Pass). 최신 회귀 [EV-153](../05_verification/verification_evidence.md#ev-153)(TASK-050 REV-086 조치, 두 Rust 각 850 Pass·5 ignored), 이전 [EV-147](../05_verification/verification_evidence.md#ev-147)(802), 이전 [EV-138](../05_verification/verification_evidence.md#ev-138)(757), 이전 [EV-131](../05_verification/verification_evidence.md#ev-131): 두 Rust 각 750 Pass·5 ignored(이전 EV-115 742), Clippy(Linux·macOS·Windows 교차)·외부 소비자·feature 조합·CI 범위 Miri 통과. T3 해소: `a0fcfcf`에서 CI 9개 작업 Pass, macOS ignore 없음([EV-116](../05_verification/verification_evidence.md#ev-116)), GAP-004 Closed. **Gate 4 Pass(로컬 범위)·Gate 5 Not Ready** |
 | 언어 | 대화·작업 문서 한국어. 공식 산출물 언어는 생성 전 확인 |
 | 보고 형식 | 요약정리 → 파일 변경표 → 클래스 변경표 → 리뷰 포인트 — [소통 규칙](../01_cowork_protocol/communication_convention.md) |
-| 갱신 | 2026-12-12 #001 — 브랜치 CI `48801228602`(`5f7bb5f`) 19/19 확인, TASK-052 S3 Done·REV-095 Closed, main 반영, serde 1.0.230, S4 client(EV-164)·REV-096 Closed·브랜치 CI `48919995243`(`476574b`) 19/19·S4 Done·main 반영 / AI |
-| 세션 상태 | **진행 — 2026-12-12 #001.** 브랜치 CI `48801228602`(`5f7bb5f`) 19/19 → TASK-052 S3 Done → main 반영(main CI `48909476322` 19/19) → serde 1.0.230(`cccf978`) → S4 client(EV-164) → REV-096 Conditional → 조치 → 1차 재확인 Pass → 브랜치 CI `48919995243`(`476574b`) 19/19 → S4 Done → main 반영. 개발 세션 `71fa3de0`. 리뷰 세션 `c14e0ec8` 마감(2026-12-12 Human 요청), 후임 `751a1aca`(2026-12-12 Human 지정, REV-096 1차 재확인부터). RT 커널(7.0.0-44-realtime). 직전 2026-12-11 #002 마감(비공개 로그 `session_2026-12-11_002.md`). |
+| 갱신 | 2026-12-12 #001 마감 — TASK-052 S3·S4 Done(REV-095·096 Closed), main `df8a924`, 다음 S5 / AI |
+| 세션 상태 | **마감 — 2026-12-12 #001(개발 세션 `71fa3de0`, Human 요청).** S3 Done·main CI 19/19 → serde 1.0.230 → S4 client → REV-096 Conditional → 조치 → 1차 재확인 Pass → 브랜치 CI `48919995243` 19/19 → S4 Done·main 반영(`df8a924`) → main CI `48930237083` 19/19. 마감 커밋은 로컬(문서만). 상시 리뷰 세션 `751a1aca`. 비공개 로그 `session_2026-12-12_001.md`. 주간 사용량 90%(초기화 약 1일 20시간 뒤). RT 커널(7.0.0-44-realtime). |
 | 최근 완료 세션 | [최근 작업·이력](#최근-작업이력) 참조 |
 
 ## 현재 결정과 제약
@@ -186,6 +186,7 @@ Human 요구 R1~R3, 결정 C1~C11, 설계와 회차별 반영 이력은 [MS-013]
 
 ## 최근 작업·이력
 
+- 2026-12-12 #001 마감 — S4 client(EV-164)·REV-096(P2 4건 조치, 1차 재확인 Pass)·브랜치 CI 19/19·S4 Done·main CI 19/19. 다음 S5(사용량 초기화 뒤 권장).
 - 2026-12-12 #001 — 브랜치 CI `48801228602`(`5f7bb5f`) 19/19 확인 → TASK-052 S3 Done·REV-095 Closed, main 반영. 외부 AI 정리 제안 검토 → TASK-052 뒤 정리 후보로 기록.
 - 2026-12-11 #002 마감 — REV-095 4·5차 Pass, 브랜치 CI `48791600725` 실패 16/19(Windows 검사 스크립트 cp1252 읽기) → `cf12577` CI 검사 스크립트 UTF-8 명시 → 브랜치 CI `48801228602` 재실행(결과는 다음 세션). serde 1.0.230 갱신은 S3 main 반영 뒤(Human 「권고대로」).
 - 2026-12-10 #001 — REV-094 RV-374 조치 2회(수신 경계 기록 + 실제 시간 상한 → 리뷰 지적으로 시험용 수신기 주입 `ObservedReceiver`·`ReceiveProbe`, 상한 시간 단정 제거)·RV-377(주입 시험은 `Timeout` 변환·넘긴 값만) → 4차 재확인 Pass. 로컬 `--all-features` 978 Pass, 브랜치 CI `48514515205` 19/19 → **TASK-052 S2-T Done**·main 반영. 상시 리뷰 세션 `50189319`로 교체.

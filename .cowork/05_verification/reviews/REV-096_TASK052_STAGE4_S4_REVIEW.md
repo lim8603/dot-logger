@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-12 / Codex |
 | 대상 | [요청서](REV-096_REQUEST.md), `task-052-s4`의 `fca37c6..f271ad6`(코드 `11583a4`, serde 잠금 `cccf978`), [TASK-052](../../04_implementation/tasks/TASK-052.md), [MS-013 §5.6](../../04_implementation/milestones/MS-013.md#L361), [EV-164](../verification_evidence.md#ev-164) |
 | 종합 판정 | 최초 **Conditional**(P1 0건, P2 4건, P3 0건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
-| 상태 | **Resolved**(2026-12-12) — RV-384~387 조치 확인(1차 재확인 Pass), 브랜치 CI·마감 대기 |
+| 상태 | **Closed**(2026-12-12) — RV-384~387 조치 확인(1차 재확인 Pass), 브랜치 CI `48919995243`(`476574b`) 19/19로 위임 수락 |
 
 ## 1. 요약정리
 

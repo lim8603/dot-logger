@@ -128,7 +128,11 @@ version.
   effect exactly once if the worker resumes, and `HostFailed { id, epoch }`
   means the worker ended before publishing the epoch. File outputs and the
   `remote()` tap have no switch (`NotFound`). Option files accept
-  `enabled = false` on a network output.
+  `enabled = false` on a network output. Up to four switch markers wait in
+  the copy ring at once (a fifth switch is `Busy` until one is read); the
+  ring reserves exactly those four control slots (TASK-052 S5 removed a
+  fifth that was never used, so a network output's external reservation
+  is one marker slot and one ring entry smaller).
 - Switch markers on the remote protocol (MS-013 stage 4, TASK-052 S3,
   protocol major unchanged): `SubscribeRequest.epoch_markers` (0 off,
   1 preferred, 2 required) and the handshake's `epoch_markers` answer. Only
@@ -171,8 +175,9 @@ version.
   boundary }` (the boundary per producer id) in its stream place, consumes
   heartbeats itself, and ends with `RemoteEvent::End { reason: EndReason,
   server_cut, server_unacked, ack_unknown }`; the next `next` reads the
-  stream's end and returns `Ok(None)` (`Corrupt` once if the server sent
-  anything else after End). A marker stream that ends without End fails
+  stream's end and returns `Ok(None)` (once before that, an error status
+  in its place reads as it would before End — a reset is
+  `RemoteError::Transport` — and a frame in its place is `Corrupt`). A marker stream that ends without End fails
   with `RemoteError::Transport`. `ack_unknown` is the client's count when it read End —
   handed-off records whose acknowledgement was not confirmed — and is fixed
   then: later replies change neither it nor `acknowledged()`, and

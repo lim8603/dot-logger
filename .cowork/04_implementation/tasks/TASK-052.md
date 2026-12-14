@@ -8,8 +8,8 @@
 | 설계 | MS-013 §5.6·§6 wire·client 행·§8.1 FR-023 행 |
 | ADR | [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md) |
 | 담당 | AI |
-| 상태 | **In Progress**(2026-12-07 착수) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10), S3·S4 Done(2026-12-12) |
-| 마지막 갱신일 | 2026-12-12 |
+| 상태 | **In Progress**(2026-12-07 착수) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10), S3·S4 Done(2026-12-12), S5 In Progress(2026-12-14) |
+| 마지막 갱신일 | 2026-12-14 |
 | 다음 액션 | S5 호환·마감 |
 | 의존 | TASK-050(필수)·TASK-051(순서) |
 | 예상 소요 | 4.5~5.5 인일(TASK-048 S6 재산정 2026-11-29: host CAS 틈 결정적 훅 4곳·receipt 게시 순서·취소 셀 정리 — EV-140) |
@@ -22,7 +22,7 @@
 | S2 | 링 제어 영역·hub fence | 제어 영역 K = 4·일련번호 공유, 표시 fence(Gap 먼저 닫기·멀티 chunk 사이 없음), 구독 가입 fence·초기 표시, 구독 큐 제어 자리·`MarkerOverflow`, 유휴 heartbeat(H3) | **Done**(2026-12-09 — EV-160·161, REV-093 Closed(RV-367~373), 브랜치 CI `48292184312` 19/19) |
 | S3 | wire | 구독 요청 `epoch_markers`·응답 지원 표시, 새 frame 3종, End 수치, End·ACK·EOF 순서, 최악 표시 인코딩 길이 시작 검증. `check-remote-protocol.py` 갱신. **REV-093 후속 의견 2건:** ① `Subscription::next()`가 잠금 안에서 경계 Box를 복제하므로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증·예약에 맞춘다 ② 초기 표시가 아직 나가기 전 종결과 나간 뒤 종결(`MarkerOverflow`)의 End 순서를 각각 시험 | **Done**(2026-12-12 — REV-095 Closed·브랜치 CI `48801228602`(`5f7bb5f`) 19/19, EV-163) |
 | S4 | client | `epoch_markers(..)`, `RemoteEvent::Epoch`·`End`, `EndReason`, Q7 `#[non_exhaustive]`(`RemoteEvent`·`ClientError`·`EndReason`, 저장소 안 `_` 팔 6곳 — API §25.2, 2026-11-29 Human 승인), ACK 실패 원인 보관, 구독 상태 `Open`/`AckGone`/`Ended`/`Failed`(`next`·`handoff`·`flush`·`acknowledged`), `ack_unknown` 확정 경계, `AckGone` 기한·호출 기한. §5.6 wire 시험 목록 Green | **Done**(2026-12-12 — REV-096 Closed·브랜치 CI `48919995243`(`476574b`) 19/19, EV-164) |
-| S5 | 호환·마감 | 링 제어 자리 5번째(종료 표시 예약) 제거(2026-12-11 Human), wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰. REV-096 후속 의견(비차단): client `after_end()`가 End 뒤 스트림 전송 오류(RST 등)까지 `Corrupt`로 접는 부분 — `rpc_error()`로 나눌지 검토 | Planned |
+| S5 | 호환·마감 | 링 제어 자리 5번째(종료 표시 예약) 제거(2026-12-11 Human), wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰. REV-096 후속 의견(비차단): client `after_end()`가 End 뒤 스트림 전송 오류(RST 등)까지 `Corrupt`로 접는 부분 — `rpc_error()`로 나눌지 검토 | **In Progress**(2026-12-14 — 아래 「S5 호환·마감」) |
 
 ## S2 구현 계획 (2026-12-09)
 
@@ -102,6 +102,29 @@
 dev-dependency: `tokio`에 `test-util`(정지 시계) — 이미 쓰는 패키지의 기능만 켬, 새 패키지 없음.
 
 **S4 Done(2026-12-12):** [REV-096](../../05_verification/reviews/REV-096_TASK052_STAGE4_S4_REVIEW.md) Closed(최초 Conditional RV-384~387 → 1차 재확인 Pass), 브랜치 CI `48919995243`(`476574b`) 19/19, [EV-164](../../05_verification/verification_evidence.md#ev-164). 후속 의견 1건(End 뒤 전송 오류의 `Corrupt` 접기)은 S5 행.
+
+## S5 호환·마감 (2026-12-14)
+
+근거: MS-013 §6 wire 행(「같은 major에서 옛↔새 client·서버 조합 시험」)·K9, 2026-12-11 Human 결정(링 제어 자리 5번째 삭제), REV-096 후속 의견. 새 승인 사항 없음.
+
+| 묶음 | 내용 | 시험 |
+|---|---|---|
+| S5-a 링 제어 자리 | `observer.rs`의 `CONTROL_SLOTS = 5`를 없애고 `MARKER_SLOTS`(K = 4) 하나로: entry 링 = `ring_records` + 4, 제어 자리 4개, 예약 산식도 4. 자리 재사용 안전(읽는 쪽이 값을 다 읽은 뒤 Release로 `markers_taken` 증가, 쓰는 쪽은 Acquire로 보고 K − 1개 이하일 때만 넣음). 네트워크 출력의 external 예약이 표시 자리 1개 + entry 1개만큼 준다. 골든 6구성은 네트워크 출력이 없어 불변 | `the_control_area_is_k_slots_and_reserved_as_such`(먼저 실패 확인), 기존 `the_control_area_holds_four_markers`가 4자리 순환 재사용을 덮음 |
+| S5-b wire 호환 행렬 | 옛 = v0.1.1 태그. `tests/wire_v0_1_1/wire.rs`는 태그의 client `wire.rs`를 바이트 그대로(`cmp` 확인, rustfmt 뒤에도 같음). 옛 client는 v0.1.1 요청·ACK 타입으로 직접 gRPC를 부르고 frame을 원시 바이트로 받아 「v0.1.1 타입으로 decode → encode가 같은 바이트」(모르는 필드 없음)·kind ≤ 2를 단정. 옛 서버는 v0.1.1 타입과 v0.1.1 서버의 handshake·chunk·ACK 응답 코드를 옮긴 대역 | 아래 행렬 |
+| S5-c REV-096 후속 | `after_end()`: End 뒤 EOF 자리의 **오류 상태**는 End 앞과 같은 분류(`rpc_error` — RST 등 연결 끊김은 `Transport`, 서버 상태는 그 코드), **frame**만 규약 위반 `Corrupt`. 둘 다 한 번 뒤 `Ok(None)`, End 계수 불변 | `a_marker_stream_must_end_with_end_then_eof`에 `internal → Transport`·`not_found → Gone` 행(먼저 실패 확인) |
+| S5-d 마감 | CHANGELOG(제어 자리·End 뒤 오류 분류), API §25.4(S2 링 제어 영역 행·S4 End·EOF 행), MS-013 §5.10 예약 행·§5.9 시험 문구, 두 Rust 회귀·Clippy·rustdoc·feature 행렬·외부 소비자·표면 gate·프로토콜 검사·Miri(observer), EV-165, 독립 리뷰 REV-097, 브랜치 CI | — |
+
+**wire 호환 행렬(`tests/tc_015_wire_compat.rs` + 기존 시험):**
+
+| client | 서버 | 모드 | 기대 | 시험 |
+|---|---|---|---|---|
+| v0.1.1 | 이 버전 네트워크 출력(스위치) | 요청 필드 없음(= Off) | 토글해도 표시·heartbeat·End 없음, 모든 frame이 v0.1.1 타입으로 손실 없이 왕복, 꺼진 동안 기록 미도착, v0.1.1 ACK로 정산, 종료는 v0.1.1이 알던 오류 상태(`NOT_FOUND`) | `a_v0_1_1_client_on_a_switch_output_reads_only_v0_1_1_frames` |
+| v0.1.1 | 이 버전 legacy tap `remote()` | 같음 | 같음 | `a_v0_1_1_client_on_the_legacy_tap_reads_only_v0_1_1_frames` |
+| 이 버전 | v0.1.1(대역) | Off·Preferred·Required | Off·Preferred: `has_epoch_markers()` 거짓, 기록·ACK 그대로, 끝은 `Gone`. Required: 기록 전 `Unsupported`. 대역은 세 요청 모두 v0.1.1 타입으로 읽음(새 필드 무시) | `this_client_on_a_v0_1_1_server_in_each_marker_mode` |
+| 이 버전 | 이 버전(스위치·legacy tap) | Off·Preferred·Required | S3·S4 결과 | `tc_015_network.rs`(S4 3개 + Off 토글), `marker_wire_tests.rs`(S3) |
+| v0.1.1 | v0.1.1 | — | 바뀐 것 없음 | — |
+
+돌연변이 2종 검출: 서버가 Off 구독에도 표시를 허용(`MARKERS_OFF => has_switch()`) → 옛 client 행이 「모르는 필드」로 실패, client가 Required + 답 거짓을 허용 → 옛 서버 행이 실패.
 
 ## Human 확인 필요 사항
 

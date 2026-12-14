@@ -2875,3 +2875,16 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **REV-096 최초 Conditional(RV-384~387) 조치(2026-12-12):** `reap()`이 끝난 RPC 전부를 거두고 frame 채택 직전에도 확인(RV-384), ACK 창이 차면 `next`는 자리 대신 스트림·가장 오래된 RPC를 함께 기다림(RV-385), `next()` 기한 판정을 대기 종료 시점의 `AckGone` 기한 대 호출 기한(절대 시각)으로(RV-386), 표시 구독의 End 없는 EOF `Remote(Transport)`·End 뒤 다음 `next()`가 EOF를 읽고 닫음·규약 위반 `Corrupt` 한 번(RV-387). 새 시험 5개 — 수정 전 `transport.rs`(`11583a4`)에서 5개 모두 실패. 기존 End 시험 2개는 EOF 뒤 `None`을 단정하도록 수정.
   - 검사(11:03~11:17 KST, 두 Rust 각각): 워크스페이스 **1025 Pass**·5 ignored(1020 + 5), Clippy 4조합 0, fmt, rustdoc 0, feature 행렬 23/23, 외부 소비자 Pass, 통합 가드 Pass, 실제 gRPC 파일 3회 13/13. **미확인:** Windows·macOS(브랜치 CI 전).
 - **완료(2026-12-12):** REV-096 1차 재확인 Pass → Closed. 브랜치 CI `48919995243`(`476574b`) 19/19(3 OS × 2 Rust·exchange·audit·Miri·integration-surface, 12:43 KST) — Windows·macOS의 S4 시험 포함. main 반영(`df8a924`) 뒤 main CI `48930237083` 19/19(14:21 KST).
+
+### EV-165 — TASK-052 S5: 제어 자리 K = 4·wire 호환 행렬·End 뒤 오류 분류
+
+- **대상:** 로컬 브랜치 `task-052-s5`(2026-12-14, `fe1e5ce` 위 — main `df8a924` + S4 마감 문서 2개, 미push). core `routing/observer.rs`, client `transport.rs`·`transport_marker_tests.rs`, 새 시험 `tests/tc_015_wire_compat.rs`·`tests/wire_v0_1_1/wire.rs`, CHANGELOG, API §25.4(S2 링 제어 영역 행·S4 End·EOF 행), MS-013 §5.9·§5.10. 계획 [TASK-052 S5](../04_implementation/tasks/TASK-052.md#s5-호환마감-2026-12-14).
+- **구현:**
+  - 제어 자리: `CONTROL_SLOTS = 5` 삭제, `MARKER_SLOTS = 4` 하나로 entry 링(`ring_records + 4`)·제어 자리·예약 산식(2026-12-11 Human). 네트워크 출력 external 예약이 표시 자리 1 + entry 1만큼 감소. Plan 골든 6구성 불변(네트워크 출력 없음).
+  - End 뒤 EOF 자리: 오류 상태는 `rpc_error`(End 앞과 같은 분류 — 연결 끊김 `Transport`, 서버 상태는 그 코드), frame은 `Corrupt`(REV-096 후속 의견). rustdoc·CHANGELOG·API 동기화.
+  - 호환 행렬: v0.1.1 태그의 client `wire.rs`를 바이트 그대로 시험에 두고(`cmp` 확인, rustfmt 뒤에도 동일), 옛 client(원시 바이트 수신 → v0.1.1 타입 decode·encode 왕복 동일·kind ≤ 2)와 옛 서버 대역(v0.1.1 서버 handshake·chunk·ACK 응답·`NOT_FOUND` 종료 코드 이식)으로 3개 시험. 행렬 표는 TASK-052 S5.
+- **시험(먼저 실패 확인):** `the_control_area_is_k_slots_and_reserved_as_such`(수정 전 5 ≠ 4로 실패), `a_marker_stream_must_end_with_end_then_eof`의 `internal → Transport`·`not_found → Gone` 행(수정 전 `Corrupt`로 실패). 호환 시험 3개 3회 반복 3/3.
+- **검출력(돌연변이 2종, 모두 검출):** 서버가 Off 구독에도 표시 허용 → 옛 client 행이 「v0.1.1이 모르는 필드」(handshake 필드 16)로 실패. client가 Required + 답 거짓 허용 → 옛 서버 행 실패. 돌연변이는 되돌림(`git diff` 확인).
+- **검사(22:40~23:13 KST, 두 Rust 각각):** 워크스페이스 `--all-features` **1029 Pass**·0 실패·5 ignored(1.96.0·1.85.0 같음, 1025 + 4), Clippy 4조합 0(워크스페이스 `--all-features`, `-p dot-logger`, client 기본·`remote`), client `--no-default-features`, rustfmt, feature 행렬 23/23(1.96.0), 외부 소비자 Pass(두 Rust), feature 행렬 23/23(1.85.0), rustdoc `-D warnings` 0(워크스페이스 `--all-features`·core 기본 끔), 통합 가드·자가 시험 Pass, 프로토콜 검사·자가 시험 Pass, Miri(CI 플래그·seed 0..8) observer 단위 8/8. 끝 23:13 KST.
+- **미확인:** Windows·macOS(브랜치 CI 전), CI 범위 전체 Miri(로컬은 observer 모듈만).
+

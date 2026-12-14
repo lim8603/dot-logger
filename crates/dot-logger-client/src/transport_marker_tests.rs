@@ -911,8 +911,9 @@ fn a_gone_observed_by_next_at_its_start_fails_at_the_equal_deadline() {
 }
 
 // REV-096 RV-387: a marker stream that ends without End is a transport
-// failure (no handoff pending); after End, an error status or a further
-// frame instead of the EOF is Corrupt once, then None; End's counts stay.
+// failure (no handoff pending); after End, an error status instead of the
+// EOF reads as its status does anywhere (once), a further frame is Corrupt
+// once, then None; End's counts stay.
 #[test]
 fn a_marker_stream_must_end_with_end_then_eof() {
     paused().block_on(async {
@@ -922,9 +923,19 @@ fn a_marker_stream_must_end_with_end_then_eof() {
         assert_eq!(s.next().await, "Epoch(0, true, [])");
         assert_eq!(s.next().await, "Remote(Transport)");
 
-        for after in [
-            Err(tonic::Status::internal("after end")),
-            Ok(marker(1, false, &[])),
+        // After End, an error status reads as it would before End (REV-096
+        // follow-up: a reset is a transport error, the server's own status
+        // keeps its meaning); only a frame there breaks the protocol.
+        for (after, read) in [
+            (
+                Err(tonic::Status::internal("connection reset")),
+                "Remote(Transport)",
+            ),
+            (
+                Err(tonic::Status::not_found("subscription gone")),
+                "Remote(Gone)",
+            ),
+            (Ok(marker(1, false, &[])), "Remote(Corrupt)"),
         ] {
             let mut s = script(true);
             let record = s.records(1).await.pop().unwrap();
@@ -935,7 +946,7 @@ fn a_marker_stream_must_end_with_end_then_eof() {
             s.send(end(wire::END_SHUTDOWN, 0, 0));
             s.frames.send(after).unwrap();
             assert_eq!(s.next().await, ended(EndReason::Shutdown, 0, 0, 0));
-            assert_eq!(s.next().await, "Remote(Corrupt)");
+            assert_eq!(s.next().await, read);
             assert_eq!(s.next().await, "None");
             assert_eq!(s.sub.acknowledged(), 1);
             assert_eq!(s.sub.flush(&s.cancel).await, Ok(()));

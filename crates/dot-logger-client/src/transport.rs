@@ -948,8 +948,8 @@ impl RemoteSubscription {
         })
     }
     // After End the server ends the stream cleanly: read that EOF and close
-    // (MS-013 §5.6 「EOF까지 읽고 닫음」). A frame or an error status after End
-    // breaks the protocol and is reported once as Corrupt; End's counts stay.
+    // (MS-013 §5.6 「EOF까지 읽고 닫음」). An error status or a frame there is
+    // reported once (see below), then `Ok(None)`; End's counts stay.
     async fn after_end(
         &mut self,
         cancel: &Cancellation,
@@ -973,7 +973,14 @@ impl RemoteSubscription {
                 self.close();
                 Ok(None)
             }
-            Ok(Ok(Some(_)) | Err(_)) => {
+            // An error status reads as it does before End (a reset is a
+            // transport error); a frame after End breaks the protocol
+            // (REV-096 follow-up, TASK-052 S5).
+            Ok(Err(status)) => {
+                self.close();
+                Err(rpc_error(status))
+            }
+            Ok(Ok(Some(_))) => {
                 self.close();
                 Err(ClientError::Remote(RemoteError::Corrupt))
             }
@@ -1056,7 +1063,9 @@ impl RemoteSubscription {
     /// (including its idle lease timeout) and cancellation close the stream.
     /// A marker subscription also yields [`RemoteEvent::Epoch`] and finally
     /// [`RemoteEvent::End`]; the next call reads the stream's end and returns
-    /// `Ok(None)` (`Corrupt` once if the server sent anything else after End).
+    /// `Ok(None)`. Once before that, an error status in the EOF's place
+    /// reads as it would before End (a reset is `Remote(Transport)`) and a
+    /// frame there is `Remote(Corrupt)`.
     /// A marker stream that ends without End fails with `Remote(Transport)`.
     pub async fn next(
         &mut self,

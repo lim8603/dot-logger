@@ -16,12 +16,10 @@ use crate::capture::CapturedRecord;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 
-/// Entry slots kept free for switch markers: K = 4 and the shutdown marker.
-pub(crate) const CONTROL_SLOTS: usize = 5;
 /// Switch markers in the ring at once (K, MS-013 §5.6): four toggles in a row
-/// survive a stalled network thread. The fifth slot is the shutdown marker's.
-// Only the facade's transmit switch (feature `remote`) pushes markers.
-#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+/// survive a stalled network thread. Each has its own control slot and
+/// entry; there is no other control entry (the shutdown marker's fifth slot
+/// went with TASK-052 S5 — the stop flag replaced it, 2026-12-11 Human).
 pub(crate) const MARKER_SLOTS: usize = 4;
 
 /// One ring entry: a record (and whether its payload is a raw original —
@@ -211,10 +209,10 @@ pub(crate) fn reservation_bytes(config: &ObserverConfig, producers: usize) -> Op
     let control = producers
         .checked_mul(size_of::<AtomicU64>())?
         .checked_add(size_of::<ControlSlot>())?
-        .checked_mul(CONTROL_SLOTS)?;
+        .checked_mul(MARKER_SLOTS)?;
     config
         .ring_records
-        .checked_add(CONTROL_SLOTS)?
+        .checked_add(MARKER_SLOTS)?
         .checked_mul(size_of::<Entry>())?
         .checked_add(config.ring_bytes)?
         .checked_add(control)?
@@ -237,9 +235,9 @@ impl Observer {
         producers: usize,
         reservation: crate::query::Reservation,
     ) -> (Self, ObserverReader) {
-        let (entries, entries_read) = rtrb::RingBuffer::new(config.ring_records + CONTROL_SLOTS);
+        let (entries, entries_read) = rtrb::RingBuffer::new(config.ring_records + MARKER_SLOTS);
         let (payload, payload_read) = rtrb::RingBuffer::new(config.ring_bytes);
-        let control = (0..CONTROL_SLOTS)
+        let control = (0..MARKER_SLOTS)
             .map(|_| ControlSlot {
                 epoch: AtomicU64::new(0),
                 enabled: AtomicBool::new(false),
@@ -317,9 +315,10 @@ impl Observer {
         if !self.marker_room() {
             return false;
         }
-        // At most K markers are in the ring, so the slot this one takes is
-        // free: the oldest unread marker used `pushed − K` or later.
-        let index = (self.markers_pushed % CONTROL_SLOTS as u64) as usize;
+        // At most K − 1 markers are in the ring, so the slot this one takes
+        // is free: unread markers hold `taken … pushed − 1`, and the reader
+        // counts one taken only after reading its values (Release/Acquire).
+        let index = (self.markers_pushed % MARKER_SLOTS as u64) as usize;
         let slot = &self.shared.control[index];
         slot.epoch.store(epoch, Ordering::Relaxed);
         slot.enabled.store(enabled, Ordering::Relaxed);
@@ -592,6 +591,37 @@ mod tests {
                 Err((m.epoch, m.enabled, m.at_ns, [b(0), b(1)]))
             }
         })
+    }
+
+    /// The control area is exactly K = 4 slots (2026-12-11 Human: the fifth,
+    /// once kept for a shutdown marker, went with TASK-052 S5 — the stop flag
+    /// replaced it). The ring has `ring_records` + K entries, and the
+    /// reservation counts K slots: one producer more adds K boundary cells.
+    #[test]
+    fn the_control_area_is_k_slots_and_reserved_as_such() {
+        let (o, r) = ring_of(8);
+        assert_eq!(MARKER_SLOTS, 4);
+        assert_eq!(r.shared.control.len(), MARKER_SLOTS);
+        assert_eq!(o.entries.buffer().capacity(), 8 + MARKER_SLOTS);
+        let config = ObserverConfig {
+            id: 1,
+            ring_records: 8,
+            ring_bytes: 256,
+            copy_bytes_per_turn: 256,
+            enabled: true,
+            budget: crate::query::QueryBudget::with_limit(1 << 20),
+        };
+        let one = reservation_bytes(&config, 1).unwrap();
+        let two = reservation_bytes(&config, 2).unwrap();
+        assert_eq!(two - one, MARKER_SLOTS * size_of::<AtomicU64>());
+        let more = ObserverConfig {
+            ring_records: 9,
+            ..config
+        };
+        assert_eq!(
+            reservation_bytes(&more, 1).unwrap() - one,
+            size_of::<Entry>()
+        );
     }
 
     /// An OFF marker follows the records copied before it and an ON marker

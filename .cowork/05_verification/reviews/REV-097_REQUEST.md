@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 |---|---|
 | 요청 일자 / 요청자 | 2026-12-14 / lim8603(프로젝트 오너), 작성 AI 개발 세션(`orca_session_id:cbee2fe5-f59c-4d87-abf8-abdafc507e65`) |
-| 받는 쪽 | 독립 리뷰 전용 세션(`orca_session_id:a0001285-92a5-4ee4-a854-57f7f8cc8ff6`, 2026-12-14 Human 지정) — 제품 코드·시험·스크립트·CI 수정 금지(지적만) |
+| 받는 쪽 | 독립 리뷰 전용 세션(`orca_session_id:a7670baa-cdc0-4d71-87f5-b276bd99fc62`, 2026-12-14 Human 지정 — 처음 보낸 `a0001285`에서 바꿈) — 제품 코드·시험·스크립트·CI 수정 금지(지적만) |
 | 대상 | [TASK-052](../../04_implementation/tasks/TASK-052.md) S5(「S5 호환·마감」 절). core `routing/observer.rs`(제어 자리 K = 4), client `transport.rs`(`after_end`)·`transport_marker_tests.rs`, 새 시험 `crates/dot-logger-client/tests/tc_015_wire_compat.rs`·`tests/wire_v0_1_1/wire.rs`(v0.1.1 태그 사본), CHANGELOG, [API §25.4](../../03_design_artifacts/interface_contract.md#254-전송-스위치-task-052-단계-4) S2 링 제어 영역 행·S4 End·EOF 행, [MS-013](../../04_implementation/milestones/MS-013.md) §5.9 시험 문구·§5.10 예약 행. 근거 [EV-165](../verification_evidence.md#ev-165) |
 | 기준 | 브랜치 `task-052-s5`. `git diff fe1e5ce..HEAD -- crates CHANGELOG.md .cowork/03_design_artifacts/interface_contract.md .cowork/04_implementation/milestones/MS-013.md` (`fe1e5ce`는 S4 Done·마감 지점, main `df8a924` 위 문서 커밋 2개) |
 | 결과물 | 이 폴더에 `REV-097_TASK052_STAGE4_S5_REVIEW.md`(초기 상태 `Open`), 지적 번호는 `RV-388`부터. 형식은 [REV-096](REV-096_TASK052_STAGE4_S4_REVIEW.md)과 같게. Pass를 막는 지적(P1·P2·P3)과 막지 않는 「후속 의견」을 나눠 적는다 |

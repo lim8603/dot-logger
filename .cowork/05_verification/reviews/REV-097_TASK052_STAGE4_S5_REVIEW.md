@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-14 / Antigravity (독립 리뷰 전용 세션) |
 | 대상 | [요청서](REV-097_REQUEST.md), `task-052-s5`의 `fe1e5ce..66ed879`(문서·요청서 포함 HEAD `a252578`, 미push), [TASK-052](../../04_implementation/tasks/TASK-052.md#s5-호환마감-2026-12-14), [MS-013 §5.9·§5.10·§6](../../04_implementation/milestones/MS-013.md), [API §25.4](../../03_design_artifacts/interface_contract.md#254-전송-스위치-task-052-단계-4), [EV-165](../verification_evidence.md#ev-165) |
-| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 2건) |
-| 상태 | **Open** (2026-12-14) |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 2건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved** (2026-12-14) — RV-388~389 조치 확인(1차 재확인 Pass), 브랜치 CI 및 최종 마감 대기 |
 
 ## 1. 요약정리
 
@@ -42,8 +42,8 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-388 | P3 | [API §25.4 S2 예약 행](../../03_design_artifacts/interface_contract.md#L1807), [API §25.1 링 예약](../../03_design_artifacts/interface_contract.md#L1446) | S5에서 링 제어 자리를 5→4로 줄였으나 같은 §25.4 S2 표의 `예약(§5.10)` 행에 `제어 자리 5`가 남아 1798줄(`K = 4`)과 불일치한다 | §25.4 S2 `예약(§5.10)` 행을 `제어 자리 4`로 맞추고, §25.1 1446줄도 S5 변경(4개)을 반영하거나 주석을 단다 | 수용 — 조치(재확인 대기) | Fixed |
-| RV-389 | P3 | [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L327-L334) | legacy tap 호환 시험의 첫 기록 대기 `loop`에 전체 시간·횟수 상한이 없어, 회귀 시 실패로 끝나지 않고 무한 반복한다 | `until`과 마찬가지로 전체 상한(예: `Instant::now()` 5 s)을 두고 초과 시 실패 단정을 추가한다 | 수용 — 조치(재확인 대기) | Fixed |
+| RV-388 | P3 | [API §25.4 S2 예약 행](../../03_design_artifacts/interface_contract.md#L1807), [API §25.1 링 예약](../../03_design_artifacts/interface_contract.md#L1446) | S5에서 링 제어 자리를 5→4로 줄였으나 같은 §25.4 S2 표의 `예약(§5.10)` 행에 `제어 자리 5`가 남아 1798줄(`K = 4`)과 불일치한다 | §25.4 S2 `예약(§5.10)` 행을 `제어 자리 4`로 맞추고, §25.1 1446줄도 S5 변경(4개)을 반영하거나 주석을 단다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-389 | P3 | [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L327-L334) | legacy tap 호환 시험의 첫 기록 대기 `loop`에 전체 시간·횟수 상한이 없어, 회귀 시 실패로 끝나지 않고 무한 반복한다 | `until`과 마찬가지로 전체 상한(예: `Instant::now()` 5 s)을 두고 초과 시 실패 단정을 추가한다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-388 — 계약 문서(`interface_contract.md`)에 링 제어 자리 5 표기가 남아 있다
 
@@ -71,3 +71,19 @@
 - Miri(`nightly-2026-10-26`, `-Zmiri-preemption-rate=0.05 -Zmiri-seed=0`): `routing::observer` 8/8 통과.
 - 정적/일치 검사: `git show v0.1.1:crates/dot-logger-client/src/wire.rs | cmp - crates/dot-logger-client/tests/wire_v0_1_1/wire.rs` 일치, `cargo +1.96.0 fmt --all --check` 통과, `cargo +1.96.0 clippy -p dot-logger -p dot-logger-client --features dot-logger/remote,dot-logger-client/remote --all-targets -- -D warnings` 경고 0.
 - **미확인:** Windows·macOS 브랜치 CI, 워크스페이스 전체 1,029건 및 feature 행렬 23/23·외부 소비자·CI 전체 범위 Miri의 개별 재실행(EV-165 근거 참조).
+
+## 5. 1차 재확인 (2026-12-14)
+
+대상 `f2329cd..e44cc9f`(조치 커밋 `e44cc9f`). **Pass — 신규·잔여 P1 0건, P2 0건, P3 0건.** RV-388~389 2건의 해소와 회귀 없음을 확인했다. 브랜치 CI 실행 및 최종 마감이 남았다.
+
+### 해소 확인
+
+- **RV-388 (Resolved):** [API §25.1 링 예약](../../03_design_artifacts/interface_contract.md#L1446)과 [API §25.4 S2 예약 행](../../03_design_artifacts/interface_contract.md#L1807)이 모두 `제어 자리 4`로 갱신됐다. 저장소 내 `제어 자리 5` 재검색 결과 S3 당시 경위 설명(1827줄) 외 잔여 불일치 0건.
+- **RV-389 (Resolved):** [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L328-L333) legacy tap 첫 기록 대기 루프에 `begun.elapsed() < Duration::from_secs(5)` 상한 단정이 추가됐다.
+- **참고 정리:** [verification_evidence.md](../../05_verification/verification_evidence.md) 끝 빈 줄도 제거되어 `git diff --check f2329cd..e44cc9f` 0건을 확인했다.
+
+### 독립 실행
+
+- Linux Rust 1.96.0·1.85.0에서 `cargo test -p dot-logger-client --features remote --test tc_015_wire_compat` 각 3/3 통과.
+- `cargo +1.96.0 fmt --all --check`, `git diff --check f2329cd..e44cc9f`, `cargo +1.96.0 clippy -p dot-logger-client --features remote --all-targets -- -D warnings` 통과(경고 0).
+- **미확인:** Windows·macOS 브랜치 CI, 워크스페이스 전체 회귀 및 feature 행렬의 개별 재실행.

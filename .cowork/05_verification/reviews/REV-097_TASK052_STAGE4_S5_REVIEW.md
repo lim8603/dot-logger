@@ -42,16 +42,22 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-388 | P3 | [API §25.4 S2 예약 행](../../03_design_artifacts/interface_contract.md#L1807), [API §25.1 링 예약](../../03_design_artifacts/interface_contract.md#L1446) | S5에서 링 제어 자리를 5→4로 줄였으나 같은 §25.4 S2 표의 `예약(§5.10)` 행에 `제어 자리 5`가 남아 1798줄(`K = 4`)과 불일치한다 | §25.4 S2 `예약(§5.10)` 행을 `제어 자리 4`로 맞추고, §25.1 1446줄도 S5 변경(4개)을 반영하거나 주석을 단다 | 대기 | Open |
-| RV-389 | P3 | [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L327-L334) | legacy tap 호환 시험의 첫 기록 대기 `loop`에 전체 시간·횟수 상한이 없어, 회귀 시 실패로 끝나지 않고 무한 반복한다 | `until`과 마찬가지로 전체 상한(예: `Instant::now()` 5 s)을 두고 초과 시 실패 단정을 추가한다 | 대기 | Open |
+| RV-388 | P3 | [API §25.4 S2 예약 행](../../03_design_artifacts/interface_contract.md#L1807), [API §25.1 링 예약](../../03_design_artifacts/interface_contract.md#L1446) | S5에서 링 제어 자리를 5→4로 줄였으나 같은 §25.4 S2 표의 `예약(§5.10)` 행에 `제어 자리 5`가 남아 1798줄(`K = 4`)과 불일치한다 | §25.4 S2 `예약(§5.10)` 행을 `제어 자리 4`로 맞추고, §25.1 1446줄도 S5 변경(4개)을 반영하거나 주석을 단다 | 수용 — 조치(재확인 대기) | Fixed |
+| RV-389 | P3 | [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L327-L334) | legacy tap 호환 시험의 첫 기록 대기 `loop`에 전체 시간·횟수 상한이 없어, 회귀 시 실패로 끝나지 않고 무한 반복한다 | `until`과 마찬가지로 전체 상한(예: `Instant::now()` 5 s)을 두고 초과 시 실패 단정을 추가한다 | 수용 — 조치(재확인 대기) | Fixed |
 
 ### RV-388 — 계약 문서(`interface_contract.md`)에 링 제어 자리 5 표기가 남아 있다
 
 **[리뷰어]** S5에서 [observer.rs](../../../crates/dot-logger/src/routing/observer.rs#L23)의 제어 자리를 `K = 4`로 줄이고 [API §25.4 S2 링 제어 영역 행](../../03_design_artifacts/interface_contract.md#L1798)과 [MS-013 §5.10](../../04_implementation/milestones/MS-013.md#L494)을 갱신했으나, 바로 아래 [예약(§5.10) 행](../../03_design_artifacts/interface_contract.md#L1807)에는 `링: 제어 자리 5 × (자리 머리 + 8P) B`가 그대로 남아 같은 표 안에서 수치가 충돌한다. [§25.1 링 예약](../../03_design_artifacts/interface_contract.md#L1446)에도 `제어 자리 5` 설명이 남아 있어 이후 TASK-053/유지보수 시 혼동 소지가 있다. §25.4 S2 예약 행을 `4`로 고치고, §25.1의 해당 줄도 S5 반영 내용을 맞추거나 변경 메모를 덧붙인다.
 
+**[처리담당]** 수용. §25.1 링 예약 줄을 「제어 자리 4(K = 4)」로 고치고 5였던 경위(종료 표시 → §25.2 정지 플래그, 2026-12-11 Human)를 덧붙였다. §25.4 S2 예약 행도 `제어 자리 4`(S5에서 5 → 4). 같은 증상을 저장소 문서·코드 전체에서 다시 찾았다(「제어 자리 5」·「자리 5개」·「+ 종료 1」·「fifth」 등) — 남은 것은 이 두 줄뿐이고, 나머지 「5」·「fifth」는 명령 자리(큐 4 + 처리 중 1)·ACK RPC·completion 슬롯 등 다른 뜻이다. 처음 S5 검색이 「제어 자리 5」 표현을 빠뜨려 놓쳤다.
+
 ### RV-389 — legacy tap 호환 시험의 첫 기록 대기 루프에 전체 상한이 없다
 
 **[리뷰어]** [a_v0_1_1_client_on_the_legacy_tap_reads_only_v0_1_1_frames](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L327-L334)는 legacy tap이 첫 기록을 전달할 때까지 100 ms 타임아웃으로 `send`와 `old.next()`를 반복한다. 정상 경로에서는 즉시 끝나지만, legacy tap 전달이 깨지는 회귀나 돌연변이가 발생하면 바깥 `loop`에 전체 상한이 없어 테스트가 실패를 보고하지 못하고 무한 반복(CI 타임아웃까지 대기)하게 된다. `begun = Instant::now()` 기준 5초 상한(또는 시도 횟수 상한)을 추가해 실패 시 즉시 단정으로 종료되게 한다.
+
+**[처리담당]** 수용. 첫 기록 대기 루프에 `begun` 기준 5 s 상한 단정(「the tap delivered no record」)을 넣었다. 확인: 루프 안 `send`를 빼는 돌연변이에서 5.06 s에 그 단정으로 실패, 되돌린 뒤 3회 3/3(1.96.0)·1.85.0 3/3, Clippy(두 Rust, client `remote` 전체 대상)·fmt 0. 같은 파일의 다른 대기는 `OldClient::next`의 10 s 상한 안이라 해당 없다.
+
+**[처리담당] 후속 의견:** ① Gap·`Disconnect` 행은 TASK-052 뒤 정리 후보(시험 결정화 공통 도구)에 넘긴다 — 지금 시험으로 핵심 계약은 덮이고, Gap을 만들려면 구독 큐를 결정적으로 넘쳐야 해 그 도구와 함께 하는 편이 낫다. ② EV 끝 빈 줄은 지웠다.
 
 ### 후속 의견 (Pass를 막지 않음)
 

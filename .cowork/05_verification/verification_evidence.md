@@ -2886,5 +2886,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **시험(먼저 실패 확인):** `the_control_area_is_k_slots_and_reserved_as_such`(수정 전 5 ≠ 4로 실패), `a_marker_stream_must_end_with_end_then_eof`의 `internal → Transport`·`not_found → Gone` 행(수정 전 `Corrupt`로 실패). 호환 시험 3개 3회 반복 3/3.
 - **검출력(돌연변이 2종, 모두 검출):** 서버가 Off 구독에도 표시 허용 → 옛 client 행이 「v0.1.1이 모르는 필드」(handshake 필드 16)로 실패. client가 Required + 답 거짓 허용 → 옛 서버 행 실패. 돌연변이는 되돌림(`git diff` 확인).
 - **검사(22:40~23:13 KST, 두 Rust 각각):** 워크스페이스 `--all-features` **1029 Pass**·0 실패·5 ignored(1.96.0·1.85.0 같음, 1025 + 4), Clippy 4조합 0(워크스페이스 `--all-features`, `-p dot-logger`, client 기본·`remote`), client `--no-default-features`, rustfmt, feature 행렬 23/23(1.96.0), 외부 소비자 Pass(두 Rust), feature 행렬 23/23(1.85.0), rustdoc `-D warnings` 0(워크스페이스 `--all-features`·core 기본 끔), 통합 가드·자가 시험 Pass, 프로토콜 검사·자가 시험 Pass, Miri(CI 플래그·seed 0..8) observer 단위 8/8. 끝 23:13 KST.
+- **REV-097 Conditional(P3 2건) 조치(2026-12-14):** RV-388 API §25.1 링 예약 줄·§25.4 S2 예약 행의 「제어 자리 5」 → 4(저장소 전체 재검색, 남은 잔여 없음). RV-389 legacy tap 첫 기록 대기 루프에 5 s 상한 — `send`를 뺀 돌연변이에서 5.06 s에 실패, 되돌린 뒤 3/3(1.96.0)·3/3(1.85.0), Clippy 두 Rust 0, fmt.
 - **미확인:** Windows·macOS(브랜치 CI 전), CI 범위 전체 Miri(로컬은 observer 모듈만).
-

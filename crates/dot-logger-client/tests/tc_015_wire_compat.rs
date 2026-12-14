@@ -323,8 +323,14 @@ fn a_v0_1_1_client_on_the_legacy_tap_reads_only_v0_1_1_frames() {
     let mut old = rt.block_on(OldClient::subscribe(logger.remote_addr().unwrap()));
     let handshake = rt.block_on(old.next()).unwrap().unwrap();
     assert_eq!((handshake.major, handshake.kind), (PROTOCOL_MAJOR, 0));
-    // The tap has no health to poll; retry until the subscription sees one.
+    // The tap has no health to poll; retry until the subscription sees one,
+    // at most five seconds (REV-097 RV-389).
+    let begun = Instant::now();
     let chunk = loop {
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "the tap delivered no record"
+        );
         send(&mut writer, net, &[1; 4]);
         let waited = rt
             .block_on(async { tokio::time::timeout(Duration::from_millis(100), old.next()).await });

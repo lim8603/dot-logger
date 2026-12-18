@@ -2895,4 +2895,3 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **대상:** 브랜치 `task-055-v0.2.0-alpha.1`(2026-12-18, `3c5b4ff` 위). 버전 `workspace.package.version`·vendor 별칭 crate `dot-logger-mcap`과 그 의존 선언 0.1.1 → 0.2.0-alpha.1, `Cargo.lock`(`cargo +1.96.0 update --workspace` — 워크스페이스 crate 8개만, 외부 의존 불변), `CHANGELOG.md` `[0.2.0-alpha.1]` 절, README 상태·설치 태그·검증 절, 릴리즈 노트 v0.2.0-alpha.1 절. 저장소 코드·시험·스크립트·CI에 남은 `0.1.1`은 v0.1.1 호환 시험(`tc_015_wire_compat.rs`·`wire_v0_1_1/`)과 골든 주석뿐(`git grep`).
 - **검사(21:52~21:56 KST, 두 Rust 각각):** fmt, Clippy 워크스페이스 `--all-targets --all-features --locked -D warnings` 0, 워크스페이스 `--all-features --locked` 시험 **1029 Pass**·0 실패·5 ignored(1.96.0·1.85.0 같음, EV-165와 같은 수), 외부 소비자(TC-001) Pass, rustdoc(1.96.0) Pass.
 - **미확인:** Windows·macOS·feature 행렬·Miri·OS 간 교환(main CI 전), 태그 소비자 빌드(S4).
-

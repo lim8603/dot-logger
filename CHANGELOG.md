@@ -22,15 +22,21 @@ the crates are not on crates.io yet.
 dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0-alpha.1" }
 ```
 
+Leave out a `version` requirement next to the tag, or write
+`version = "0.2.0-alpha.1"`: a requirement such as `"0.2"` does not match a
+pre-release.
+
 This release breaks code written for 0.1 (see the three Changed sections
 below). Not in this alpha: database outputs are still only on the advanced
 path (`adapters::influxdb`) and cannot be combined with the default
 `Logger`'s outputs, and the network output's lossless throughput has not
-been measured and published yet. Both are planned before 0.2.0.
+been measured and published yet. The throughput is to be published before
+0.2.0; whether database combinations come in 0.2.0 is decided after their
+design review.
 
 ### Added
 
-- Core copy observer for the advanced routing API (MS-013 stage 1): a
+- Core copy observer for the advanced routing API: a
   channel route can name an observer with `Route::observe`, and the
   dispatcher copies those records into a bounded single-producer ring
   (`RoutingConfig::observer`, `Router::take_observer`, `ObserverReader`)
@@ -38,16 +44,16 @@ been measured and published yet. Both are planned before 0.2.0.
   with no tracked target now starts when an observer is configured.
   `ObserverReader::try_next` returns an `ObservedItem`: a copied record
   (`ObservedRecord`) or, in the same ring order, a transmit switch marker
-  (`ObservedMarker`, its per-producer boundary in the caller's buffer —
-  MS-013 stage 4, TASK-052 S2).
-- Facade network output declaration (MS-013 stage 2):
+  (`ObservedMarker`, its per-producer boundary in the caller's buffer).
+  `routing::ObserverCounts` is `#[non_exhaustive]`.
+- Facade network output declaration:
   `LoggerBuilder::network_output(name, NetworkOutput)` with ring, copy
   budget, limits and initial switch, `LoggerBuilder::file_output_named` and
   `ChannelOptions::outputs_named`. Channels without a selection keep going
   to every file output (to every output when no file output exists). The
   copy ring is charged to the external memory partition on the same ledger
   as the server buffers.
-- Network output thread and loss accounting (MS-013 stage 2): a
+- Network output thread and loss accounting: a
   `dot-logger-network` thread drains the copy ring into the subscriptions,
   woken by the routing host after a turn that copied. Every copy is counted
   once in `Health::network` (`NetworkHealth`): the copy ring (L1,
@@ -59,9 +65,9 @@ been measured and published yet. Both are planned before 0.2.0.
   failed network thread degrades only that output
   (`Degradation::OutputLosing`); file outputs keep recording. A copy that
   can never fit a subscription's window is `too_large` and takes no transfer
-  number, so the subscriber sees no hole for it. `ObservedRecord` has a new
-  `original` field (raw original payload).
-- Network-only logger (MS-013 stage 2): `start()` succeeds with only a
+  number, so the subscriber sees no hole for it. `ObservedRecord::original`
+  carries the raw original payload.
+- Network-only logger: `start()` succeeds with only a
   `network_output`. No file, directory or IO thread is created;
   `Health::durability` is `None`, `Plan::sync_every` is `Duration::ZERO`
   and `Budget::sync_every` is not required (a given value is reported as the
@@ -69,14 +75,14 @@ been measured and published yet. Both are planned before 0.2.0.
   Event windows are `EventError::NotConfigured`. Recipe
   `examples/recipes/l3_network.rs`; the README and the `logger` rustdoc
   table what each output combination guarantees.
-- Shutdown reports per configured output (MS-013 stage 2):
+- Shutdown reports per configured output:
   `FacadeReport::files_closed_at`, `files_late`, `network`
   (`NetworkReport { counts, finalized, reclaimed }`), and
   `files_complete()`, `files_settled()`, `network_loss()`, `is_lossless()`.
   The worker keeps watching the deadline while the last file segments are
   published and the network output finishes (it waits for subscribers'
   ACKs until the deadline), and `Closed` waits only for what is configured.
-- `NetworkOutput::loss_file(path, max_bytes)` (MS-013 C1): an optional
+- `NetworkOutput::loss_file(path, max_bytes)`: an optional
   local summary of network losses as JSON Lines — one line per time
   interval of one loss cause (`start_unix_ns`, `end_unix_ns`, `cause`,
   `subscription`, `records`, `bytes`), sampled every 10 ms from the
@@ -86,14 +92,14 @@ been measured and published yet. Both are planned before 0.2.0.
   written by a dedicated thread from
   a four-second queue (overflow: `loss_file_dropped`), rotated to
   `<path>.1` at `max_bytes`. A write error is `Degradation::OutputLosing`.
-- Feature `profiling` (MS-013 K14): opt-in cost measurement of the network
+- Feature `profiling`: opt-in cost measurement of the network
   output path in `dot_logger::profiling` — timed sections (network thread
   item, hub lock wait and hold, server chunk, frame encoding and ACK, client
   frame and handoff) and counters (frames and ACKs per record, contended
   locks, wakes). `dot-logger-client` forwards it for its sections. Not
   covered by SemVer; without the feature nothing is compiled in.
 
-- Shared configuration type (MS-013 stage 3, TASK-051 S1):
+- Shared configuration type:
   `LoggerConfig` holds outputs, channel policies, writer quotas and budget
   fields, and `LoggerBuilder::config(LoggerConfig)` merges it with the code
   declarations in call order. A configuration with outputs replaces every
@@ -107,7 +113,7 @@ been measured and published yet. Both are planned before 0.2.0.
   `StartError::InvalidOutputs`. Output names may not contain `#`
   (`StartError::Duplicate`).
 
-- Option files (MS-013 stage 3, TASK-051 S2), behind the new
+- Option files, behind the new
   `config-file` feature: `LoggerConfig::from_toml_path` and
   `LoggerConfig::from_toml_str(text, base_dir)` read TOML schema version 1
   (budget, outputs, channel policies, writer quotas) up to 1 MiB, with
@@ -124,11 +130,11 @@ been measured and published yet. Both are planned before 0.2.0.
   `kind` checks only `name` besides it, and a secret error points at the
   key of its reference. A `network` output in a file needs the `remote`
   feature (`Unsupported`). New dependency: `toml` 1.2.3 (parser only).
-  Example `config_file` with `examples/config/logger.toml` (TASK-051 S4):
+  Example `config_file` with `examples/config/logger.toml`:
   one program whose outputs come from the file; a file output's directory
   must already exist.
-- Runtime transmit switch of the network output (MS-013 stage 4, TASK-052
-  S1, `remote` feature): `Logger::set_output_enabled(name, enabled,
+- Runtime transmit switch of the network output (`remote` feature):
+  `Logger::set_output_enabled(name, enabled,
   deadline, &mut boundary)` returns a `SwitchReceipt { epoch, changed,
   at_ns }` and fills the caller's `boundary` buffer (empty, or
   `OutputState::producers` long; otherwise `SwitchError::BoundaryLength`)
@@ -151,11 +157,9 @@ been measured and published yet. Both are planned before 0.2.0.
   `remote()` tap have no switch (`NotFound`). Option files accept
   `enabled = false` on a network output. Up to four switch markers wait in
   the copy ring at once (a fifth switch is `Busy` until one is read); the
-  ring reserves exactly those four control slots (TASK-052 S5 removed a
-  fifth that was never used, so a network output's external reservation
-  is one marker slot and one ring entry smaller).
-- Switch markers on the remote protocol (MS-013 stage 4, TASK-052 S3,
-  protocol major unchanged): `SubscribeRequest.epoch_markers` (0 off,
+  ring reserves exactly those four control slots.
+- Switch markers on the remote protocol (protocol major unchanged):
+  `SubscribeRequest.epoch_markers` (0 off,
   1 preferred, 2 required) and the handshake's `epoch_markers` answer. Only
   a stream that asks gets three new frame kinds: the switch marker (3:
   `EpochMarker { epoch, enabled, at_ns, boundary }`, the boundary packed as
@@ -185,8 +189,8 @@ been measured and published yet. Both are planned before 0.2.0.
   external reservation grows accordingly (393,296 bytes with the default
   limits of four 32 KiB subscriptions). The protocol check also
   compares the schema's wire-code table and nested message types, with a
-  self-test in CI. The client reads these frames in TASK-052 S4.
-- Client switch markers (MS-013 stage 4, TASK-052 S4):
+  self-test in CI.
+- Client switch markers:
   `RemoteClient::epoch_markers(EpochMarkers::{Off, Preferred, Required})`
   chooses what later `subscribe` calls ask for (default `Off`, unchanged);
   `RemoteSubscription::has_epoch_markers()` tells what the server granted.
@@ -210,6 +214,9 @@ been measured and published yet. Both are planned before 0.2.0.
   `timeout` after that first refusal, then fails. Every other ACK failure,
   and every failure on a plain subscription, closes the stream as before.
 
+- `query::QueryBudget` implements `Clone` (clones share one ledger) and
+  `Debug`.
+
 ### Changed (breaking for client users)
 
 - `#[non_exhaustive]` on `dot_logger_client::RemoteEvent` (new `Epoch` and
@@ -222,8 +229,6 @@ been measured and published yet. Both are planned before 0.2.0.
   field; struct literals need `observe: None` and `observer: None`.
 - `config::Resource` has a new `External` variant (observer ring
   reservations); exhaustive matches need an arm for it.
-- `query::QueryBudget` now implements `Clone` (clones share one ledger)
-  and `Debug`.
 
 ### Changed (breaking for facade users)
 
@@ -249,16 +254,24 @@ been measured and published yet. Both are planned before 0.2.0.
   checks (`Conflict`, budget). A builder with both a duplicate topic and no
   budget now returns `Duplicate` instead of `Missing([Budget])`.
 - `logger::Missing::FileOutput` is now `Missing::Output` (no output of any
-  kind), and `StartError` has a new `Conflict` variant (a second
-  `network_output`, or one next to `remote()`).
+  kind), and `StartError` has new variants `Conflict` (a second
+  `network_output`, or one next to `remote()`) and `Undeclared` (a
+  configuration names a topic or writer that code never registered).
+- **Remote reservations are larger, also for the 0.1 `remote()` tap and an
+  advanced-path `RemoteHub`.** `RemoteLimits::reservation()` now counts each
+  subscription's sending as five messages plus 20 bytes (was two messages),
+  393,296 bytes more with the default limits (four 32 KiB subscriptions). A
+  memory budget sized exactly to 0.1.1 can now be too small (for the
+  default `Logger`, `StartError::Budget`); add that much to the external
+  partition.
 - `Health` has new fields `durability` and (feature `remote`) `network`,
   and `Degradation` a new `OutputLosing` variant.
 - `PlanWarning` has a new `Unused` variant.
 - `#[non_exhaustive]` on the facade report and error types `Health`,
   `OutputHealth`, `HealthState`, `Degradation`, `Failure`, `FacadeReport`,
   `Plan`, `PlanWarning`, `Missing`, `StartError`, `ShutdownError`,
-  `EventError`, `ConfigError`, `LookupError` and `LogError`, and on the core
-  `routing::ObserverCounts`: matches need a wildcard arm and the structs
+  `EventError`, `ConfigError`, `LookupError` and `LogError`: matches need a
+  wildcard arm and the structs
   cannot be built with a literal outside the crate. Later additions to them
   are then not breaking. `Shutdown`, `Logged` and `Level` stay exhaustive.
 
@@ -269,6 +282,12 @@ been measured and published yet. Both are planned before 0.2.0.
   the output still flushed into the file after the failure were not copied
   to subscribers, and no Gap reported them. Subscribers now receive every
   record the first file output holds.
+
+### Security
+
+- `Cargo.lock` takes `serde_json` 1.0.157 for RUSTSEC-2026-0649 and
+  RUSTSEC-2026-0650. dot-logger's own requirement is a range, so a project
+  with its own `Cargo.lock` should run `cargo update -p serde_json`.
 
 ### Verified
 
@@ -291,9 +310,10 @@ been measured and published yet. Both are planned before 0.2.0.
   ring and limits with headroom and watch `Health::network`.
 - Database outputs cannot be combined with the default `Logger`'s file and
   network outputs; use the advanced path for InfluxDB.
-- Subscriptions that do not ask for markers still have no keepalive (as in
-  0.1.1); only the command timeout ends one whose connection stops
-  silently.
+- No subscription detects a connection that stops silently (no keepalive,
+  as in 0.1.1); a call ends at its timeout. The idle heartbeat a marker
+  subscription receives only keeps the server's idle lease alive and is not
+  used to detect a dead link.
 - After a real `ENOSPC` the file output stays failed for the rest of the
   session (`IoPoisoned`); InfluxDB 3 Core has no `query_numeric`; power
   loss, old Lichtblick files, write-error reopening, compression, remote

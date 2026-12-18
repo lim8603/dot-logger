@@ -29,6 +29,10 @@ MS-013 단계 0~4(TASK-048~052)가 끝나 0.2.0-alpha(「DB 조합 미포함」)
 | S3 | 릴리즈 커밋 CI | main 반영·main CI 19/19 | Planned |
 | S4 | 태그·pre-release | 주석 태그 `v0.2.0-alpha.1`, GitHub pre-release, 태그 소비자 빌드. 외부 공개 동작이라 Human 확인 뒤 실행 | Planned |
 
+## 다음 alpha 때
+
+- `workspace.package.version`과 함께 `Cargo.toml`의 `mcap` 의존 `version`·`vendor/mcap-0.26.0/Cargo.toml`을 올린다(REV-098 후속 의견).
+
 ## Human 확인 필요 사항
 
 - S4 태그·pre-release 공개(외부 공개 동작). 버전 문자열도 그때 확인.

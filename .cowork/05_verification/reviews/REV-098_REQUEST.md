@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 |---|---|
 | 요청 일자 / 요청자 | 2026-12-18 / lim8603(프로젝트 오너), 작성 AI 개발 세션(`orca_session_id:ca87f1af-9d88-4b30-9dc5-b9e2ee152258`) |
-| 받는 쪽 | 독립 리뷰 전용 세션(`orca_session_id:5ce15937-7191-4521-aaa7-f6d67c30fb78`, 2026-12-18 Human 지정) — 제품 코드·시험·스크립트·CI·공개 문서 수정 금지(지적만) |
+| 받는 쪽 | 독립 리뷰 전용 세션(`orca_session_id:2a4e063e-4d5d-4e8e-b293-5eafb29113db`, 2026-12-18 Human 지정 — 처음 보낸 `5ce15937`에서 바꿈) — 제품 코드·시험·스크립트·CI·공개 문서 수정 금지(지적만) |
 | 대상 | [TASK-055](../../04_implementation/tasks/TASK-055.md) S1. `CHANGELOG.md` `[0.2.0-alpha.1]` 절(새로 쓴 소개·설치·범위 밖·Verified·Known issues, 그리고 그 아래로 옮겨진 기존 Unreleased 항목 전체), `README.md`(상태·설치 태그·검증 절), 버전(`Cargo.toml`·`vendor/mcap-0.26.0/Cargo.toml`·`Cargo.lock`), [릴리즈 노트](../../07_delivery/release_note.md) v0.2.0-alpha.1 절·버전 정책, [MS-010](../../04_implementation/milestones/MS-010.md) 1b 행. 근거 [EV-166](../verification_evidence.md#ev-166) |
 | 기준 | 브랜치 `task-055-v0.2.0-alpha.1`. `git diff 3c5b4ff..HEAD` (`3c5b4ff` = main `75ebea7` + TASK-052 Done 문서 2개). 이전 릴리즈는 태그 `v0.1.1`(`ed2b66a`) |
 | 결과물 | 이 폴더에 `REV-098_TASK055_V0_2_0_ALPHA1_REVIEW.md`(초기 상태 `Open`), 지적 번호는 `RV-390`부터. 형식은 [REV-097](REV-097_TASK052_STAGE4_S5_REVIEW.md)과 같게. Pass를 막는 지적(P1·P2·P3)과 막지 않는 「후속 의견」을 나눠 적는다 |

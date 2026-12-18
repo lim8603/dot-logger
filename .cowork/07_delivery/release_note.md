@@ -42,7 +42,7 @@
 #### 핵심 요약
 
 - MS-013 단계 0~4(TASK-048~052)의 출력 구성 선택을 낸다: 파일·네트워크 출력 하나·둘 다, 파일 없는 네트워크 전용 로거, 구독자 복사의 정산·손실 회계, 실행 중 네트워크 전송 스위치와 표시(epoch marker), 코드 + 옵션 파일 구성.
-- 0.1 코드와 호환이 깨지는 변경이 있어 minor(0.2)이고, DB 조합(FR-019b, TASK-054)과 무손실 처리량 공개(NFR-009, TASK-053) 전이라 alpha다(2026-12-18 Human 「버전 하나 내자」).
+- 0.1 코드와 호환이 깨지는 변경이 있어 minor(0.2)이고, DB 조합(FR-019b, TASK-054 — 0.2.0 포함 여부는 설계 게이트 뒤 Human 결정)과 무손실 처리량 공개(NFR-009, TASK-053 — 0.2.0 전 예정) 전이라 alpha다(2026-12-18 Human 「버전 하나 내자」).
 - 형식·프로토콜: 파일 `dot-logger/standard/2` 그대로, 원격 `PROTOCOL_MAJOR` 1 그대로(새 필드·frame은 요청한 구독에만 — v0.1.1과 양방향 호환 시험, EV-165).
 
 #### 릴리즈 범위
@@ -77,13 +77,15 @@
 
 | ID | 내용 | 영향 범위 | 관련 이슈 |
 | --- | --- | --- | --- |
+| S2 | 보안: `Cargo.lock` `serde_json` 1.0.157(RUSTSEC-2026-0649·0650, `6c33e33`). 의존성은 범위라 자체 lock이 있는 사용자는 `cargo update -p serde_json` | `serde_json` 경유 전부 | `6c33e33` / main CI `47851855730` audit |
 | F4 | 기본 `Logger` `remote()` 구독자가 연속 보존이 꽉 차 묶음 일부가 실패할 때 그 뒤 파일에 들어간 기록을 못 받고 Gap도 없던 것 | `remote()` 구독 | TASK-048 S1 / EV-138 |
 
 #### Breaking Changes
 
 - client: `RemoteEvent`·`ClientError` `#[non_exhaustive]`.
-- core routing: `Route.observe`·`RoutingConfig.observer` 필드, `config::Resource::External`.
-- facade: `is_success()` 의미 강화(파일 게시 기한), `budget()` 병합, 시작 오류 순서(이름 먼저), `Missing::Output`·`StartError::Conflict`, `Health` 새 필드·`Degradation::OutputLosing`·`PlanWarning::Unused`, 보고·오류 타입 15개와 `ObserverCounts` `#[non_exhaustive]`. 목록은 `CHANGELOG.md` 세 Changed 절.
+- core routing: `Route.observe`·`RoutingConfig.observer` 필드, `config::Resource::External`. (`QueryBudget`의 `Clone`·`Debug`와 0.2 새 타입 `ObserverCounts`의 `#[non_exhaustive]`는 깨지지 않는 추가라 Breaking이 아니다 — REV-098 RV-393)
+- facade: `is_success()` 의미 강화(파일 게시 기한), `budget()` 병합, 시작 오류 순서(이름 먼저), `Missing::Output`·`StartError::Conflict`·`Undeclared`, `Health` 새 필드·`Degradation::OutputLosing`·`PlanWarning::Unused`, 보고·오류 타입 15개 `#[non_exhaustive]`. 목록은 `CHANGELOG.md` 세 Changed 절.
+- 원격 예약 증가: `RemoteLimits::reservation()` 구독당 송신 몫 `2 × message_bytes` → `5 × message_bytes + 20`. 0.1부터 있던 `remote()` tap·고급 경로 `RemoteHub`에도 적용되어 기본 한도(구독 4 × 32 KiB)에서 +393,296 B — 0.1.1 예약에 딱 맞춘 예산은 `StartError::Budget`이 될 수 있다(REV-095 RV-378, REV-098 RV-394).
 
 #### 알려진 이슈 (Known Issues)
 
@@ -92,12 +94,13 @@
 | K12 | 네트워크 출력 무손실 처리량 미공개(TASK-053) | 중간 | 링·한도를 여유 있게, `Health::network` 감시 |
 | K13 | DB 출력은 기본 `Logger` 출력과 조합 불가(FR-019b, TASK-054) | 낮음 | 고급 경로 `adapters::influxdb` |
 | K14 | 24h·4시간 혼합·장애 주입은 0.1.1 근거(파일 경로)이고 네트워크 출력으로는 다시 하지 않음 | 중간 | 운영 전 자체 확인. 1.0.0 직전 재검증(T8) |
-| K9' | 표시를 요청하지 않은 구독은 여전히 keepalive 없음(표시 구독만 서버 heartbeat) | 중간 | 명령 기한 |
+| K9' | 어떤 구독도 조용한 단절을 감지하지 못한다(keepalive 없음, 0.1.1과 같음). 표시 구독이 받는 서버 유휴 heartbeat는 서버 유휴 lease 유지용이고 단절 감지에 쓰지 않는다 | 중간 | 명령 기한 |
 | K3·K4·K5·K6·K7·K10·K11 | 0.1.1과 같음 | — | 0.1.1 표 |
 
 #### 업그레이드 / 배포 메모
 
-- `tag = "v0.1.1"` → `tag = "v0.2.0-alpha.1"`. 0.1 코드는 Breaking Changes에 따라 고쳐야 할 수 있다(와일드카드 팔, 구조체 리터럴, `is_success()`·`budget()` 의미).
+- `tag = "v0.1.1"` → `tag = "v0.2.0-alpha.1"`. 태그 옆에 `version`을 쓰지 않거나 `"0.2.0-alpha.1"`로 쓴다(`"0.2"`는 사전 릴리즈와 맞지 않음). 0.1 코드는 Breaking Changes에 따라 고쳐야 할 수 있다(와일드카드 팔, 구조체 리터럴, `is_success()`·`budget()` 의미, `remote()` 예약 +393,296 B).
+- 자체 `Cargo.lock`이 있으면 `cargo update -p serde_json`(S2).
 - v0.1.1 client·서버와 섞어 써도 된다(표시 없이 동작, Required만 거절).
 
 ### v0.1.1 — 2026-11-28 (패치 미리보기)

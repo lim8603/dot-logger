@@ -39,55 +39,57 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-390 | P2 | [CHANGELOG.md](../../../CHANGELOG.md#L26-L29), [MS-013 §5.7](../../04_implementation/milestones/MS-013.md#L413), [TASK-054](../../04_implementation/tasks/TASK-054.md#L19-L30) | DB 출력 조합(FR-019b)은 설계 게이트 전 미수락이며 0.2 포함 여부 자체가 Human 미결정인데 "Both are planned before 0.2.0."으로 단정했다 | 처리량 측정·공개(0.2.0 전 예정)와 DB 출력 조합(설계 검토 뒤 결정, 0.2.0 포함 미정)을 구분해 적는다 | — | Open |
-| RV-391 | P2 | [CHANGELOG.md](../../../CHANGELOG.md#L294-L296), [release_note.md](../../07_delivery/release_note.md#L95), [transport.rs](../../../crates/dot-logger-client/src/transport.rs#L1231-L1232) | 표시 구독의 서버 idle heartbeat는 유휴 lease 유지 전용이고 클라이언트 단절 감지가 없는데, 비표시 구독만 keepalive가 없는 것처럼 서술해 오해를 유발한다 | 모든 구독에서 조용한 단절을 감지하는 keepalive는 여전히 없으며, 표시 구독의 heartbeat는 서버 유휴 lease 유지 전용임을 명시한다 | — | Open |
-| RV-392 | P2 | [CHANGELOG.md](../../../CHANGELOG.md#L188-L189) (참고: [#L62-L63](../../../CHANGELOG.md#L62-L63), [#L154-L156](../../../CHANGELOG.md#L154-L156)) | `[0.2.0-alpha.1]`에 S3 당시 Unreleased 문장 "The client reads these frames in TASK-052 S4."가 남아 바로 다음 불릿과 모순된다 | 188줄을 삭제하고, 0.1.1 대비가 아닌 개발 중 상대 문구(`ObservedRecord` "new field"·5번째 자리 제거)와 내부 TASK/MS 기호를 릴리즈 관점으로 정리한다 | — | Open |
-| RV-393 | P3 | [CHANGELOG.md](../../../CHANGELOG.md#L225-L226), [#L260-L261](../../../CHANGELOG.md#L260-L261), [release_note.md](../../07_delivery/release_note.md#L86) | 0.1 코드를 깨지 않는 `query::QueryBudget`의 `Clone`/`Debug` 추가와 0.2 신규 타입 `routing::ObserverCounts`의 `#[non_exhaustive]`가 Breaking Changes에 들어 있다 | `QueryBudget` 트레이트 추가와 `ObserverCounts`의 `#[non_exhaustive]`를 `Added`로 옮기고 `release_note.md` Breaking Changes에서도 뺀다 | — | Open |
-| RV-394 | P3 | [CHANGELOG.md](../../../CHANGELOG.md#L228-L264), [release_note.md](../../07_delivery/release_note.md#L82-L86), [#L98-L101](../../07_delivery/release_note.md#L98-L101) | 0.1 기존 `remote()` tap·`RemoteHub`에도 적용되는 `RemoteLimits::reservation()` +393,296 B 증가가 Breaking/업그레이드 메모에 없고, `StartError::Undeclared`도 `Changed` 나열에서 빠졌다 | 0.1 `remote()`/`RemoteHub` 사용자의 예약 메모리 증가 영향(+393,296 B, 기본 한도)을 `Changed`와 업그레이드 메모에 명시하고 `StartError::Undeclared`를 함께 적는다 | — | Open |
-| RV-395 | P3 | [CHANGELOG.md](../../../CHANGELOG.md#L265-L273), [release_note.md](../../07_delivery/release_note.md#L76-L81), 커밋 `6c33e33` | `v0.1.1..HEAD`에서 `Cargo.lock`의 `serde_json`을 1.0.157로 올려 `RUSTSEC-2026-0649`·`0650`을 해소했으나, v0.1.1(`### Security`/`S1`)과 달리 안내가 누락됐다 | `CHANGELOG.md`에 `### Security` 절과 `release_note.md`에 보안 행을 추가해 자체 `Cargo.lock` 사용자에게 `cargo update -p serde_json`을 안내한다 | — | Open |
+| RV-390 | P2 | [CHANGELOG.md](../../../CHANGELOG.md#L26-L29), [MS-013 §5.7](../../04_implementation/milestones/MS-013.md#L413), [TASK-054](../../04_implementation/tasks/TASK-054.md#L19-L30) | DB 출력 조합(FR-019b)은 설계 게이트 전 미수락이며 0.2 포함 여부 자체가 Human 미결정인데 "Both are planned before 0.2.0."으로 단정했다 | 처리량 측정·공개(0.2.0 전 예정)와 DB 출력 조합(설계 검토 뒤 결정, 0.2.0 포함 미정)을 구분해 적는다 | 수용 | 조치(재확인 대기) |
+| RV-391 | P2 | [CHANGELOG.md](../../../CHANGELOG.md#L294-L296), [release_note.md](../../07_delivery/release_note.md#L95), [transport.rs](../../../crates/dot-logger-client/src/transport.rs#L1231-L1232) | 표시 구독의 서버 idle heartbeat는 유휴 lease 유지 전용이고 클라이언트 단절 감지가 없는데, 비표시 구독만 keepalive가 없는 것처럼 서술해 오해를 유발한다 | 모든 구독에서 조용한 단절을 감지하는 keepalive는 여전히 없으며, 표시 구독의 heartbeat는 서버 유휴 lease 유지 전용임을 명시한다 | 수용 | 조치(재확인 대기) |
+| RV-392 | P2 | [CHANGELOG.md](../../../CHANGELOG.md#L188-L189) (참고: [#L62-L63](../../../CHANGELOG.md#L62-L63), [#L154-L156](../../../CHANGELOG.md#L154-L156)) | `[0.2.0-alpha.1]`에 S3 당시 Unreleased 문장 "The client reads these frames in TASK-052 S4."가 남아 바로 다음 불릿과 모순된다 | 188줄을 삭제하고, 0.1.1 대비가 아닌 개발 중 상대 문구(`ObservedRecord` "new field"·5번째 자리 제거)와 내부 TASK/MS 기호를 릴리즈 관점으로 정리한다 | 수용 | 조치(재확인 대기) |
+| RV-393 | P3 | [CHANGELOG.md](../../../CHANGELOG.md#L225-L226), [#L260-L261](../../../CHANGELOG.md#L260-L261), [release_note.md](../../07_delivery/release_note.md#L86) | 0.1 코드를 깨지 않는 `query::QueryBudget`의 `Clone`/`Debug` 추가와 0.2 신규 타입 `routing::ObserverCounts`의 `#[non_exhaustive]`가 Breaking Changes에 들어 있다 | `QueryBudget` 트레이트 추가와 `ObserverCounts`의 `#[non_exhaustive]`를 `Added`로 옮기고 `release_note.md` Breaking Changes에서도 뺀다 | 수용 | 조치(재확인 대기) |
+| RV-394 | P3 | [CHANGELOG.md](../../../CHANGELOG.md#L228-L264), [release_note.md](../../07_delivery/release_note.md#L82-L86), [#L98-L101](../../07_delivery/release_note.md#L98-L101) | 0.1 기존 `remote()` tap·`RemoteHub`에도 적용되는 `RemoteLimits::reservation()` +393,296 B 증가가 Breaking/업그레이드 메모에 없고, `StartError::Undeclared`도 `Changed` 나열에서 빠졌다 | 0.1 `remote()`/`RemoteHub` 사용자의 예약 메모리 증가 영향(+393,296 B, 기본 한도)을 `Changed`와 업그레이드 메모에 명시하고 `StartError::Undeclared`를 함께 적는다 | 수용 | 조치(재확인 대기) |
+| RV-395 | P3 | [CHANGELOG.md](../../../CHANGELOG.md#L265-L273), [release_note.md](../../07_delivery/release_note.md#L76-L81), 커밋 `6c33e33` | `v0.1.1..HEAD`에서 `Cargo.lock`의 `serde_json`을 1.0.157로 올려 `RUSTSEC-2026-0649`·`0650`을 해소했으나, v0.1.1(`### Security`/`S1`)과 달리 안내가 누락됐다 | `CHANGELOG.md`에 `### Security` 절과 `release_note.md`에 보안 행을 추가해 자체 `Cargo.lock` 사용자에게 `cargo update -p serde_json`을 안내한다 | 수용 | 조치(재확인 대기) |
 
 ### RV-390 — 미수락·미결정인 DB 조합을 "Both are planned before 0.2.0."으로 단정했다
 
 **[리뷰어]** [CHANGELOG.md](../../../CHANGELOG.md#L26-L29)는 범위 밖 두 항목(DB 출력 조합과 네트워크 출력 무손실 처리량 공개)을 적은 직후 **"Both are planned before 0.2.0."** 이라고 단정한다. 그러나 [MS-013 §5.7](../../04_implementation/milestones/MS-013.md#L413)은 "FR-019b는 단계 6까지 미수락"이라고 못 박고 있고, [TASK-054](../../04_implementation/tasks/TASK-054.md#L19-L30)는 설계 게이트만 맡으며 **"0.2에 넣을지, 다음 버전으로 미룰지(H)"** 가 아직 Human 미결정 상태다. 외부 공개 문서에 미승인 약속을 남기지 않도록, 처리량 측정·공개는 0.2.0 전 예정이고 DB 출력 조합은 별도 설계 검토 후 결정(0.2.0 포함 미정)임을 분리해 적는다.
 
-**[처리담당]** —
+**[처리담당]** 수용. CHANGELOG 소개를 「처리량은 0.2.0 전에 공개, DB 조합을 0.2.0에 넣을지는 설계 검토 뒤 결정」으로 나눴다. 릴리즈 노트 핵심 요약도 같은 구분(TASK-054 Human 결정·TASK-053 0.2.0 전 예정)으로 고쳤다.
 
 ### RV-391 — 표시 구독의 유휴 heartbeat를 keepalive 단절 감지로 오독하게 서술했다
 
 **[리뷰어]** [CHANGELOG.md](../../../CHANGELOG.md#L294-L296)은 `"Subscriptions that do not ask for markers still have no keepalive (as in 0.1.1); only the command timeout ends one whose connection stops silently."`로, [release_note.md](../../07_delivery/release_note.md#L95) `K9'`은 `"표시를 요청하지 않은 구독은 여전히 keepalive 없음(표시 구독만 서버 heartbeat)"`로 적었다. 그러나 `crates/` 전체에 HTTP/2·TCP keepalive 설정이 없고, [MS-013 §1.4](../../04_implementation/milestones/MS-013.md#L94)·[§5.6](../../04_implementation/milestones/MS-013.md#L405) 및 [transport.rs](../../../crates/dot-logger-client/src/transport.rs#L1231-L1232)(`// Heartbeats only keep the server's idle lease; nothing to report.`)가 명시하듯 표시 구독의 서버 idle heartbeat는 건강한 연결의 서버 유휴 lease 만료를 막는 용도일 뿐이며, 클라이언트가 heartbeat 부재로 조용한 단절을 감지하지 못한다(클라이언트 `next()`는 표시 구독이든 아니든 heartbeat를 삼키고 `self.timeout` 동안 이벤트가 없으면 스트림을 닫지 않은 채 `TimedOut`만 반환한다). 현재 문장은 표시 구독에는 keepalive 단절 감지가 있다고 오독하게 만들고, [README.md](../../../README.md#L415-L416)(`"A connection that stops silently is not detected by a subscriber (no keepalive yet)."`)와도 어긋난다. 두 문서 모두 **조용한 단절을 감지하는 keepalive는 여전히 없고(명령 기한으로 호출을 끊어 대응), 표시 구독의 서버 heartbeat는 유휴 lease 유지용일 뿐**임을 정확히 적는다.
 
-**[처리담당]** —
+**[처리담당]** 수용. CHANGELOG Known issues를 「어떤 구독도 조용한 단절을 감지하지 못함(keepalive 없음, 0.1.1과 같음), 호출은 기한에 끝남, 표시 구독의 유휴 heartbeat는 서버 유휴 lease 유지용이고 단절 감지에 쓰지 않음」으로, 릴리즈 노트 K9'도 같은 뜻으로 고쳤다. README 문장(`no keepalive yet`)과 맞는다.
 
 ### RV-392 — `CHANGELOG.md`에 S3 당시 Unreleased 미래형 문장과 개발 중 상대 서술이 남아 있다
 
 **[리뷰어]** [CHANGELOG.md](../../../CHANGELOG.md#L188)의 스위치 표시 원격 프로토콜 불릿 끝에 **`"The client reads these frames in TASK-052 S4."`** 가 그대로 남아 있다. 바로 다음 줄([#L189](../../../CHANGELOG.md#L189))이 클라이언트 표시 지원(`Client switch markers`)을 이미 이 릴리즈의 `Added` 기능으로 소개하고 있으므로, 188줄은 이 릴리즈에 클라이언트 지원이 없는 것처럼 보이는 직접적 사실 모순이다. 아울러 같은 `[0.2.0-alpha.1]` `Added` 절에 0.1.1 대비가 아닌 개발 중 Unreleased 잔재도 함께 남아 있다: [#L62-L63](../../../CHANGELOG.md#L62-L63)(v0.1.1에 없던 0.2 신규 타입 `ObservedRecord`를 `"has a new original field"`로 서술), [#L154-L156](../../../CHANGELOG.md#L154-L156)(0.1.1에 없던 네트워크 출력의 S2→S5 5번째 자리 제거 서술), 그리고 `[0.1.0]`·`[0.1.1]` 공개 절에는 없던 내부 기호(`MS-013 stage 1~4`, `TASK-051/052 S*`, `C1`, `K14`). 최소한 모순 문장인 188줄을 제거하고, 위 개발 중 상대 서술과 내부 작업 기호도 0.1.1 대비 공개 릴리즈 관점으로 정리한다.
 
-**[처리담당]** —
+**[처리담당]** 수용. 「The client reads these frames in TASK-052 S4.」를 지웠다. `[0.2.0-alpha.1]` 절의 내부 기호(MS-013 stage·TASK-051/052 S*·C1·K14)를 모두 뺐고(`awk` 범위 grep 0건), 개발 중 상대 서술은 0.1.1 대비로 고쳤다 — `ObservedRecord::original`은 새 필드가 아니라 원본을 싣는다는 설명으로, 5번째 자리 제거 서술은 삭제(「ring reserves exactly those four control slots」만 남김).
 
 ### RV-393 — 0.1 코드를 깨지 않는 항목 2건이 Breaking Changes로 분류됐다
 
 **[리뷰어]** 1) [CHANGELOG.md](../../../CHANGELOG.md#L225-L226)(`Changed (breaking for direct users of the core routing types)`): `query::QueryBudget`에 표준 트레이트 `Clone`과 `Debug`를 추가 구현한 것은 orphan rule상 기존 0.1 코드를 깨지 않는 순수 추가 변경이다. `### Added`로 옮겨야 맞다.
 2) [CHANGELOG.md](../../../CHANGELOG.md#L260-L261)(`Changed (breaking for facade users)`) 및 [release_note.md](../../07_delivery/release_note.md#L86): `routing::ObserverCounts`는 `git show v0.1.1:crates/dot-logger/src/routing/types.rs` 확인 결과 v0.1.1에 존재하지 않았던 0.2 신규 타입이다(TASK-049에서 추가, TASK-050에서 `#[non_exhaustive]` 부여). 0.2 신규 타입의 `#[non_exhaustive]`는 0.1 사용자 코드를 깨지 않으며, core routing 타입이 facade breaking 절에 섞여 있기도 하다. `ObserverCounts`의 `#[non_exhaustive]`는 `Added`의 observer 항목으로 옮기고 `release_note.md` Breaking Changes에서도 뺀다.
 
-**[처리담당]** —
+**[처리담당]** 수용. `QueryBudget`의 `Clone`·`Debug`를 Added로 옮기고 core routing Breaking 절에서 뺐다. `ObserverCounts`의 `#[non_exhaustive]`는 facade Breaking 나열에서 빼고 core copy observer Added 항목에 적었다. 릴리즈 노트 Breaking Changes에서도 빼고, 깨지지 않는 추가라는 한 줄을 남겼다.
 
 ### RV-394 — 기존 0.1 `remote()`/`RemoteHub` 사용자의 예약 메모리 증가(+393,296 B)와 `StartError::Undeclared`가 Breaking·업그레이드 안내에서 빠졌다
 
 **[리뷰어]** [adapters/remote/types.rs](../../../crates/dot-logger/src/adapters/remote/types.rs#L62-L103)에서 `RemoteLimits::reservation()`의 구독당 송신 몫이 `2 * message_bytes` → `5 * message_bytes + 20`으로 늘면서 기본 한도(4구독 × 32 KiB) 기준 예약이 **+393,296 B** 커졌다. 이 함수는 새 `network_output`뿐 아니라 0.1.1부터 있던 `LoggerBuilder::remote()`(legacy tap, [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L1271))와 고급 경로 `RemoteHub`([hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs#L690))에서도 동일하게 호출되므로, v0.1.1에서 `remote()` 또는 `RemoteHub` 메모리를 예약 경계에 맞춰 둔 0.1 사용자는 업그레이드 시 `StartError::InsufficientMemory` / `BudgetError`를 겪을 수 있다(v0.1.1에서는 macOS +64 B 증가도 `release_note.md` Breaking Changes에 별도 명시했다). 현재는 `CHANGELOG.md` `Added`의 스위치 표시 문단([#L180-L186](../../../CHANGELOG.md#L180-L186))에만 묻혀 있어 0.1 `remote()` 사용자가 놓치기 쉽다. 아울러 `StartError::Undeclared`도 `StartError::Conflict`·`Degradation::OutputLosing`·`PlanWarning::Unused`와 달리 [CHANGELOG.md](../../../CHANGELOG.md#L251-L256) `Changed`와 [release_note.md](../../07_delivery/release_note.md#L86)에 빠졌다. 두 문서의 `Changed`/업그레이드 메모에 `remote()`·`RemoteHub` 예약 증가 영향과 `StartError::Undeclared`를 보강한다.
 
-**[처리담당]** —
+**[처리담당]** 수용. facade Breaking 절에 「Remote reservations are larger, also for the 0.1 `remote()` tap and an advanced-path `RemoteHub`」 항목(구독당 송신 몫 두 메시지 → 다섯 메시지 + 20 B, 기본 한도 +393,296 B, 기본 `Logger`는 `StartError::Budget`, external 파티션에 더할 것)을 넣고, `StartError` 새 변형에 `Undeclared`를 더했다. 릴리즈 노트 Breaking Changes·업그레이드 메모에도 같은 내용.
 
 ### RV-395 — `serde_json` 보안 권고(`RUSTSEC-2026-0649`·`0650`) 갱신 안내가 누락됐다
 
 **[리뷰어]** `v0.1.1..1ba22d9` 사이 커밋 `6c33e33`에서 `Cargo.lock`의 `serde_json`을 `1.0.154` → `1.0.157`로 올려 `RUSTSEC-2026-0649`·`RUSTSEC-2026-0650`을 해소했다(그 외 yanked 해소로 `pin-project-lite` 0.2.19 `b052dae`, `serde` 1.0.230 `cccf978`). `Cargo.toml`의 `serde_json = "1.0.154"`는 하한 범위이므로, v0.1.1에서 자체 `Cargo.lock`을 유지한 채 `v0.2.0-alpha.1` 태그로 올리는 소비자는 `cargo update -p serde_json`을 실행하지 않으면 1.0.154가 남을 수 있다. v0.1.1([CHANGELOG.md](../../../CHANGELOG.md#L354-L359) `### Security`, [release_note.md](../../07_delivery/release_note.md#L142) `S1`)과 같은 형식으로 `serde_json 1.0.157` 보안 갱신 안내를 추가한다.
 
-**[처리담당]** —
+**[처리담당]** 수용. CHANGELOG에 `### Security`(`serde_json` 1.0.157, RUSTSEC-2026-0649·0650, `cargo update -p serde_json`)를, 릴리즈 노트 버그 수정 표에 S2 행과 업그레이드 메모 한 줄을 넣었다.
 
 ### 후속 의견 (Pass를 막지 않음)
 
 - **SemVer 사전 릴리즈(`0.2.0-alpha.1`) 사용·후속 승격 주의:** 현재 안내(`git = "...", tag = "v0.2.0-alpha.1"`, `version` 미지정)는 Cargo에서 정상 해석되나, 외부 소비자가 `version = "0.2"` 또는 `"^0.2.0"`을 함께 적으면 SemVer 사전 릴리즈 규칙상 `0.2.0-alpha.1`과 매치하지 않아 실패한다(`version` 생략 또는 `"0.2.0-alpha.1"` 명시 필요). 또한 다음 alpha(`0.2.0-alpha.2`) 승격 시 [Cargo.toml](../../../Cargo.toml#L24)의 `mcap` 의존 `version`과 [vendor/mcap-0.26.0/Cargo.toml](../../../vendor/mcap-0.26.0/Cargo.toml#L9)을 함께 올려야 한다.
 - **`lib.rs` `# Features` 표 누락(범위 밖):** [crates/dot-logger/src/lib.rs](../../../crates/dot-logger/src/lib.rs#L43-L50)의 `# Features` 표에 `config-file` feature가 빠져 있다(`README.md:368`에는 존재). 이번 S1 diff 범위 밖이나 0.2.0 전 함께 보강할 만하다.
 - **참고(공백 검사):** `git diff --check 3c5b4ff..1ba22d9`에서 [verification_evidence.md](../../05_verification/verification_evidence.md#L2898) 끝의 빈 줄 1건이 감지됐다.
+
+**[처리담당] 후속 의견 처리:** ① SemVer — CHANGELOG 설치 블록 아래와 릴리즈 노트 업그레이드 메모에 「태그 옆에 `version`을 쓰지 않거나 `"0.2.0-alpha.1"`로, `"0.2"`는 사전 릴리즈와 맞지 않음」을 넣었다. 다음 alpha 때 `mcap` 의존 버전을 함께 올리는 것은 TASK-055 절차로 남긴다. ② `lib.rs` `# Features` 표에 `config-file` 행을 넣었다(rustdoc `-D warnings` Pass). ③ `verification_evidence.md` 끝 빈 줄을 지웠다(`git diff --check` 0).
 
 ### 독립 실행
 

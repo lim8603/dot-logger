@@ -47,6 +47,7 @@
 //! | `tracing-adapter` | `tracing`/`log` input |
 //! | `compression-zstd` | MCAP zstd support in the dependency (the product writer is uncompressed) |
 //! | `calibrate` | explicit machine calibration and JSON profiles for presets |
+//! | `config-file` | TOML option files for `LoggerConfig` (`toml` parser) |
 //! | `profiling` | network output cost measurement (`profiling`, not covered by SemVer) |
 
 pub mod capture;

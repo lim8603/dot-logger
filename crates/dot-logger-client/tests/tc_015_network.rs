@@ -838,7 +838,17 @@ fn the_switch_gates_a_real_subscriber_and_counts_it() {
     until(&logger, "left", |n| {
         n.recent.first().is_some_and(|r| r.ended)
     });
-    assert_eq!(state(&logger).subscribers, 0);
+    // `ended` and the published count are two reads of the server's state;
+    // wait for the count rather than assume the order.
+    let left = Instant::now();
+    while state(&logger).subscribers != 0 {
+        assert!(
+            left.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            state(&logger)
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
     drop(writer);
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
 }

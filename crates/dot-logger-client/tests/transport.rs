@@ -210,6 +210,8 @@ fn unsafe_endpoint_and_cancelled_connect_are_rejected_without_secret_output() {
 #[test]
 fn handoff_preflight_expiry_and_generation_are_not_consumer_rejections() {
     runtime().block_on(async {
+        // Long enough that the record reaches `next` before it can lapse.
+        let ttl = Duration::from_secs(2);
         for expire in [false, true] {
             let budget = budget();
             let (hub, inbox, addr, stop, server) = start(
@@ -238,7 +240,7 @@ fn handoff_preflight_expiry_and_generation_are_not_consumer_rejections() {
                     ReceiverConfig {
                         records: 1,
                         record_bytes: 8,
-                        ttl: Duration::from_millis(300),
+                        ttl,
                     },
                     &cancel,
                 )
@@ -251,7 +253,9 @@ fn handoff_preflight_expiry_and_generation_are_not_consumer_rejections() {
                 panic!("record")
             };
             if expire {
-                tokio::time::sleep(Duration::from_millis(350)).await;
+                // The lease started at the offer, before this sleep: waiting
+                // past `ttl` is a lower bound that no runner delay can break.
+                tokio::time::sleep(ttl + Duration::from_millis(100)).await;
             } else {
                 stream.discard_generations(2).unwrap();
             }
@@ -295,7 +299,9 @@ fn local_next_timeout_preserves_subscription_but_server_lease_and_cancel_close_i
         .await;
         let cancel = Cancellation::new();
         let mut config = RemoteConfig::new(format!("http://{addr}"));
-        config.timeout = Duration::from_millis(150);
+        // One deadline for connect, subscribe, ACK RPCs and `next`; the two
+        // idle `next` calls below each wait it out, so it stays at 1 s.
+        config.timeout = Duration::from_secs(1);
         let mut client = RemoteClient::connect(config, &cancel).await.unwrap();
         let filter = SubscriptionFilter {
             channel: None,
@@ -310,7 +316,8 @@ fn local_next_timeout_preserves_subscription_but_server_lease_and_cancel_close_i
                 ReceiverConfig {
                     records: 1,
                     record_bytes: 8,
-                    ttl: Duration::from_secs(2),
+                    // Above the two idle waits below plus any runner delay.
+                    ttl: Duration::from_secs(10),
                 },
                 &cancel,
             )
@@ -332,6 +339,7 @@ fn local_next_timeout_preserves_subscription_but_server_lease_and_cancel_close_i
         stream.flush(&cancel).await.unwrap();
         assert_eq!(ack.state(), AckState::Acknowledged);
         drop(stream);
+        subscriptions_settle(&hub, 0).await;
         let mut stream = client
             .subscribe(
                 &budget,
@@ -339,6 +347,9 @@ fn local_next_timeout_preserves_subscription_but_server_lease_and_cancel_close_i
                 ReceiverConfig {
                     records: 1,
                     record_bytes: 8,
+                    // The server's lease (100 ms) must lapse before the local
+                    // wait (1 s): the first `next` then reports the server's
+                    // TimedOut and closes, the second sees the end.
                     ttl: Duration::from_millis(100),
                 },
                 &cancel,
@@ -351,6 +362,7 @@ fn local_next_timeout_preserves_subscription_but_server_lease_and_cancel_close_i
         ));
         assert!(stream.next(&cancel).await.unwrap().is_none());
         drop(stream);
+        subscriptions_settle(&hub, 0).await;
         let mut stream = client
             .subscribe(
                 &budget,
@@ -444,6 +456,10 @@ fn next_timeout_during_partial_tcp_frame_retains_decoder_and_record() {
         let proxy_addr = listener.local_addr().unwrap();
         let pause = Arc::new(AtomicBool::new(false));
         let pause_copy = pause.clone();
+        // The proxy holds the rest of the frame until the test releases it,
+        // so the local timeout cannot race a timed delay.
+        let release = Arc::new(tokio::sync::Notify::new());
+        let release_copy = release.clone();
         let (upload_tx, upload_rx) = tokio::sync::oneshot::channel();
         let proxy = tokio::spawn(async move {
             let (downstream, _) = listener.accept().await.unwrap();
@@ -464,7 +480,7 @@ fn next_timeout_during_partial_tcp_frame_retains_decoder_and_record() {
                 }
                 if pause_copy.swap(false, Ordering::AcqRel) {
                     down_write.write_all(&bytes[..1]).await.unwrap();
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    release_copy.notified().await;
                     down_write.write_all(&bytes[1..n]).await.unwrap();
                 } else {
                     down_write.write_all(&bytes[..n]).await.unwrap();
@@ -473,7 +489,7 @@ fn next_timeout_during_partial_tcp_frame_retains_decoder_and_record() {
         });
         let cancel = Cancellation::new();
         let mut config = RemoteConfig::new(format!("http://{proxy_addr}"));
-        config.timeout = Duration::from_millis(150);
+        config.timeout = Duration::from_secs(1);
         let mut client = RemoteClient::connect(config, &cancel).await.unwrap();
         let upload = upload_rx.await.unwrap();
         let mut stream = client
@@ -488,7 +504,7 @@ fn next_timeout_during_partial_tcp_frame_retains_decoder_and_record() {
                 ReceiverConfig {
                     records: 1,
                     record_bytes: 8192,
-                    ttl: Duration::from_secs(2),
+                    ttl: Duration::from_secs(10),
                 },
                 &cancel,
             )
@@ -505,6 +521,7 @@ fn next_timeout_during_partial_tcp_frame_retains_decoder_and_record() {
             stream.next(&cancel).await,
             Err(ClientError::Remote(RemoteError::TimedOut))
         ));
+        release.notify_one();
         let RemoteEvent::Record(ready) = stream.next(&cancel).await.unwrap().unwrap() else {
             panic!("record")
         };
@@ -545,6 +562,23 @@ async fn start(
         let _ = rx.await;
     }));
     (hub, inbox, address, tx, task)
+}
+/// Wait until the server holds exactly `want` subscriptions, then list their
+/// ids. A client-side close or drop reaches the server asynchronously, so a
+/// count read straight after it is not decided yet; the bound is far above any
+/// runner delay and ends at once on the normal path.
+async fn subscriptions_settle(hub: &RemoteHub, want: usize) -> [u64; 2] {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let mut ids = [0; 2];
+            if hub.subscriptions(&mut ids) == want {
+                return ids;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the server never held {want} subscription(s)"))
 }
 async fn command(inbox: &mut CommandInbox) -> dot_logger::adapters::remote::Command {
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -932,6 +966,9 @@ fn gap_consumer_rejection_and_cancel_after_handoff_never_claim_ack_success() {
         .await
         .unwrap();
         assert_eq!(first.state(), AckState::Unknown);
+        // The ACK turned Unknown when the server saw the close; the registry
+        // may still list the dropped stream for a moment.
+        subscriptions_settle(&hub, 0).await;
         let mut stream = client
             .subscribe(
                 &budget,
@@ -1064,6 +1101,9 @@ fn config_conflict_busy_restart_and_status_report_keep_their_meaning() {
 #[test]
 fn an_expired_record_ends_the_waiting_stream_at_once() {
     runtime().block_on(async {
+        // First offer at 0, second at ttl/2, third at 1.1 * ttl (the first
+        // lapsed 0.1 * ttl ago), the second's own timer at 1.5 * ttl.
+        let ttl = Duration::from_secs(3);
         let budget = budget();
         let (hub, _inbox, addr, _stop, _server) = start(
             ServerConfig {
@@ -1091,7 +1131,7 @@ fn an_expired_record_ends_the_waiting_stream_at_once() {
                 ReceiverConfig {
                     records: 2,
                     record_bytes: 8,
-                    ttl: Duration::from_millis(400),
+                    ttl,
                 },
                 &cancel,
             )
@@ -1101,22 +1141,30 @@ fn an_expired_record_ends_the_waiting_stream_at_once() {
         assert_eq!(hub.subscriptions(&mut ids), 1);
         let _first = hub.offer(ids[0], record(1, 1), &[1], false, 1).unwrap();
         assert!(stream.next(&cancel).await.unwrap().is_some());
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The second offer must come before the first record lapses.
+        tokio::time::sleep(ttl / 2).await;
+        let before_second = std::time::Instant::now();
         let _second = hub.offer(ids[0], record(2, 1), &[2], false, 1).unwrap();
         assert!(stream.next(&cancel).await.unwrap().is_some());
         let waiting = tokio::spawn(async move { stream.next(&cancel).await.map(|_| ()) });
-        // The first record expired at 400 ms; the next offer (at ~450 ms)
-        // notices it. The second record's own timer would fire at ~700 ms.
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        let noticed = std::time::Instant::now();
+        // The first record lapses at `ttl`; the third offer (after this
+        // sleep, so past it) notices that. The second record's own timer
+        // fires only at `before_second + ttl`, 0.4 * ttl later still.
+        tokio::time::sleep(ttl * 6 / 10).await;
         let _ = hub.offer(ids[0], record(3, 1), &[3], false, 1);
         let end = waiting.await.unwrap();
-        let woke = noticed.elapsed();
+        let woke_at = std::time::Instant::now();
         assert!(
             matches!(end, Err(ClientError::Remote(RemoteError::Gone))),
             "expected Gone, got {end:?}"
         );
-        assert!(woke < Duration::from_millis(120), "woke after {woke:?}");
+        // Decided by order, not by a runner-speed bound: the wake came before
+        // the second record's own timer could have fired.
+        assert!(
+            woke_at < before_second + ttl,
+            "woke {:?} after the second record's own timer was due",
+            woke_at.saturating_duration_since(before_second + ttl)
+        );
     });
 }
 
@@ -1256,6 +1304,9 @@ fn a_closed_connection_with_queued_acks_reports_unknown_not_disconnected() {
             stream.acknowledged()
         );
         drop(stream);
+        // The server learns of the close asynchronously: wait for it before
+        // counting the second connection's subscription.
+        subscriptions_settle(&hub, 0).await;
         // handoff: the second record arrives, then the connection closes.
         let (mut client, mut stream) = subscribe().await;
         let mut ids = [0; 2];

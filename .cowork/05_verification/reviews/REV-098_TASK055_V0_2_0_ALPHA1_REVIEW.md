@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-18 / Antigravity (독립 리뷰 전용 세션 `2a4e063e`) |
 | 대상 | [요청서](REV-098_REQUEST.md), 브랜치 `task-055-v0.2.0-alpha.1`의 `3c5b4ff..1ba22d9`, [TASK-055](../../04_implementation/tasks/TASK-055.md) S1, [CHANGELOG.md](../../../CHANGELOG.md) `[0.2.0-alpha.1]`, [README.md](../../../README.md), [release_note.md](../../07_delivery/release_note.md), [MS-010](../../04_implementation/milestones/MS-010.md) 1b 행, `Cargo.toml`·`vendor/mcap-0.26.0/Cargo.toml`·`Cargo.lock`, [EV-166](../verification_evidence.md#ev-166) |
 | 종합 판정 | 최초 **Conditional** (P1 0건, P2 3건, P3 3건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
-| 상태 | **Resolved**(2026-12-18) — RV-390~395 조치 확인(1차 재확인 Pass, `6f55e83`), main 반영·main CI 확인 대기 |
+| 상태 | **Closed**(2026-12-18) — RV-390~395 조치 확인(1차 재확인 Pass, `6f55e83`), main 반영(`5c63d2c`)·main CI `50302642968` 19/19로 위임 수락 |
 
 ## 1. 요약정리
 

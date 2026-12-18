@@ -70,6 +70,7 @@
 | TASK-053 | MS-013 단계 5: 무손실 최대 처리량 측정·공개, H6 확정 | MS-013 | INT-001 | US-001·004 | AI | Planned | 2026-11-28 | S1 — TASK-052 뒤. NFR-009, 실행 1~2 h 사전 알림 | TASK-052 | [상세](tasks/TASK-053.md) | 3~4+실행 |
 | TASK-054 | MS-013 단계 6: DB 출력 설계 게이트 | MS-013 | INT-001 | US-002·003 | AI | Planned | 2026-11-28 | S1 — TASK-050 뒤(기본 TASK-053 뒤). FR-019b 범위 Human 결정, 구현 Task는 게이트 뒤 | TASK-050·TASK-044 결정 | [상세](tasks/TASK-054.md) | 1~2(설계) |
 | TASK-055 | v0.2.0-alpha.1 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | In Progress | 2026-12-18 | S1 공개 문서·버전 → REV-098 → main CI → 태그(Human 확인) | TASK-052 | [상세](tasks/TASK-055.md) | 0.5 |
+| TASK-056 | 시험의 실제 시간 가정 정리 | MS-013 | INT-001 | — | AI | In Progress | 2026-12-18 | S0 분류 Done → S1 상한 넓히기·통합 시험 → S2 훅·정지 시계 → S3 REV-097 Gap·Disconnect 행 | TASK-052 | [상세](tasks/TASK-056.md) | 2~3 |
 
 2026-10-30 Human 「승인, TASK-008 진행하자.」: TASK-007 최신 구현 승인·REV-008 Closed, native 이월 상태로 TASK-008 착수.
 

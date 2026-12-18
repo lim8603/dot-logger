@@ -964,11 +964,10 @@ fn stalled_callers_do_not_delay_the_next_caller() {
 
 /// Delay does not build up: calls one after another from one thread each
 /// measure their own deadline and wait on their own cell, so the last calls
-/// take as long as the first. The test asserts what is a count: all 400 calls
-/// are `Ok` on a 5 s deadline each and none is late. The distribution
-/// (first and last medians) is printed, not compared: a ratio of medians
-/// measures the runner, and performance belongs to TASK-053. Run with
-/// `--nocapture` to see it.
+/// take as long as the first: the last 100 calls' median stays within a wide
+/// margin of the first 100's (`* 4 + 50 ms`, see the assertion), all 400
+/// calls are `Ok` on a 5 s deadline each and none is late. Run with
+/// `--nocapture` to see the distribution.
 #[test]
 fn sequential_calls_do_not_build_up_delay() {
     const CALLS: usize = 400;
@@ -1003,11 +1002,20 @@ fn sequential_calls_do_not_build_up_delay() {
         at(&first, 50),
         at(&last, 50),
     );
-    // Every call took its own deadline from its own start (a deadline kept
-    // from an earlier call would be past: `Timeout`, asserted above) and none
-    // overran it. How the time per call grows with the call number is a
-    // performance reading (TASK-053), not a count this test can fix on a
-    // shared runner, so the medians above are printed, not compared.
+    // Delay must not build up with the call number. The margin is wide on
+    // purpose: a call takes about one recheck (1 ms) on an idle machine, and
+    // a loaded runner moves a median by milliseconds, so `* 4 + 50 ms` is far
+    // above runner noise. A real build-up of g per call makes the last median
+    // about 300 g above the first; the check fails once that exceeds
+    // `3 * first + 50 ms`, i.e. for g of roughly 0.3 ms per call and up (a
+    // mutation adding 1 ms per call fails it). Smaller drifts are TASK-053's
+    // to measure.
+    assert!(
+        at(&last, 50) <= at(&first, 50) * 4 + Duration::from_millis(50),
+        "built up: first p50 {:?}, last p50 {:?}",
+        at(&first, 50),
+        at(&last, 50)
+    );
     assert_eq!(late, 0, "a 5 s deadline was never overrun");
 }
 

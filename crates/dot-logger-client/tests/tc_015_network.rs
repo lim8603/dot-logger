@@ -445,16 +445,15 @@ fn a_subscriber_that_goes_away_ends_its_copies_as_cut_or_unacked() {
 }
 
 /// K11: the host wakes the network thread after a turn that copied. A record
-/// logged while the thread is parked is taken well before its one-second
-/// fallback wait would end.
+/// logged while the thread is parked is taken and counted.
 ///
-/// No public wake count exists (the `profiling` counters are process-wide and
-/// need a feature), so the elapsed time stays the evidence. A first record
-/// makes the thread copy and park, so every round starts from a park that
-/// began before its sleep. The round's whole elapsed time, sleep included, must
-/// stay under 900 ms: without a wake the record is taken only when the 1 s
-/// fallback ends, which is at least 1 s after the park began, whatever a slow
-/// runner does to the sleep. `waited` (send to taken) is bounded inside that.
+/// The wake itself is proven by what happened, not by time, in the crate's
+/// `logger/tests.rs` test
+/// `a_copied_record_wakes_the_network_thread_without_its_fallback_wait` (the
+/// fallback wait is made endless there, so only a wake can deliver). This
+/// test keeps the end-to-end round trip through the public API and bounds it
+/// only for survival: each round's record must be taken, the whole test well
+/// inside 10 s per round; how fast the wake was is not asserted.
 #[test]
 fn the_network_thread_wakes_on_a_copy_not_on_its_fallback_wait() {
     let temp = Temp::new();
@@ -476,11 +475,11 @@ fn the_network_thread_wakes_on_a_copy_not_on_its_fallback_wait() {
         let waited = begun.elapsed();
         let total = round_begun.elapsed();
         assert!(
-            total < Duration::from_millis(900),
-            "round {round}: {total:?} from the sleep start (the fallback ends at 1 s)"
+            total < Duration::from_secs(10),
+            "round {round}: {total:?} from the sleep start"
         );
         assert!(
-            waited < Duration::from_millis(700),
+            waited < Duration::from_secs(10),
             "round {round}: {waited:?}"
         );
     }

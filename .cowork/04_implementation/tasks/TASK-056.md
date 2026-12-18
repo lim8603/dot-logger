@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress(2026-12-18 착수) |
 | 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | S2(크레이트 안 훅·정지 시계 + `network_wakes` 시험·`f15`·`f32` 경합 지연) |
+| 다음 액션 | S2 독립 리뷰 [REV-100](../../05_verification/reviews/REV-100_REQUEST.md) → 브랜치 CI → push → S3 |
 | 의존 | TASK-052 |
 | 예상 소요 | 2~3 인일 |
 
@@ -57,7 +57,7 @@
 |---|---|---|---|
 | S0 | 분류 | 위 표, 처리 원칙 | Done(2026-12-18) |
 | S1 | (가)·(다) | 위 표의 (가)·(다) 시험 수정, CI 이력 시험 대조. 확인: 두 Rust 전체 시험 + 느린 러너 흉내(CPU 1개 + 부하, 참고용) | **Done**(2026-12-19 — REV-099 Closed, 브랜치 CI `50312724736`(`c9129be`) 19/19, [EV-167](../../05_verification/verification_evidence.md#ev-167), main 반영) |
-| S2 | (나) | 크레이트 안 훅·정지 시계 시험. 돌연변이로 판정 경로 검출력 유지 확인 | Planned |
+| S2 | (나) | 크레이트 안 훅·정지 시계 시험. 돌연변이로 판정 경로 검출력 유지 확인 | 구현 Done(2026-12-19, 브랜치 `task-056-s2`) — 리뷰 대기 |
 | S3 | REV-097 후속 | Gap·`Disconnect` wire 호환 행(구독 큐를 결정적으로 넘침) | Planned |
 
 단계마다 독립 리뷰 → 지적 처리·재확인 → 브랜치 CI(Windows 포함) 초록 → push(2026-12-03 Human push 규칙).
@@ -71,6 +71,18 @@
 - **남은 것(S2):** client `transport.rs` `a_closed_connection_with_queued_acks…`(1262줄 — 닫은 직후 서버 구독 수 단정, main CI `50324450697` Ubuntu 1.96 실패. S1 대조에서 「시간 가정 없음」으로 잘못 판정 — 같은 패턴 「닫은 직후 서버 계수 단정」을 전수로 센다), `network_wakes` 크레이트 안 시험, `f15` Linux `< 10 s` 대체, 경합에서 200 s 넘게 걸린 `f32` 원인.
 - **이전에 적은 남은 것:** 깨우기 시험은 공개 깨우기 계수가 없어 시간 증거(대체 대기 쪽 여유 약 150 ms). f17의 sync 지연 보장은 주입 시계가 필요.
 - **검증(팀장 직접, 22:48 KST):** fmt·Clippy(`--all-features -D warnings`) 0, 워크스페이스 `--all-features` 1.96.0·1.85.0 각 1029 Pass·0 실패·5 ignored.
+
+## S2 결과 (2026-12-19, 구현 서브 에이전트 Sonnet 3개 묶음 → 팀장 검수)
+
+묶음마다 따로 작업 트리·빌드 폴더를 쓰고 팀장이 diff를 읽어 받아들인 뒤 브랜치 `task-056-s2`에 모았다(`8efb491` 위 4커밋). 제품 파일 변경은 `cfg(test)` 훅뿐(`logger/health.rs`·`remote.rs`·`switch.rs`, 시험 아닌 빌드 경로 0). 판정을 바꾼 곳마다 돌연변이로 검출을 확인했다.
+
+- **A — host가 짧은 기한 안에 commit에 닿아야 함(`switch_tests.rs`·`logger/tests.rs`):** 기한을 크게(30 s) 잡고 host가 멈춘 지점을 `wait_paused`로 확인한 뒤 시험이 기한 도래를 만든다(호출자 시계 앞당김 `ahead`·칸 기한 `lapse`). `a_committed_command…`는 350 ms 상한을 지우고 `elapsed >= GRACE` 하한만. `a_late_ok_is_counted`는 sleep 대신 새 훅 `hold_wake`(호출자의 재확인 뒤 깨어남을 시험이 붙잡음)로, 쓰는 곳이 없어진 `oversleep` 훅은 지웠다. `World::set` 반환 상한은 매달림만 보는 5 s, 늦은 반환은 `late_returns` 계수로. `late_wakeups…`는 초과 크기 상한(MARGIN 20 ms) 대신 `jumps <= 51` 계수. `sequential_calls…`는 p50 비교를 `last <= first × 4 + 50 ms`로 넓힘(호출당 +1 ms 누적 돌연변이 검출, 호출당 0.3 ms 미만 누적은 TASK-053 몫). 돌연변이: 첫 작업 8건 중 7건 검출, 못 잡은 1건(`sequential_calls…` — p50 비교를 뺀 판)은 판정을 넓혀 되살린 뒤 검출.
+- **A — 네트워크 깨우기:** 크레이트 안 새 시험 `a_copied_record_wakes_the_network_thread_without_its_fallback_wait` — 새 훅 `network_no_fallback`이 대체 대기를 3600 s로 만들어 깨우기 없이는 기록이 안 집힌다(`network.wake()` 제거 돌연변이 검출). 그래서 통합 시험 `tc_015_network.rs` 깨우기 시험의 700·900 ms 상한은 `< 10 s` 생존 상한으로 바꿨다. 관찰: 기존 `a_switch_marker_reaches_a_marker_stream_in_its_place`의 `network_wakes` 대기는 계수만 보고 실제 깨움은 보지 않는다(같은 돌연변이 통과).
+- **B — client(`dot-logger-client/tests/transport.rs`, 통합 시험):** 실제 loopback 소켓이라 정지 시계를 쓸 수 없어 신호·순서·서버 상태 대기로. 211 ttl 2 s(하한 대기), 284 연결 timeout 1 s·ttl 10 s(서버 임대 100 ms 대 local 1 s), 426 프록시 250 ms 지연 → `Notify`로 시험이 프레임을 풂, 1065 「깨어남 < 120 ms」 → 「두 번째 기록의 자체 타이머 전에 깨어남」(순서), 1262 `a_closed_connection_with_queued_acks…`는 서버 구독 수가 0이 될 때까지 기다린 뒤 센다(`subscriptions_settle`, 상한 30 s). **전수(닫은 직후 서버 계수 단정):** 같은 패턴 `transport.rs:948`(gap 시험)·`tc_015_network.rs:841`도 고침, `tests/network-heap`은 이미 재시도 루프, 범위 밖 `examples/support/tail/scenario.rs:288`(첫 스트림 끝 직후 구독 수 1 단정, 위험 낮음)은 남김. 1262의 원래 경합은 로컬 재현 못 함(CI 로그 기준). `transport.rs` 시험 시간 약 1 s → 3.3 s.
+- **C — 원격 서버 쪽:** `ledger_tests.rs` 임대 시험은 주입 시각 `next_at`으로(sleep 없음, 임대 5 s — hub 상한 10 s). `marker_wire_tests.rs` heartbeat는 hub가 `std::time::Instant`, 서버 타이머가 tokio라 정지 시계로 못 몰아(제품 시계 변경 필요) (가)로 — heartbeat 넷이 age보다 오래 걸렸다는 하한 추가, 청크 앞 heartbeat 하나 더 허용. heartbeat 판정 자체는 `ledger_tests`가 주입 시각으로 본다.
+- **C — `f15`(`tc_013_preset.rs`):** 옛 버그는 배치(256)가 writer 칸(16)보다 커서 칸이 찰 때마다 `batch_wait`를 다 기다린 것. 공개 계수가 없어 새 시험 `f15_a_writer_with_few_slots_does_not_wait_a_batch_wait_per_slot_full`이 `batch_wait`를 5 s로 키워 차이를 벌린다(옛 동작 ≥ 45 s, 지금 약 0.03 s, 상한 20 s). 타이머 해상도와 무관해져 Linux 전용 조건을 지웠다(Windows·macOS는 브랜치 CI로 확인). 원래 시험은 `plan()` 단정만 남김.
+- **C — `f32`:** 시간 가정 없음. 경합 지연은 CPU 기아(CPU 1개 + 부하 31~34 s, 평소 4.2 s — 15만 기록을 64칸씩 넘기며 스케줄 지연). 고치지 않았다. 공용 `budget()` writer 칸 4096이면 8~9 s로 줄지만 이벤트 시험 전체가 바뀌어 S2에 넣지 않음.
+- **느린 러너 흉내(참고):** 묶음별 `taskset` + `stress-ng --cpu 4`에서 바꾼 시험 5회 반복 모두 통과.
 
 ## Human 확인 필요 사항
 

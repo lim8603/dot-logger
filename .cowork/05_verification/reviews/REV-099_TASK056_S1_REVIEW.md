@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-18 / Antigravity (독립 리뷰 전용 세션 `2a4e063e`) |
 | 대상 | [요청서](REV-099_REQUEST.md), 브랜치 `task-056-s0`의 `b45a54f..e12df27`, [TASK-056](../../04_implementation/tasks/TASK-056.md) S0·S1, 시험 코드 9개 파일(`logger/tests.rs`, `adapters/remote/tests.rs`, `tc_013_facade.rs`, `tc_012_performance.rs`, `tc_008_influxdb.rs`, `tc_008_influx_query.rs`, `tc_015_network.rs`, `cli.rs`, `check_host.rs`) |
-| 종합 판정 | 최초 **Conditional** (P1 0건, P2 4건, P3 2건) |
-| 상태 | **Open** |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 4건, P3 2건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved**(2026-12-18) — RV-396~401 조치 확인(1차 재확인 Pass, `58efcd1`), 브랜치 CI 확인 대기 |
 
 ## 1. 요약정리
 
@@ -43,12 +43,12 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-396 | P2 | [tc_013_facade.rs](../../../crates/dot-logger/tests/tc_013_facade.rs#L401-L412) (동종: [#L1408-L1418](../../../crates/dot-logger/tests/tc_013_facade.rs#L1408-L1418)) | `f9`의 `progressed(&resumed)`가 `health()` 뒤와 `health_until` 반환 뒤 `idle.elapsed()`를 다시 읽어, 선점 시 실패해야 할 옛 스냅샷이 거짓 통과(false positive)할 수 있다 | `at = idle.elapsed()`를 `logger.health()` **직전**에 재어 `(health, at)` 쌍으로 한 번 판정하고 그 결과(`bool`)를 단정한다(`wait_written`도 동일 정리) | 수용 | 조치(재확인 대기) |
-| RV-397 | P3 | [tc_013_facade.rs](../../../crates/dot-logger/tests/tc_013_facade.rs#L649-L676) | `f17`에서 `stalest <= 1.2 s`를 지우면서 `latest_sync > 500 ms`만 남아, 501 ms에 sync 1회만 완료된 뒤 남은 부하 구간 내내 기아/정지해도 통과한다 | 디스크 속도에 의존하지 않는 진행 단정으로 보강한다(예: `> 500 ms` 첫 완료 이후 `latest_sync`가 그 완료 시각보다 뒤로 한 번 더 전진함을 20 s 상한 안에서 확인) | 수용 | 조치(재확인 대기) |
-| RV-398 | P2 | [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L454-L473), [logger/remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L353) | 깨우기 시험이 `sleep(150 ms)` 뒤 `waited < 700 ms`를 단정해 1 s `NETWORK_IDLE` 대비 여유가 150 ms뿐이며, Round 1은 `start()` 직후 park이 이미 시작돼 wake가 망가져도 통과할 수 있다 | Round 1 전 동기화 기록 1회 전송으로 park 기준점을 맞추고, `sleep` 시작부터 완료까지의 총 경과가 `NETWORK_IDLE` 미만(예: `< 900 ms`)이도록 검증하거나, 복사 wake의 결정적 검출을 `logger/tests.rs` `network_wakes` 훅으로 이관한다 | 수용 | 조치(재확인 대기) |
-| RV-399 | P2 | [tests/network-heap/src/tests.rs](../../../tests/network-heap/src/tests.rs#L174), [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L145), [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L201) | `next()` 외부 drop 되돌림은 옳으나, 짧은 `next()`를 안 쓰는 `tests/network-heap`(1,004회 연결, 500 ms)과 `tc_015_network` 비폴링 구독(200 ms), 그리고 `facade_remote.rs:201` `elapsed < 4 s`(vs `STOP_GRACE` 2 s)가 S1에서 빠졌다 | `tests/network-heap`은 `timeout = 5 s`로 즉시 상향, `tc_015_network`는 폴링 없는 구독용 `5 s` 도우미 분리, `facade_remote.rs:201`은 `shutdown(30 s)`·`< 10 s`로 정리한다 | 수용 | 조치(재확인 대기) |
-| RV-400 | P2 | [tc_008_influxdb.rs](../../../crates/dot-logger/tests/tc_008_influxdb.rs#L372-L426), [tc_008_influx_query.rs](../../../crates/dot-logger/tests/tc_008_influx_query.rs#L86-L98), [#L320-L358](../../../crates/dot-logger/tests/tc_008_influx_query.rs#L320-L358) | peer 지연만 1.5 s로 늘렸으나 `tc_008_influxdb` `cancellation == true` 케이스도 `request_timeout = 100 ms`라 느린 러너에서 취소 전 타임아웃 경합이 나고, `tc_008_influx_query`도 `ttl = 50 ms`/`request_timeout = 100 ms`와 `server_action` `accept` 4 s·`read_timeout` 1 s가 그대로 남았다 | `cancellation == true`는 넉넉한 `request_timeout`(예: 5 s)으로 분리하고, timeout/ttl 케이스도 첫 요청·부분 응답 수신이 여유 있게 끝나도록 기한(예: 300~500 ms)과 peer 지연(예: 2 s)을 함께 맞추며 `server_action`도 10 s/5 s로 올린다 | 수용 | 조치(재확인 대기) |
-| RV-401 | P3 | [cli.rs](../../../crates/dot-logger-cli/tests/cli.rs#L1056-L1061) | `cli_tail_acks_only_after_successful_stdout_handoff`에서 `max_age`(10 s)·`--age-ms`(5 s)·`--timeout-ms`(10 s)·폴링(10 s)을 올렸으나 같은 `RemoteLimits`의 `request_timeout: 2 s`만 남았다 | 같은 테스트의 `request_timeout`도 10 s로 맞춘다 | 수용 | 조치(재확인 대기) |
+| RV-396 | P2 | [tc_013_facade.rs](../../../crates/dot-logger/tests/tc_013_facade.rs#L401-L412) (동종: [#L1408-L1418](../../../crates/dot-logger/tests/tc_013_facade.rs#L1408-L1418)) | `f9`의 `progressed(&resumed)`가 `health()` 뒤와 `health_until` 반환 뒤 `idle.elapsed()`를 다시 읽어, 선점 시 실패해야 할 옛 스냅샷이 거짓 통과(false positive)할 수 있다 | `at = idle.elapsed()`를 `logger.health()` **직전**에 재어 `(health, at)` 쌍으로 한 번 판정하고 그 결과(`bool`)를 단정한다(`wait_written`도 동일 정리) | 수용 — 조치 확인 (§5) | Resolved |
+| RV-397 | P3 | [tc_013_facade.rs](../../../crates/dot-logger/tests/tc_013_facade.rs#L649-L676) | `f17`에서 `stalest <= 1.2 s`를 지우면서 `latest_sync > 500 ms`만 남아, 501 ms에 sync 1회만 완료된 뒤 남은 부하 구간 내내 기아/정지해도 통과한다 | 디스크 속도에 의존하지 않는 진행 단정으로 보강한다(예: `> 500 ms` 첫 완료 이후 `latest_sync`가 그 완료 시각보다 뒤로 한 번 더 전진함을 20 s 상한 안에서 확인) | 수용 — 조치 확인 (§5) | Resolved |
+| RV-398 | P2 | [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L454-L473), [logger/remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L353) | 깨우기 시험이 `sleep(150 ms)` 뒤 `waited < 700 ms`를 단정해 1 s `NETWORK_IDLE` 대비 여유가 150 ms뿐이며, Round 1은 `start()` 직후 park이 이미 시작돼 wake가 망가져도 통과할 수 있다 | Round 1 전 동기화 기록 1회 전송으로 park 기준점을 맞추고, `sleep` 시작부터 완료까지의 총 경과가 `NETWORK_IDLE` 미만(예: `< 900 ms`)이도록 검증하거나, 복사 wake의 결정적 검출을 `logger/tests.rs` `network_wakes` 훅으로 이관한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-399 | P2 | [tests/network-heap/src/tests.rs](../../../tests/network-heap/src/tests.rs#L174), [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L145), [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L201) | `next()` 외부 drop 되돌림은 옳으나, 짧은 `next()`를 안 쓰는 `tests/network-heap`(1,004회 연결, 500 ms)과 `tc_015_network` 비폴링 구독(200 ms), 그리고 `facade_remote.rs:201` `elapsed < 4 s`(vs `STOP_GRACE` 2 s)가 S1에서 빠졌다 | `tests/network-heap`은 `timeout = 5 s`로 즉시 상향, `tc_015_network`는 폴링 없는 구독용 `5 s` 도우미 분리, `facade_remote.rs:201`은 `shutdown(30 s)`·`< 10 s`로 정리한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-400 | P2 | [tc_008_influxdb.rs](../../../crates/dot-logger/tests/tc_008_influxdb.rs#L372-L426), [tc_008_influx_query.rs](../../../crates/dot-logger/tests/tc_008_influx_query.rs#L86-L98), [#L320-L358](../../../crates/dot-logger/tests/tc_008_influx_query.rs#L320-L358) | peer 지연만 1.5 s로 늘렸으나 `tc_008_influxdb` `cancellation == true` 케이스도 `request_timeout = 100 ms`라 느린 러너에서 취소 전 타임아웃 경합이 나고, `tc_008_influx_query`도 `ttl = 50 ms`/`request_timeout = 100 ms`와 `server_action` `accept` 4 s·`read_timeout` 1 s가 그대로 남았다 | `cancellation == true`는 넉넉한 `request_timeout`(예: 5 s)으로 분리하고, timeout/ttl 케이스도 첫 요청·부분 응답 수신이 여유 있게 끝나도록 기한(예: 300~500 ms)과 peer 지연(예: 2 s)을 함께 맞추며 `server_action`도 10 s/5 s로 올린다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-401 | P3 | [cli.rs](../../../crates/dot-logger-cli/tests/cli.rs#L1056-L1061) | `cli_tail_acks_only_after_successful_stdout_handoff`에서 `max_age`(10 s)·`--age-ms`(5 s)·`--timeout-ms`(10 s)·폴링(10 s)을 올렸으나 같은 `RemoteLimits`의 `request_timeout: 2 s`만 남았다 | 같은 테스트의 `request_timeout`도 10 s로 맞춘다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-396 — `f9`의 `progressed(&resumed)`가 `idle.elapsed()`를 뒤늦게 재평가해 거짓 통과(false positive)할 수 있다
 
@@ -119,3 +119,30 @@ Round 1 전에 동기화 기록 1회를 보내 park 기준점을 맞추고, `sle
   - `cargo +1.96.0 test --locked -p dot-logger-cli --test check_host -- remote_deadline` → 1/1 Pass (3.03 s).
   - `cargo +1.96.0 test --locked -p dot-logger-cli --test cli -- cli_tail_acks_only_after_successful_stdout_handoff remote_tail_reports_overflow_gaps_or_disconnects remote_tail_failure_reports_confirmed_acknowledgements` → 3/3 Pass (3.01 s).
 - **미실행/미확인:** Rust 1.85.0(MSRV) 개별 재실행, 워크스페이스 전체 1,029건·1 CPU 부하(stress-ng)·Windows·macOS CI·Miri(브랜치 CI 및 조치 후 확인 예정).
+
+## 5. 1차 재확인 (2026-12-18)
+
+대상 `2ecb196..58efcd1`(조치 커밋 `58efcd1`). **Pass — 신규·잔여 P1 0건, P2 0건, P3 0건.** RV-396~401 6건의 해소와 회귀 없음을 확인했다. 브랜치 CI(Windows·macOS 포함) 19/19 확인 및 S2 착수가 남았다.
+
+### 해소 확인
+
+- **RV-396 (Resolved):** [tc_013_facade.rs](../../../crates/dot-logger/tests/tc_013_facade.rs#L373-L389)에 `health_until_since`를 추가해 `at = origin.elapsed()`를 `logger.health()` 직전에 재어 `(health, ok)`를 반환하고, `f9`([#L424-L432](../../../crates/dot-logger/tests/tc_013_facade.rs#L424-L432))와 `wait_written`([#L1438-L1444](../../../crates/dot-logger/tests/tc_013_facade.rs#L1438-L1444)) 모두 옛 스냅샷의 재비교를 제거했다.
+- **RV-397 (Resolved):** [tc_013_facade.rs](../../../crates/dot-logger/tests/tc_013_facade.rs#L671-L704) `f17`이 `first > 500 ms` 첫 완료 이후 `latest_sync > first + 25 ms`까지 20 s 상한 안에서 한 번 더 전진해야 통과하도록 보강됐다.
+- **RV-398 (Resolved):** [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L464-L486) 깨우기 시험에 Round 1 전 priming 기록 1회 전송으로 park 기준점을 맞추고, 라운드마다 `round_begun.elapsed() < 900 ms`(`NETWORK_IDLE` 1 s 미만)와 `waited < 700 ms`를 함께 단정한다.
+- **RV-399 (Resolved):** [tests/network-heap/src/tests.rs](../../../tests/network-heap/src/tests.rs#L176) `timeout = 5 s`, [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L148) `timeout = 5 s`(`next()` 호출처 6곳 모두 재시도 루프임을 직접 대조 확인), [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L199-L205) `shutdown(30 s)`·`begun.elapsed() < 10 s`로 정리됐다.
+- **RV-400 (Resolved):** [tc_008_influxdb.rs](../../../crates/dot-logger/tests/tc_008_influxdb.rs#L399-L412) 취소 케이스 `request_timeout = 5 s`·기한 케이스 `400 ms` + peer `2 s`, [tc_008_influx_query.rs](../../../crates/dot-logger/tests/tc_008_influx_query.rs#L86-L98)·[#L333-L344](../../../crates/dot-logger/tests/tc_008_influx_query.rs#L333-L344) `server_action` `accept` 10 s·`read_timeout` 5 s 및 mode 1·2 `400 ms` + peer `2 s`로 반영됐다.
+- **RV-401 (Resolved):** [cli.rs](../../../crates/dot-logger-cli/tests/cli.rs#L1060) `request_timeout: Duration::from_secs(10)` 통일 확인.
+- **후속 의견 처리 확인:** 제품 API timeout 분리 안건 및 S2 연계(`network_wakes`·`f15`·`f32` 원인 확인)가 [TASK-056.md](../../04_implementation/tasks/TASK-056.md)에 반영됐다.
+
+### 독립 실행
+
+- 정적 검사: `cargo +1.96.0 fmt --all --check`, `git diff --check 2ecb196..58efcd1`, `cargo +1.96.0 clippy --workspace --all-targets --all-features --locked -- -D warnings` 통과(경고 0).
+- 수정된 시험 재실행(Linux Rust 1.96.0, `--locked`):
+  - `tc_013_facade` (`f9`·`f17`) → 2/2 Pass (1.53 s).
+  - `facade_remote` → 8/8 Pass (4.07 s).
+  - `tc_015_network` → 13/13 Pass (2.31 s).
+  - `tc_008_influx_query` → 9/9 Pass (6.01 s).
+  - `tc_008_influxdb` → 10/10 Pass (4.01 s).
+  - `cli` (`cli_tail_acks_only_after_successful_stdout_handoff`) → 1/1 Pass (0.01 s).
+  - `dot-logger-network-heap` → 1/1 Pass (2.12 s).
+- **미실행/미확인:** Rust 1.85.0(MSRV) 개별 재실행, 워크스페이스 전체 1,029건·1 CPU 부하·Windows·macOS 브랜치 CI·Miri(브랜치 CI에서 확인 예정).

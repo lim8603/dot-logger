@@ -706,7 +706,12 @@ mod sockets {
 
     /// H3 on the wire: an idle marker stream gets heartbeats from the
     /// server's timer and outlives its age; a plain stream with the same age
-    /// ends with DEADLINE_EXCEEDED. Waits are upper bounds only.
+    /// ends with DEADLINE_EXCEEDED. The age is a time contract, so the lower
+    /// bound is real time (the stream lived past its age); the waits are
+    /// upper bounds only. The hub reads `std::time::Instant` while the
+    /// server's timer is tokio's, so a paused tokio clock cannot drive this
+    /// path; the heartbeat judgement itself is decided by an injected time in
+    /// `ledger_tests` (`next_at`).
     #[test]
     fn an_idle_marker_stream_gets_heartbeats_and_outlives_its_age() {
         runtime().block_on(async {
@@ -720,6 +725,7 @@ mod sockets {
                 .unwrap();
             let _ = (frame(&mut marked).await, frame(&mut plain).await);
             let _ = marker(&frame(&mut marked).await);
+            let begun = std::time::Instant::now();
             // Heartbeats come at least half an age apart, so four of them
             // mean the stream lived two ages with nothing else to send.
             for _ in 0..4 {
@@ -730,6 +736,15 @@ mod sockets {
                     "{f:?}"
                 );
             }
+            // The client started counting after the marker was sent, so allow
+            // for the time the frame spent on its way: the stream still has
+            // to have outlived its age (a heartbeat timer gone wrong would
+            // deliver four heartbeats at once).
+            assert!(
+                begun.elapsed() > Duration::from_millis(age_ms),
+                "four heartbeats in {:?}",
+                begun.elapsed()
+            );
             let timed_out = tokio::time::timeout(Duration::from_secs(10), plain.message())
                 .await
                 .unwrap()
@@ -737,7 +752,13 @@ mod sockets {
                 .unwrap();
             assert_eq!(timed_out.code(), tonic::Code::DeadlineExceeded);
             served.item(1);
-            assert_eq!(frame(&mut marked).await.kind, KIND_CHUNK, "still open");
+            // A late test thread may see one more heartbeat before the chunk;
+            // the stream stays open until the chunk arrives.
+            let mut next = frame(&mut marked).await;
+            while next.kind == KIND_HEARTBEAT {
+                next = frame(&mut marked).await;
+            }
+            assert_eq!(next.kind, KIND_CHUNK, "still open");
             drop((marked, plain));
             served.stop().await;
         });

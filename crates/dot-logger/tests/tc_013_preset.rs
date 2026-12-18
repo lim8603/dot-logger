@@ -314,13 +314,38 @@ fn f15_batch_is_capped_at_half_the_record_budget() {
         .plan()
         .unwrap();
     assert_eq!(small.batch_records, 4);
-    // 20k records through 16 slots: at one slot-full per 10 ms batch wait this
-    // took about 14 s; with the cap it is bounded by the file writes.
-    let logger = builder().start().unwrap();
+}
+
+/// The mechanism behind the batch cap, seen at run time. Before the cap, a
+/// writer with 16 slots and a 256-record batch moved one slot-full per
+/// `batch_wait` (20k records took about 14 s at the 10 ms default). A large
+/// `batch_wait` makes that cost unmistakable instead of timing a fast path:
+/// the old behaviour needs one wait per slot-full, 9 × 5 s here, while the
+/// capped batch fills at 8 records and is written without waiting at all.
+/// The bound sits far from both (well under one wait per slot-full, far
+/// above any runner delay of a path that takes milliseconds), and it does not
+/// depend on the host's timer resolution, so it holds on every platform.
+#[test]
+fn f15_a_writer_with_few_slots_does_not_wait_a_batch_wait_per_slot_full() {
+    const BATCH_WAIT: Duration = Duration::from_secs(5);
+    // Ten slot-fulls of the 16-slot quota; a multiple of the capped batch (8).
+    const RECORDS: usize = 160;
+    let temp = Temp::new();
+    let logger = declared(&temp)
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_secs(1))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(16, 64))
+                .batching(256, BATCH_WAIT),
+        )
+        .start()
+        .unwrap();
     let pose = logger.channel::<Pose>("robot/pose").unwrap();
     let mut writer = logger.take_writer("control").unwrap();
     let started = std::time::Instant::now();
-    for _ in 0..20_000 {
+    for _ in 0..RECORDS {
         while writer.try_log(pose, &Pose).is_err() {
             std::hint::spin_loop();
         }
@@ -331,13 +356,7 @@ fn f15_batch_is_capped_at_half_the_record_budget() {
         panic!("shutdown must close");
     };
     assert_eq!(report.core.totals.dropped, 0, "{report:?}");
-    // On Windows and macOS the host's short waits round up to the timer
-    // resolution, so this small 16-slot quota takes about 24 s and 11-12 s
-    // there (CI runs 45189880533, 45195150611); the bound checks the cap on
-    // Linux, where waits are fine-grained.
-    if !cfg!(target_os = "linux") {
-        eprintln!("20k records through 16 slots: {elapsed:?}");
-    } else {
-        assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
-    }
+    assert_eq!(report.core.required.complete, RECORDS as u64, "{report:?}");
+    // The old behaviour needs at least 9 waits of 5 s (45 s).
+    assert!(elapsed < BATCH_WAIT * 4, "{elapsed:?}");
 }

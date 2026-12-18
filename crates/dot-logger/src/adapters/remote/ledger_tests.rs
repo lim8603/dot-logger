@@ -435,15 +435,19 @@ fn a_lapsed_lease_ends_the_stream_with_cut_and_unacked() {
             filter(None, OverflowPolicy::Gap),
             4,
             1 << 20,
-            Duration::from_millis(20),
+            Duration::from_secs(5),
             false,
         )
         .unwrap();
     item(&hub, 1, 7, &[1; 2]);
     item(&hub, 2, 7, &[2; 3]);
     let _ = chunk(&a);
-    std::thread::sleep(Duration::from_millis(40));
-    assert!(a.next(&waker()).is_err());
+    // The test picks the moment: judged after the sent copy's lease the
+    // stream ends. No sleep, so a late scheduler cannot change the outcome.
+    assert!(
+        a.next_at(&waker(), Instant::now() + Duration::from_secs(60))
+            .is_err()
+    );
     let s = hub.counts();
     assert_eq!((s.totals.unacked, s.totals.cut), (v(1, 2), v(1, 3)));
     assert_final(&s, v(2, 5));

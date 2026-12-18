@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-19 / Antigravity (독립 리뷰 전용 세션 `cd632386`) |
 | 대상 | [요청서](REV-100_REQUEST.md), 브랜치 `task-056-s2`의 `8efb491..c24d8b3`(코드 기준 `8efb491..dbf35c7`), [TASK-056](../../04_implementation/tasks/TASK-056.md) S2 결과, 시험 코드 및 `cfg(test)` 훅 10개 파일(`logger/{health.rs,remote.rs,switch.rs,switch_tests.rs,tests.rs}`, `adapters/remote/{ledger_tests.rs,marker_wire_tests.rs}`, `tests/tc_013_preset.rs`, `dot-logger-client/tests/{transport.rs,tc_015_network.rs}`) |
-| 종합 판정 | **Conditional** (P1 0건, P2 3건, P3 1건) |
-| 상태 | **Open** |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 3건, P3 1건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved** (2026-12-19) — RV-402~405 조치 확인(1차 재확인 Pass, `50b8b96`·`b7d5f31`), 브랜치 CI 대기 |
 
 ## 1. 요약정리
 
@@ -51,10 +51,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-402 | P2 | [marker_wire_tests.rs](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L757-L761) | `while next.kind == KIND_HEARTBEAT` 루프에 종료 상한이 없어, 서버가 `item(1)` 청크를 보내지 못하고 heartbeat(100 ms 주기)만 계속 보내는 회귀 시 `frame()`의 10 s 타임아웃이 매번 초기화되어 테스트가 무한히 매달린다 | 전체 대기 상한(예: 10 s deadline) 또는 허용 heartbeat 개수 상한(예: 최대 20회)을 두고, 상한 안에 `KIND_CHUNK`가 오지 않으면 명시적 메시지로 실패시킨다 | 수용 — 조치(재확인 대기) | Open |
-| RV-403 | P2 | [transport.rs](../../../crates/dot-logger-client/tests/transport.rs#L480-L525) | `next_timeout_during_partial_tcp_frame_retains_decoder_and_record`가 프록시의 1바이트 전송·보류 도달을 확인하지 않고 `stream.next` 뒤 바로 `release.notify_one()`을 호출해, 느린 러너에서 첫 바이트 도착 전에 `TimedOut`이 나면 partial frame 경로를 타지 않고 거짓 통과(false positive)할 수 있다 | 프록시가 `down_write.write_all(&bytes[..1])`를 끝내고 보류에 들어갔음을 알리는 신호(`oneshot` 등)를 추가해, `stream.next` 타임아웃 전에 보류 도달을 기다리거나 `release.notify_one()` 직전에 보류가 실제 발생했음을 단정한다 | 수용 — 조치(재확인 대기) | Open |
-| RV-404 | P2 | [switch.rs](../../../crates/dot-logger/src/logger/switch.rs#L983-L990), [switch_tests.rs](../../../crates/dot-logger/src/logger/switch_tests.rs#L1256-L1292) | `hold_wake` 훅에 `tag(w) == COMMITTED` 조건이 없어(`skew` 훅 994줄과 불일치), `a_late_ok_is_counted`에서 호출자가 `PENDING`을 읽고 `hold_wake`에 걸려 `COMMITTED`/grace 경로를 한 번도 거치지 않은 채 주석과 다르게 통과할 수 있다 | `switch.rs:983` 조건을 `if self.hooks.hold_wake.load(Ordering::Acquire) && tag(w) == COMMITTED`로 제한해 호출자가 `COMMITTED`를 본 뒤에만 보류되도록 일치시킨다 | 수용 — 조치(재확인 대기) | Open |
-| RV-405 | P3 | [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs#L2080-L2106), [remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L788-L799) | `a_copied_record_wakes_the_network_thread_without_its_fallback_wait`가 `taken(h) == round` 직후 바로 다음 기록을 넣어, network thread가 아직 `park_timeout(3600s)`에 들어가기 전에 루프에서 집는 미세한 선점 틈이 남는다 | `Shared`에 `#[cfg(all(test, feature = "remote"))] network_parks: AtomicU64`를 두고 `park_timeout` 직전에 증가시켜, 각 라운드의 `log(round)` 전에 직전 park 진입(`parks > before_parks`)을 기다린 뒤 기록을 넣는다 | 수용 — 조치(재확인 대기) | Open |
+| RV-402 | P2 | [marker_wire_tests.rs](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L757-L761) | `while next.kind == KIND_HEARTBEAT` 루프에 종료 상한이 없어, 서버가 `item(1)` 청크를 보내지 못하고 heartbeat(100 ms 주기)만 계속 보내는 회귀 시 `frame()`의 10 s 타임아웃이 매번 초기화되어 테스트가 무한히 매달린다 | 전체 대기 상한(예: 10 s deadline) 또는 허용 heartbeat 개수 상한(예: 최대 20회)을 두고, 상한 안에 `KIND_CHUNK`가 오지 않으면 명시적 메시지로 실패시킨다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-403 | P2 | [transport.rs](../../../crates/dot-logger-client/tests/transport.rs#L480-L525) | `next_timeout_during_partial_tcp_frame_retains_decoder_and_record`가 프록시의 1바이트 전송·보류 도달을 확인하지 않고 `stream.next` 뒤 바로 `release.notify_one()`을 호출해, 느린 러너에서 첫 바이트 도착 전에 `TimedOut`이 나면 partial frame 경로를 타지 않고 거짓 통과(false positive)할 수 있다 | 프록시가 `down_write.write_all(&bytes[..1])`를 끝내고 보류에 들어갔음을 알리는 신호(`oneshot` 등)를 추가해, `stream.next` 타임아웃 전에 보류 도달을 기다리거나 `release.notify_one()` 직전에 보류가 실제 발생했음을 단정한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-404 | P2 | [switch.rs](../../../crates/dot-logger/src/logger/switch.rs#L983-L990), [switch_tests.rs](../../../crates/dot-logger/src/logger/switch_tests.rs#L1256-L1292) | `hold_wake` 훅에 `tag(w) == COMMITTED` 조건이 없어(`skew` 훅 994줄과 불일치), `a_late_ok_is_counted`에서 호출자가 `PENDING`을 읽고 `hold_wake`에 걸려 `COMMITTED`/grace 경로를 한 번도 거치지 않은 채 주석과 다르게 통과할 수 있다 | `switch.rs:983` 조건을 `if self.hooks.hold_wake.load(Ordering::Acquire) && tag(w) == COMMITTED`로 제한해 호출자가 `COMMITTED`를 본 뒤에만 보류되도록 일치시킨다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-405 | P3 | [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs#L2080-L2106), [remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L788-L799) | `a_copied_record_wakes_the_network_thread_without_its_fallback_wait`가 `taken(h) == round` 직후 바로 다음 기록을 넣어, network thread가 아직 `park_timeout(3600s)`에 들어가기 전에 루프에서 집는 미세한 선점 틈이 남는다 | `Shared`에 `#[cfg(all(test, feature = "remote"))] network_parks: AtomicU64`를 두고 `park_timeout` 직전에 증가시켜, 각 라운드의 `log(round)` 전에 직전 park 진입(`parks > before_parks`)을 기다린 뒤 기록을 넣는다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-402 — `marker_wire_tests.rs:757` 청크 대기 `while` 루프의 무한 매달림 가능성
 
@@ -104,3 +104,20 @@
   - `cargo +1.96.0 test --locked -p dot-logger-client --all-features --test transport` → 17/17 Pass (3.31 s).
 - **미실행 검증:**
   - Rust 1.85.0(MSRV) 빌드·시험, 전체 워크스페이스 회귀(1031건), Windows·macOS 브랜치 CI(특히 `f15` 플랫폼 제거 뒤 Windows·macOS 실측), `stress-ng` 경합 반복 실행, 돌연변이 재실행은 이 리뷰에서 직접 돌리지 않았다.
+
+## 5. 1차 재확인 (2026-12-19, `d2a8c2e..b7d5f31`)
+
+- **판정:** **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건.
+- **검토 대상:** 조치 커밋 `50b8b96`, 처리담당 답 커밋 `b7d5f31`. 제품 경로 변화 0(`health.rs`·`remote.rs`·`switch.rs` 추가 코드는 모두 `#[cfg(test)]`/`#[cfg(all(test, feature = "remote"))]`).
+
+| ID | 조치 확인 | 판정 |
+|---|---|---|
+| RV-402 | [marker_wire_tests.rs](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L759-L765) heartbeat 소비 루프에 전체 상한 `10 s`(`"only heartbeats, no chunk"`) 추가 확인. 무한 매달림 해소. | Resolved |
+| RV-403 | [transport.rs](../../../crates/dot-logger-client/tests/transport.rs#L465-L530) 프록시 첫 바이트 전송 직후 `held_tx.send(())`, 테스트가 `timeout(30 s, held_rx)` 확인 뒤 `stream.next` `TimedOut` 및 `release.notify_one()` 수행 확인. 거짓 통과 경로 해소. | Resolved |
+| RV-404 | [switch.rs](../../../crates/dot-logger/src/logger/switch.rs#L986) `hold_wake` 조건에 `&& tag(w) == COMMITTED` 추가 및 문서 일치 확인. `skew` 훅(994줄)과 일관됨. | Resolved |
+| RV-405 | [health.rs](../../../crates/dot-logger/src/logger/health.rs#L219-L220)·[remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L805-L809)·[logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs#L2101-L2110) `network_parked: Arc<AtomicBool>`(`SeqCst`)로 빈 링 확인 뒤 `park_timeout` 직전 `true`·반환 직후 `false` 설정, 각 라운드 전 `while !parked()` 대기 확인. 단조 계수 대비 선행 park 매달림을 피하는 대안 판단 타당하며, `std::thread::park` permit 보존으로 데드락 없음. | Resolved |
+
+- **1차 재확인 독립 실행(Linux Rust 1.96.0, `--locked`):**
+  - `cargo +1.96.0 fmt --all --check`, `git diff --check d2a8c2e..b7d5f31`, `cargo +1.96.0 clippy --workspace --all-targets --all-features --locked -- -D warnings` → 경고 0 통과.
+  - 수정된 대상 시험 4건 개별 실행: `a_copied_record_wakes_the_network_thread_without_its_fallback_wait` (0.01 s), `a_late_ok_is_counted` (0.01 s), `an_idle_marker_stream_gets_heartbeats_and_outlives_its_age` (0.41 s), `next_timeout_during_partial_tcp_frame_retains_decoder_and_record` (1.05 s) → 4/4 Pass.
+- **미실행 검증:** Rust 1.85.0(MSRV) 빌드·시험, 전체 워크스페이스 1031건 회귀, Windows·macOS 브랜치 CI, 돌연변이 재실행.

@@ -460,6 +460,10 @@ fn next_timeout_during_partial_tcp_frame_retains_decoder_and_record() {
         // so the local timeout cannot race a timed delay.
         let release = Arc::new(tokio::sync::Notify::new());
         let release_copy = release.clone();
+        // REV-100 RV-403: the proxy says when the first byte is out and it
+        // holds the rest, so the local timeout below is one inside the frame.
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+        let mut held_tx = Some(held_tx);
         let (upload_tx, upload_rx) = tokio::sync::oneshot::channel();
         let proxy = tokio::spawn(async move {
             let (downstream, _) = listener.accept().await.unwrap();
@@ -480,6 +484,9 @@ fn next_timeout_during_partial_tcp_frame_retains_decoder_and_record() {
                 }
                 if pause_copy.swap(false, Ordering::AcqRel) {
                     down_write.write_all(&bytes[..1]).await.unwrap();
+                    if let Some(held) = held_tx.take() {
+                        let _ = held.send(());
+                    }
                     release_copy.notified().await;
                     down_write.write_all(&bytes[1..n]).await.unwrap();
                 } else {
@@ -516,6 +523,10 @@ fn next_timeout_during_partial_tcp_frame_retains_decoder_and_record() {
         let payload = vec![7; 8192];
         let ack = hub
             .offer(ids[0], record(1, payload.len()), &payload, false, 1)
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(30), held_rx)
+            .await
+            .unwrap_or_else(|_| panic!("the proxy never held a frame"))
             .unwrap();
         assert!(matches!(
             stream.next(&cancel).await,

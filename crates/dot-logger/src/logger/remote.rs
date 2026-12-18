@@ -509,6 +509,8 @@ mod imp {
             let draining = Arc::clone(&status.network_draining);
             #[cfg(test)]
             let no_fallback = Arc::clone(&status.network_no_fallback);
+            #[cfg(test)]
+            let parked = Arc::clone(&status.network_parked);
             // The record buffer, planned in the external partition.
             let reservation = ledger
                 .reserve(buffer)
@@ -548,6 +550,7 @@ mod imp {
                                 fault: &fault,
                                 draining: &draining,
                                 no_fallback: &no_fallback,
+                                parked: &parked,
                             },
                         );
                         drop(payload);
@@ -697,6 +700,8 @@ mod imp {
         draining: &'a AtomicBool,
         /// While set the fallback wait never ends in a test's time.
         no_fallback: &'a AtomicBool,
+        /// Set from the empty-ring check until the idle park returns.
+        parked: &'a AtomicBool,
     }
 
     /// The thread body: take each ring item and account it through the hub
@@ -717,6 +722,7 @@ mod imp {
             fault,
             draining,
             no_fallback,
+            parked,
         } = hooks;
         // The hub refuses once sealed (`Gone`): the host settled, not a fault.
         let ended = |e: RemoteError| {
@@ -796,7 +802,11 @@ mod imp {
                     };
                     #[cfg(not(test))]
                     let idle = NETWORK_IDLE;
+                    #[cfg(test)]
+                    parked.store(true, Ordering::SeqCst);
                     std::thread::park_timeout(idle);
+                    #[cfg(test)]
+                    parked.store(false, Ordering::SeqCst);
                 }
                 // The buffer fits the largest record and a marker's boundary
                 // (`budget::derive`).

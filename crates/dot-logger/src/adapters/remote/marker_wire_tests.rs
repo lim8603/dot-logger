@@ -753,9 +753,16 @@ mod sockets {
             assert_eq!(timed_out.code(), tonic::Code::DeadlineExceeded);
             served.item(1);
             // A late test thread may see one more heartbeat before the chunk;
-            // the stream stays open until the chunk arrives.
+            // the stream stays open until the chunk arrives. A server that
+            // never sends the chunk fails here, not by heartbeats forever
+            // (REV-100 RV-402).
+            let waiting = std::time::Instant::now();
             let mut next = frame(&mut marked).await;
             while next.kind == KIND_HEARTBEAT {
+                assert!(
+                    waiting.elapsed() < Duration::from_secs(10),
+                    "only heartbeats, no chunk"
+                );
                 next = frame(&mut marked).await;
             }
             assert_eq!(next.kind, KIND_CHUNK, "still open");

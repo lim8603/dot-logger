@@ -375,9 +375,10 @@ pub(crate) struct Hooks {
     pub(crate) rechecks: AtomicU64,
     /// Longest real sleep of one recheck, in ns (RV-357).
     pub(crate) longest_recheck: AtomicU64,
-    /// While set, a waiting caller does not look at its cell again after a
-    /// recheck's sleep: a wake-up the test decides when to end (TASK-056
-    /// S2, in place of a sleep that must outlast the host's work).
+    /// While set, a waiting caller that saw its command committed does not
+    /// look at its cell again after a recheck's sleep: a wake-up the test
+    /// decides when to end (TASK-056 S2, in place of a sleep that must
+    /// outlast the host's work; committed only — REV-100 RV-404).
     pub(crate) hold_wake: AtomicBool,
     /// Rechecks that began the `hold_wake` wait (the caller read its cell
     /// before it, so a test can tell the caller is past that read).
@@ -980,7 +981,9 @@ impl Switch {
                 self.hooks
                     .longest_recheck
                     .fetch_max(took, Ordering::Relaxed);
-                if self.hooks.hold_wake.load(Ordering::Acquire) {
+                // Like the clock jump below, only once the caller saw the
+                // command committed (REV-100 RV-404).
+                if self.hooks.hold_wake.load(Ordering::Acquire) && tag(w) == COMMITTED {
                     self.hooks.held_wakes.fetch_add(1, Ordering::AcqRel);
                     let held = Instant::now();
                     while self.hooks.hold_wake.load(Ordering::Acquire) && held.elapsed() < HOOK_WAIT

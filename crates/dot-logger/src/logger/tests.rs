@@ -2098,7 +2098,16 @@ fn a_copied_record_wakes_the_network_thread_without_its_fallback_wait() {
     log(0);
     until_health(&logger, "primed", |h| taken(h) == 1);
     let wakes = || logger.shared.network_wakes.load(Ordering::Relaxed);
+    let parked = || logger.shared.network_parked.load(Ordering::SeqCst);
     for round in 1..=3_u64 {
+        // RV-405: the thread took the last record and is parked again (the
+        // flag is cleared before each take), so only a wake can deliver the
+        // next one.
+        let begun = Instant::now();
+        while !parked() {
+            assert!(begun.elapsed() < Duration::from_secs(10), "never parked");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let before = wakes();
         log(round as u8);
         until_health(&logger, "the record was never taken: no wake", |h| {

@@ -213,6 +213,11 @@ pub(crate) struct Shared {
     /// S2: proves the wake by what happened, not by how fast).
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_no_fallback: std::sync::Arc<AtomicBool>,
+    /// Test-only: set while the network thread is in (or about to enter) its
+    /// idle park after it found the ring empty, cleared when it returns
+    /// (REV-100 RV-405: a test logs only once the thread is parked).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) network_parked: std::sync::Arc<AtomicBool>,
     /// Test-only shutdown deadline (TASK-052 S2-T): the host moves its
     /// deadline, and the core's, to `min(deadline, this)` on each turn, so a
     /// test decides when the deadline comes instead of racing the clock.
@@ -302,6 +307,8 @@ impl Shared {
             network_wakes: AtomicU64::new(0),
             #[cfg(all(test, feature = "remote"))]
             network_no_fallback: std::sync::Arc::new(AtomicBool::new(false)),
+            #[cfg(all(test, feature = "remote"))]
+            network_parked: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
             expire_at: Mutex::new(None),
             #[cfg(test)]

@@ -51,16 +51,16 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-402 | P2 | [marker_wire_tests.rs](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L757-L761) | `while next.kind == KIND_HEARTBEAT` 루프에 종료 상한이 없어, 서버가 `item(1)` 청크를 보내지 못하고 heartbeat(100 ms 주기)만 계속 보내는 회귀 시 `frame()`의 10 s 타임아웃이 매번 초기화되어 테스트가 무한히 매달린다 | 전체 대기 상한(예: 10 s deadline) 또는 허용 heartbeat 개수 상한(예: 최대 20회)을 두고, 상한 안에 `KIND_CHUNK`가 오지 않으면 명시적 메시지로 실패시킨다 | — | Open |
-| RV-403 | P2 | [transport.rs](../../../crates/dot-logger-client/tests/transport.rs#L480-L525) | `next_timeout_during_partial_tcp_frame_retains_decoder_and_record`가 프록시의 1바이트 전송·보류 도달을 확인하지 않고 `stream.next` 뒤 바로 `release.notify_one()`을 호출해, 느린 러너에서 첫 바이트 도착 전에 `TimedOut`이 나면 partial frame 경로를 타지 않고 거짓 통과(false positive)할 수 있다 | 프록시가 `down_write.write_all(&bytes[..1])`를 끝내고 보류에 들어갔음을 알리는 신호(`oneshot` 등)를 추가해, `stream.next` 타임아웃 전에 보류 도달을 기다리거나 `release.notify_one()` 직전에 보류가 실제 발생했음을 단정한다 | — | Open |
-| RV-404 | P2 | [switch.rs](../../../crates/dot-logger/src/logger/switch.rs#L983-L990), [switch_tests.rs](../../../crates/dot-logger/src/logger/switch_tests.rs#L1256-L1292) | `hold_wake` 훅에 `tag(w) == COMMITTED` 조건이 없어(`skew` 훅 994줄과 불일치), `a_late_ok_is_counted`에서 호출자가 `PENDING`을 읽고 `hold_wake`에 걸려 `COMMITTED`/grace 경로를 한 번도 거치지 않은 채 주석과 다르게 통과할 수 있다 | `switch.rs:983` 조건을 `if self.hooks.hold_wake.load(Ordering::Acquire) && tag(w) == COMMITTED`로 제한해 호출자가 `COMMITTED`를 본 뒤에만 보류되도록 일치시킨다 | — | Open |
-| RV-405 | P3 | [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs#L2080-L2106), [remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L788-L799) | `a_copied_record_wakes_the_network_thread_without_its_fallback_wait`가 `taken(h) == round` 직후 바로 다음 기록을 넣어, network thread가 아직 `park_timeout(3600s)`에 들어가기 전에 루프에서 집는 미세한 선점 틈이 남는다 | `Shared`에 `#[cfg(all(test, feature = "remote"))] network_parks: AtomicU64`를 두고 `park_timeout` 직전에 증가시켜, 각 라운드의 `log(round)` 전에 직전 park 진입(`parks > before_parks`)을 기다린 뒤 기록을 넣는다 | — | Open |
+| RV-402 | P2 | [marker_wire_tests.rs](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L757-L761) | `while next.kind == KIND_HEARTBEAT` 루프에 종료 상한이 없어, 서버가 `item(1)` 청크를 보내지 못하고 heartbeat(100 ms 주기)만 계속 보내는 회귀 시 `frame()`의 10 s 타임아웃이 매번 초기화되어 테스트가 무한히 매달린다 | 전체 대기 상한(예: 10 s deadline) 또는 허용 heartbeat 개수 상한(예: 최대 20회)을 두고, 상한 안에 `KIND_CHUNK`가 오지 않으면 명시적 메시지로 실패시킨다 | 수용 — 조치(재확인 대기) | Open |
+| RV-403 | P2 | [transport.rs](../../../crates/dot-logger-client/tests/transport.rs#L480-L525) | `next_timeout_during_partial_tcp_frame_retains_decoder_and_record`가 프록시의 1바이트 전송·보류 도달을 확인하지 않고 `stream.next` 뒤 바로 `release.notify_one()`을 호출해, 느린 러너에서 첫 바이트 도착 전에 `TimedOut`이 나면 partial frame 경로를 타지 않고 거짓 통과(false positive)할 수 있다 | 프록시가 `down_write.write_all(&bytes[..1])`를 끝내고 보류에 들어갔음을 알리는 신호(`oneshot` 등)를 추가해, `stream.next` 타임아웃 전에 보류 도달을 기다리거나 `release.notify_one()` 직전에 보류가 실제 발생했음을 단정한다 | 수용 — 조치(재확인 대기) | Open |
+| RV-404 | P2 | [switch.rs](../../../crates/dot-logger/src/logger/switch.rs#L983-L990), [switch_tests.rs](../../../crates/dot-logger/src/logger/switch_tests.rs#L1256-L1292) | `hold_wake` 훅에 `tag(w) == COMMITTED` 조건이 없어(`skew` 훅 994줄과 불일치), `a_late_ok_is_counted`에서 호출자가 `PENDING`을 읽고 `hold_wake`에 걸려 `COMMITTED`/grace 경로를 한 번도 거치지 않은 채 주석과 다르게 통과할 수 있다 | `switch.rs:983` 조건을 `if self.hooks.hold_wake.load(Ordering::Acquire) && tag(w) == COMMITTED`로 제한해 호출자가 `COMMITTED`를 본 뒤에만 보류되도록 일치시킨다 | 수용 — 조치(재확인 대기) | Open |
+| RV-405 | P3 | [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs#L2080-L2106), [remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L788-L799) | `a_copied_record_wakes_the_network_thread_without_its_fallback_wait`가 `taken(h) == round` 직후 바로 다음 기록을 넣어, network thread가 아직 `park_timeout(3600s)`에 들어가기 전에 루프에서 집는 미세한 선점 틈이 남는다 | `Shared`에 `#[cfg(all(test, feature = "remote"))] network_parks: AtomicU64`를 두고 `park_timeout` 직전에 증가시켜, 각 라운드의 `log(round)` 전에 직전 park 진입(`parks > before_parks`)을 기다린 뒤 기록을 넣는다 | 수용 — 조치(재확인 대기) | Open |
 
 ### RV-402 — `marker_wire_tests.rs:757` 청크 대기 `while` 루프의 무한 매달림 가능성
 
 **[리뷰어]** [marker_wire_tests.rs](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L757-L761)에서 늦은 테스트 스레드가 청크 앞에 heartbeat를 한 번 더 받을 수 있게 `while next.kind == KIND_HEARTBEAT { next = frame(&mut marked).await; }`로 바꾼 의도는 타당하다. 그러나 `frame()`은 호출마다 개별 10 s 타임아웃을 걸므로, 만약 서버 회귀로 `served.item(1)`의 `KIND_CHUNK`가 전달되지 않고 heartbeat(약 100 ms 주기)만 계속 도착하면 `frame()`이 매번 성공해 이 루프가 **끝나지 않는 무한 루프**가 된다. 전체 대기 시간 상한(예: `let wait_begun = Instant::now();` 10 s) 또는 허용 heartbeat 횟수 상한을 두고 초과 시 실패하도록 막는다.
 
-**[처리담당]** —
+**[처리담당]** 수용. 청크를 기다리는 heartbeat 소비 루프에 전체 상한 10 s를 두고, 넘으면 「only heartbeats, no chunk」로 실패한다(`frame()` 호출마다의 10 s와 별개).
 
 ### RV-403 — `transport.rs:480-525` partial TCP frame 중 타임아웃 시험의 거짓 통과(false positive) 경로
 
@@ -71,19 +71,19 @@
 
 결과적으로 이 시험의 핵심 계약("partial TCP frame 수신 도중 `next` 타임아웃 시 디코더와 레코드를 보존")을 전혀 밟지 않고 거짓 통과한다. 프록시가 `down_write.write_all(&bytes[..1]).await`를 마치고 보류에 진입했음을 알리는 `oneshot::channel()`(또는 `AtomicBool`)을 두고, `paused_rx.await` 이후에 `stream.next(&cancel)`의 `TimedOut`을 기다리거나 `release.notify_one()` 직전에 보류가 실제 발생했음을 단정해 partial frame 중 타임아웃임을 보장한다.
 
-**[처리담당]** —
+**[처리담당]** 수용. 프록시가 첫 바이트를 보내고 나머지를 붙잡은 순간 `oneshot`(`held`)으로 알리고, 시험은 그 신호(상한 30 s)를 받은 뒤에 `stream.next`의 `TimedOut`을 본다 — 타임아웃은 언제나 프레임 도중이다. 미리 쌓인 `Notify` permit으로 보류가 건너뛰어지는 경로도 없어진다(`notify_one`은 보류 확인 뒤).
 
 ### RV-404 — `switch.rs:983` `hold_wake` 훅이 `PENDING` 상태에서도 발동해 `a_late_ok_is_counted`의 경로·주석과 어긋난다
 
 **[리뷰어]** [switch.rs](../../../crates/dot-logger/src/logger/switch.rs#L983-L990)에 추가된 `hold_wake` 훅은 직하 994줄의 `skew` 훅(`if skew > 0 && tag(w) == COMMITTED`)과 달리 `tag(w)` 검사가 없다. [switch_tests.rs](../../../crates/dot-logger/src/logger/switch_tests.rs#L1256-L1292) `a_late_ok_is_counted`는 호출자 스레드를 띄우기 전에 `hold_wake = true`를 세팅하고, host의 `wait_paused()`(AfterCommit) 뒤 `held_wakes > 0`을 확인하며 주석에 `"The caller read the cell (committed) and is held"`라고 적었다. 그러나 호출자가 host의 commit 전에 첫 recheck(`tag(w) == PENDING`)를 돌면 그 자리에서 `hold_wake`에 걸려 `held_wakes`를 1로 올리므로, 호출자는 `COMMITTED`와 grace 대기 경로를 한 번도 거치지 않은 채 `PENDING`에서 바로 `APPLIED`로 건너뛴다. `switch.rs:983` 조건에 `&& tag(w) == COMMITTED`를 추가해 `skew` 훅과 일관되게 맞추고, 주석과 실제 실행 경로를 일치시킨다.
 
-**[처리담당]** —
+**[처리담당]** 수용. `switch.rs`의 `hold_wake` 조건에 `tag(w) == COMMITTED`를 더해 `skew` 훅과 맞췄고, 훅 문서도 「committed를 본 호출자만」으로 고쳤다. `a_late_ok_is_counted`의 주석(「committed를 읽고 붙잡힘」)이 이제 실행 경로와 같다. CPU 1개(`taskset -c 3`) 5회 통과.
 
 ### RV-405 — `logger/tests.rs:2080` 깨우기 시험의 라운드 전 park 진입 확인 보강
 
 **[리뷰어]** [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs#L2080-L2106) `a_copied_record_wakes_the_network_thread_without_its_fallback_wait`는 `taken(h) == 1` 직후 바로 `log(1)`을 호출한다. `taken`은 `end_item()`에서 증가하므로 network thread가 다음 루프에서 `Ok(None)`을 보고 `park_timeout(3600s)`에 들어가기 전에 `log(1)`이 링에 들어오면 park 없이 바로 집힐 수 있다(3라운드 반복 및 `wakes() > before` 확인이 있어 실전 검출 실패 확률은 매우 낮으나, `network_wakes`는 `host.rs:743`에서 `network.wake()`와 별도 카운터로 올라간다). `Shared`에 `#[cfg(all(test, feature = "remote"))] network_parks: AtomicU64`를 두고 `remote.rs:790` `park_timeout` 직전에 증가시킨 뒤, 각 라운드 `log(round)` 전에 `parks > before_parks`를 확인하면 「반드시 3600 s park에 들어간 스레드를 host의 `unpark()`로 깨웠다」는 증명이 100% 결정적이 된다.
 
-**[처리담당]** —
+**[처리담당]** 수용. 제안한 park 계수 대신 `cfg(test)` 플래그 `network_parked`를 뒀다 — 빈 링을 본 뒤 park 직전에 세우고 park에서 돌아오면 내린다. 계수는 시험이 읽기 전에 이미 park했으면 값이 더 오르지 않아 매달리므로 「지금 park 중(또는 들어가는 중)」 상태가 맞다. 각 라운드는 플래그를 본 뒤 기록한다. 돌연변이: host의 `network.wake()` 제거 → `tests.rs:1641`(「no wake」)에서 실패, 되돌림.
 
 ### 후속 의견 (Pass를 막지 않음)
 

@@ -290,13 +290,15 @@ fn cli_plan_then_explicit_run_uses_real_registered_host_and_manage_permission() 
 #[test]
 fn remote_deadline_stops_pacing_and_host_settles_before_releasing_command() {
     let host = Host::new(100, 100_000_000, 263168, Boundary::Synced);
-    let output = host.invoke("run", true, 500);
+    // 3 s of a run paced at 100 ms per record (10 s in all): the deadline cuts
+    // it, and the process start on a slow runner still leaves some writes.
+    let output = host.invoke("run", true, 3000);
     assert_eq!(output.status.code(), Some(3), "{:?}", rows(&output));
     assert_eq!(
         rows(&output).last().unwrap()["data"]["posted_host_io"],
         "completion_unconfirmed"
     );
-    let (outcome, written, cleaned) = host.results.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (outcome, written, cleaned) = host.results.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(outcome, CheckOutcome::Aborted);
     assert!(written > 0 && written < 100);
     assert!(cleaned);

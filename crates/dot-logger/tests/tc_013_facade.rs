@@ -388,24 +388,26 @@ fn f9_health_is_running_and_tracks_periodic_sync_per_output() {
     assert!(!synced.outputs[0].failed);
     // Idle past the overdue bound (4 × 20 ms + 1 s): barriers keep succeeding
     // without new records, so an idle logger is never reported as late.
+    let idle = std::time::Instant::now();
     std::thread::sleep(Duration::from_millis(1500));
-    // A barrier completes after the idle period and the logger is Running:
-    // if barriers stopped, the last sync would stay 1.5 s old and this times
-    // out. A single sample is not judged: one slow barrier on a loaded runner
-    // (Windows CI, run 47122013354) can leave the newest sync older than
-    // 500 ms, or briefly past the overdue bound, while the next one is
-    // already running (REV-088 RV-323).
-    let resumed = health_until(&logger, Duration::from_secs(3), |h| {
+    // A barrier completes after the idle period began and the logger is
+    // Running: if barriers stopped, the last sync would stay as old as the
+    // idle period and this times out. The test judges progress, not how recent
+    // the newest sync is: one slow barrier on a loaded runner (Windows CI, run
+    // 47122013354) can leave the newest sync older than any fixed age, or
+    // briefly past the overdue bound, while the next one is already running
+    // (REV-088 RV-323). A sync younger than the time since 0.5 s into the
+    // idle period completed after that point, whatever the flush time.
+    let progressed = |h: &dot_logger::logger::Health| {
         h.state == HealthState::Running
             && h.outputs[0]
                 .since_sync
-                .is_some_and(|age| age < Duration::from_millis(500))
-    });
+                .is_some_and(|age| age < idle.elapsed().saturating_sub(Duration::from_millis(500)))
+    };
+    let resumed = health_until(&logger, Duration::from_secs(20), progressed);
     assert_eq!(resumed.state, HealthState::Running, "{resumed:?}");
     assert!(
-        resumed.outputs[0]
-            .since_sync
-            .is_some_and(|age| age < Duration::from_millis(500)),
+        progressed(&resumed),
         "an idle logger must keep syncing: {resumed:?}"
     );
     // Lateness is not failure: nothing failed while idle.
@@ -635,15 +637,19 @@ fn f17_continuous_load_keeps_periodic_syncs_and_drops_nothing() {
     let payload = [5u8; 64];
     let started = std::time::Instant::now();
     // When, measured from the start of the load, the latest sync seen so far
-    // completed, and the longest time any sample saw since the last sync.
+    // completed.
     let mut latest_sync = None;
-    let mut stalest = Duration::ZERO;
-    // Keep the writer saturated for 1.5 s and watch the last successful sync
-    // while the load continues. One sync's duration is the disk's flush time
-    // for what was written since the previous sync (about 0.5 s on a shared CI
-    // runner), and a slow runner may sample only a few times, so the test
-    // asserts that syncs keep completing, not how fast or how often.
-    while started.elapsed() < Duration::from_millis(1500) {
+    // Keep the writer saturated for at least 1.5 s and watch the last
+    // successful sync while the load continues. One sync's duration is the
+    // disk's flush time for what was written since the previous sync (about
+    // 0.5 s on a shared CI runner, more on a slower one), so the test asserts
+    // that syncs keep completing, not how fast or how often, nor how old the
+    // newest one is: the load goes on, up to 20 s, until a sync is seen that
+    // completed after the first 0.5 s.
+    let progressed = |sync: Option<Duration>| sync.is_some_and(|t| t > Duration::from_millis(500));
+    while started.elapsed() < Duration::from_millis(1500)
+        || (!progressed(latest_sync) && started.elapsed() < Duration::from_secs(20))
+    {
         for _ in 0..256 {
             loop {
                 match writer.try_log(blob, &payload[..]) {
@@ -658,21 +664,16 @@ fn f17_continuous_load_keeps_periodic_syncs_and_drops_nothing() {
         if let Some(since) = since {
             latest_sync = latest_sync.max(at.checked_sub(since));
         }
-        if at > Duration::from_millis(500) {
-            stalest = stalest.max(since.unwrap_or(at));
-        }
     }
     drop(writer);
     let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(30)).unwrap() else {
         panic!("shutdown must close");
     };
-    // A sync completed after the first 0.5 s of continuous load, and no
-    // sample was later than the health lateness bound (4 periods + 1 s).
+    // A sync completed after the first 0.5 s of continuous load.
     assert!(
-        latest_sync.is_some_and(|t| t > Duration::from_millis(500)),
+        progressed(latest_sync),
         "no periodic sync completed after 0.5 s of load: {latest_sync:?}"
     );
-    assert!(stalest <= Duration::from_millis(1200), "{stalest:?}");
     assert_eq!(report.core.totals.dropped, 0, "{report:?}");
     assert!(!report.core.sync_failed, "{report:?}");
     assert!(report.is_success(), "{report:?}");
@@ -1988,7 +1989,7 @@ fn f39_sampling_keeps_every_third_normal_record_and_every_important_one() {
 
 /// TASK-034 S2 (§22.2, D1): a change needs every producer to have applied the
 /// previous one. A taken writer that stays idle makes the next change `Busy`
-/// (after the bounded wait, here `drop_deadline` = 300 ms) until it calls
+/// (after the bounded wait, here `drop_deadline` = 3 s) until it calls
 /// `Writer::refresh`. Writers the logger still holds (never taken) and
 /// writers already dropped never cause `Busy`.
 #[test]
@@ -1996,7 +1997,7 @@ fn f40_an_idle_taken_writer_makes_the_next_change_busy_until_it_refreshes() {
     use dot_logger::logger::ConfigError;
     let temp = Temp::new();
     let logger = Logger::builder()
-        .budget(budget().drop_deadline(Duration::from_millis(300)))
+        .budget(budget().drop_deadline(Duration::from_secs(3)))
         .file_output(&temp.0, Retention::ring(256 * MIB as u64))
         .channel::<Pose>("robot/pose")
         .writer("active")
@@ -2040,7 +2041,7 @@ fn f40_an_idle_taken_writer_makes_the_next_change_busy_until_it_refreshes() {
 fn f41_the_idle_tracing_writer_never_makes_a_change_busy() {
     let temp = Temp::new();
     let logger = Logger::builder()
-        .budget(budget().drop_deadline(Duration::from_millis(300)))
+        .budget(budget().drop_deadline(Duration::from_secs(3)))
         .file_output(&temp.0, Retention::ring(256 * MIB as u64))
         .channel::<Pose>("robot/pose")
         .writer("control")

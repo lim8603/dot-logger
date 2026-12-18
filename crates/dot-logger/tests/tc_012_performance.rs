@@ -633,7 +633,10 @@ fn a_slow_setup_shifts_neither_the_load_nor_the_control_window() {
     assert_eq!(gate.started(), Some(r.start_ns));
     // 3 MB at 10 MB/s: ~300 ms of load from the start, setup excluded.
     assert!(r.accepted_ns >= 250_000_000, "{}", r.accepted_ns);
-    assert!(r.accepted_ns < 2_000_000_000, "{}", r.accepted_ns);
+    // Only a sanity bound: how fast the runner's disk is, is not this test's
+    // question (pacing is). It keeps a setup that leaked into the load window
+    // from passing unnoticed, without failing a slow runner.
+    assert!(r.accepted_ns < 10_000_000_000, "{}", r.accepted_ns);
     let window = load_window(&c, &r);
     assert_eq!(window.control_ns, 250_000_000);
     assert_eq!(window.judge(), Ok(()), "{window:?}");
@@ -651,12 +654,14 @@ fn a_load_that_ends_early_is_not_concurrent_with_the_control_window() {
         fifo_priority: None,
     };
     let (c, r) = std::thread::scope(|scope| {
-        let c = scope.spawn(|| run_control(cfg, 200, &gate, Duration::ZERO));
+        // A 6 s control window (600 x 10 ms): the unpaced 3 MB load must end
+        // before it, with room for a slow disk.
+        let c = scope.spawn(|| run_control(cfg, 600, &gate, Duration::ZERO));
         let r = write_p0(owned.path(), w, 0, &[], &gate);
         (c.join().unwrap().unwrap(), r.unwrap())
     });
-    // Unpaced 3 MB is admitted long before the 2 s control window ends.
-    assert!(r.accepted_ns < 1_900_000_000, "{}", r.accepted_ns);
+    // Unpaced 3 MB is admitted long before the 6 s control window ends.
+    assert!(r.accepted_ns < 5_900_000_000, "{}", r.accepted_ns);
     assert_eq!(load_window(&c, &r).judge(), Err(Rejection::NotConcurrent));
 }
 

@@ -612,7 +612,9 @@ mod sockets {
             );
             drop(stream);
             drop(c);
-            for _ in 0..100 {
+            // Up to ten seconds: the server notices the closed connection when
+            // its task next runs, which a slow runner may delay.
+            for _ in 0..2000 {
                 if unknown.state() == AckState::Unknown {
                     break;
                 }
@@ -629,7 +631,10 @@ mod sockets {
         runtime().block_on(async {
             let mut l = limits();
             l.commands = 1;
-            l.request_timeout = Duration::from_millis(30);
+            // One second: the host never answers the first status request, so
+            // the timeout costs that long once; the later requests that must
+            // finish inside it keep their margin on a slow runner.
+            l.request_timeout = Duration::from_secs(1);
             let (hub, mut inbox, addr, tx, task, _) = start(config(), l).await;
             let mut c = client(addr).await;
             let mut bad = req();

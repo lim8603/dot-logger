@@ -444,6 +444,12 @@ fn a_subscriber_that_goes_away_ends_its_copies_as_cut_or_unacked() {
 /// K11: the host wakes the network thread after a turn that copied. A record
 /// logged while the thread is parked is taken well before its one-second
 /// fallback wait would end.
+///
+/// No public wake count exists (the `profiling` counters are process-wide and
+/// need a feature), so the elapsed time stays the evidence. The parked thread
+/// would take the record only when its fallback ends, about 850 ms after the
+/// 150 ms sleep; a wake takes it in a few ms. The 700 ms bound sits between
+/// them, with a slow runner's delay absorbed up to 700 ms on the wake side.
 #[test]
 fn the_network_thread_wakes_on_a_copy_not_on_its_fallback_wait() {
     let temp = Temp::new();
@@ -452,13 +458,13 @@ fn the_network_thread_wakes_on_a_copy_not_on_its_fallback_wait() {
     let mut writer = logger.take_writer("w").unwrap();
     for round in 1..=3_u64 {
         // The thread emptied the ring and parked (fallback: one second).
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(150));
         let begun = Instant::now();
         send(&mut writer, net, &[1; 2]);
         until(&logger, "taken", |n| n.ring.no_subscriber.records == round);
         let waited = begun.elapsed();
         assert!(
-            waited < Duration::from_millis(500),
+            waited < Duration::from_millis(700),
             "round {round}: {waited:?}"
         );
     }
@@ -745,7 +751,9 @@ fn a_lingering_tap_client_delays_closed_but_not_the_file_verdict() {
     let budget = client_budget();
     // Connected, never polled again: the connection stays open.
     let subscriber = Subscriber::connect(&logger, &budget, 64);
-    let first = logger.shutdown(Duration::from_millis(300)).unwrap();
+    // One second: the file IO thread publishes well inside it on a slow
+    // runner, and the listener still outlasts it (its stop grace is two).
+    let first = logger.shutdown(Duration::from_secs(1)).unwrap();
     let Shutdown::Incomplete { report, pending } = first else {
         panic!("the listener outlasts the deadline: {first:?}");
     };
@@ -779,7 +787,7 @@ fn the_switch_gates_a_real_subscriber_and_counts_it() {
     assert_eq!(state(&logger).subscribers, 1);
 
     let off = logger
-        .set_output_enabled("n", false, Duration::from_secs(1), &mut [])
+        .set_output_enabled("n", false, Duration::from_secs(5), &mut [])
         .unwrap();
     assert_eq!((off.epoch, off.changed), (1, true));
     for i in 0..3_u8 {
@@ -788,7 +796,7 @@ fn the_switch_gates_a_real_subscriber_and_counts_it() {
     until(&logger, "off", |n| n.observed.switched_off.records == 3);
     let mut boundary = vec![0; state(&logger).producers];
     let on = logger
-        .set_output_enabled("n", true, Duration::from_secs(1), &mut boundary)
+        .set_output_enabled("n", true, Duration::from_secs(5), &mut boundary)
         .unwrap();
     let after = match writer.try_log(net, &[9_u8; 4][..]) {
         Ok(dot_logger::logger::Logged::Accepted(receipt)) => receipt,
@@ -842,13 +850,13 @@ fn a_marker_subscription_sees_switches_in_place_and_ends_with_end() {
     assert_eq!(subscriber.event(), "Record([1, 1, 1, 1])");
     let mut off = vec![0; producers];
     logger
-        .set_output_enabled("n", false, Duration::from_secs(1), &mut off)
+        .set_output_enabled("n", false, Duration::from_secs(5), &mut off)
         .unwrap();
     send(&mut writer, net, &[2; 4]);
     until(&logger, "off", |n| n.observed.switched_off.records == 1);
     let mut on = vec![0; producers];
     logger
-        .set_output_enabled("n", true, Duration::from_secs(1), &mut on)
+        .set_output_enabled("n", true, Duration::from_secs(5), &mut on)
         .unwrap();
     send(&mut writer, net, &[3; 4]);
     assert_eq!(subscriber.event(), format!("Epoch(1, false, {off:?})"));

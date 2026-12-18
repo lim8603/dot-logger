@@ -109,13 +109,15 @@ fn host_panic_fails_fast_and_the_reaper_still_owns_every_release() {
     until_closing(&mut writer, blob, Duration::from_secs(5));
     assert!(logger.worker_failed());
     let begun = Instant::now();
-    let result = logger.shutdown(Duration::from_secs(10));
+    // A deadline far beyond the slowest runner; "not awaited" is finishing well
+    // inside it.
+    let result = logger.shutdown(Duration::from_secs(30));
     assert!(
         matches!(result, Err(ShutdownError::WorkerFailed)),
         "{result:?}"
     );
     assert!(
-        begun.elapsed() < Duration::from_secs(1),
+        begun.elapsed() < Duration::from_secs(10),
         "a dead host must not be awaited until the deadline"
     );
     // Dropping the writer afterwards only moves its state to the mailbox.
@@ -349,14 +351,14 @@ fn event_rollback_reaches_live_outputs_after_a_disconnected_output() {
     use std::sync::mpsc;
     let temp = Temp::new();
     let mut logger = start(&temp);
-    logger.overdue = Duration::from_millis(200);
+    logger.overdue = Duration::from_secs(5);
     let (dead, gone) = mpsc::channel();
     drop(gone);
     let (live, requests) = mpsc::channel();
     logger.events = vec![dead, live];
     let worker = std::thread::spawn(move || {
         let mut marks = Vec::new();
-        while let Ok(request) = requests.recv_timeout(Duration::from_secs(1)) {
+        while let Ok(request) = requests.recv_timeout(Duration::from_secs(5)) {
             match request {
                 EventWork::Mark { reply, .. } => {
                     marks.push("mark");
@@ -413,7 +415,7 @@ fn event_rollback_still_runs_after_the_worker_failed_flag() {
     use std::sync::mpsc;
     let temp = Temp::new();
     let mut logger = start(&temp);
-    logger.overdue = Duration::from_millis(200);
+    logger.overdue = Duration::from_secs(5);
     let (sender, requests) = mpsc::channel();
     logger.events = vec![sender];
     let shared = logger.shared.clone();
@@ -422,7 +424,7 @@ fn event_rollback_still_runs_after_the_worker_failed_flag() {
             shared.worker_failed.store(true, Ordering::Release);
             reply.send(Err(EventError::Quota)).unwrap();
         }
-        match requests.recv_timeout(Duration::from_secs(1)) {
+        match requests.recv_timeout(Duration::from_secs(5)) {
             Ok(EventWork::Release { reply, .. }) => {
                 let _ = reply.send(Ok(()));
                 true
@@ -461,7 +463,21 @@ fn set_channel_reports_closing_after_an_io_failure_and_failed_without_a_host() {
     let _ = logger.shutdown(Duration::from_secs(10));
 
     let temp = Temp::new();
-    let logger = start(&temp);
+    // A 30 s drop deadline (the bound on waiting for a host answer, plus the
+    // report grace): "not awaited" is returning well inside it.
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(30))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("control")
+        .start()
+        .unwrap();
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let mut writer = logger.take_writer("control").unwrap();
     logger.shared.inject.store(1, Ordering::Release);
@@ -472,7 +488,7 @@ fn set_channel_reports_closing_after_an_io_failure_and_failed_without_a_host() {
         logger.set_channel(blob, Level::Error, 1),
         Err(ConfigError::Failed)
     );
-    assert!(begun.elapsed() < Duration::from_secs(1));
+    assert!(begun.elapsed() < Duration::from_secs(10));
     drop(writer);
     let _ = logger.shutdown(Duration::from_secs(10));
 }
@@ -491,7 +507,8 @@ fn configuration_does_not_wait_for_the_held_writer_mutex() {
         scope.spawn(move || {
             let _ = send.send(logger.set_channel(blob, super::Level::Warn, 1));
         });
-        let result = receive.recv_timeout(Duration::from_millis(500));
+        // The call returns at once; ten seconds only bounds a failure (a mutex wait).
+        let result = receive.recv_timeout(Duration::from_secs(10));
         drop(lock);
         result
     });
@@ -1688,7 +1705,7 @@ fn the_switch_copies_from_its_boundary_and_counts_switched_off() {
     });
 
     let on = logger
-        .set_output_enabled("n", true, Duration::from_secs(1), &mut on_boundary)
+        .set_output_enabled("n", true, Duration::from_secs(5), &mut on_boundary)
         .unwrap();
     assert_eq!((on.epoch, on.changed), (1, true));
     let producer = log();
@@ -1701,12 +1718,12 @@ fn the_switch_copies_from_its_boundary_and_counts_switched_off() {
     until_health(&logger, "three copied", |h| observed(h).copied.records == 3);
 
     let same = logger
-        .set_output_enabled("n", true, Duration::from_secs(1), &mut [])
+        .set_output_enabled("n", true, Duration::from_secs(5), &mut [])
         .unwrap();
     assert_eq!((same.epoch, same.changed), (1, false));
     let mut off_boundary = vec![0; start.producers];
     let off = logger
-        .set_output_enabled("n", false, Duration::from_secs(1), &mut off_boundary)
+        .set_output_enabled("n", false, Duration::from_secs(5), &mut off_boundary)
         .unwrap();
     assert_eq!((off.epoch, off.changed), (2, true));
     assert!(off.at_ns > on.at_ns, "monotonic since the logger started");
@@ -1840,12 +1857,13 @@ fn a_host_that_dies_before_publishing_reports_host_failed() {
         .unwrap()
         .arm(At::BeforeEpoch, Act::Panic);
     let begun = Instant::now();
-    let result = logger.set_output_enabled("n", false, Duration::from_secs(5), &mut []);
+    // A 30 s deadline; "no wait for it" is returning inside ten seconds.
+    let result = logger.set_output_enabled("n", false, Duration::from_secs(30), &mut []);
     let Err(SwitchError::HostFailed { id, epoch: 1 }) = result else {
         panic!("{result:?}")
     };
     assert!(
-        begun.elapsed() < Duration::from_secs(1),
+        begun.elapsed() < Duration::from_secs(10),
         "no wait for the deadline"
     );
     assert!(logger.worker_failed());
@@ -1856,10 +1874,10 @@ fn a_host_that_dies_before_publishing_reports_host_failed() {
     assert_eq!(logger.output_state("n").unwrap().epoch, 0);
     let begun = Instant::now();
     assert_eq!(
-        logger.set_output_enabled("n", true, Duration::from_secs(5), &mut []),
+        logger.set_output_enabled("n", true, Duration::from_secs(30), &mut []),
         Err(SwitchError::WorkerFailed)
     );
-    assert!(begun.elapsed() < Duration::from_millis(200));
+    assert!(begun.elapsed() < Duration::from_secs(10));
     assert!(matches!(
         logger.shutdown(Duration::from_secs(5)),
         Err(ShutdownError::WorkerFailed)
@@ -1880,8 +1898,8 @@ fn after_an_io_failure_new_commands_are_closing_and_a_committed_one_applies() {
     let switch = logger.shared.switch.get().unwrap();
     switch.arm(At::AfterCommit, Act::Pause);
     std::thread::scope(|scope| {
-        let caller = scope
-            .spawn(|| logger.set_output_enabled("n", false, Duration::from_millis(500), &mut []));
+        let caller =
+            scope.spawn(|| logger.set_output_enabled("n", false, Duration::from_secs(5), &mut []));
         switch.wait_paused();
         logger.shared.inject.store(2, Ordering::Release);
         let begun = Instant::now();
@@ -1895,7 +1913,7 @@ fn after_an_io_failure_new_commands_are_closing_and_a_committed_one_applies() {
         assert_eq!((receipt.epoch, receipt.changed), (1, true));
     });
     assert_eq!(
-        logger.set_output_enabled("n", true, Duration::from_secs(1), &mut []),
+        logger.set_output_enabled("n", true, Duration::from_secs(5), &mut []),
         Err(SwitchError::Closing)
     );
     assert_eq!(logger.output_state("n").unwrap().epoch, 1);

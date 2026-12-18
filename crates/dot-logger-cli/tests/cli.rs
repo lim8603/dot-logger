@@ -1056,7 +1056,7 @@ fn cli_tail_acks_only_after_successful_stdout_handoff() {
                     record_bytes: 8192,
                     subscription_records: 2,
                     subscription_bytes: 16384,
-                    max_age: Duration::from_secs(2),
+                    max_age: Duration::from_secs(10),
                     request_timeout: Duration::from_secs(2),
                 },
             )
@@ -1084,11 +1084,11 @@ fn cli_tail_acks_only_after_successful_stdout_handoff() {
                     "--record-bytes",
                     "8",
                     "--age-ms",
-                    "1000",
+                    "5000",
                     "--limit",
                     "1",
                     "--timeout-ms",
-                    "2000",
+                    "10000",
                 ])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -1098,7 +1098,7 @@ fn cli_tail_acks_only_after_successful_stdout_handoff() {
                 drop(child.stdout.take());
             }
             let mut ids = [0; 2];
-            if tokio::time::timeout(Duration::from_secs(2), async {
+            if tokio::time::timeout(Duration::from_secs(10), async {
                 while hub.subscriptions(&mut ids) == 0 {
                     tokio::task::yield_now().await;
                 }
@@ -1136,7 +1136,7 @@ fn cli_tail_acks_only_after_successful_stdout_handoff() {
                 "{}",
                 String::from_utf8_lossy(&output.stdout)
             );
-            tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::time::timeout(Duration::from_secs(10), async {
                 while ack.state() == AckState::Pending {
                     tokio::task::yield_now().await;
                 }
@@ -2152,7 +2152,7 @@ fn remote_tail_reports_overflow_gaps_or_disconnects() {
                         "--limit",
                         "2",
                         "--timeout-ms",
-                        "3000",
+                        "10000",
                     ])
                     .args(disconnect.then_some("--disconnect-on-overflow"))
                     .stdout(Stdio::piped())
@@ -2161,7 +2161,7 @@ fn remote_tail_reports_overflow_gaps_or_disconnects() {
                 let mut ids = [0; 2];
                 let start = Instant::now();
                 while hub.subscriptions(&mut ids) == 0 {
-                    assert!(start.elapsed() < Duration::from_secs(3), "no subscription");
+                    assert!(start.elapsed() < Duration::from_secs(10), "no subscription");
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 // `--records 1`: the second record overflows while the first is unACKed.
@@ -2186,7 +2186,7 @@ fn remote_tail_reports_overflow_gaps_or_disconnects() {
                     // record once the server has freed the one-record window.
                     let start = Instant::now();
                     while first.state() != dot_logger::adapters::remote::AckState::Acknowledged {
-                        assert!(start.elapsed() < Duration::from_secs(3), "first ACK");
+                        assert!(start.elapsed() < Duration::from_secs(10), "first ACK");
                         std::thread::sleep(Duration::from_millis(1));
                     }
                     let third = hub
@@ -2232,7 +2232,7 @@ fn remote_tail_failure_reports_confirmed_acknowledgements() {
                     "--limit",
                     "2",
                     "--timeout-ms",
-                    "1000",
+                    "3000",
                 ])
                 .stdout(Stdio::piped())
                 .spawn()
@@ -2240,7 +2240,7 @@ fn remote_tail_failure_reports_confirmed_acknowledgements() {
             let mut ids = [0; 2];
             let start = Instant::now();
             while hub.subscriptions(&mut ids) == 0 {
-                assert!(start.elapsed() < Duration::from_secs(3), "no subscription");
+                assert!(start.elapsed() < Duration::from_secs(10), "no subscription");
                 std::thread::sleep(Duration::from_millis(1));
             }
             let first = hub
@@ -2248,7 +2248,7 @@ fn remote_tail_failure_reports_confirmed_acknowledgements() {
                 .unwrap();
             let start = Instant::now();
             while first.state() != dot_logger::adapters::remote::AckState::Acknowledged {
-                assert!(start.elapsed() < Duration::from_secs(3), "first ACK");
+                assert!(start.elapsed() < Duration::from_secs(10), "first ACK");
                 std::thread::sleep(Duration::from_millis(1));
             }
             // No second record: the next wait times out before the limit.

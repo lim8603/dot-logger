@@ -314,22 +314,27 @@ fn exhausted_response_loss_and_later_rejection_preserve_uncertainty() {
 }
 #[test]
 fn retry_after_cannot_extend_ttl_and_initial_auth_rejection_is_definitive() {
-    for (response, outcome, stop) in [
+    // The 503 case waits out its ttl (a Retry-After far beyond it), so the ttl
+    // is short but still covers the first attempt on a slow runner. The 401
+    // case ends at its response, so its ttl is only an upper bound.
+    for (response, outcome, stop, ttl) in [
         (
             "HTTP/1.1 503 Unavailable\r\nRetry-After: 18446744073709551615\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             Outcome::Unknown,
             Stop::Deadline,
+            Duration::from_millis(500),
         ),
         (
             "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             Outcome::Rejected,
             Stop::Response,
+            Duration::from_secs(5),
         ),
     ] {
         let (url, peer) = server(vec![response]);
         let budget = budget();
         let mut cfg = config(url);
-        cfg.ttl = Duration::from_millis(50);
+        cfg.ttl = ttl;
         let mut writer = Writer::new(&budget, cfg).unwrap();
         let report = run(writer.write(
             &[point(7, 1, 123, Value::Integer(1))],
@@ -372,7 +377,7 @@ fn in_flight_cancel_or_timeout_never_claims_remote_rollback() {
         let peer_cancel = cancel.clone();
         listener.set_nonblocking(true).unwrap();
         let peer = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
             let mut stream = loop {
                 if let Ok((stream, _)) = listener.accept() {
                     // Windows accepted sockets inherit the listener's non-blocking mode.
@@ -383,15 +388,17 @@ fn in_flight_cancel_or_timeout_never_claims_remote_rollback() {
                 std::thread::sleep(Duration::from_millis(1));
             };
             stream
-                .set_read_timeout(Some(Duration::from_secs(1)))
+                .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
             let mut data = [0; 4096];
             assert!(stream.read(&mut data).unwrap() > 0);
             if cancellation {
                 peer_cancel.store(true, Ordering::Release);
             }
-            // Keep the remote operation open past local cancellation/timeout.
-            std::thread::sleep(Duration::from_millis(150));
+            // Keep the remote operation open past local cancellation/timeout:
+            // 1.5 s against the 100 ms request timeout, so a slow caller still
+            // sees its own timeout before the peer closes.
+            std::thread::sleep(Duration::from_millis(1500));
         });
         let budget = budget();
         let mut cfg = config(url);

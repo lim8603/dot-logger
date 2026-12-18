@@ -330,7 +330,9 @@ fn in_flight_query_cancel_request_timeout_and_ttl_drop_partial_results() {
             if mode == 0 {
                 signal.store(true, std::sync::atomic::Ordering::Release);
             }
-            std::thread::sleep(Duration::from_millis(150));
+            // Held open for 1.5 s against the 100 ms request timeout and the
+            // 50 ms ttl, so a slow caller still hits its own limit first.
+            std::thread::sleep(Duration::from_millis(1500));
         });
         let b = budget();
         let mut cfg = config(url);

@@ -8,7 +8,7 @@ Lichtblick and the `mcap` tools read directly. Every queue, pool, file and
 reservation has a declared limit, and every record that does not make it is
 counted rather than silently lost.
 
-> **Status:** pre-release (0.1). The API may still change. Linux is the
+> **Status:** pre-release (0.2 alpha). The API may still change. Linux is the
 > measured platform, and CI passes on Linux, Windows and macOS; see
 > [Verification](#verification). Licensed under MIT or
 > Apache-2.0; see [License](#license).
@@ -53,7 +53,7 @@ use it as a git dependency pinned to a release tag (see
 
 ```toml
 [dependencies]
-dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.1.1" }
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0-alpha.1" }
 ```
 
 dot-logger's dependencies are version ranges, so Cargo picks their newest
@@ -384,7 +384,7 @@ No feature is enabled by default.
 
 ## Verification
 
-- **Tests.** The workspace has about 750 unit and integration tests, run with
+- **Tests.** The workspace has about 1,030 unit and integration tests, run with
   Rust 1.96.0 and the 1.85 MSRV. The library's unit tests and its pool,
   routing, completion, control, retention, storage-fault, query and replay
   tests also run under Miri.
@@ -396,25 +396,27 @@ No feature is enabled by default.
   measured on Windows or macOS.
 - **Power loss** was verified with simulated UPS signals and real file IO,
   not with a physical UPS.
-- **24-hour soak** on the PREEMPT_RT kernel: 432 million records at about
+- **24-hour soak** (on 0.1.1) on the PREEMPT_RT kernel: 432 million records at about
   2.5 MB/s into a 16 GiB ring, with no loss, no rejected record, no missed
   control-loop deadline and every remaining file read back intact. Open files
   and the live heap stayed flat; the resident size rose 1% over 22 hours as
   the system allocator kept freed pages. It covered recording and rotation;
   queries and remote streaming were not running at the same time.
-- **4-hour mixed run** with the same load, adding another process that reads
+- **4-hour mixed run** (on 0.1.1) with the same load, adding another process that reads
   closed files, two remote subscribers, status polling and event protection
   while the ring deletes old files: no loss, no rejected record, no missed
   deadline, no allocation on the real-time threads, and every file read was
   intact.
-- **Fault injection** on the same PC: a slow disk, stalled subscribers, a
+- **Fault injection** (on 0.1.1) on the same PC: a slow disk, stalled subscribers, a
   full disk, a dropped network link and repeated `SIGKILL`, with no missed
   deadline in any of them. On the slow and full disk the loss report matched
   the gaps in the files; the other faults lost no record from the files, and
   after each `SIGKILL` the closed files were intact and the recovered records
   had no gaps. A connection that stops silently is not detected by a
   subscriber (no keepalive yet).
-- **Not yet done:** a production integration.
+- **Not yet done:** a production integration, long runs and fault injection
+  with the network output added in 0.2, and a published lossless throughput
+  for it.
 - **Dependencies** are audited with RustSec. One indirect dependency, `paste`,
   is reported as unmaintained.
 

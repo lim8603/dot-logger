@@ -7,6 +7,27 @@ version.
 
 ## [Unreleased]
 
+## [0.2.0-alpha.1] — 2026-12-18 (alpha)
+
+The first 0.2 alpha. A logger can now pick its outputs: files, one network
+output, or both, including a network-only logger with no file at all, with
+every copy sent to subscribers counted until it is acknowledged or reported
+lost. The network output can be switched off and on while running, and
+subscribers that ask see exactly where each switch took effect. Settings can
+come from code, from an option file, or both. Still a GitHub pre-release;
+the crates are not on crates.io yet.
+
+```toml
+[dependencies]
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0-alpha.1" }
+```
+
+This release breaks code written for 0.1 (see the three Changed sections
+below). Not in this alpha: database outputs are still only on the advanced
+path (`adapters::influxdb`) and cannot be combined with the default
+`Logger`'s outputs, and the network output's lossless throughput has not
+been measured and published yet. Both are planned before 0.2.0.
+
 ### Added
 
 - Core copy observer for the advanced routing API (MS-013 stage 1): a
@@ -248,6 +269,35 @@ version.
   the output still flushed into the file after the failure were not copied
   to subscribers, and no Gap reported them. Subscribers now receive every
   record the first file output holds.
+
+### Verified
+
+- About 1,030 tests pass with Rust 1.96.0 and the 1.85 MSRV on Ubuntu
+  24.04, Windows Server 2025 and macOS 15, and logs written on each of the
+  three systems are read back on all three.
+- Wire compatibility with 0.1.1 both ways: a 0.1.1 client on this release's
+  network output or `remote()` tap reads only frames it knows, and this
+  release's client works against a 0.1.1 server with markers off or
+  preferred and refuses it when markers are required. The remote protocol
+  major is still 1 and the file format is still `dot-logger/standard/2`.
+- The 24-hour soak, the 4-hour mixed run and the fault injection listed
+  under 0.1.1 were not repeated for this alpha; they covered the file path,
+  not the network output added here.
+
+### Known issues
+
+- No production integration yet.
+- The network output's lossless throughput is not published yet; size its
+  ring and limits with headroom and watch `Health::network`.
+- Database outputs cannot be combined with the default `Logger`'s file and
+  network outputs; use the advanced path for InfluxDB.
+- Subscriptions that do not ask for markers still have no keepalive (as in
+  0.1.1); only the command timeout ends one whose connection stops
+  silently.
+- After a real `ENOSPC` the file output stays failed for the rest of the
+  session (`IoPoisoned`); InfluxDB 3 Core has no `query_numeric`; power
+  loss, old Lichtblick files, write-error reopening, compression, remote
+  pause or split, and the `paste` warning: unchanged from 0.1.1.
 
 ## [0.1.1] — 2026-11-28 (preview)
 

@@ -9,8 +9,8 @@
 | 항목 | 내용 |
 | --- | --- |
 | 프로젝트 | dot-logger |
-| 버전 | 0.1.1 (패치 미리보기). 이전 0.1.0 (첫 릴리즈, 미리보기) |
-| 릴리즈 일자 | 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
+| 버전 | 0.2.0-alpha.1 (첫 0.2 alpha, 준비 중 — 태그 전). 이전 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
+| 릴리즈 일자 | 0.2.0-alpha.1: 태그 전([TASK-055](../04_implementation/tasks/TASK-055.md), 태그·pre-release는 Human 확인 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
 | 상태 | **초안.** 2026-11-22 TASK-036·T3 결과로 배포 대상·알려진 이슈를 갱신했다. 외부 공개본은 저장소의 `CHANGELOG.md`(영어, FR 번호 없음) |
 
 ---
@@ -30,12 +30,75 @@
 - **버전 규칙:** SemVer. 1.0 전까지 워크스페이스의 공개 crate(`dot-logger`·`-client`·`-cli`·`-viewer`, 그리고 vendor 별칭 crate)는 같은 버전(`workspace.package.version`)을 쓴다. 0.x에서 호환이 깨지는 변경은 minor(0.1 → 0.2), 그 밖은 patch.
 - **형식·프로토콜 버전은 crate 버전과 따로 둔다:** 파일 `dot-logger/standard/2`·manifest v2·손실 보고 v2, 원격 gRPC `PROTOCOL_MAJOR`, viewer WebSocket v1·대시보드 v1. 형식이 바뀌면 형식 버전과 crate minor를 함께 올리고, 각 릴리즈에 호환표를 적는다.
 - **MSRV:** 현재 1.85. 올리면 minor로 취급한다.
-- **배포 형태:** v0.1.x는 GitHub의 미리보기(pre-release)와 주석 태그(`v0.1.0`·`v0.1.1`)로 내고, 사용자는 git `tag = "v0.1.1"`처럼 의존한다. crates.io 게시는 TASK-026 뒤. 1.0은 Gate 5 Pass 뒤.
+- **배포 형태:** v0.1.x와 0.2 alpha는 GitHub의 미리보기(pre-release)와 주석 태그(`v0.1.0`·`v0.1.1`·`v0.2.0-alpha.1`)로 내고, 사용자는 git `tag = "v0.2.0-alpha.1"`처럼 의존한다. 0.2 alpha 번호는 SemVer 사전 릴리즈(`-alpha.N`)로 붙인다(2026-12-18 TASK-055). crates.io 게시는 TASK-026 뒤. 1.0은 Gate 5 Pass 뒤.
 - **저장소 안 변경 기록:** 공개용 `CHANGELOG.md`(영어)를 두고, 이 문서는 한국어 작업 문서로 유지한다.
 
 ---
 
 ## 릴리즈 이력
+
+### v0.2.0-alpha.1 — 2026-12-18 (첫 0.2 alpha, 준비 중)
+
+#### 핵심 요약
+
+- MS-013 단계 0~4(TASK-048~052)의 출력 구성 선택을 낸다: 파일·네트워크 출력 하나·둘 다, 파일 없는 네트워크 전용 로거, 구독자 복사의 정산·손실 회계, 실행 중 네트워크 전송 스위치와 표시(epoch marker), 코드 + 옵션 파일 구성.
+- 0.1 코드와 호환이 깨지는 변경이 있어 minor(0.2)이고, DB 조합(FR-019b, TASK-054)과 무손실 처리량 공개(NFR-009, TASK-053) 전이라 alpha다(2026-12-18 Human 「버전 하나 내자」).
+- 형식·프로토콜: 파일 `dot-logger/standard/2` 그대로, 원격 `PROTOCOL_MAJOR` 1 그대로(새 필드·frame은 요청한 구독에만 — v0.1.1과 양방향 호환 시험, EV-165).
+
+#### 릴리즈 범위
+
+| 항목 | 내용 |
+| --- | --- |
+| 관련 Milestone / Intent | INT-001 / MS-010 1b(TASK-055). 포함 작업: MS-013 TASK-048~052(REV-084~097) |
+| 배포 대상 | GitHub pre-release와 주석 태그 `v0.2.0-alpha.1`, git 의존성 `tag = "v0.2.0-alpha.1"`. crates.io 미게시 |
+| 버전 | 워크스페이스 공개 crate와 vendor 별칭 crate `dot-logger-mcap` 모두 0.2.0-alpha.1. MCAP 헤더 `library`는 `dot-logger/0.2.0-alpha.1` |
+| 외부 공개본 | `CHANGELOG.md` `[0.2.0-alpha.1]` 절(영어) |
+| 범위 밖 | DB 출력 조합(FR-019b 미수락 — 「DB 조합 미포함」), 무손실 최대 처리량 공개(TASK-053), 네트워크 출력을 넣은 장시간·장애 주입 재실행 |
+
+#### 신규 기능 (Features)
+
+| ID | 기능 | 사용자/운영 영향 | 관련 근거 |
+| --- | --- | --- | --- |
+| R15 | core 복사 observer(`Route::observe`, `ObserverReader`) | 고급 경로에서 기록을 완료 추적 밖 제한 링으로 복사 | TASK-049 / EV-144~146 |
+| R16 | facade 네트워크 출력(`network_output`, 출력 이름 선택), 네트워크 스레드, `Health::network` 3단 회계, `Health::durability` | 파일·네트워크를 골라 쓰고, 복사마다 정산 또는 손실로 한 번 센다 | TASK-050 / EV-147~153 |
+| R17 | 네트워크 전용 로거(파일 IO 0, `Durability::None`), 출력별 종료 보고·`is_lossless()`, `loss_file` | 파일 없이 연구·전송용으로 쓴다 | TASK-050 / FR-021·022 |
+| R18 | 공유 설정 타입·옵션 파일(TOML, feature), `explain()` 출처 | 같은 바이너리를 파일로 구성 | TASK-051 / EV-154~158 |
+| R19 | 실행 중 전송 스위치(`set_output_enabled`·`output_state`·`switch_status`), 원격 표시·heartbeat·End frame, client `EpochMarkers`·`RemoteEvent::Epoch`·`End` | 켜고 끈 경계를 구독자가 생산자별로 안다 | TASK-052 / EV-159~165 / FR-023 |
+| R20 | feature `profiling`(네트워크 경로 비용 계측, SemVer 대상 아님) | 측정 재현 | TASK-050 K14 / EV-148 |
+
+#### 개선 사항 (Improvements)
+
+| ID | 내용 | 기대 효과 | 관련 근거 |
+| --- | --- | --- | --- |
+| I7 | 구독 송신을 frame마다 HTTP/2에 넘기고 송신 몫을 예약 산식에 포함(`5 × message_bytes + 20`) | 인코딩 버퍼가 커지지 않고 예약이 실제를 덮는다 | TASK-052 S3 / REV-095 RV-378 |
+| I8 | 프로토콜 검사가 wire 코드표·중첩 타입까지 비교 | 스키마 회귀 검출 | TASK-052 S3 |
+
+#### 버그 수정 (Bug Fixes)
+
+| ID | 내용 | 영향 범위 | 관련 이슈 |
+| --- | --- | --- | --- |
+| F4 | 기본 `Logger` `remote()` 구독자가 연속 보존이 꽉 차 묶음 일부가 실패할 때 그 뒤 파일에 들어간 기록을 못 받고 Gap도 없던 것 | `remote()` 구독 | TASK-048 S1 / EV-138 |
+
+#### Breaking Changes
+
+- client: `RemoteEvent`·`ClientError` `#[non_exhaustive]`.
+- core routing: `Route.observe`·`RoutingConfig.observer` 필드, `config::Resource::External`.
+- facade: `is_success()` 의미 강화(파일 게시 기한), `budget()` 병합, 시작 오류 순서(이름 먼저), `Missing::Output`·`StartError::Conflict`, `Health` 새 필드·`Degradation::OutputLosing`·`PlanWarning::Unused`, 보고·오류 타입 15개와 `ObserverCounts` `#[non_exhaustive]`. 목록은 `CHANGELOG.md` 세 Changed 절.
+
+#### 알려진 이슈 (Known Issues)
+
+| ID | 내용 | 심각도 | 우회 방법 |
+| --- | --- | --- | --- |
+| K12 | 네트워크 출력 무손실 처리량 미공개(TASK-053) | 중간 | 링·한도를 여유 있게, `Health::network` 감시 |
+| K13 | DB 출력은 기본 `Logger` 출력과 조합 불가(FR-019b, TASK-054) | 낮음 | 고급 경로 `adapters::influxdb` |
+| K14 | 24h·4시간 혼합·장애 주입은 0.1.1 근거(파일 경로)이고 네트워크 출력으로는 다시 하지 않음 | 중간 | 운영 전 자체 확인. 1.0.0 직전 재검증(T8) |
+| K9' | 표시를 요청하지 않은 구독은 여전히 keepalive 없음(표시 구독만 서버 heartbeat) | 중간 | 명령 기한 |
+| K3·K4·K5·K6·K7·K10·K11 | 0.1.1과 같음 | — | 0.1.1 표 |
+
+#### 업그레이드 / 배포 메모
+
+- `tag = "v0.1.1"` → `tag = "v0.2.0-alpha.1"`. 0.1 코드는 Breaking Changes에 따라 고쳐야 할 수 있다(와일드카드 팔, 구조체 리터럴, `is_success()`·`budget()` 의미).
+- v0.1.1 client·서버와 섞어 써도 된다(표시 없이 동작, Required만 거절).
 
 ### v0.1.1 — 2026-11-28 (패치 미리보기)
 

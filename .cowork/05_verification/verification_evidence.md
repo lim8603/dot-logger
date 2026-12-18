@@ -2889,3 +2889,10 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **REV-097 Conditional(P3 2건) 조치(2026-12-14):** RV-388 API §25.1 링 예약 줄·§25.4 S2 예약 행의 「제어 자리 5」 → 4(저장소 전체 재검색, 남은 잔여 없음). RV-389 legacy tap 첫 기록 대기 루프에 5 s 상한 — `send`를 뺀 돌연변이에서 5.06 s에 실패, 되돌린 뒤 3/3(1.96.0)·3/3(1.85.0), Clippy 두 Rust 0, fmt.
 - **미확인:** Windows·macOS(브랜치 CI 전), CI 범위 전체 Miri(로컬은 observer 모듈만).
 - **완료(2026-12-18):** REV-097 1차 재확인 Pass → Closed. 브랜치 CI `49308313445`(`e9f7108`) 19/19(Windows 1.85 묶음 0 `f40` 300 ms 가정 실패 → 실패 작업 재실행 Pass, 2026-12-18 20:08 KST) — Windows·macOS의 S5 시험과 CI 범위 Miri 포함. 실패한 `tc_013_facade.rs` `f40_an_idle_taken_writer_makes_the_next_change_busy_until_it_refreshes`는 S5가 바꾸지 않은 시험이고, 「drop한 writer가 300 ms 안에 인정된다」는 실제 시간 가정은 「TASK-052 뒤 정리 후보 ①」에 넘김. main 반영(`75ebea7`) 뒤 main CI `50286103763`(`75ebea7`) 19/19(2026-12-18 21:45 KST).
+
+### EV-166 — TASK-055 S1: v0.2.0-alpha.1 공개 문서·버전
+
+- **대상:** 브랜치 `task-055-v0.2.0-alpha.1`(2026-12-18, `3c5b4ff` 위). 버전 `workspace.package.version`·vendor 별칭 crate `dot-logger-mcap`과 그 의존 선언 0.1.1 → 0.2.0-alpha.1, `Cargo.lock`(`cargo +1.96.0 update --workspace` — 워크스페이스 crate 8개만, 외부 의존 불변), `CHANGELOG.md` `[0.2.0-alpha.1]` 절, README 상태·설치 태그·검증 절, 릴리즈 노트 v0.2.0-alpha.1 절. 저장소 코드·시험·스크립트·CI에 남은 `0.1.1`은 v0.1.1 호환 시험(`tc_015_wire_compat.rs`·`wire_v0_1_1/`)과 골든 주석뿐(`git grep`).
+- **검사(21:52~21:56 KST, 두 Rust 각각):** fmt, Clippy 워크스페이스 `--all-targets --all-features --locked -D warnings` 0, 워크스페이스 `--all-features --locked` 시험 **1029 Pass**·0 실패·5 ignored(1.96.0·1.85.0 같음, EV-165와 같은 수), 외부 소비자(TC-001) Pass, rustdoc(1.96.0) Pass.
+- **미확인:** Windows·macOS·feature 행렬·Miri·OS 간 교환(main CI 전), 태그 소비자 빌드(S4).
+

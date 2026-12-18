@@ -2903,3 +2903,10 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **리뷰:** [REV-099](reviews/REV-099_TASK056_S1_REVIEW.md) 최초 Conditional(P2 4·P3 2) → 조치 `58efcd1` → 1차 재확인 Pass(`c9129be`).
 - **CI:** 브랜치 CI `50312724736`(`c9129be`) **19/19**(2026-12-19 00:14 KST) — Windows·macOS 포함.
 - **미확인:** `f40`의 Windows host 턴 지연 원인(리눅스 경합으로 재현 안 됨), 연결 핸드셰이크 200~500 ms가 남은 시험(`facade_remote.rs:516`·`tc_015_golden_tap.rs`·`tail/scenario.rs` — `next()` 대기를 겸해 나눌 수 없음).
+
+<a id="ev-168"></a>
+### EV-168 — TASK-055 S4: v0.2.0-alpha.1 태그·pre-release·태그 소비자
+
+- **태그·pre-release(2026-12-19 07:24 KST, Human 「권고대로, 태그 달고 pre-release 올려」):** 주석 태그 `v0.2.0-alpha.1`(태그 객체 `1187583`, 커밋 `8589b3c` = 태그 시점 main). 릴리즈 커밋 `5c63d2c`(main CI `50302642968` 19/19) 뒤 커밋은 TASK-056 S1 시험·문서뿐이고, `8589b3c`의 main CI `50324450697`은 첫 실행 실패(Ubuntu 1.96 `transport.rs:1262` 실제 시간 가정, macOS 러너 미배정 취소) → 실패 작업 재실행 **19/19**(2026-12-19 03:02 KST). [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0-alpha.1) 「v0.2.0-alpha.1 (alpha)」, 본문 = `8589b3c`의 CHANGELOG `[0.2.0-alpha.1]` 절. 공개 시각 2026-12-18 22:24 UTC라 CHANGELOG 날짜(2026-12-18)와 같아 날짜 확정 커밋 없음(v0.1.1 선례와 같음).
+- **태그 소비자:** 워크스페이스 밖 임시 프로젝트(edition 2024, lock 없음)가 `dot-logger = { git = …, tag = "v0.2.0-alpha.1", default-features = false }`로 `tests/api-consumer`의 `main.rs`를 Rust 1.96.0에서 `run`·`run --features remote` 모두 exit 0(lock 출처 `?tag=v0.2.0-alpha.1#8589b3c`, `dot-logger`·`dot-logger-mcap` 0.2.0-alpha.1, 25초). 임시 빌드 출력은 지웠다.
+- **미확인:** 태그 소비자는 Linux·Rust 1.96.0만(MSRV 1.85·다른 OS는 같은 커밋 main CI의 `check-external-consumer.py` 작업 — 태그가 아니라 경로 의존 — 으로 갈음). 성능·장시간은 새로 재지 않았다(범위는 CHANGELOG Verified 절).

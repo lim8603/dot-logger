@@ -37,7 +37,9 @@
 
 ## 릴리즈 이력
 
-### v0.2.0-alpha.1 — 2026-12-18 (첫 0.2 alpha, 준비 중)
+### v0.2.0-alpha.1 — 2026-12-18 (첫 0.2 alpha)
+
+- **공개:** 2026-12-18 22:24 UTC(2026-12-19 07:24 KST) [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0-alpha.1), 주석 태그 `v0.2.0-alpha.1` → `8589b3c`(main CI 19/19), 본문 = CHANGELOG `[0.2.0-alpha.1]` 절, 태그 소비자 Pass([EV-168](../05_verification/verification_evidence.md#ev-168)).
 
 #### 핵심 요약
 

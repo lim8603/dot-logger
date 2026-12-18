@@ -365,9 +365,6 @@ pub(crate) struct Hooks {
     gate: (Mutex<Gate>, Condvar),
     /// ③ reports no room while set (S2 fills the real control area).
     pub(crate) no_marker_room: AtomicBool,
-    /// Nanoseconds a waiting caller sleeps on top of each recheck: an
-    /// operating system that wakes it late (RV-352·353).
-    pub(crate) oversleep: AtomicU64,
     /// Nanoseconds the caller's clock jumps on each recheck once it saw the
     /// command committed: a late wake-up of a known size, without sleeping
     /// it (RV-360·364).
@@ -378,6 +375,13 @@ pub(crate) struct Hooks {
     pub(crate) rechecks: AtomicU64,
     /// Longest real sleep of one recheck, in ns (RV-357).
     pub(crate) longest_recheck: AtomicU64,
+    /// While set, a waiting caller does not look at its cell again after a
+    /// recheck's sleep: a wake-up the test decides when to end (TASK-056
+    /// S2, in place of a sleep that must outlast the host's work).
+    pub(crate) hold_wake: AtomicBool,
+    /// Rechecks that began the `hold_wake` wait (the caller read its cell
+    /// before it, so a test can tell the caller is past that read).
+    pub(crate) held_wakes: AtomicU64,
     /// While set, a caller's queue-lock retry waits (RV-365).
     pub(crate) hold_retry: AtomicBool,
     /// Clock jumps actually applied (RV-364).
@@ -397,11 +401,12 @@ impl Default for Hooks {
             armed: warm_mutex(None),
             gate: (warm_mutex(Gate::default()), Condvar::new()),
             no_marker_room: AtomicBool::new(false),
-            oversleep: AtomicU64::new(0),
             skew: AtomicU64::new(0),
             ahead: AtomicU64::new(0),
             rechecks: AtomicU64::new(0),
             longest_recheck: AtomicU64::new(0),
+            hold_wake: AtomicBool::new(false),
+            held_wakes: AtomicU64::new(0),
             hold_retry: AtomicBool::new(false),
             jumps: AtomicU64::new(0),
             lock_retries: AtomicU64::new(0),
@@ -971,14 +976,18 @@ impl Switch {
             std::thread::sleep(RECHECK.min(until.saturating_duration_since(now)));
             #[cfg(test)]
             {
-                let extra = self.hooks.oversleep.load(Ordering::Relaxed);
-                if extra > 0 {
-                    std::thread::sleep(Duration::from_nanos(extra));
-                }
                 let took = u64::try_from(recheck.elapsed().as_nanos()).unwrap_or(u64::MAX);
                 self.hooks
                     .longest_recheck
                     .fetch_max(took, Ordering::Relaxed);
+                if self.hooks.hold_wake.load(Ordering::Acquire) {
+                    self.hooks.held_wakes.fetch_add(1, Ordering::AcqRel);
+                    let held = Instant::now();
+                    while self.hooks.hold_wake.load(Ordering::Acquire) && held.elapsed() < HOOK_WAIT
+                    {
+                        std::thread::sleep(Duration::from_micros(100));
+                    }
+                }
                 // The clock jumps only once the caller saw the command
                 // committed, so the host commits first (RV-361·364).
                 let skew = self.hooks.skew.load(Ordering::Relaxed);

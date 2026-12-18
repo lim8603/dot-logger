@@ -208,6 +208,11 @@ pub(crate) struct Shared {
     /// Test-only: the host's wakes of the network thread (K11, RV-368).
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_wakes: AtomicU64,
+    /// Test-only: the network thread's fallback wait is effectively
+    /// endless while set, so only a host wake can deliver an item (TASK-056
+    /// S2: proves the wake by what happened, not by how fast).
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) network_no_fallback: std::sync::Arc<AtomicBool>,
     /// Test-only shutdown deadline (TASK-052 S2-T): the host moves its
     /// deadline, and the core's, to `min(deadline, this)` on each turn, so a
     /// test decides when the deadline comes instead of racing the clock.
@@ -295,6 +300,8 @@ impl Shared {
             network_fault: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(all(test, feature = "remote"))]
             network_wakes: AtomicU64::new(0),
+            #[cfg(all(test, feature = "remote"))]
+            network_no_fallback: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
             expire_at: Mutex::new(None),
             #[cfg(test)]

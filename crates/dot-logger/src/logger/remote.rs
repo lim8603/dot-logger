@@ -507,6 +507,8 @@ mod imp {
             let at_exit = Arc::clone(&status.network_at_exit);
             #[cfg(test)]
             let draining = Arc::clone(&status.network_draining);
+            #[cfg(test)]
+            let no_fallback = Arc::clone(&status.network_no_fallback);
             // The record buffer, planned in the external partition.
             let reservation = ledger
                 .reserve(buffer)
@@ -545,6 +547,7 @@ mod imp {
                             DrainHooks {
                                 fault: &fault,
                                 draining: &draining,
+                                no_fallback: &no_fallback,
                             },
                         );
                         drop(payload);
@@ -692,6 +695,8 @@ mod imp {
     struct DrainHooks<'a> {
         fault: &'a AtomicBool,
         draining: &'a AtomicBool,
+        /// While set the fallback wait never ends in a test's time.
+        no_fallback: &'a AtomicBool,
     }
 
     /// The thread body: take each ring item and account it through the hub
@@ -708,7 +713,11 @@ mod imp {
         #[cfg(test)] hooks: DrainHooks<'_>,
     ) -> Result<(), ()> {
         #[cfg(test)]
-        let DrainHooks { fault, draining } = hooks;
+        let DrainHooks {
+            fault,
+            draining,
+            no_fallback,
+        } = hooks;
         // The hub refuses once sealed (`Gone`): the host settled, not a fault.
         let ended = |e: RemoteError| {
             if e == RemoteError::Gone {
@@ -779,7 +788,15 @@ mod imp {
                 Ok(None) => {
                     span.cancel();
                     crate::profiling::add(crate::profiling::Counter::NetworkParks, 1);
-                    std::thread::park_timeout(NETWORK_IDLE);
+                    #[cfg(test)]
+                    let idle = if no_fallback.load(Ordering::Acquire) {
+                        Duration::from_secs(3600)
+                    } else {
+                        NETWORK_IDLE
+                    };
+                    #[cfg(not(test))]
+                    let idle = NETWORK_IDLE;
+                    std::thread::park_timeout(idle);
                 }
                 // The buffer fits the largest record and a marker's boundary
                 // (`budget::derive`).

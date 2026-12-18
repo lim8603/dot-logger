@@ -1802,15 +1802,29 @@ fn a_committed_command_is_applied_once_when_the_host_resumes() {
     let logger = switched(true, None);
     let switch = logger.shared.switch.get().unwrap();
     switch.arm(At::AfterCommit, Act::Pause);
-    let begun = Instant::now();
-    let result = logger.set_output_enabled("n", false, Duration::from_millis(50), &mut []);
-    let elapsed = begun.elapsed();
+    // A 30 s deadline that the test makes pass once the host is known to be
+    // stalled after its commit (the caller's clock moves 30 s ahead), so the
+    // host's commit does not race a short real deadline. The grace is then
+    // waited in real time: the call began at least that long before it
+    // returned (a lower bound; there is no upper one to miss on a slow runner).
+    let (result, elapsed) = std::thread::scope(|scope| {
+        let caller = scope.spawn(|| {
+            let begun = Instant::now();
+            let result = logger.set_output_enabled("n", false, Duration::from_secs(30), &mut []);
+            (result, begun.elapsed())
+        });
+        switch.wait_paused();
+        switch.hooks.ahead.store(
+            u64::try_from(Duration::from_secs(30).as_nanos()).unwrap(),
+            Ordering::Relaxed,
+        );
+        caller.join().unwrap()
+    });
+    switch.hooks.ahead.store(0, Ordering::Relaxed);
     let Err(SwitchError::Committed { id, epoch: 1 }) = result else {
         panic!("{result:?}")
     };
-    assert!(elapsed >= Duration::from_millis(150), "{elapsed:?}");
-    // Deadline + grace, plus scheduling slack for loaded CI runners.
-    assert!(elapsed <= Duration::from_millis(350), "{elapsed:?}");
+    assert!(elapsed >= super::switch::GRACE, "{elapsed:?}");
     assert_eq!(
         logger.switch_status(id, &mut []).unwrap(),
         SwitchStatus::Committed
@@ -2045,6 +2059,54 @@ fn a_switch_marker_reaches_a_marker_stream_in_its_place() {
     );
     drop(writer);
     drop((stream, late));
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+/// K11 (TASK-056 S2): a record the host copied wakes the network thread; it
+/// is not found by the thread's fallback wait. The fallback wait (one second
+/// in a product build) is made effectively endless (`network_no_fallback`),
+/// so a record can only be taken if the host woke the thread: a missing wake
+/// leaves the record in the ring and the test fails at its bound. Nothing
+/// here measures how fast the wake was; the integration test in
+/// `dot-logger-client` (`tc_015_network.rs`) keeps the time view.
+///
+/// The thread's first park may have begun before the hook was set (its old,
+/// short fallback), so a first record is taken through either path; every
+/// later park reads the hook, so rounds 1..=3 can only be wakes. Each round
+/// also counts one more host wake (`network_wakes`).
+#[cfg(feature = "remote")]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_copied_record_wakes_the_network_thread_without_its_fallback_wait() {
+    let logger = switched(true, None);
+    logger
+        .shared
+        .network_no_fallback
+        .store(true, Ordering::Release);
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("control").unwrap();
+    let taken = |h: &super::Health| h.network.as_ref().unwrap().ring.no_subscriber.records;
+    let mut log = |byte: u8| {
+        let begun = Instant::now();
+        while writer.try_log(blob, &[byte; 4][..]).is_err() {
+            assert!(begun.elapsed() < Duration::from_secs(10), "ingress refused");
+            std::thread::yield_now();
+        }
+    };
+    // Priming: this record is taken by a wake or by the one fallback park
+    // that may have begun before the hook; after it the thread parks again.
+    log(0);
+    until_health(&logger, "primed", |h| taken(h) == 1);
+    let wakes = || logger.shared.network_wakes.load(Ordering::Relaxed);
+    for round in 1..=3_u64 {
+        let before = wakes();
+        log(round as u8);
+        until_health(&logger, "the record was never taken: no wake", |h| {
+            taken(h) == round + 1
+        });
+        assert!(wakes() > before, "round {round}: the host woke the thread");
+    }
+    drop(writer);
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
 }
 

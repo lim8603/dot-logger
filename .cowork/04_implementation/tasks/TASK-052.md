@@ -8,9 +8,9 @@
 | 설계 | MS-013 §5.6·§6 wire·client 행·§8.1 FR-023 행 |
 | ADR | [ADR-019](../../03_design_artifacts/adrs/ADR-019_transmission_switch_wire.md) |
 | 담당 | AI |
-| 상태 | **In Progress**(2026-12-07 착수) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10), S3·S4 Done(2026-12-12), S5 In Progress(2026-12-14) |
-| 마지막 갱신일 | 2026-12-14 |
-| 다음 액션 | S5 호환·마감 |
+| 상태 | **Done**(2026-12-18) — S1·S2 Done(2026-12-09), S2-T Done(2026-12-10), S3·S4 Done(2026-12-12), S5 Done(2026-12-18) |
+| 마지막 갱신일 | 2026-12-18 |
+| 다음 액션 | 완료. 0.2.0-alpha 여부 Human 결정(MS-010과 함께) → 「TASK-052 뒤 정리 후보」 판단 |
 | 의존 | TASK-050(필수)·TASK-051(순서) |
 | 예상 소요 | 4.5~5.5 인일(TASK-048 S6 재산정 2026-11-29: host CAS 틈 결정적 훅 4곳·receipt 게시 순서·취소 셀 정리 — EV-140) |
 
@@ -22,7 +22,7 @@
 | S2 | 링 제어 영역·hub fence | 제어 영역 K = 4·일련번호 공유, 표시 fence(Gap 먼저 닫기·멀티 chunk 사이 없음), 구독 가입 fence·초기 표시, 구독 큐 제어 자리·`MarkerOverflow`, 유휴 heartbeat(H3) | **Done**(2026-12-09 — EV-160·161, REV-093 Closed(RV-367~373), 브랜치 CI `48292184312` 19/19) |
 | S3 | wire | 구독 요청 `epoch_markers`·응답 지원 표시, 새 frame 3종, End 수치, End·ACK·EOF 순서, 최악 표시 인코딩 길이 시작 검증. `check-remote-protocol.py` 갱신. **REV-093 후속 의견 2건:** ① `Subscription::next()`가 잠금 안에서 경계 Box를 복제하므로, wire 인코딩 시점의 표시 복제본·전송 버퍼 동시 보유량을 시작 크기 검증·예약에 맞춘다 ② 초기 표시가 아직 나가기 전 종결과 나간 뒤 종결(`MarkerOverflow`)의 End 순서를 각각 시험 | **Done**(2026-12-12 — REV-095 Closed·브랜치 CI `48801228602`(`5f7bb5f`) 19/19, EV-163) |
 | S4 | client | `epoch_markers(..)`, `RemoteEvent::Epoch`·`End`, `EndReason`, Q7 `#[non_exhaustive]`(`RemoteEvent`·`ClientError`·`EndReason`, 저장소 안 `_` 팔 6곳 — API §25.2, 2026-11-29 Human 승인), ACK 실패 원인 보관, 구독 상태 `Open`/`AckGone`/`Ended`/`Failed`(`next`·`handoff`·`flush`·`acknowledged`), `ack_unknown` 확정 경계, `AckGone` 기한·호출 기한. §5.6 wire 시험 목록 Green | **Done**(2026-12-12 — REV-096 Closed·브랜치 CI `48919995243`(`476574b`) 19/19, EV-164) |
-| S5 | 호환·마감 | 링 제어 자리 5번째(종료 표시 예약) 제거(2026-12-11 Human), wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰. REV-096 후속 의견(비차단): client `after_end()`가 End 뒤 스트림 전송 오류(RST 등)까지 `Corrupt`로 접는 부분 — `rpc_error()`로 나눌지 검토 | **In Progress**(2026-12-14 — 아래 「S5 호환·마감」) |
+| S5 | 호환·마감 | 링 제어 자리 5번째(종료 표시 예약) 제거(2026-12-11 Human), wire 호환 행렬(옛·새 client × 옛·새 서버 × Off/Preferred/Required), 외부 소비자 검증, 공개 표면 gate, CHANGELOG, 두 Rust 회귀·Clippy·feature·Miri·CI, EV, 독립 리뷰. REV-096 후속 의견(비차단): client `after_end()`가 End 뒤 스트림 전송 오류(RST 등)까지 `Corrupt`로 접는 부분 — `rpc_error()`로 나눌지 검토 | **Done**(2026-12-18 — [EV-165](../../05_verification/verification_evidence.md#ev-165), [REV-097](../../05_verification/reviews/REV-097_TASK052_STAGE4_S5_REVIEW.md) Closed, 브랜치 CI `49308313445`(`e9f7108`) 19/19(Windows 1.85 묶음 0 `f40` 300 ms 가정 실패 → 실패 작업 재실행 Pass, 2026-12-18 20:08 KST), main CI `50286103763`(`75ebea7`) 19/19(2026-12-18 21:45 KST)) |
 
 ## S2 구현 계획 (2026-12-09)
 
@@ -132,5 +132,5 @@ dev-dependency: `tokio`에 `test-util`(정지 시계) — 이미 쓰는 패키�
 
 ## 완료 기준
 
-- [ ] FR-023 수락 시험·wire 호환 행렬 Pass.
-- [ ] 표면 gate·외부 소비자·CI Pass, 독립 리뷰 Pass, EV.
+- [x] FR-023 수락 시험·wire 호환 행렬 Pass — §5.6 시험(S1~S4, EV-159~164)·호환 행렬(S5, EV-165), 3 OS × 2 Rust CI 포함(2026-12-18).
+- [x] 표면 gate·외부 소비자·CI Pass, 독립 리뷰 Pass, EV — REV-092~097 Closed, EV-159~165, main CI `50286103763`(`75ebea7`) 19/19(2026-12-18 21:45 KST)(2026-12-18).

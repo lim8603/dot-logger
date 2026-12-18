@@ -396,14 +396,20 @@ fn in_flight_cancel_or_timeout_never_claims_remote_rollback() {
                 peer_cancel.store(true, Ordering::Release);
             }
             // Keep the remote operation open past local cancellation/timeout:
-            // 1.5 s against the 100 ms request timeout, so a slow caller still
+            // 2 s against the 400 ms request timeout, so a slow caller still
             // sees its own timeout before the peer closes.
-            std::thread::sleep(Duration::from_millis(1500));
+            std::thread::sleep(Duration::from_secs(2));
         });
         let budget = budget();
         let mut cfg = config(url);
         cfg.max_attempts = 1;
-        cfg.request_timeout = Duration::from_millis(100);
+        // Cancellation case: a long request timeout, so only the cancel can
+        // end the call. Timeout case: short, but far from the peer's 2 s.
+        cfg.request_timeout = if cancellation {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_millis(400)
+        };
         let mut writer = Writer::new(&budget, cfg).unwrap();
         let input = point(7, 1, 1, Value::Integer(1));
         let report = run(writer.write(&[input], &cancel)).unwrap();

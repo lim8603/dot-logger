@@ -94,7 +94,7 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// A subscription to every channel, with a short local wait per `next`.
+/// A subscription to every channel; `next` retries after a local wait.
 struct Subscriber {
     rt: tokio::runtime::Runtime,
     cancel: Cancellation,
@@ -142,7 +142,10 @@ impl Subscriber {
         let rt = runtime();
         let cancel = Cancellation::new();
         let mut config = RemoteConfig::new(format!("http://{address}"));
-        config.timeout = Duration::from_millis(200);
+        // One RPC deadline for connect, subscribe and every `next` wait. Every
+        // caller below retries on `TimedOut` under its own overall bound, none
+        // reads it as "nothing arrived", so it is generous.
+        config.timeout = Duration::from_secs(5);
         let mut client = rt.block_on(RemoteClient::connect(config, &cancel)).unwrap();
         client.epoch_markers(markers);
         let stream = rt.block_on(client.subscribe(
@@ -446,23 +449,36 @@ fn a_subscriber_that_goes_away_ends_its_copies_as_cut_or_unacked() {
 /// fallback wait would end.
 ///
 /// No public wake count exists (the `profiling` counters are process-wide and
-/// need a feature), so the elapsed time stays the evidence. The parked thread
-/// would take the record only when its fallback ends, about 850 ms after the
-/// 150 ms sleep; a wake takes it in a few ms. The 700 ms bound sits between
-/// them, with a slow runner's delay absorbed up to 700 ms on the wake side.
+/// need a feature), so the elapsed time stays the evidence. A first record
+/// makes the thread copy and park, so every round starts from a park that
+/// began before its sleep. The round's whole elapsed time, sleep included, must
+/// stay under 900 ms: without a wake the record is taken only when the 1 s
+/// fallback ends, which is at least 1 s after the park began, whatever a slow
+/// runner does to the sleep. `waited` (send to taken) is bounded inside that.
 #[test]
 fn the_network_thread_wakes_on_a_copy_not_on_its_fallback_wait() {
     let temp = Temp::new();
     let logger = logger(&temp);
     let net = logger.channel::<[u8]>("net").unwrap();
     let mut writer = logger.take_writer("w").unwrap();
+    // Park reference: the thread copies this record, then parks.
+    send(&mut writer, net, &[1; 2]);
+    until(&logger, "primed", |n| n.ring.no_subscriber.records == 1);
     for round in 1..=3_u64 {
+        let round_begun = Instant::now();
         // The thread emptied the ring and parked (fallback: one second).
         std::thread::sleep(Duration::from_millis(150));
         let begun = Instant::now();
         send(&mut writer, net, &[1; 2]);
-        until(&logger, "taken", |n| n.ring.no_subscriber.records == round);
+        until(&logger, "taken", |n| {
+            n.ring.no_subscriber.records == round + 1
+        });
         let waited = begun.elapsed();
+        let total = round_begun.elapsed();
+        assert!(
+            total < Duration::from_millis(900),
+            "round {round}: {total:?} from the sleep start (the fallback ends at 1 s)"
+        );
         assert!(
             waited < Duration::from_millis(700),
             "round {round}: {waited:?}"

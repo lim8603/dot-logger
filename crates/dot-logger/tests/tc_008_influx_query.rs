@@ -83,7 +83,7 @@ fn server_action(
     (
         url,
         std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + Duration::from_secs(4);
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
             let mut stream = loop {
                 if let Ok((s, _)) = listener.accept() {
                     // Windows accepted sockets inherit the listener's non-blocking mode.
@@ -94,7 +94,7 @@ fn server_action(
                 std::thread::sleep(Duration::from_millis(1));
             };
             stream
-                .set_read_timeout(Some(Duration::from_secs(1)))
+                .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
             let mut data = Vec::new();
             let mut buf = [0; 1024];
@@ -330,17 +330,17 @@ fn in_flight_query_cancel_request_timeout_and_ttl_drop_partial_results() {
             if mode == 0 {
                 signal.store(true, std::sync::atomic::Ordering::Release);
             }
-            // Held open for 1.5 s against the 100 ms request timeout and the
-            // 50 ms ttl, so a slow caller still hits its own limit first.
-            std::thread::sleep(Duration::from_millis(1500));
+            // Held open for 2 s against the 400 ms request timeout and ttl, so
+            // a slow caller still hits its own limit first.
+            std::thread::sleep(Duration::from_secs(2));
         });
         let b = budget();
         let mut cfg = config(url);
         if mode == 1 {
-            cfg.request_timeout = Duration::from_millis(100);
+            cfg.request_timeout = Duration::from_millis(400);
         }
         if mode == 2 {
-            cfg.ttl = Duration::from_millis(50);
+            cfg.ttl = Duration::from_millis(400);
         }
         let mut w = Writer::new(&b, cfg).unwrap();
         let before = b.used_bytes();

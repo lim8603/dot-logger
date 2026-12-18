@@ -67,7 +67,9 @@
 - **고친 시험(9개 파일, 시험 코드만):** `logger/tests.rs`(죽은 host 「기다리지 않음」 = 기한 30 s·10 s 안 반환, `overdue` 200 ms → 5 s, 스위치·명령 기한 1 s → 5 s, 500 ms 상한 대기 → 10 s), `remote/tests.rs`(요청 기한 30 ms → 1 s — 표 밖 발견: 1 CPU 부하에서 6/6 실패 → 수정 뒤 6/6 통과, 연결 닫힘 감지 대기 0.5 s → 10 s), `tc_013_facade.rs`(f9: 「휴지 0.5 s 뒤 완료된 sync」로 진행만 판정·대기 20 s, f17: 진행 판정만 남기고 부하 중 sync 나이 1.2 s 상한 삭제, f40·f41: `drop_deadline` 3 s), `tc_015_network.rs`(스위치 기한 5 s, lingering shutdown 1 s — 리스너 정지 유예가 2 s 고정이라 그 이상 못 올림, 깨우기 시험 150 ms 휴지·700 ms 상한), `tc_012_performance.rs`(2 s·1.9 s 상한 → 정상성 상한 10 s, 통제 창 6 s), `tc_008_influxdb.rs`·`tc_008_influx_query.rs`(상대 서버 지연을 기한보다 충분히 길게), `cli.rs`·`check_host.rs`(`--timeout-ms`·폴링 상한 넓힘). 시험 수 불변, 전체 시험 시간 약 +12 s(최대 tc_012 +4 s).
 - **검수에서 되돌린 것:** 연결 RPC 기한을 5 s로 올리고 `next()`를 `tokio::time::timeout`으로 감싸 future를 drop하는 방식(4개 파일·예제 `scenario.rs`). `next()`는 자체 local timeout만 문서로 보장하고 바깥 drop의 안전성은 보장하지 않아, 시험이 제품 경로와 다른 경로를 보게 된다. 클라이언트는 연결·구독·`next()`가 timeout 하나를 쓰므로 시험에서 나눌 수 없다 → **남은 위험:** 연결 핸드셰이크 200~500 ms(CI 실패 이력 없음).
 - **CI 이력 대조(10개):** 시간 가정이 남은 것은 `f15_batch_is_capped…`(`tc_013_preset.rs`, Linux 전용 20k 기록 `< 10 s` — 옛 버그가 약 14 s라 넓힐 여유 없음, 상한 규칙 자체는 `plan()`으로 결정적 단정)뿐. 나머지 9개는 이후 커밋으로 진행 가정이 빠졌거나 폴링 상한만 있음(1 CPU 부하 25/25).
-- **남은 것(S2):** 깨우기 시험은 공개 깨우기 계수가 없어 시간 증거(대체 대기 쪽 여유 약 150 ms). f17의 sync 지연 보장은 주입 시계가 필요.
+- **REV-099 조치(2026-12-18):** RV-396~401 — f9 판정 시각, f17 두 번째 sync 전진, 깨우기 시험 priming·라운드 총 경과 `< 900 ms`(unpark 돌연변이 3/3 검출), 연결 timeout 5 s(`tc_015_network`·`network-heap` — 재시도 루프만 확인), `facade_remote` 30 s·10 s, InfluxDB 기한 400 ms·peer 2 s·`server_action` 10 s·5 s, CLI `request_timeout` 10 s.
+- **남은 것(S2):** `network_wakes` 크레이트 안 시험, `f15` Linux `< 10 s` 대체, 경합에서 200 s 넘게 걸린 `f32` 원인.
+- **이전에 적은 남은 것:** 깨우기 시험은 공개 깨우기 계수가 없어 시간 증거(대체 대기 쪽 여유 약 150 ms). f17의 sync 지연 보장은 주입 시계가 필요.
 - **검증(팀장 직접, 22:48 KST):** fmt·Clippy(`--all-features -D warnings`) 0, 워크스페이스 `--all-features` 1.96.0·1.85.0 각 1029 Pass·0 실패·5 ignored.
 
 ## Human 확인 필요 사항

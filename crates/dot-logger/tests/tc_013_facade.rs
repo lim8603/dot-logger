@@ -365,6 +365,29 @@ fn health_until(
     }
 }
 
+/// Like `health_until`, for a condition that compares a health sample with the
+/// time since `origin`. The elapsed time is read just before each sample, so a
+/// preemption between the two can only make the judgement stricter. Returns the
+/// sample and whether it satisfied `ready`, so the caller asserts that verdict
+/// and never re-compares an old sample with a later clock.
+fn health_until_since(
+    logger: &Logger,
+    limit: Duration,
+    origin: std::time::Instant,
+    ready: impl Fn(&dot_logger::logger::Health, Duration) -> bool,
+) -> (dot_logger::logger::Health, bool) {
+    let start = std::time::Instant::now();
+    loop {
+        let at = origin.elapsed();
+        let health = logger.health();
+        let ok = ready(&health, at);
+        if ok || start.elapsed() > limit {
+            return (health, ok);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn f9_health_is_running_and_tracks_periodic_sync_per_output() {
     use dot_logger::logger::HealthState;
@@ -398,18 +421,15 @@ fn f9_health_is_running_and_tracks_periodic_sync_per_output() {
     // briefly past the overdue bound, while the next one is already running
     // (REV-088 RV-323). A sync younger than the time since 0.5 s into the
     // idle period completed after that point, whatever the flush time.
-    let progressed = |h: &dot_logger::logger::Health| {
-        h.state == HealthState::Running
-            && h.outputs[0]
-                .since_sync
-                .is_some_and(|age| age < idle.elapsed().saturating_sub(Duration::from_millis(500)))
-    };
-    let resumed = health_until(&logger, Duration::from_secs(20), progressed);
+    let (resumed, progressed) =
+        health_until_since(&logger, Duration::from_secs(20), idle, |h, at| {
+            h.state == HealthState::Running
+                && h.outputs[0]
+                    .since_sync
+                    .is_some_and(|age| age < at.saturating_sub(Duration::from_millis(500)))
+        });
+    assert!(progressed, "an idle logger must keep syncing: {resumed:?}");
     assert_eq!(resumed.state, HealthState::Running, "{resumed:?}");
-    assert!(
-        progressed(&resumed),
-        "an idle logger must keep syncing: {resumed:?}"
-    );
     // Lateness is not failure: nothing failed while idle.
     assert!(!resumed.outputs[0].failed, "{resumed:?}");
     assert_eq!(resumed.outputs[0].failed_records, 0, "{resumed:?}");
@@ -644,11 +664,16 @@ fn f17_continuous_load_keeps_periodic_syncs_and_drops_nothing() {
     // disk's flush time for what was written since the previous sync (about
     // 0.5 s on a shared CI runner, more on a slower one), so the test asserts
     // that syncs keep completing, not how fast or how often, nor how old the
-    // newest one is: the load goes on, up to 20 s, until a sync is seen that
-    // completed after the first 0.5 s.
-    let progressed = |sync: Option<Duration>| sync.is_some_and(|t| t > Duration::from_millis(500));
+    // newest one is: the load goes on, up to 20 s, until a sync completed after
+    // the first 0.5 s (`first`) and a later one completed after that (a sync
+    // period is at least 50 ms, so 25 ms tells a new completion from jitter in
+    // the sample times). One sync alone would pass a logger that then starved.
+    let mut first: Option<Duration> = None;
+    let progressed = |first: Option<Duration>, latest: Option<Duration>| {
+        first.is_some_and(|f| latest.is_some_and(|t| t > f + Duration::from_millis(25)))
+    };
     while started.elapsed() < Duration::from_millis(1500)
-        || (!progressed(latest_sync) && started.elapsed() < Duration::from_secs(20))
+        || (!progressed(first, latest_sync) && started.elapsed() < Duration::from_secs(20))
     {
         for _ in 0..256 {
             loop {
@@ -664,15 +689,19 @@ fn f17_continuous_load_keeps_periodic_syncs_and_drops_nothing() {
         if let Some(since) = since {
             latest_sync = latest_sync.max(at.checked_sub(since));
         }
+        if first.is_none() && latest_sync.is_some_and(|t| t > Duration::from_millis(500)) {
+            first = latest_sync;
+        }
     }
     drop(writer);
     let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(30)).unwrap() else {
         panic!("shutdown must close");
     };
-    // A sync completed after the first 0.5 s of continuous load.
+    // A sync completed after the first 0.5 s of continuous load, and another
+    // one after it.
     assert!(
-        progressed(latest_sync),
-        "no periodic sync completed after 0.5 s of load: {latest_sync:?}"
+        progressed(first, latest_sync),
+        "syncs did not keep completing under load: first {first:?}, latest {latest_sync:?}"
     );
     assert_eq!(report.core.totals.dropped, 0, "{report:?}");
     assert!(!report.core.sync_failed, "{report:?}");
@@ -1406,18 +1435,13 @@ fn stored_bytes(dir: &Path) -> u64 {
 fn wait_written(logger: &Logger) {
     for _ in 0..2 {
         let since = std::time::Instant::now();
-        let health = health_until(logger, Duration::from_secs(5), |h| {
-            h.outputs
-                .iter()
-                .all(|o| o.since_sync.is_some_and(|s| s < since.elapsed()))
-        });
-        assert!(
-            health
-                .outputs
-                .iter()
-                .all(|o| o.since_sync.is_some_and(|s| s < since.elapsed())),
-            "no periodic sync within 5 s: {health:?}"
-        );
+        let (health, synced) =
+            health_until_since(logger, Duration::from_secs(5), since, |h, at| {
+                h.outputs
+                    .iter()
+                    .all(|o| o.since_sync.is_some_and(|s| s < at))
+            });
+        assert!(synced, "no periodic sync within 5 s: {health:?}");
     }
 }
 

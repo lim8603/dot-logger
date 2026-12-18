@@ -171,7 +171,9 @@ fn reconnects_and_saturated_subscriptions_keep_the_heap_bounded() {
     let cancel = Cancellation::new();
     let config = || {
         let mut config = RemoteConfig::new(format!("http://{address}"));
-        config.timeout = Duration::from_millis(500);
+        // One deadline for connect, subscribe and `next`; every `TimedOut` below
+        // is retried, none means "nothing arrived", so it is generous.
+        config.timeout = Duration::from_secs(5);
         config
     };
     let receiver = ReceiverConfig {

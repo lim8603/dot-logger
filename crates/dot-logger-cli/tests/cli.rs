@@ -1057,7 +1057,7 @@ fn cli_tail_acks_only_after_successful_stdout_handoff() {
                     subscription_records: 2,
                     subscription_bytes: 16384,
                     max_age: Duration::from_secs(10),
-                    request_timeout: Duration::from_secs(2),
+                    request_timeout: Duration::from_secs(10),
                 },
             )
             .unwrap();

@@ -7,9 +7,9 @@ use crate::client::{Child, unix_ns};
 use crate::load::{self, ClassResult, Handle, Job, Raw, Small};
 use crate::observe::{self, NetSample, TelSample};
 use crate::safety::{DirFacts, RunDir};
-use crate::schedule::Schedule;
+use crate::schedule::{Class, Schedule};
 use crate::verdict::{self, ClientFacts, Facts, FileFacts};
-use dot_logger::adapters::remote::ServerConfig;
+use dot_logger::adapters::remote::{RemoteLimits, ServerConfig};
 use dot_logger::logger::{
     Budget, ChannelOptions, FacadeReport, Logger, NetworkOutput, Retention, Shutdown, WriterQuota,
 };
@@ -27,6 +27,48 @@ const SYNC_EVERY: Duration = Duration::from_millis(100);
 const START_DELAY: Duration = Duration::from_millis(300);
 /// Largest subscription window the default limits allow.
 const WINDOW_BYTES: usize = 4 << 20;
+
+/// The writer quota of one class (the builder and `limits` share it).
+fn quota(class: &Class) -> WriterQuota {
+    if class.raw {
+        WriterQuota::small(4, 256).with_raw(RAW_SLOTS, class.bytes)
+    } else {
+        WriterQuota::small(SMALL_SLOTS, class.bytes)
+    }
+}
+
+/// The limits the builder derives from these quotas (`default_limits`,
+/// API §18.11: four connections, subscriptions and commands, 32 KiB messages,
+/// one record = the largest slot, every slot's records per subscription) with
+/// only the subscription byte window replaced (`--window-mib`). The derivation
+/// is crate-private, so this copies it; the JSON records the values used.
+fn limits(schedule: &Schedule, subscription_bytes: Option<usize>) -> RemoteLimits {
+    let quotas: Vec<WriterQuota> = schedule.classes.iter().map(quota).collect();
+    let record = quotas
+        .iter()
+        .map(|q| q.small_slot_bytes.max(q.raw_slot_bytes))
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let records: usize = quotas.iter().map(|q| q.small_slots + q.raw_slots).sum();
+    let slot_bytes: usize = quotas
+        .iter()
+        .map(|q| q.small_slots * q.small_slot_bytes + q.raw_slots * q.raw_slot_bytes)
+        .sum();
+    // `None`: the derived default (every slot's bytes, at most 4 MiB).
+    let subscription_bytes = subscription_bytes.unwrap_or(slot_bytes.min(WINDOW_BYTES));
+    RemoteLimits {
+        connections: 4,
+        subscriptions: 4,
+        commands: 4,
+        message_bytes: 32 * 1024,
+        record_bytes: record,
+        subscription_records: records.max(1),
+        subscription_bytes: subscription_bytes.max(record),
+        max_age: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(5),
+    }
+}
 
 pub fn main(args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -68,13 +110,25 @@ fn measure(cfg: &Config) -> Result<Value, String> {
     };
 
     let max_bytes = schedule.classes.iter().map(|c| c.bytes).max().unwrap_or(1);
+    // `--window-mib` replaces the derived subscription byte window; the
+    // network output's copy ring follows it as it does for any explicit
+    // limits (product default), and the JSON records both.
+    let explicit_limits = cfg.window_mib.map(|m| {
+        limits(
+            &schedule,
+            Some(usize::try_from(m << 20).unwrap_or(usize::MAX)),
+        )
+    });
+    let window_bytes = explicit_limits
+        .as_ref()
+        .map_or(WINDOW_BYTES, |l| l.subscription_bytes);
     let ack_window = cfg
         .ack_window
-        .unwrap_or_else(|| (WINDOW_BYTES / max_bytes).clamp(1, 64));
-    if cfg.mode.has_subscriber() && ack_window * max_bytes > WINDOW_BYTES {
+        .unwrap_or_else(|| (window_bytes / max_bytes).clamp(1, 64));
+    if cfg.mode.has_subscriber() && ack_window.saturating_mul(max_bytes) > window_bytes {
         return Err(format!(
-            "--ack-window {ack_window} x {max_bytes} B exceeds the server's {} MiB subscription window",
-            WINDOW_BYTES >> 20
+            "--ack-window {ack_window} x {max_bytes} B exceeds the server's {} MiB subscription window (--window-mib)",
+            window_bytes >> 20
         ));
     }
     let server = || ServerConfig {
@@ -95,13 +149,23 @@ fn measure(cfg: &Config) -> Result<Value, String> {
     let retention = Retention::ring(ring_bytes).reserve(256 << 20);
     let run_path = dir.as_ref().map(|(run, _)| run.path().to_path_buf());
     let route = |names: &[&str]| ChannelOptions::new().outputs_named(names);
+    let network = || match &explicit_limits {
+        Some(l) => NetworkOutput::new(server()).limits(l.clone()),
+        None => NetworkOutput::new(server()),
+    };
     builder = match (cfg.mode, &run_path) {
         (Mode::File, Some(p)) => builder.file_output(p, retention),
-        (Mode::Tap, Some(p)) => builder.file_output(p, retention).remote(server()),
+        (Mode::Tap, Some(p)) => {
+            let builder = builder.file_output(p, retention);
+            match &explicit_limits {
+                Some(l) => builder.remote_with(server(), l.clone()),
+                None => builder.remote(server()),
+            }
+        }
         (Mode::FileNet, Some(p)) => builder
             .file_output_named("file", p, retention)
-            .network_output("net", NetworkOutput::new(server())),
-        (Mode::Net, _) => builder.network_output("net", NetworkOutput::new(server())),
+            .network_output("net", network()),
+        (Mode::Net, _) => builder.network_output("net", network()),
         _ => return Err("internal: file mode without a run directory".into()),
     };
     for class in &schedule.classes {
@@ -112,14 +176,13 @@ fn measure(cfg: &Config) -> Result<Value, String> {
             ChannelOptions::new()
         };
         builder = if class.raw {
-            builder.channel_with::<Raw>(&topic, options).writer_with(
-                class.name,
-                WriterQuota::small(4, 256).with_raw(RAW_SLOTS, class.bytes),
-            )
+            builder
+                .channel_with::<Raw>(&topic, options)
+                .writer_with(class.name, quota(class))
         } else {
             builder
                 .channel_with::<Small>(&topic, options)
-                .writer_with(class.name, WriterQuota::small(SMALL_SLOTS, class.bytes))
+                .writer_with(class.name, quota(class))
         };
     }
     let plan = builder.plan().map_err(|e| format!("plan: {e:?}"))?;
@@ -416,6 +479,30 @@ fn measure(cfg: &Config) -> Result<Value, String> {
             } else { "one class, evenly spaced" },
             "subscribers": cfg.subscribers,
             "ack_window_records": cfg.mode.has_subscriber().then_some(ack_window),
+            "server_limits": cfg.mode.has_subscriber().then(|| {
+                let (source, l) = match &explicit_limits {
+                    Some(l) => ("--window-mib: the derived limits with subscription_bytes replaced", l.clone()),
+                    None => ("derived from the writer quotas (default; values from the harness copy)", limits(&schedule, None)),
+                };
+                json!({
+                    "source": source,
+                    "window_mib": cfg.window_mib,
+                    "connections": l.connections,
+                    "subscriptions": l.subscriptions,
+                    "commands": l.commands,
+                    "message_bytes": l.message_bytes,
+                    "record_bytes": l.record_bytes,
+                    "subscription_records": l.subscription_records,
+                    "subscription_bytes": l.subscription_bytes,
+                    "max_age_s": l.max_age.as_secs(),
+                    "request_timeout_s": l.request_timeout.as_secs(),
+                    "network_ring": (cfg.mode != Mode::Tap).then(|| json!({
+                        "records": l.subscription_records,
+                        "bytes": l.subscription_bytes,
+                        "source": "NetworkOutput default: one subscription window",
+                    })),
+                })
+            }),
             "payload": "9-byte header (u64 LE sequence + class tag) then filler; raw originals written in place",
             "link": "loopback",
             "tls": false,
@@ -725,6 +812,61 @@ fn utc(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::args;
+
+    /// Required bytes of a network-only plan for these classes.
+    fn required(schedule: &Schedule, net: NetworkOutput) -> usize {
+        let mut builder = Logger::builder()
+            .budget(
+                Budget::new()
+                    .memory_bytes(MEMORY)
+                    .drop_deadline(Duration::from_secs(3)),
+            )
+            .network_output("net", net);
+        for class in &schedule.classes {
+            let topic = format!("tp/{}", class.name);
+            builder = if class.raw {
+                builder
+                    .channel_with::<Raw>(&topic, ChannelOptions::new())
+                    .writer_with(class.name, quota(class))
+            } else {
+                builder
+                    .channel_with::<Small>(&topic, ChannelOptions::new())
+                    .writer_with(class.name, quota(class))
+            };
+        }
+        builder
+            .plan()
+            .unwrap_or_else(|e| panic!("plan: {e:?}"))
+            .required_bytes
+    }
+
+    /// The copy of `default_limits` must charge what the builder derives
+    /// itself (subscription and ring buffers are in the plan), so a product
+    /// change to the derivation fails here instead of skewing `--window-mib`.
+    #[test]
+    fn limits_copy_charges_what_the_builder_derives() {
+        let server = || ServerConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        for profile in ["h6", "size:64", "size:4096", "size:65536", "size:1048576"] {
+            let cfg = args::parse(&["--mode", "net", "--profile", profile].map(str::to_owned))
+                .unwrap_or_else(|e| panic!("{e}"));
+            let schedule = Schedule::new(&cfg);
+            let derived = required(&schedule, NetworkOutput::new(server()));
+            let copied = required(
+                &schedule,
+                NetworkOutput::new(server()).limits(limits(&schedule, None)),
+            );
+            assert_eq!(derived, copied, "{profile}");
+            let wider = required(
+                &schedule,
+                NetworkOutput::new(server()).limits(limits(&schedule, Some(8 << 20))),
+            );
+            assert!(wider > derived, "{profile}: an 8 MiB window must cost more");
+        }
+    }
 
     #[test]
     fn utc_formats_known_instants() {

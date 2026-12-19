@@ -59,6 +59,7 @@ pub struct Config {
     pub dir: Option<PathBuf>,
     pub subscribers: usize,
     pub ack_window: Option<usize>,
+    pub window_mib: Option<u64>,
     pub ring_mib: u64,
     pub shutdown_s: u64,
     pub worker_cpus: Vec<usize>,
@@ -77,7 +78,8 @@ usage: dot-logger-throughput --mode file|file-net|net|tap [flags]
   --dir <path>                file output parent; tmpfs or the /data/db device only
   --ring-mib <n>              file retention ring (default 2048)
   --subscribers <n>           subscriber processes (default 1 where one is meaningful)
-  --ack-window <n>            client ReceiverConfig.records (default min(64, 4 MiB / record size))
+  --ack-window <n>            client ReceiverConfig.records (default min(64, window / record size))
+  --window-mib <n>            server subscription_bytes per subscription (1..=64; default: derived, at most 4 MiB)
   --shutdown-s <n>            shutdown deadline (default 30)
   --worker-cpus a,b,c         Budget::worker_cpus (Optional)
   --slope-tolerance <r/s>     queue slope allowed above 0 (default 0)
@@ -97,6 +99,7 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
         dir: None,
         subscribers: 1,
         ack_window: None,
+        window_mib: None,
         ring_mib: 2048,
         shutdown_s: 30,
         worker_cpus: Vec::new(),
@@ -143,6 +146,7 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
             "--ring-mib" => cfg.ring_mib = integer(&value("--ring-mib")?)?,
             "--subscribers" => cfg.subscribers = integer(&value("--subscribers")?)? as usize,
             "--ack-window" => cfg.ack_window = Some(integer(&value("--ack-window")?)? as usize),
+            "--window-mib" => cfg.window_mib = Some(integer(&value("--window-mib")?)?),
             "--shutdown-s" => cfg.shutdown_s = integer(&value("--shutdown-s")?)?,
             "--worker-cpus" => {
                 cfg.worker_cpus = value("--worker-cpus")?
@@ -169,6 +173,11 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
     }
     if cfg.ack_window == Some(0) || cfg.slope_sigma < 0.0 || cfg.slope_tolerance < 0.0 {
         return Err("--ack-window must be > 0 and --slope-sigma, --slope-tolerance >= 0".into());
+    }
+    if let Some(m) = cfg.window_mib {
+        if !cfg.mode.has_subscriber() || !(1..=64).contains(&m) {
+            return Err("--window-mib must be 1..=64 and needs a mode with a subscriber".into());
+        }
     }
     if cfg.mode.has_file() && cfg.dir.is_none() {
         return Err("--dir is required for a mode with a file output".into());
@@ -215,5 +224,14 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.profile, Profile::Size(4096));
         assert!(p(&["--mode", "net", "--profile", "size:4"]).is_err());
+    }
+
+    #[test]
+    fn window_mib_needs_a_subscriber() {
+        let cfg = p(&["--mode", "net", "--window-mib", "8"]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.window_mib, Some(8));
+        assert!(p(&["--mode", "file", "--dir", "/dev/shm", "--window-mib", "8"]).is_err());
+        assert!(p(&["--mode", "net", "--window-mib", "0"]).is_err());
+        assert!(p(&["--mode", "net", "--window-mib", "65"]).is_err());
     }
 }

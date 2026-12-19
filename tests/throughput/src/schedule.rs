@@ -131,6 +131,7 @@ mod tests {
             dir: None,
             subscribers: 1,
             ack_window: None,
+            window_mib: None,
             ring_mib: 2048,
             shutdown_s: 30,
             worker_cpus: vec![],

@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress(2026-12-19 착수) |
 | 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | S0·S1 독립 리뷰 [REV-103](../../05_verification/reviews/REV-103_REQUEST.md) → 지적 처리 → 브랜치 CI → S2 실행 계획(창 64·128, realtime 커널, `/data/db`, 시간·쓰기량) Human 승인 |
+| 다음 액션 | 브랜치 CI `50479143935`(`17e8f9b`) 확인 → **S2 계획(아래 「S2 계획안」) Human 승인** → 하네스 `--window-mib` 추가(창 128용) → 단계 ①부터 |
 | 의존 | TASK-052 |
 | 예상 소요 | 3~4 인일 + 실행 1~2시간(TASK-048 S6 재산정 2026-11-29: K14 네트워크 기록당 비용 분해, legacy tap 기준선은 EV-143에 있음) |
 
@@ -41,6 +41,20 @@
 - **보완(2026-12-19, `0f1462c`):** JSON에 엄격 판정(`lossless_strict`·`failed_strict`·`slope_rule`) 병기, `profiling` `Section::ObserveCopy`(L1 복사 1건 — 링 payload 쓰기부터 항목 게시까지, 거절 제외, feature 밖 변화 0, 실패 시험 먼저) — tmpfs 3 s h6 k=1에서 기록당 file-net 483 ns·net 439 ns, tap 모드 JSON에 `FacadeReport::tap`(gap 비율·판정 문구), sweep 스크립트 tap = 고정 부하 N회 반복 gap 비율(평균·최소·최대). 검증: fmt·Clippy 3종(feature `profiling` 포함) 0, 워크스페이스 두 Rust 각 1062 Pass·0 실패·5 ignored, 모드별 3 s 자체 점검. **미확인:** 60 s 실행, `/data/db`, sweep 스크립트의 실제 하네스 실행.
 - **S2 규모(하네스 추정):** 18칸(file·file-net·net × h6·크기 5종) 보통 약 3 h·최악 4.5 h, 파일 모드는 칸당 100~170 GB까지 — 「1 h·수백 GB 넘으면 먼저 묻기」에 걸리므로 net(쓰기 0) → file·file-net × h6 → tap × h6 순으로 나누고 `--max-rate` 상한을 둔다. 계획은 S2 전에 Human 승인.
 - **커널(2026-12-19 확인):** RT PC는 2026-12-16부터 `7.0.0-48-generic`으로 부팅 중이다(apt 업그레이드, 위 project_state 정정). S2는 로봇 실사용 대상인 realtime 커널에서 재는 것을 기본으로 하고(하네스 JSON에 `uname -r` 기록), 부팅 상태는 실행 직전에 확인한다 — S2 계획 승인 때 함께 묻는다.
+
+## S2 계획안 (2026-12-19 20:0x, Human 승인 대기)
+
+S0·S1은 REV-103 Closed 대기(1차 재확인 Pass `17e8f9b`, 브랜치 CI `50479143935` 20:00 시작). sweep `--dry-run` 최악값(실제는 낮은 속도 실행이 많아 더 적음). 전체를 한 번에 하면 최악 약 3.5 h·`/data/db` 약 650 GB라 단계로 나눈다.
+
+| 단계 | 내용 | 최악 시간 | `/data/db` 쓰기 |
+|---|---|---|---|
+| ① 네트워크 전용 | 크기 5종(64 B~1 MiB) + h6, 창 기본(64) | 1.6 h | 0 |
+| ② H6 판정 | h6 file / file-net — P와 0.8P 판정 | 33 min | ≤ 275 GB |
+| ②′ 창 128 | h6 file-net·net 창 128(서버 구독 바이트 8 MiB 필요 → 하네스 `--window-mib` 추가·교차 검토, 제품 코드 변경 없음) | ~35 min | ≤ 140 GB |
+| ③ 파일 모드 크기표 | file-net × 256 B·4 KiB·64 KiB | 35 min | ≤ 366 GB |
+| ④ tap 기준선 | h6 k=1 × 10회 Gap 비율 | 12 min | ~1 GB |
+
+**AI 권고:** ①②(②′)를 먼저 승인받아 진행(TASK-053 핵심 산출물 — NFR-009 네트워크 처리량·H6 판정, 최악 약 2 h·275 GB+), ③은 ①②의 실제 SSD 속도를 본 뒤 크기·`--max-rate`를 줄여 다시 산정. 조건: 커널 `7.0.0-44-realtime`(2026-12-19 18:22 부팅 — 실행 직전 확인), 측정 중 이 PC 다른 빌드·시험 금지, 60 s 창, 끝나면 쓴 파일 삭제, 시작 때 종료 예상 시각 알림.
 
 ## 완료 기준
 

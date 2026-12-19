@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress(2026-12-19 착수) |
 | 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | S1 판단 3건(아래 「S1 결과」) → S0·S1 독립 리뷰 → S2 실행 계획(시간·`/data/db` 쓰기량) Human 승인 |
+| 다음 액션 | S0·S1 독립 리뷰 [REV-103](../../05_verification/reviews/REV-103_REQUEST.md) → 지적 처리 → 브랜치 CI → S2 실행 계획(창 64·128, realtime 커널, `/data/db`, 시간·쓰기량) Human 승인 |
 | 의존 | TASK-052 |
 | 예상 소요 | 3~4 인일 + 실행 1~2시간(TASK-048 S6 재산정 2026-11-29: K14 네트워크 기록당 비용 분해, legacy tap 기준선은 EV-143에 있음) |
 
@@ -38,6 +38,7 @@
   - **수신 창 크기(2026-12-19, Human 「64개 모아서 보내는건 문제안되? 버퍼 개수를 늘리면?」):** client ACK는 64개를 모으지 않는다(파이프라인이 비면 바로, 진행 중이면 5 ms 안 — `ACK_BATCH`는 요청당 최대). 문제는 수신 창: client가 칸마다 최대 기록 크기(64 KiB)를 잡고 서버 구독 바이트 한도가 기본 4 MiB라 창이 64칸에 묶이고, 256 B 기록도 64건까지만. 실험(임시 하네스 변경, 되돌림 — tap h6 k=1 3 s × 6): 창 32 → 매번 약 6,460건(43%) Gap, 64 → 6회 중 2회 1건, 128·256 → 0. 늘리는 비용은 구독당 client·서버 각 4 → 8 MiB(창 128). **결정(Human 「권고대로」):** S2는 창 64(기본)와 128 두 조건으로 잰다(조건 표에 창 크기), Probe 안내에 「작은 기록 위주에 큰 기록이 섞이면 창 128 이상」, 기본값은 올리지 않고 바이트 기준 수신 창·tap 배치 몰아 넣기는 기능 논의 안건.
   - **이전 계획(측정 창 뒤 확인):** 하네스 결과에 빠진 seq 범위 추가 → `--mode tap --seconds 3` 7~10회, Gap 수 = 빠진 수·중간 seq면 A, Gap 0·꼬리 seq면 B. hub 단위 시험으로 둘 다 결정적 재현 가능. B 확인 시 처리 방향(종료 때 tap 배출을 기한까지 기다림 / 잘린 수를 종료 보고에 계수 — 평문 구독 End 프레임은 v0.1.1 wire 호환을 깨서 제외)은 Human 결정. 분석 원문은 팀장 스크래치 `tap-loss-analysis.md`.
 - **판단 결과(2026-12-19 Human 「권고대로 둘 다 하고 TASK-053 진행해」):** ① 큐 기울기 판정은 「≤ 허용치 + 3 × 표준오차」(하네스 기본) 승인 — 엄격 판정(`--slope-sigma 0`) 결과도 함께 기록한다 ② L1 복사 비용 직접 측정용 `profiling` 구간 추가(제품 코드이나 feature `profiling` 안, SemVer 대상 아님 — K14 결정 범위의 확장) ③ tap 기준선은 Gap 비율(반복 실행, 하네스 tap 모드는 `FacadeReport::tap` 계수를 함께 기록 — TASK-057).
+- **보완(2026-12-19, `0f1462c`):** JSON에 엄격 판정(`lossless_strict`·`failed_strict`·`slope_rule`) 병기, `profiling` `Section::ObserveCopy`(L1 복사 1건 — 링 payload 쓰기부터 항목 게시까지, 거절 제외, feature 밖 변화 0, 실패 시험 먼저) — tmpfs 3 s h6 k=1에서 기록당 file-net 483 ns·net 439 ns, tap 모드 JSON에 `FacadeReport::tap`(gap 비율·판정 문구), sweep 스크립트 tap = 고정 부하 N회 반복 gap 비율(평균·최소·최대). 검증: fmt·Clippy 3종(feature `profiling` 포함) 0, 워크스페이스 두 Rust 각 1062 Pass·0 실패·5 ignored, 모드별 3 s 자체 점검. **미확인:** 60 s 실행, `/data/db`, sweep 스크립트의 실제 하네스 실행.
 - **S2 규모(하네스 추정):** 18칸(file·file-net·net × h6·크기 5종) 보통 약 3 h·최악 4.5 h, 파일 모드는 칸당 100~170 GB까지 — 「1 h·수백 GB 넘으면 먼저 묻기」에 걸리므로 net(쓰기 0) → file·file-net × h6 → tap × h6 순으로 나누고 `--max-rate` 상한을 둔다. 계획은 S2 전에 Human 승인.
 - **커널(2026-12-19 확인):** RT PC는 2026-12-16부터 `7.0.0-48-generic`으로 부팅 중이다(apt 업그레이드, 위 project_state 정정). S2는 로봇 실사용 대상인 realtime 커널에서 재는 것을 기본으로 하고(하네스 JSON에 `uname -r` 기록), 부팅 상태는 실행 직전에 확인한다 — S2 계획 승인 때 함께 묻는다.
 

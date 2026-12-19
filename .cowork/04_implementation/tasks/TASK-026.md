@@ -26,7 +26,7 @@
 ## 착수 준비 (TASK-053 동안)
 
 - [ ] 착수 판: TASK-053 결과(처리량 공개)를 담은 최신판 — 0.2 alpha 다음 판을 낼지는 TASK-053 끝날 때 판단(MS-010).
-- [ ] Probe에 줄 것: TASK-053 처리량 수치와 로봇 크기 정하기 안내(ring·`message_bytes`·구독 한도, `Health::network` 감시), 0.1 → 0.2 깨지는 변경 요약(CHANGELOG `[0.2.0-alpha.1]` Changed).
+- [ ] Probe에 줄 것: TASK-053 처리량 수치와 로봇 크기 정하기 안내(ring·`message_bytes`·구독 한도, `Health::network` 감시, **수신 창은 작은 기록 위주에 큰 기록이 섞이면 128 이상** — 창 64는 h6 k=1에서도 가끔 Gap, TASK-053 「S1 결과」), 0.1 → 0.2 깨지는 변경 요약(CHANGELOG `[0.2.0-alpha.1]` Changed).
 - [ ] Probe 반입 요청 4건(2026-12-08, project_state 기능 논의 안건) 착수 전 분류: 반입을 막는 것 / 붙이며 함께 / 나중.
 - [ ] Probe에 착수 예정·판 알림: TASK-259 §2의 경로(Probe Forge가 브리핑 때 이 저장소 `project_state.md` TASK-026 칸을 읽음)로 전달 — 2026-12-19 결정을 main에 push하면 보인다. 이 PC에는 메인 PC Orca 연결(저장된 environment)이 없어 Pulse 세션(`a9b992b8`)에 직접 보내지 못함. TASK-053 끝날 때 착수 신호는 같은 칸 + 가능하면 메시지.
 

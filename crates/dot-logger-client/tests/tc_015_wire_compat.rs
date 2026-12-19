@@ -435,12 +435,25 @@ fn a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows() {
         assert_eq!(whole(&chunk), [1 + i as u8; 4]);
         chunks.push(chunk);
     }
-    let gap = t.rt.block_on(t.old.next()).unwrap().unwrap();
-    assert_eq!(gap.kind, 2, "{gap:?}");
-    assert_eq!(gap.subscription, chunks[0].subscription);
-    assert_eq!(gap.gap_reason, 1, "{gap:?}");
-    assert_eq!(gap.gap_first, chunks[0].transfer + WINDOW, "{gap:?}");
-    assert_eq!(gap.gap_last - gap.gap_first + 1, 3, "missing count {gap:?}");
+    // The three missing records may come as one Gap frame or as several
+    // back to back: the server's stream takes the pending range whenever it
+    // runs, so an offer after that take starts a new range (REV-101 RV-406).
+    // Together they must cover exactly the three, in order, with no hole.
+    let mut next_missing = chunks[0].transfer + WINDOW;
+    let mut missing = 0;
+    let mut gap_last = 0;
+    while missing < 3 {
+        let gap = t.rt.block_on(t.old.next()).unwrap().unwrap();
+        assert_eq!(gap.kind, 2, "{gap:?}");
+        assert_eq!(gap.subscription, chunks[0].subscription);
+        assert_eq!(gap.gap_reason, 1, "{gap:?}");
+        assert_eq!(gap.gap_first, next_missing, "contiguous {gap:?}");
+        assert!(gap.gap_last >= gap.gap_first, "{gap:?}");
+        missing += gap.gap_last - gap.gap_first + 1;
+        next_missing = gap.gap_last + 1;
+        gap_last = gap.gap_last;
+    }
+    assert_eq!(missing, 3, "missing count");
 
     // The window is full until the client acknowledges, so only now can a
     // later record get in.
@@ -453,7 +466,7 @@ fn a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows() {
     t.log(100, 1);
     let later = t.rt.block_on(t.old.next()).unwrap().unwrap();
     assert_eq!(whole(&later), [100; 4]);
-    assert_eq!(later.transfer, gap.gap_last + 1, "{later:?}");
+    assert_eq!(later.transfer, gap_last + 1, "{later:?}");
     t.rt.block_on(t.old.ack(&later));
     until(&t.logger, "later acknowledged", |n| {
         n.subscriptions.acked.records == WINDOW + 1

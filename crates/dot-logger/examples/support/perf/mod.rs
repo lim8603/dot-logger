@@ -1027,8 +1027,9 @@ pub fn run_control(
 }
 
 /// Exclusive `dot-logger-verification-*` directory. Drop removes only the
-/// simple-file names and the `out-NNN` logger output directories this
-/// harness creates, then the directory if empty.
+/// simple-file names, the `out-NNN` logger output directories and the
+/// `load-NNN` IO-load directories this harness creates, then the directory
+/// if empty.
 pub struct RunDir {
     path: PathBuf,
 }
@@ -1063,10 +1064,11 @@ impl Drop for RunDir {
         let _ = fs::remove_dir(&self.path);
     }
 }
-/// `out-NNN`: a logger output directory created by `write_logger`.
+/// `out-NNN` (a logger output directory created by `write_logger`) or
+/// `load-NNN` (an `IoLoad` directory).
 fn is_output_dir(name: &std::ffi::OsStr) -> bool {
     name.to_str()
-        .and_then(|n| n.strip_prefix("out-"))
+        .and_then(|n| n.strip_prefix("out-").or_else(|| n.strip_prefix("load-")))
         .is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 fn file_name(file: usize, rotation: u32) -> String {

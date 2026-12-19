@@ -1100,7 +1100,7 @@ fn latency_rows_end_when_a_measuring_thread_fails() {
             cpu: 100_000,
             fifo: None,
         };
-        jitter(
+        let result = jitter(
             target,
             64,
             Duration::from_millis(2),
@@ -1112,7 +1112,14 @@ fn latency_rows_end_when_a_measuring_thread_fails() {
             panics,
         )
         .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+        let path = run.path().to_owned();
+        drop(run);
+        (path, result)
     });
-    assert!(j.unwrap_err().contains("panicked"));
+    let (path, result) = j;
+    assert!(result.unwrap_err().contains("panicked"));
+    // The IO load's `load-000` is removed with the run directory, even when
+    // the row failed (it was left in /dev/shm before).
+    assert!(!path.exists(), "{} left behind", path.display());
 }

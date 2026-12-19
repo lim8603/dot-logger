@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress(2026-12-19 착수) |
 | 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | S1 구현 |
+| 다음 액션 | S1 독립 리뷰 [REV-102](../../05_verification/reviews/REV-102_REQUEST.md) → 브랜치 CI → main |
 | 의존 | TASK-052 |
 | 예상 소요 | 0.5~1 인일 |
 
@@ -27,8 +27,17 @@
 
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
-| S1 | 계수·보고 | 종료 보고에 tap 항목(`remote` feature): 구독 창 넘침(Gap)·종료 때 잘림(`cut`)·ACK 모름(`unacked`) 기록 수(필요하면 바이트)를 구독 전체 합으로. 실행 중 `Health`에도 낼지는 S1에서 판단해 보고. 실패 시험 먼저(구독자가 읽지 않는 동안 종료 → 잘린 수 > 0, 받은 + Gap + 잘림 = offer 수). `Tap::offer` 주석·`logger/mod.rs` 보장표·rustdoc·CHANGELOG Unreleased·API 문서 정정 | Planned |
+| S1 | 계수·보고 | 종료 보고에 tap 항목(`remote` feature): 구독 창 넘침(Gap)·종료 때 잘림(`cut`)·ACK 모름(`unacked`) 기록 수(필요하면 바이트)를 구독 전체 합으로. 실행 중 `Health`에도 낼지는 S1에서 판단해 보고. 실패 시험 먼저(구독자가 읽지 않는 동안 종료 → 잘린 수 > 0, 받은 + Gap + 잘림 = offer 수). `Tap::offer` 주석·`logger/mod.rs` 보장표·rustdoc·CHANGELOG Unreleased·API 문서 정정 | 구현 Done(2026-12-19 `dd2f2d0`) — 리뷰 대기 |
 | S2 | 리뷰·CI | 독립 리뷰, 브랜치 CI 19/19, main 반영 | Planned |
+
+## S1 결과 (2026-12-19, 구현 서브 에이전트 Sonnet → 팀장 검수)
+
+- **계수:** legacy(tap) hub가 구독 전체 합 `TapTally`(잠금 없는 원자 계수)를 둔다 — offered·acked·gap·cut·unacked, 기록 수와 payload 바이트. tap 경로의 `offer`가 결과대로 센다(대기열 → offered, 창 넘침 → gap, hub가 닫힌 뒤 → cut), 스트림 종료(`end`)가 대기 중 → cut·보낸 뒤 ACK 전 → unacked. 스스로 끝난 스트림(임대 만료·자체 한도)에 대한 offer는 세지 않는다(그 구독자는 통보받았거나 없다).
+- **노출:** 공개 `TapReport`(`#[non_exhaustive]`, feature `remote`) — `FacadeReport::tap`(최종)·`Health::tap`(실행 중), tap이 없거나 네트워크 출력이 있으면 `None`. 끝나면 `offered = acked + gap + cut + unacked`, `finalized`. host는 원자 계수만 읽는다(ledger 잠금 없음). 종료는 tap을 기다리지 않는다(결정대로). **`is_success()`·`is_lossless()`에는 넣지 않았다** — 「구성 출력 기준」(MS-013 §2.4 승인 의미) 그대로이고 tap은 파일 내용의 최선 노력 사본이라는 점을 rustdoc에 적었다.
+- **문서:** `Tap::offer` 주석, `logger/mod.rs` 보장표 tap 행(「로거가 gap·cut·unacked를 센다, 평문 구독자는 gap 말고는 통보받지 못한다」), rustdoc, CHANGELOG `[Unreleased]`, API 계약(interface_contract). 공개 표면 gate `tests/api-surface/logger.txt` +16줄(추가만).
+- **시험(실패 먼저):** `facade_remote.rs` tap 시험(종료 잘림 — 읽지 않는 구독자에서 16건 중 cut 8·unacked 8, 창 넘침 gap, tap 없음 `None` 등), hub 단위 시험. 반복: 창 넘침 80회·종료 잘림 25회 흔들림 없음, `Cut` 계수 제거 돌연변이 → 실패.
+- **검증(팀장 재실행):** fmt·Clippy(워크스페이스 all-features·`-p dot-logger` 기본) 0, 워크스페이스 `--all-features` 1.96.0·1.85.0 각 **1039 Pass**·0 실패·5 ignored, tap 시험 5회 통과. 에이전트: dot-logger feature 없음·`remote`·`remote,config-file` 통과, `cargo doc -D warnings` 0. **미확인:** feature 조합 28개 전체(브랜치 CI).
+- **남은 것:** `unacked`에는 구독자가 실제로 받은 것도 섞일 수 있다(ACK가 늦었을 뿐) — 시험은 「받은 ≤ unacked」까지. 평문 구독자에게 종료 잘림을 알리는 수단은 없다(v0.1.1 wire 호환, 결정대로).
 
 ## 완료 기준
 

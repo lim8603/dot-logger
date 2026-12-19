@@ -1,0 +1,216 @@
+//! Command line of one measurement run (MS-013 section 8.2 H6 profile defaults).
+
+use std::path::PathBuf;
+
+/// Which outputs the logger has.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mode {
+    /// File output only.
+    File,
+    /// File output plus the network output, every channel observed.
+    FileNet,
+    /// Network output only.
+    Net,
+    /// File output plus the legacy `remote()` tap (the EV-143 baseline).
+    Tap,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::File => "file",
+            Mode::FileNet => "file-net",
+            Mode::Net => "net",
+            Mode::Tap => "tap",
+        }
+    }
+    pub fn has_file(self) -> bool {
+        self != Mode::Net
+    }
+    /// A subscriber receives records (new network output or legacy tap).
+    pub fn has_subscriber(self) -> bool {
+        self != Mode::File
+    }
+    /// The new network output (with `Health::network`) rather than the tap.
+    pub fn has_network_output(self) -> bool {
+        matches!(self, Mode::FileNet | Mode::Net)
+    }
+}
+
+/// Load shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Profile {
+    /// Two writers: 256 B control records and 64 KiB raw frames, 5,000 : 10
+    /// per second times `k`.
+    H6,
+    /// One writer, records of this size, `--rate` per second.
+    Size(usize),
+}
+
+/// Everything one run needs.
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub mode: Mode,
+    pub profile: Profile,
+    pub k: f64,
+    pub rate: f64,
+    pub seconds: u64,
+    pub seed: u64,
+    pub dir: Option<PathBuf>,
+    pub subscribers: usize,
+    pub ack_window: Option<usize>,
+    pub ring_mib: u64,
+    pub shutdown_s: u64,
+    pub worker_cpus: Vec<usize>,
+    pub slope_tolerance: f64,
+    pub slope_sigma: f64,
+    pub markers: bool,
+}
+
+pub const USAGE: &str = "\
+usage: dot-logger-throughput --mode file|file-net|net|tap [flags]
+  --profile h6|size:<bytes>   h6 (default): 256 B control + 64 KiB raw at 5000:10 per s x k
+  --k <factor>                h6 load factor (default 1)
+  --rate <records/s>          size:<bytes> profile rate (default 1000)
+  --seconds <n>               measured window (default 60)
+  --seed <n>                  schedule seed (default 1)
+  --dir <path>                file output parent; tmpfs or the /data/db device only
+  --ring-mib <n>              file retention ring (default 2048)
+  --subscribers <n>           subscriber processes (default 1 where one is meaningful)
+  --ack-window <n>            client ReceiverConfig.records (default min(64, 4 MiB / record size))
+  --shutdown-s <n>            shutdown deadline (default 30)
+  --worker-cpus a,b,c         Budget::worker_cpus (Optional)
+  --slope-tolerance <r/s>     queue slope allowed above 0 (default 0)
+  --slope-sigma <n>           a queue grows when slope > tolerance + n x stderr; 0 = strict rule (default 3)
+  --markers on|off            ask for End event and epoch markers where offered (default on)
+prints one JSON line; exit 0 when the run completed (lossless or not), 2 when it could not run";
+
+pub fn parse(args: &[String]) -> Result<Config, String> {
+    let mut mode = None;
+    let mut cfg = Config {
+        mode: Mode::File,
+        profile: Profile::H6,
+        k: 1.0,
+        rate: 1000.0,
+        seconds: 60,
+        seed: 1,
+        dir: None,
+        subscribers: 1,
+        ack_window: None,
+        ring_mib: 2048,
+        shutdown_s: 30,
+        worker_cpus: Vec::new(),
+        slope_tolerance: 0.0,
+        slope_sigma: 3.0,
+        markers: true,
+    };
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{name} needs a value"))
+        };
+        match flag.as_str() {
+            "--mode" => {
+                mode = Some(match value("--mode")?.as_str() {
+                    "file" => Mode::File,
+                    "file-net" => Mode::FileNet,
+                    "net" => Mode::Net,
+                    "tap" => Mode::Tap,
+                    other => return Err(format!("unknown mode {other:?}")),
+                })
+            }
+            "--profile" => {
+                let v = value("--profile")?;
+                cfg.profile = if v == "h6" {
+                    Profile::H6
+                } else if let Some(bytes) = v.strip_prefix("size:") {
+                    let bytes: usize = bytes.parse().map_err(|_| format!("bad size in {v:?}"))?;
+                    if !(9..=16 << 20).contains(&bytes) {
+                        return Err("size must be 9 B (the header) to 16 MiB".into());
+                    }
+                    Profile::Size(bytes)
+                } else {
+                    return Err(format!("unknown profile {v:?}"));
+                }
+            }
+            "--k" => cfg.k = number(&value("--k")?)?,
+            "--rate" => cfg.rate = number(&value("--rate")?)?,
+            "--seconds" => cfg.seconds = integer(&value("--seconds")?)?,
+            "--seed" => cfg.seed = integer(&value("--seed")?)?,
+            "--dir" => cfg.dir = Some(PathBuf::from(value("--dir")?)),
+            "--ring-mib" => cfg.ring_mib = integer(&value("--ring-mib")?)?,
+            "--subscribers" => cfg.subscribers = integer(&value("--subscribers")?)? as usize,
+            "--ack-window" => cfg.ack_window = Some(integer(&value("--ack-window")?)? as usize),
+            "--shutdown-s" => cfg.shutdown_s = integer(&value("--shutdown-s")?)?,
+            "--worker-cpus" => {
+                cfg.worker_cpus = value("--worker-cpus")?
+                    .split(',')
+                    .map(|c| c.parse::<usize>().map_err(|_| format!("bad cpu {c:?}")))
+                    .collect::<Result<_, _>>()?
+            }
+            "--slope-tolerance" => cfg.slope_tolerance = number(&value("--slope-tolerance")?)?,
+            "--slope-sigma" => cfg.slope_sigma = number(&value("--slope-sigma")?)?,
+            "--markers" => {
+                cfg.markers = match value("--markers")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--markers is on or off, not {other:?}")),
+                }
+            }
+            "--help" | "-h" => return Err(USAGE.into()),
+            other => return Err(format!("unknown flag {other:?}\n{USAGE}")),
+        }
+    }
+    cfg.mode = mode.ok_or_else(|| format!("--mode is required\n{USAGE}"))?;
+    if cfg.seconds == 0 || cfg.k <= 0.0 || cfg.rate <= 0.0 || cfg.ring_mib < 16 {
+        return Err("--seconds, --k, --rate must be > 0 and --ring-mib >= 16".into());
+    }
+    if cfg.mode.has_file() && cfg.dir.is_none() {
+        return Err("--dir is required for a mode with a file output".into());
+    }
+    if !cfg.mode.has_subscriber() {
+        cfg.subscribers = 0;
+    } else if cfg.subscribers == 0 || cfg.subscribers > 4 {
+        return Err("--subscribers must be 1..=4 for this mode".into());
+    }
+    Ok(cfg)
+}
+
+fn number(text: &str) -> Result<f64, String> {
+    text.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| format!("bad number {text:?}"))
+}
+
+fn integer(text: &str) -> Result<u64, String> {
+    text.parse::<u64>()
+        .map_err(|_| format!("bad integer {text:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(args: &[&str]) -> Result<Config, String> {
+        parse(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn file_modes_need_a_dir_and_net_does_not() {
+        assert!(p(&["--mode", "file"]).is_err());
+        assert!(p(&["--mode", "net"]).is_ok());
+        let cfg = p(&["--mode", "file", "--dir", "/dev/shm"]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.subscribers, 0);
+    }
+
+    #[test]
+    fn size_profile_parses() {
+        let cfg = p(&["--mode", "net", "--profile", "size:4096", "--rate", "500"])
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.profile, Profile::Size(4096));
+        assert!(p(&["--mode", "net", "--profile", "size:4"]).is_err());
+    }
+}

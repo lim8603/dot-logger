@@ -377,6 +377,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot-logger-throughput"
+version = "0.2.0-alpha.1"
+dependencies = [
+ "dot-logger",
+ "dot-logger-client",
+ "rustix",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "dot-logger-viewer"
 version = "0.2.0-alpha.1"
 dependencies = [

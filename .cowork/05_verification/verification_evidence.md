@@ -2941,5 +2941,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **시험(실패 먼저):** facade tap 시험(읽지 않는 구독자 종료 → 16건 중 cut 8·unacked 8, 창 넘침 gap, tap 없음 `None`), hub 단위(부분 전송 cut, filter 불일치·스스로 끝난 스트림 미계수), 동시 읽기·쓰기 seqlock 불변식. 돌연변이: `Cut` 계수 제거·seq 확인 제거(3/3)·거절 판정 항상 참 → 각각 실패.
 - **검사:** fmt·Clippy(워크스페이스 all-features·`-p dot-logger` 기본) 0, 워크스페이스 `--all-features` 1.96.0·1.85.0 각 **1043 Pass**·0 실패·5 ignored. 1.85 첫 실행에서 기존 시험 흔들림 1건(표시 구독 OFF 직후 ON → `MarkerOverflow`) → 원인 조치(`7352570`), 1 CPU + stress 2/15 → 0/15, 전체 6회 반복 통과.
 - **리뷰:** [REV-102](reviews/REV-102_TASK057_TAP_LOSS_REVIEW.md) 최초 Conditional(P2 3·P3 1) → `2025a9e`·`7352570` → 1차 재확인 Pass(`666f17a`).
-- **CI:** 브랜치 CI `50452978161`(`666f17a`) **19/19**(2026-12-19 15:12~16:17 KST) — feature 조합 23개·Windows·macOS 포함.
+- **CI:** 브랜치 CI `50452978161`(`666f17a`) **19/19**(2026-12-19 15:12~16:17 KST) — feature 조합 23개·Windows·macOS 포함. main 반영(`d5b1366..5c84dc4`) 뒤 main CI `50458992917`(`5c84dc4`) **19/19**(17:32 KST).
 - **남은 것:** `unacked`에는 ACK만 늦은 수신분이 섞일 수 있음, 평문 구독자에게 종료 잘림 통보 없음(v0.1.1 wire 호환 — 결정대로), tap 손실은 `is_success`·`is_lossless`에 넣지 않음(구성 출력 기준).

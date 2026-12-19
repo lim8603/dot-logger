@@ -47,10 +47,10 @@ RT 경로(`try_log`) 변경 0, host 턴에 ledger 잠금 추가 0, 기존 네트
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-407 | P2 | [ledger.rs](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L153-L246), [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L561-L563) | `TapTally`가 `gap`/`cut`을 먼저 올리고 `offered`를 나중에 올리는 반면 `snapshot()`은 `offered`를 먼저 읽고 `gap`/`cut`을 나중에 읽어 실행 중 `Health::tap`에서 `acked + gap + cut + unacked > offered` 역전(rustdoc "difference is..." 계약 위반) 및 `Volume`(`records`/`bytes`) 찢어짐이 발생할 수 있다 | 같은 파일 `Published`처럼 `TapTally`에 seqlock(`AtomicU64` 시퀀스 + 단일 writer가 홀/짝 전환, lock-free reader가 일관 스냅샷 획득)을 적용해 실행 중에도 `offered >= acked + gap + cut + unacked`와 `records`/`bytes` 쌍 정합성을 보장한다 | — | Open |
-| RV-408 | P2 | [hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs#L953-L968), [ledger.rs](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L232-L235) | ① `hub.rs:963`이 `self.shared.closed`만 확인해 이미 스스로 끝난 구독(`EndCause::Lease`·`Limit`)에 hub 종료 후 `offer()`가 들어오면 `refused()`로 오계수된다 ② `try_close()` → `mark_ended()`(`ended == true`) 뒤에도 `offer()`가 `refused()`로 `tally`를 바꿔 `ledger.rs:233` 주석(`"once true, nothing below changes"`)과 어긋난다 | `s` 잠금 안에서 `s.end.is_none_or(|e| e.cause == EndCause::Shutdown)`일 때만 hub 종료 거절(`refused`)로 계수하고, `TapTally::ended` 주석을 실제 불변식(모든 스트림 종료; caller offer 종료 뒤 불변)과 일치시킨다 | — | Open |
-| RV-409 | P2 | [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L646-L648) | `idle_tap()`이 `config.timeout = Duration::from_millis(200)`을 설정해 `TASK-056 S1`(REV-099 RV-399)에서 제거한 200 ms 연결·구독 핸드셰이크 시간 가정을 재도입했다 | 두 시험 모두 짧은 `next()` 대기에 의존하지 않으므로 `config.timeout = Duration::from_secs(5)`로 올린다 | — | Open |
-| RV-410 | P3 | [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L580-L583), [interface_contract.md](../../03_design_artifacts/interface_contract.md#L1502), [adapters/remote/tests.rs](../../../crates/dot-logger/src/adapters/remote/tests.rs#L231) | `TapReport::cut` 문서 괄호에 `(at shutdown, or when its lease lapsed)`만 적어 `Disconnect` 넘침·클라이언트 단절·`discard_generations` 시 `cut` 처리가 빠진 것처럼 읽히며, 부분 전송 `cut`·필터 불일치·자체 종료 뒤 offer 미계수 단위 시험이 없다 | 문서에 disconnect/클라이언트 단절을 함께 명시하고, `adapters/remote/tests.rs`에 부분 전송 `cut`·필터 불일치·자체 종료(lease/Disconnect) 뒤 `offer` 미계수(RV-408 회귀 방지 포함) 단위 시험을 추가한다 | — | Open |
+| RV-407 | P2 | [ledger.rs](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L153-L246), [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L561-L563) | `TapTally`가 `gap`/`cut`을 먼저 올리고 `offered`를 나중에 올리는 반면 `snapshot()`은 `offered`를 먼저 읽고 `gap`/`cut`을 나중에 읽어 실행 중 `Health::tap`에서 `acked + gap + cut + unacked > offered` 역전(rustdoc "difference is..." 계약 위반) 및 `Volume`(`records`/`bytes`) 찢어짐이 발생할 수 있다 | 같은 파일 `Published`처럼 `TapTally`에 seqlock(`AtomicU64` 시퀀스 + 단일 writer가 홀/짝 전환, lock-free reader가 일관 스냅샷 획득)을 적용해 실행 중에도 `offered >= acked + gap + cut + unacked`와 `records`/`bytes` 쌍 정합성을 보장한다 | 수용 — 조치(재확인 대기) | Open |
+| RV-408 | P2 | [hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs#L953-L968), [ledger.rs](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L232-L235) | ① `hub.rs:963`이 `self.shared.closed`만 확인해 이미 스스로 끝난 구독(`EndCause::Lease`·`Limit`)에 hub 종료 후 `offer()`가 들어오면 `refused()`로 오계수된다 ② `try_close()` → `mark_ended()`(`ended == true`) 뒤에도 `offer()`가 `refused()`로 `tally`를 바꿔 `ledger.rs:233` 주석(`"once true, nothing below changes"`)과 어긋난다 | `s` 잠금 안에서 `s.end.is_none_or(|e| e.cause == EndCause::Shutdown)`일 때만 hub 종료 거절(`refused`)로 계수하고, `TapTally::ended` 주석을 실제 불변식(모든 스트림 종료; caller offer 종료 뒤 불변)과 일치시킨다 | 수용 — 조치(재확인 대기) | Open |
+| RV-409 | P2 | [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L646-L648) | `idle_tap()`이 `config.timeout = Duration::from_millis(200)`을 설정해 `TASK-056 S1`(REV-099 RV-399)에서 제거한 200 ms 연결·구독 핸드셰이크 시간 가정을 재도입했다 | 두 시험 모두 짧은 `next()` 대기에 의존하지 않으므로 `config.timeout = Duration::from_secs(5)`로 올린다 | 수용 — 조치(재확인 대기) | Open |
+| RV-410 | P3 | [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L580-L583), [interface_contract.md](../../03_design_artifacts/interface_contract.md#L1502), [adapters/remote/tests.rs](../../../crates/dot-logger/src/adapters/remote/tests.rs#L231) | `TapReport::cut` 문서 괄호에 `(at shutdown, or when its lease lapsed)`만 적어 `Disconnect` 넘침·클라이언트 단절·`discard_generations` 시 `cut` 처리가 빠진 것처럼 읽히며, 부분 전송 `cut`·필터 불일치·자체 종료 뒤 offer 미계수 단위 시험이 없다 | 문서에 disconnect/클라이언트 단절을 함께 명시하고, `adapters/remote/tests.rs`에 부분 전송 `cut`·필터 불일치·자체 종료(lease/Disconnect) 뒤 `offer` 미계수(RV-408 회귀 방지 포함) 단위 시험을 추가한다 | 수용 — 조치(재확인 대기) | Open |
 
 ### RV-407 — `TapTally` 비원자 스냅샷으로 인한 실행 중 `Health::tap` 불변식 역전 및 `Volume` 찢어짐
 
@@ -58,26 +58,26 @@ RT 경로(`try_log`) 변경 0, host 턴에 ledger 잠금 추가 0, 기존 네트
 
 이미 같은 파일의 `Published`가 단일 writer(ledger mutex 보유자) + lock-free reader용 seqlock 패턴을 사용하고 있다. `TapTally`에도 `seq: AtomicU64` seqlock(쓰기 전 홀수 `Release` + `fence(Release)` → 필드 갱신 → 쓰기 후 짝수 `Release`, 읽기는 짝수 `Acquire` 확인 후 재시도·실패 시 직전 일관 스냅샷 fallback 또는 bounded retry)을 적용하면 잠금·할당을 늘리지 않고도 실행 중 `Health::tap`의 `offered >= acked + gap + cut + unacked`와 `records`/`bytes` 쌍 정합성을 항상 보장할 수 있다.
 
-**[처리담당]** —
+**[처리담당]** 수용(`2025a9e`). `TapTally`를 `Published`와 같은 seqlock으로 — 쓰는 쪽(ledger 잠금 보유자 하나)이 seq 홀수 → release 경계 → 값 → seq 짝수, 읽는 쪽은 잠금 없이 최대 64회 재시도, 실패하면 `Health`는 직전 일관 값(`tap_last`, `network_last`와 같은 방식). 복사본의 `offered`와 결과를 한 번의 쓰기로 바꿔 모든 스냅샷이 `offered >= acked + gap + cut + unacked`, 기록 수·바이트 짝 일치. 시험: 쓰기 스레드 400k×8회와 동시에 읽는 스레드가 짝·불변식·`offered` 단조를 단정 — seq 확인을 빼는 돌연변이에서 3/3 실패.
 
 ### RV-408 — 자체 종료된 구독에 대한 hub 종료 후 `offer()` 오계수 및 `ended` 주석 불일치
 
 **[리뷰어]** 1) [hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs#L953-L968)에서 `enqueue()`는 `s.closed || self.shared.closed`이면 `Ok(Offered::Closed)`를 돌려주고, 963줄은 `Ok(Offered::Closed) if self.shared.closed.load(Ordering::Acquire)`일 때 `ledger.refused(payload.len())`를 호출한다. 만약 구독이 실행 중 임대 만료(`EndCause::Lease`)나 `Disconnect` 넘침(`EndCause::Limit`)으로 **이미 스스로 끝났고** 아직 핸들이 drop되지 않은 상태에서 hub가 닫힌 뒤 `offer()`가 들어오면, `self.shared.closed`가 참이라 스스로 끝난 구독의 복사본을 `offered`/`cut`에 잘못 계수한다(955줄 주석 `"A stream that ended on its own (lease, its own limit) is not"`과 불일치). `drop(s)` 전에 `let hub_ended = s.end.is_none_or(|e| e.cause == EndCause::Shutdown);`을 읽어 함께 검사하면 자체 종료 구독은 hub 종료 후에도 오계수되지 않는다.
 2) [ledger.rs:232-235](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L232-L235) 주석은 `"The ended flag first: once true, nothing below changes."`라고 적었으나, `try_close()` → `mark_ended()`(`ended == true`) 이후에도 `hub.offer()`가 `refused()`를 통해 `offered`·`cut`을 갱신한다([adapters/remote/tests.rs:285-290](../../../crates/dot-logger/src/adapters/remote/tests.rs#L285-L290)에서도 이를 직접 검증함). `Logger`에서는 `files.published && c.ended`로 불변이 되지만 `TapTally::ended` 자체의 주석은 실제 계약("every stream ended; counts stay fixed once callers stop offering")과 맞게 정정한다.
 
-**[처리담당]** —
+**[처리담당]** 수용(`2025a9e`). `offer()`가 `s` 잠금 안에서 `s.end`의 원인을 읽어, 스스로 끝나지 않은(Lease·Limit가 아닌) 스트림만 hub 닫힘 거절을 `cut`으로 센다. `ended` 주석을 실제 불변식(모든 스트림이 hub 닫힘으로 끝남, 이후 거절된 offer는 여전히 cut — 최종성은 IO 스레드 게시 뒤)으로 고침. 돌연변이: 거절 판정을 항상 참으로 → 스스로 끝난 스트림 시험 실패(offered 5, 기대 3).
 
 ### RV-409 — `facade_remote.rs:647` `idle_tap()`의 200 ms 연결·구독 타임아웃 재도입
 
 **[리뷰어]** [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L646-L648) `idle_tap()`이 `config.timeout = Duration::from_millis(200)`을 설정한다. 이를 쓰는 `tap_counts_window_overflow_as_gap`과 `tap_counts_the_tail_cut_at_shutdown`은 `read_to_end`가 `TimedOut`을 재시도할 뿐 짧은 `next()` 타임아웃에 의존하지 않는다. 그럼에도 200 ms를 두어 느린 Windows/macOS CI 러너에서 `RemoteClient::connect`/`subscribe` 핸드셰이크가 실패할 수 있으며, 이는 바로 직전 `TASK-056 S1`(REV-099 RV-399)에서 제거한 패턴을 되살린 것이다. `Duration::from_secs(5)`로 상향한다(종료 후 읽는 경로라 시험 시간 증가 없음).
 
-**[처리담당]** —
+**[처리담당]** 수용(`2025a9e`). `idle_tap()` client timeout 5 s.
 
 ### RV-410 — `TapReport::cut` 종료 원인 설명 및 경계 단위 시험 보강
 
 **[리뷰어]** [logger/mod.rs:580-583](../../../crates/dot-logger/src/logger/mod.rs#L580-L583)과 [interface_contract.md:1502](../../03_design_artifacts/interface_contract.md#L1502)에서 `TapReport::cut`의 괄호 설명이 `(at shutdown, or when its lease lapsed)` / `(종료·리스 만료)`로만 되어 있어, `OverflowPolicy::Disconnect` 넘침·클라이언트 단절(`Subscription::drop`)·`discard_generations`에서 `Subscription::end`/`expire`가 대기 복사본을 `cut`으로 세는 실제 동작과 표현이 약간 좁다. `(at shutdown, disconnect, or lease expiry)` 등으로 맞춘다. 아울러 [adapters/remote/tests.rs](../../../crates/dot-logger/src/adapters/remote/tests.rs#L231)에 부분 전송(`sent == false`, `offset > 0`) 시 `cut` 계수, 필터 불일치 시 미계수, 자체 종료(lease/`Disconnect`) 이후 `offer` 미계수(hub 종료 전·후 포함, RV-408 회귀 방지) 단위 시험을 보강한다.
 
-**[처리담당]** —
+**[처리담당]** 수용(`2025a9e`). `TapReport::cut` rustdoc·interface_contract에 종료·Disconnect 넘침 종료·client 끊김·임대 만료·discard를 적음. 단위 시험 추가: 부분 전송 뒤 종료 → cut, filter 불일치 → 미계수, Lease·Disconnect로 스스로 끝난 스트림에 hub 닫힘 전·후 offer → 미계수. 새 단위 시험 25회·facade `tap_` 20회 0 실패. 추가로 검증 중 찾은 기존 시험 흔들림(표시 구독에서 OFF 직후 ON → 느린 러너에서 `MarkerOverflow`, 1 CPU + stress 1.85에서 2/15)을 OFF 표시를 받은 뒤 ON 하도록 고침(`7352570`), v0.1.1 client 행의 스위치 기한 1 s → 5 s — 고친 뒤 같은 조건 0/15.
 
 ### 후속 의견 (Pass를 막지 않음)
 

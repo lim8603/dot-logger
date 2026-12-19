@@ -177,6 +177,9 @@ pub(crate) struct Shared {
     /// The legacy tap's copy totals, set when the host starts.
     #[cfg(feature = "remote")]
     pub(crate) tap: std::sync::OnceLock<std::sync::Arc<crate::adapters::remote::ledger::TapTally>>,
+    /// Last consistent tap read (see [`tap_report`](Self::tap_report)).
+    #[cfg(feature = "remote")]
+    tap_last: Mutex<crate::adapters::remote::ledger::TapCounts>,
     /// Last consistent L1 snapshot a `Health` reader saw.
     #[cfg(feature = "remote")]
     network_last: Mutex<crate::routing::ObserverCounts>,
@@ -290,6 +293,8 @@ impl Shared {
             loss: std::sync::OnceLock::new(),
             #[cfg(feature = "remote")]
             tap: std::sync::OnceLock::new(),
+            #[cfg(feature = "remote")]
+            tap_last: crate::sync::warm_mutex(Default::default()),
             #[cfg(feature = "remote")]
             network_last: crate::sync::warm_mutex(Default::default()),
             sync_every,
@@ -463,7 +468,14 @@ impl Shared {
     /// counts are final.
     #[cfg(feature = "remote")]
     pub(crate) fn tap_report(&self, settled: bool) -> Option<super::TapReport> {
-        let c = self.tap.get()?.snapshot();
+        // A read the writer kept overlapping keeps the last consistent one.
+        let c = {
+            let mut last = self.tap_last.lock().ok()?;
+            if let Some(now) = self.tap.get()?.snapshot() {
+                *last = now;
+            }
+            *last
+        };
         Some(super::TapReport {
             offered: c.offered,
             acked: c.acked,

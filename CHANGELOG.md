@@ -14,8 +14,9 @@ version.
   subscriptions, in records and payload bytes. `TapReport` gives the copies
   offered and acknowledged, the ones dropped because a subscription window was
   full (`gap`), the ones still queued or half sent when the subscription ended
-  at shutdown (`cut`), and the ones sent whose acknowledgement never came
-  (`unacked`). Shutdown still does not wait for the tap to drain.
+  (shutdown, disconnect or lease expiry: `cut`), and the ones sent whose acknowledgement never came
+  (`unacked`). Every read is one consistent state. Shutdown still does not
+  wait for the tap to drain.
 
 ### Fixed
 

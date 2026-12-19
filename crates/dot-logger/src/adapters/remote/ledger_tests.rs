@@ -1482,3 +1482,53 @@ fn an_end_before_the_initial_marker_keeps_the_initial_marker_first() {
         assert_over(&s);
     }
 }
+
+/// TASK-057 RV-407: every snapshot of the legacy tap's tally, read while a
+/// writer keeps counting, is one state: records and bytes agree and no
+/// outcome outruns `offered`. Without the sequence lock a reader sees a
+/// copy's outcome before its `offered`, or one half of a pair.
+#[test]
+fn tap_tally_snapshots_are_consistent_while_a_writer_counts() {
+    use super::ledger::{Step, TapTally};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const BYTES: usize = 7;
+    let tally = Arc::new(TapTally::default());
+    let done = Arc::new(AtomicBool::new(false));
+    let writer = {
+        let (tally, done) = (tally.clone(), done.clone());
+        std::thread::spawn(move || {
+            // The one writer, as the ledger holder is.
+            for _ in 0..400_000 {
+                tally.count(Step::Enqueued, BYTES);
+                tally.count(Step::Acked, BYTES);
+                tally.count(Step::Gap, BYTES);
+                tally.count(Step::Enqueued, BYTES);
+                tally.count(Step::Cut, BYTES);
+                tally.count(Step::Enqueued, BYTES);
+                tally.count(Step::Unacked, BYTES);
+                tally.refused(BYTES);
+            }
+            done.store(true, Ordering::Release);
+        })
+    };
+    let (mut reads, mut last) = (0u64, 0);
+    while !done.load(Ordering::Acquire) {
+        let Some(c) = tally.snapshot() else { continue };
+        reads += 1;
+        for v in [c.offered, c.acked, c.gap, c.cut, c.unacked] {
+            assert_eq!(v.bytes, v.records * BYTES as u64, "torn pair {c:?}");
+        }
+        let outcomes = c.acked.records + c.gap.records + c.cut.records + c.unacked.records;
+        assert!(
+            outcomes <= c.offered.records,
+            "outcome before offered {c:?}"
+        );
+        assert!(c.offered.records >= last, "went backwards {c:?}");
+        last = c.offered.records;
+    }
+    writer.join().unwrap();
+    assert!(reads > 0, "the reader never got a snapshot");
+    let c = tally.snapshot().unwrap();
+    assert_eq!(c.offered.records, 5 * 400_000);
+    assert_eq!(c.cut.records, 2 * 400_000);
+}

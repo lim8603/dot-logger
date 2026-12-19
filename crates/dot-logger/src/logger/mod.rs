@@ -577,9 +577,12 @@ pub struct TapReport {
     /// Dropped: the subscription window (records or bytes) was full. The
     /// subscriber sees each run as a gap; this counts them on the logger side.
     pub gap: crate::routing::Volume,
-    /// Never sent: still queued or partly sent when the subscription ended
-    /// (at shutdown, or when its lease lapsed), or offered after the hub
-    /// closed. A plain subscription is told nothing: its stream just ends.
+    /// Never sent: still queued or partly sent when its subscription ended,
+    /// whatever the reason (shutdown, the subscriber's `Disconnect` overflow
+    /// or its connection dropping, a lapsed lease, a discarded generation),
+    /// or offered after shutdown closed the tap. A plain subscription is told
+    /// nothing: its stream just ends. A stream that had already ended on its
+    /// own refuses later copies without counting them.
     pub cut: crate::routing::Volume,
     /// Sent, but the subscription ended before the acknowledgement arrived.
     /// The subscriber may or may not have received them.

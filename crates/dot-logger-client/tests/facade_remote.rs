@@ -648,7 +648,7 @@ fn idle_tap(slots: usize, slot_bytes: usize, records: usize) -> IdleTap {
     let cancel = Cancellation::new();
     let receive = client_budget();
     let mut config = RemoteConfig::new(format!("http://{address}"));
-    config.timeout = Duration::from_millis(200);
+    config.timeout = Duration::from_secs(5);
     let mut client = rt.block_on(RemoteClient::connect(config, &cancel)).unwrap();
     let stream = rt
         .block_on(client.subscribe(

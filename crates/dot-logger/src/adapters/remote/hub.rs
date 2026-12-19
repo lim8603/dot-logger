@@ -952,15 +952,22 @@ impl RemoteHub {
             generation,
         };
         let result = self.enqueue(&sub, &mut s, &mut ledger, copy);
+        // Refused for the hub's close, not because this stream had already
+        // ended on its own (lease, its own limit): its subscriber was told or
+        // is gone, and the copy is no loss of the tap's.
+        let hub_refused = s
+            .end
+            .is_none_or(|end| matches!(end.cause, EndCause::Shutdown));
         drop(s);
         if !ledger.accounting() {
             // A legacy (tap) hub has no item protocol: this is where a copy
-            // is counted. A stream that ended on its own (lease, its own
-            // limit) is not: its subscriber was told or is gone.
+            // is counted.
             match &result {
                 Ok(Offered::Queued(_)) => ledger.step(usize::MAX, Step::Enqueued, payload.len()),
                 Ok(Offered::Overflow(_)) => ledger.step(usize::MAX, Step::Gap, payload.len()),
-                Ok(Offered::Closed) if self.shared.closed.load(Ordering::Acquire) => {
+                Ok(Offered::Closed)
+                    if hub_refused && self.shared.closed.load(Ordering::Acquire) =>
+                {
                     ledger.refused(payload.len());
                 }
                 _ => {}

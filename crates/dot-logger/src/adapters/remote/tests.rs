@@ -232,7 +232,7 @@ fn legacy_hub_counts_gap_ack_cut_and_unacked_copies() {
     let b = budget();
     let (hub, _inbox) = RemoteHub::new(&b, limits()).unwrap();
     let tally = hub.tap_tally();
-    assert_eq!(tally.snapshot(), Default::default());
+    assert_eq!(tally.snapshot().unwrap(), Default::default());
     let peer = "127.0.0.1:5".parse().unwrap();
     let sub = hub
         .subscribe(
@@ -251,7 +251,7 @@ fn legacy_hub_counts_gap_ack_cut_and_unacked_copies() {
         records,
         bytes: 3 * records,
     };
-    let c = tally.snapshot();
+    let c = tally.snapshot().unwrap();
     assert_eq!((c.offered, c.gap), (vol(3), vol(1)));
     // Send and acknowledge the first; send the second; the third overflowed.
     let Event::Chunk(first) = sub.next(&waker()).unwrap().unwrap() else {
@@ -273,9 +273,9 @@ fn legacy_hub_counts_gap_ack_cut_and_unacked_copies() {
         Some(Event::Gap { .. })
     ));
     let _ = hub.offer(sub.id, record(4, 3), &[1, 2, 3], false, 1);
-    assert!(!tally.snapshot().ended);
+    assert!(!tally.snapshot().unwrap().ended);
     assert!(hub.try_close());
-    let c = tally.snapshot();
+    let c = tally.snapshot().unwrap();
     assert!(c.ended);
     assert_eq!(c.acked, vol(1));
     assert_eq!(c.unacked, vol(1));
@@ -286,7 +286,7 @@ fn legacy_hub_counts_gap_ack_cut_and_unacked_copies() {
         hub.offer(sub.id, record(5, 3), &[1, 2, 3], false, 1)
             .is_err()
     );
-    let c = tally.snapshot();
+    let c = tally.snapshot().unwrap();
     assert_eq!((c.offered, c.cut), (vol(5), vol(2)));
     assert_eq!(
         c.offered.records,
@@ -296,6 +296,125 @@ fn legacy_hub_counts_gap_ack_cut_and_unacked_copies() {
         c.offered.bytes,
         c.acked.bytes + c.gap.bytes + c.cut.bytes + c.unacked.bytes
     );
+}
+
+/// A copy whose last chunk was not handed over is still queued: ending the
+/// stream cuts it (not "unacked").
+#[test]
+fn legacy_hub_cuts_a_partly_sent_copy() {
+    let b = budget();
+    let (hub, _inbox) = RemoteHub::new(&b, limits()).unwrap();
+    let tally = hub.tap_tally();
+    let peer = "127.0.0.1:7".parse().unwrap();
+    let sub = hub
+        .subscribe(
+            peer,
+            filter(OverflowPolicy::Gap),
+            2,
+            8 * 1024 * 1024,
+            Duration::from_secs(2),
+            false,
+        )
+        .unwrap();
+    let payload = vec![7; MAX_CHUNK_BYTES + 1];
+    hub.offer(sub.id, record(1, payload.len()), &payload, true, 1)
+        .unwrap();
+    let Event::Chunk(c) = sub.next(&waker()).unwrap().unwrap() else {
+        panic!("chunk")
+    };
+    assert_eq!(c.data.len(), MAX_CHUNK_BYTES);
+    assert!(hub.try_close());
+    let c = tally.snapshot().unwrap();
+    assert_eq!((c.cut.records, c.unacked.records), (1, 0));
+    assert_eq!(c.cut.bytes, payload.len() as u64);
+    assert_eq!(c.offered, c.cut);
+}
+
+/// A copy a subscription's filter excludes is no copy: not offered, not lost.
+#[test]
+fn legacy_hub_does_not_count_a_filter_mismatch() {
+    let b = budget();
+    let (hub, _inbox) = RemoteHub::new(&b, limits()).unwrap();
+    let tally = hub.tap_tally();
+    let peer = "127.0.0.1:8".parse().unwrap();
+    let mut no_originals = filter(OverflowPolicy::Gap);
+    no_originals.originals = false;
+    let sub = hub
+        .subscribe(peer, no_originals, 2, 8192, Duration::from_secs(2), false)
+        .unwrap();
+    assert!(matches!(
+        hub.offer(sub.id, record(1, 3), &[1, 2, 3], true, 1),
+        Err(RemoteError::Unsupported)
+    ));
+    assert!(hub.try_close());
+    assert!(matches!(
+        hub.offer(sub.id, record(2, 3), &[1, 2, 3], true, 1),
+        Err(RemoteError::Unsupported)
+    ));
+    assert_eq!(tally.snapshot().unwrap().offered, Default::default());
+    assert_eq!(tally.snapshot().unwrap().cut, Default::default());
+}
+
+/// A stream that ended on its own (its Disconnect limit, a lapsed lease) is
+/// not the hub's close: offers it refuses, before or after the hub closes,
+/// are no tap loss (REV-102 RV-408). What it held when it ended is counted
+/// once, at its end.
+#[test]
+fn legacy_hub_does_not_count_offers_to_a_self_ended_stream() {
+    let b = budget();
+    let (hub, _inbox) = RemoteHub::new(&b, limits()).unwrap();
+    let tally = hub.tap_tally();
+    let peer = "127.0.0.1:9".parse().unwrap();
+    let vol = |records: u64| crate::routing::Volume {
+        records,
+        bytes: 3 * records,
+    };
+    // Disconnect: one copy fits, the second overflows and ends the stream.
+    let limit = hub
+        .subscribe(
+            peer,
+            filter(OverflowPolicy::Disconnect),
+            1,
+            8192,
+            Duration::from_secs(5),
+            false,
+        )
+        .unwrap();
+    // A lapsed lease: the next offer finds the first copy expired.
+    let lease_age = Duration::from_millis(1);
+    let lease = hub
+        .subscribe(peer, filter(OverflowPolicy::Gap), 2, 8192, lease_age, false)
+        .unwrap();
+    let _ = hub.offer(limit.id, record(1, 3), &[1, 2, 3], false, 1);
+    let _ = hub.offer(limit.id, record(2, 3), &[1, 2, 3], false, 1);
+    let _ = hub.offer(lease.id, record(3, 3), &[1, 2, 3], false, 1);
+    let begun = Instant::now();
+    while begun.elapsed() <= lease_age {}
+    // Ends the lease stream (its copy is cut) and is itself refused.
+    assert!(
+        hub.offer(lease.id, record(4, 3), &[1, 2, 3], false, 1)
+            .is_err()
+    );
+    let c = tally.snapshot().unwrap();
+    assert_eq!((c.offered, c.gap, c.cut), (vol(3), vol(1), vol(2)));
+    // Refused by the dead streams: still no count, before and after the
+    // hub closes.
+    for sub in [&limit, &lease] {
+        assert!(
+            hub.offer(sub.id, record(5, 3), &[1, 2, 3], false, 1)
+                .is_err()
+        );
+    }
+    assert_eq!(tally.snapshot().unwrap(), c);
+    assert!(hub.try_close());
+    for sub in [&limit, &lease] {
+        assert!(
+            hub.offer(sub.id, record(6, 3), &[1, 2, 3], false, 1)
+                .is_err()
+        );
+    }
+    assert_eq!(tally.snapshot().unwrap().offered, vol(3));
+    assert_eq!(tally.snapshot().unwrap().cut, vol(2));
 }
 
 /// An accounting hub keeps its ledger's counts; the tap totals stay zero.
@@ -317,8 +436,11 @@ fn accounting_hub_leaves_the_tap_totals_alone() {
     let _ = hub.offer(sub.id, record(1, 3), &[1, 2, 3], false, 1);
     let _ = hub.offer(sub.id, record(2, 3), &[1, 2, 3], false, 1);
     assert!(hub.try_close());
-    assert_eq!(hub.tap_tally().snapshot().offered, Default::default());
-    assert_eq!(hub.tap_tally().snapshot().cut, Default::default());
+    assert_eq!(
+        hub.tap_tally().snapshot().unwrap().offered,
+        Default::default()
+    );
+    assert_eq!(hub.tap_tally().snapshot().unwrap().cut, Default::default());
 }
 #[test]
 fn receiver_identity_ttl_and_shared_reservation_survive_owner_drop() {

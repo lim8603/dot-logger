@@ -149,48 +149,40 @@ pub(crate) struct Progress {
     entries: Vec<(u64, usize, bool)>,
 }
 
-/// One counter pair, written only under the ledger mutex and read without it.
-#[derive(Default)]
-struct Tally {
-    records: AtomicU64,
-    bytes: AtomicU64,
-}
-
-impl Tally {
-    /// Single writer (the ledger holder), so load and store need no CAS.
-    fn add(&self, bytes: usize) {
-        let records = self.records.load(Ordering::Relaxed).saturating_add(1);
-        let bytes = self
-            .bytes
-            .load(Ordering::Relaxed)
-            .saturating_add(bytes as u64);
-        self.records.store(records, Ordering::Release);
-        self.bytes.store(bytes, Ordering::Release);
-    }
-    fn get(&self) -> Volume {
-        Volume {
-            records: self.records.load(Ordering::Acquire),
-            bytes: self.bytes.load(Ordering::Acquire),
-        }
-    }
-}
+/// Counter slots of [`TapTally`]: records and bytes of offered, acked, gap,
+/// cut and unacked.
+const TAP_VALUES: usize = 10;
+const OFFERED: usize = 0;
+const ACKED: usize = 2;
+const GAP: usize = 4;
+const CUT: usize = 6;
+const UNACKED: usize = 8;
+/// Reader tries before a snapshot gives up (the writer's odd window is a few
+/// stores; only a descheduled writer makes a reader fail).
+const TAP_READ_TRIES: usize = 64;
 
 /// What a legacy (`remote()` tap) hub did with the copies offered to its
 /// subscriptions. A legacy hub keeps no per-subscription slots; this is the
 /// one total over all of them, readable without the ledger lock.
+///
+/// A sequence lock like [`Published`]: the one writer (whoever holds the
+/// ledger mutex) makes `seq` odd, changes the counters, makes it even; a
+/// reader keeps a read only if `seq` was even and unchanged around it. So
+/// every snapshot is one state: its records and bytes agree, and
+/// `offered >= acked + gap + cut + unacked` (a copy's `offered` and its
+/// outcome change in the same write).
 #[derive(Default)]
 pub(crate) struct TapTally {
-    offered: Tally,
-    acked: Tally,
-    gap: Tally,
-    cut: Tally,
-    unacked: Tally,
-    /// Every stream was ended (the hub closed for good).
+    seq: AtomicU64,
+    values: [AtomicU64; TAP_VALUES],
+    /// Every stream was ended by a hub close. Copies offered after it (and
+    /// refused) still count as cut, so the counts are fixed only once the
+    /// offering threads have stopped (the facade requires every IO thread
+    /// published before it calls its report final).
     ended: AtomicBool,
 }
 
-/// A read of [`TapTally`]. Each value is exact; across values a live read
-/// can differ by the copy being counted, a final one (`ended`) cannot.
+/// A read of [`TapTally`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct TapCounts {
     /// Copies offered to a subscription.
@@ -209,39 +201,79 @@ pub(crate) struct TapCounts {
 }
 
 impl TapTally {
-    fn count(&self, step: Step, bytes: usize) {
+    /// Apply one change as a single write. Only the ledger holder calls it,
+    /// so there is one writer and plain loads and stores suffice.
+    fn write(&self, change: impl FnOnce(&mut [u64; TAP_VALUES])) {
+        let mut v = [0u64; TAP_VALUES];
+        for (o, a) in v.iter_mut().zip(&self.values) {
+            *o = a.load(Ordering::Relaxed);
+        }
+        change(&mut v);
+        let seq = self.seq.load(Ordering::Relaxed);
+        self.seq.store(seq.wrapping_add(1), Ordering::Relaxed);
+        fence(Ordering::Release);
+        for (a, n) in self.values.iter().zip(v) {
+            a.store(n, Ordering::Relaxed);
+        }
+        self.seq.store(seq.wrapping_add(2), Ordering::Release);
+    }
+    pub(crate) fn count(&self, step: Step, bytes: usize) {
+        let add = |v: &mut [u64; TAP_VALUES], at: usize| {
+            v[at] = v[at].saturating_add(1);
+            v[at + 1] = v[at + 1].saturating_add(bytes as u64);
+        };
         match step {
-            Step::Enqueued => self.offered.add(bytes),
-            // The outcome first, then `offered`: a reader that sees a copy
-            // offered (it reads `offered` first) sees its outcome too.
-            Step::Gap => {
-                self.gap.add(bytes);
-                self.offered.add(bytes);
-            }
-            Step::Acked => self.acked.add(bytes),
-            Step::Cut => self.cut.add(bytes),
-            Step::Unacked => self.unacked.add(bytes),
+            Step::Enqueued => self.write(|v| add(v, OFFERED)),
+            Step::Gap => self.write(|v| {
+                add(v, OFFERED);
+                add(v, GAP);
+            }),
+            Step::Acked => self.write(|v| add(v, ACKED)),
+            Step::Cut => self.write(|v| add(v, CUT)),
+            Step::Unacked => self.write(|v| add(v, UNACKED)),
             _ => {}
         }
     }
     /// A copy offered after the hub closed: counted as offered and cut.
-    fn refused(&self, bytes: usize) {
-        self.cut.add(bytes);
-        self.offered.add(bytes);
+    pub(crate) fn refused(&self, bytes: usize) {
+        self.write(|v| {
+            for at in [OFFERED, CUT] {
+                v[at] = v[at].saturating_add(1);
+                v[at + 1] = v[at + 1].saturating_add(bytes as u64);
+            }
+        });
     }
-    pub(crate) fn snapshot(&self) -> TapCounts {
-        // The ended flag first: once true, nothing below changes. `offered`
-        // before the outcomes (see `count`).
+    /// One consistent state, or `None` when the writer kept overlapping
+    /// (the caller keeps its last one). Never waits for the writer.
+    pub(crate) fn snapshot(&self) -> Option<TapCounts> {
         let ended = self.ended.load(Ordering::Acquire);
-        let offered = self.offered.get();
-        TapCounts {
-            offered,
-            acked: self.acked.get(),
-            gap: self.gap.get(),
-            cut: self.cut.get(),
-            unacked: self.unacked.get(),
-            ended,
+        let mut v = [0u64; TAP_VALUES];
+        for _ in 0..TAP_READ_TRIES {
+            let before = self.seq.load(Ordering::Acquire);
+            if before % 2 == 1 {
+                std::hint::spin_loop();
+                continue;
+            }
+            for (o, a) in v.iter_mut().zip(&self.values) {
+                *o = a.load(Ordering::Relaxed);
+            }
+            fence(Ordering::Acquire);
+            if self.seq.load(Ordering::Relaxed) == before {
+                let pair = |at: usize| Volume {
+                    records: v[at],
+                    bytes: v[at + 1],
+                };
+                return Some(TapCounts {
+                    offered: pair(OFFERED),
+                    acked: pair(ACKED),
+                    gap: pair(GAP),
+                    cut: pair(CUT),
+                    unacked: pair(UNACKED),
+                    ended,
+                });
+            }
         }
+        None
     }
 }
 

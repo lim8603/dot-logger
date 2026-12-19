@@ -8,9 +8,9 @@
 | 설계 | `logger/mod.rs` 모드별 보장표(MS-013 §5.8), [TASK-053](TASK-053.md) 「S1 결과」 tap 손실 조사 |
 | ADR | 없음(보고 필드 추가 — 0.2 alpha, `FacadeReport`는 `#[non_exhaustive]`) |
 | 담당 | AI |
-| 상태 | In Progress(2026-12-19 착수) |
+| 상태 | Done(2026-12-19) |
 | 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | S1 독립 리뷰 [REV-102](../../05_verification/reviews/REV-102_REQUEST.md) → 브랜치 CI → main |
+| 다음 액션 | 없음 — 완료. TASK-053 재개 |
 | 의존 | TASK-052 |
 | 예상 소요 | 0.5~1 인일 |
 
@@ -27,8 +27,8 @@
 
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
-| S1 | 계수·보고 | 종료 보고에 tap 항목(`remote` feature): 구독 창 넘침(Gap)·종료 때 잘림(`cut`)·ACK 모름(`unacked`) 기록 수(필요하면 바이트)를 구독 전체 합으로. 실행 중 `Health`에도 낼지는 S1에서 판단해 보고. 실패 시험 먼저(구독자가 읽지 않는 동안 종료 → 잘린 수 > 0, 받은 + Gap + 잘림 = offer 수). `Tap::offer` 주석·`logger/mod.rs` 보장표·rustdoc·CHANGELOG Unreleased·API 문서 정정 | 구현 Done(2026-12-19 `dd2f2d0`) — 리뷰 대기 |
-| S2 | 리뷰·CI | 독립 리뷰, 브랜치 CI 19/19, main 반영 | Planned |
+| S1 | 계수·보고 | 종료 보고에 tap 항목(`remote` feature): 구독 창 넘침(Gap)·종료 때 잘림(`cut`)·ACK 모름(`unacked`) 기록 수(필요하면 바이트)를 구독 전체 합으로. 실행 중 `Health`에도 낼지는 S1에서 판단해 보고. 실패 시험 먼저(구독자가 읽지 않는 동안 종료 → 잘린 수 > 0, 받은 + Gap + 잘림 = offer 수). `Tap::offer` 주석·`logger/mod.rs` 보장표·rustdoc·CHANGELOG Unreleased·API 문서 정정 | **Done**(2026-12-19 — `dd2f2d0`·REV-102 조치 `2025a9e`) |
+| S2 | 리뷰·CI | 독립 리뷰, 브랜치 CI 19/19, main 반영 | **Done**(2026-12-19 — [REV-102](../../05_verification/reviews/REV-102_TASK057_TAP_LOSS_REVIEW.md) Closed, 브랜치 CI `50452978161`(`666f17a`) 19/19, [EV-171](../../05_verification/verification_evidence.md#ev-171), main 반영) |
 
 ## S1 결과 (2026-12-19, 구현 서브 에이전트 Sonnet → 팀장 검수)
 
@@ -39,7 +39,9 @@
 - **검증(팀장 재실행):** fmt·Clippy(워크스페이스 all-features·`-p dot-logger` 기본) 0, 워크스페이스 `--all-features` 1.96.0·1.85.0 각 **1039 Pass**·0 실패·5 ignored, tap 시험 5회 통과. 에이전트: dot-logger feature 없음·`remote`·`remote,config-file` 통과, `cargo doc -D warnings` 0. **미확인:** feature 조합 28개 전체(브랜치 CI).
 - **남은 것:** `unacked`에는 구독자가 실제로 받은 것도 섞일 수 있다(ACK가 늦었을 뿐) — 시험은 「받은 ≤ unacked」까지. 평문 구독자에게 종료 잘림을 알리는 수단은 없다(v0.1.1 wire 호환, 결정대로).
 
+- **REV-102 조치(2026-12-19):** RV-407 `TapTally` seqlock(쓰기 하나·읽기 잠금 없음, 복사본의 offered와 결과를 한 번에 — 모든 스냅샷 `offered >= 결과 합`, 기록·바이트 짝 일치, `Health`는 직전 일관 값 `tap_last`), RV-408 스스로 끝난 스트림에 대한 hub 닫힘 뒤 offer 미계수, RV-409 시험 timeout 5 s, RV-410 `cut` 설명·경계 단위 시험. 검증 중 기존 시험 흔들림 발견·조치(`7352570`): 표시 구독 시험이 OFF 직후 ON → 느린 러너에서 `MarkerOverflow`(1 CPU + stress, 1.85 2/15 → 0/15), v0.1.1 client 행 스위치 기한 1 → 5 s — TASK-056 전수에서 빠진 시간 가정.
+
 ## 완료 기준
 
-- [ ] tap 구성의 모든 손실 경로(넘침·종료 잘림·ACK 모름)가 종료 보고에 계수되고, 보장표·주석이 실제와 맞음.
-- [ ] 실패 시험 먼저, 두 Rust 전체 시험·Clippy·feature 조합, 독립 리뷰, 브랜치 CI 초록.
+- [x] tap 구성의 모든 손실 경로(넘침·종료 잘림·ACK 모름)가 종료 보고에 계수되고, 보장표·주석이 실제와 맞음.
+- [x] 실패 시험 먼저, 두 Rust 전체 시험·Clippy·feature 조합, 독립 리뷰, 브랜치 CI 초록.

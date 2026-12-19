@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress(2026-12-18 착수) |
 | 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | S2 독립 리뷰 [REV-100](../../05_verification/reviews/REV-100_REQUEST.md) → 브랜치 CI → push → S3 |
+| 다음 액션 | S3(REV-097 후속 Gap·`Disconnect` wire 호환 행) |
 | 의존 | TASK-052 |
 | 예상 소요 | 2~3 인일 |
 
@@ -57,7 +57,7 @@
 |---|---|---|---|
 | S0 | 분류 | 위 표, 처리 원칙 | Done(2026-12-18) |
 | S1 | (가)·(다) | 위 표의 (가)·(다) 시험 수정, CI 이력 시험 대조. 확인: 두 Rust 전체 시험 + 느린 러너 흉내(CPU 1개 + 부하, 참고용) | **Done**(2026-12-19 — REV-099 Closed, 브랜치 CI `50312724736`(`c9129be`) 19/19, [EV-167](../../05_verification/verification_evidence.md#ev-167), main 반영) |
-| S2 | (나) | 크레이트 안 훅·정지 시계 시험. 돌연변이로 판정 경로 검출력 유지 확인 | 구현 Done(2026-12-19, 브랜치 `task-056-s2`) — 리뷰 대기 |
+| S2 | (나) | 크레이트 안 훅·정지 시계 시험. 돌연변이로 판정 경로 검출력 유지 확인 | **Done**(2026-12-19 — [REV-100](../../05_verification/reviews/REV-100_TASK056_S2_REVIEW.md) Closed, 브랜치 CI `50411867502`(`f21b4fd`) 19/19, [EV-169](../../05_verification/verification_evidence.md#ev-169), main 반영) |
 | S3 | REV-097 후속 | Gap·`Disconnect` wire 호환 행(구독 큐를 결정적으로 넘침) | Planned |
 
 단계마다 독립 리뷰 → 지적 처리·재확인 → 브랜치 CI(Windows 포함) 초록 → push(2026-12-03 Human push 규칙).
@@ -83,6 +83,8 @@
 - **C — `f15`(`tc_013_preset.rs`):** 옛 버그는 배치(256)가 writer 칸(16)보다 커서 칸이 찰 때마다 `batch_wait`를 다 기다린 것. 공개 계수가 없어 새 시험 `f15_a_writer_with_few_slots_does_not_wait_a_batch_wait_per_slot_full`이 `batch_wait`를 5 s로 키워 차이를 벌린다(옛 동작 ≥ 45 s, 지금 약 0.03 s, 상한 20 s). 타이머 해상도와 무관해져 Linux 전용 조건을 지웠다(Windows·macOS는 브랜치 CI로 확인). 원래 시험은 `plan()` 단정만 남김.
 - **C — `f32`:** 시간 가정 없음. 경합 지연은 CPU 기아(CPU 1개 + 부하 31~34 s, 평소 4.2 s — 15만 기록을 64칸씩 넘기며 스케줄 지연). 고치지 않았다. 공용 `budget()` writer 칸 4096이면 8~9 s로 줄지만 이벤트 시험 전체가 바뀌어 S2에 넣지 않음.
 - **느린 러너 흉내(참고):** 묶음별 `taskset` + `stress-ng --cpu 4`에서 바꾼 시험 5회 반복 모두 통과.
+- **REV-100 조치(2026-12-19):** 최초 Conditional(P2 3·P3 1) → `50b8b96` → 1차 재확인 Pass(`f21b4fd`). RV-402 청크 대기 루프 전체 상한 10 s, RV-403 프록시 보류 도달 신호 뒤에 타임아웃 확인(거짓 통과 경로 제거), RV-404 `hold_wake`는 committed를 본 호출자만, RV-405 `cfg(test)` 플래그 `network_parked` — 매 라운드 park 확인 뒤 기록(`network.wake()` 제거 돌연변이 검출).
+- **남은 것:** `examples/support/tail/scenario.rs:288`(닫은 직후 구독 수 단정, 예제·위험 낮음), `transport.rs` 안 2 s 대기 상한(`command`·ACK 상태 — REV-100 후속 의견, CI 실패 이력 없음), `f32` 경합 지연(CPU 기아, 공용 `budget()` 칸 확대는 별도 안건), `tc_015_network` 연결 핸드셰이크 200~500 ms(S1부터).
 
 ## Human 확인 필요 사항
 

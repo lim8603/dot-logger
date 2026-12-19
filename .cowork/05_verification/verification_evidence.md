@@ -2910,3 +2910,14 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **태그·pre-release(2026-12-19 07:24 KST, Human 「권고대로, 태그 달고 pre-release 올려」):** 주석 태그 `v0.2.0-alpha.1`(태그 객체 `1187583`, 커밋 `8589b3c` = 태그 시점 main). 릴리즈 커밋 `5c63d2c`(main CI `50302642968` 19/19) 뒤 커밋은 TASK-056 S1 시험·문서뿐이고, `8589b3c`의 main CI `50324450697`은 첫 실행 실패(Ubuntu 1.96 `transport.rs:1262` 실제 시간 가정, macOS 러너 미배정 취소) → 실패 작업 재실행 **19/19**(2026-12-19 03:02 KST). [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0-alpha.1) 「v0.2.0-alpha.1 (alpha)」, 본문 = `8589b3c`의 CHANGELOG `[0.2.0-alpha.1]` 절. 공개 시각 2026-12-18 22:24 UTC라 CHANGELOG 날짜(2026-12-18)와 같아 날짜 확정 커밋 없음(v0.1.1 선례와 같음).
 - **태그 소비자:** 워크스페이스 밖 임시 프로젝트(edition 2024, lock 없음)가 `dot-logger = { git = …, tag = "v0.2.0-alpha.1", default-features = false }`로 `tests/api-consumer`의 `main.rs`를 Rust 1.96.0에서 `run`·`run --features remote` 모두 exit 0(lock 출처 `?tag=v0.2.0-alpha.1#8589b3c`, `dot-logger`·`dot-logger-mcap` 0.2.0-alpha.1, 25초). 임시 빌드 출력은 지웠다.
 - **미확인:** 태그 소비자는 Linux·Rust 1.96.0만(MSRV 1.85·다른 OS는 같은 커밋 main CI의 `check-external-consumer.py` 작업 — 태그가 아니라 경로 의존 — 으로 갈음). 성능·장시간은 새로 재지 않았다(범위는 CHANGELOG Verified 절).
+
+<a id="ev-169"></a>
+### EV-169 — TASK-056 S2: 시험이 시점을 정한다(크레이트 안 훅·순서·서버 상태)
+
+- **대상:** 브랜치 `task-056-s2`(`8efb491..f21b4fd`), 시험 코드와 `cfg(test)` 훅(`logger/health.rs`·`remote.rs`·`switch.rs` — 시험 아닌 빌드 경로 변화 0). 처리 내용은 [TASK-056](../04_implementation/tasks/TASK-056.md) 「S2 결과」. 구현은 서브 에이전트(Sonnet) 3묶음을 각자 작업 트리에서, 팀장이 diff 검수 뒤 모음.
+- **검사(2026-12-19, 팀장 직접):** fmt, Clippy(`--workspace --all-targets --all-features -D warnings`·`-p dot-logger` 기본) 0, 워크스페이스 `--all-features` 1.96.0·1.85.0 각 **1031 Pass**·0 실패·5 ignored(새 시험 2개: 크레이트 안 깨우기 시험, `f15` 증폭 시험). REV-100 조치 뒤 같은 검사(lint 수정 뒤 `transport` 시험 두 Rust 17/17).
+- **돌연변이:** 판정을 바꾼 시험마다 — 묶음 A 9건 중 8건 검출(못 잡은 1건은 넓혀 되살린 `sequential_calls…`가 호출당 +1 ms 누적 돌연변이로 검출), B 4건 검출(1065는 offer 때 `expire` 제거를 다른 깨움 경로가 대신해 미검출), C 3건 검출(임대 만료 제거, heartbeat 항상 도래, 배치 상한 제거 — 옛 동작 40 s). RV-405 뒤 `network.wake()` 제거 → 새 깨우기 시험 실패.
+- **느린 러너 흉내(참고):** `taskset` CPU 1개 + `stress-ng --cpu 4`에서 바꾼 시험 5회 반복 통과(묶음별).
+- **리뷰:** [REV-100](reviews/REV-100_TASK056_S2_REVIEW.md) 최초 Conditional(P2 3·P3 1) → 조치 `50b8b96` → 1차 재확인 Pass(`f21b4fd`).
+- **CI:** 브랜치 CI `50411867502`(`f21b4fd`) **19/19**(2026-12-19 08:38~09:37 KST) — `f15` 새 시험이 Linux 전용 조건 없이 Ubuntu·macOS 각 23개 조합, Windows 묶음 3개 합 23개 조합에서 통과.
+- **미확인:** client `a_closed_connection_with_queued_acks…`의 원래 경합(main CI `50324450697`)은 로컬 재현 못 함 — 수정은 CI 로그 기준. RV-403·404 수정은 돌연변이로 따로 보지 않음(통과·CPU 1개 반복만).

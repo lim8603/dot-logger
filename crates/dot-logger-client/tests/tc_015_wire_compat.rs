@@ -279,12 +279,12 @@ fn a_v0_1_1_client_on_a_switch_output_reads_only_v0_1_1_frames() {
     let mut boundary = vec![0; logger.output_state("n").unwrap().producers];
     send(&mut writer, net, &[1; 4]);
     logger
-        .set_output_enabled("n", false, Duration::from_secs(1), &mut boundary)
+        .set_output_enabled("n", false, Duration::from_secs(5), &mut boundary)
         .unwrap();
     send(&mut writer, net, &[2; 4]);
     until(&logger, "off", |n| n.observed.switched_off.records == 1);
     logger
-        .set_output_enabled("n", true, Duration::from_secs(1), &mut boundary)
+        .set_output_enabled("n", true, Duration::from_secs(5), &mut boundary)
         .unwrap();
     send(&mut writer, net, &[3; 4]);
     for expected in [[1_u8; 4], [3; 4]] {

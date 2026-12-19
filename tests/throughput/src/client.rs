@@ -132,6 +132,8 @@ struct Tally {
     gap_records: u64,
     first_rx_unix_ns: u64,
     last_rx_unix_ns: u64,
+    /// Handoffs whose ACK the client reported unknown.
+    handoff_ack_unknown: u64,
     /// The server's End event (marker subscriptions only).
     end_event: Option<serde_json::Value>,
 }
@@ -187,8 +189,10 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
     let budget = budget(&receiver)?;
     // The parent says "stop" on stdin when it gives up waiting for the end.
     let stop = Arc::new(AtomicBool::new(false));
+    let cancel = Cancellation::new();
     {
         let stop = Arc::clone(&stop);
+        let cancel = cancel.clone();
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines() {
                 if line.is_ok_and(|l| l.trim() == "stop") {
@@ -197,23 +201,27 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
             }
             // EOF (the parent died) also ends the wait.
             stop.store(true, Ordering::Release);
+            // Wakes a `next` or `flush` that is waiting, so the stop does not
+            // depend on a short per-call timeout.
+            cancel.cancel();
         });
     }
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("runtime: {e}"))?;
-    let cancel = Cancellation::new();
     let mut tally = Tally::default();
     let (end, flush, markers) = rt.block_on(async {
         let mut config = RemoteConfig::new(format!("http://{address}"));
-        // `next` returns TimedOut at this period so the stop flag is polled.
-        config.timeout = Duration::from_millis(200);
+        // One deadline for connect, subscribe, every ACK RPC, `next` and
+        // `flush`: generous, so a slow ACK under load is not a false failure.
+        // A stop does not wait for it (the stop thread cancels).
+        config.timeout = Duration::from_secs(5);
         let mut client = RemoteClient::connect(config, &cancel)
             .await
             .map_err(|e| format!("connect: {e:?}"))?;
         client.epoch_markers(if want_markers {
-            EpochMarkers::Preferred
+            EpochMarkers::Required
         } else {
             EpochMarkers::Off
         });
@@ -247,8 +255,13 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
                             &cancel,
                         )
                         .await;
-                    if let Err(error) = handed {
-                        break format!("handoff: {error:?}");
+                    match handed {
+                        Ok(()) => {}
+                        // The record was delivered; only its ACK is unknown
+                        // (marker stream after a Gone refusal). Keep reading
+                        // so the rest and the End event are still observed.
+                        Err(ClientError::AcknowledgementUnknown) => tally.handoff_ack_unknown += 1,
+                        Err(error) => break format!("handoff: {error:?}"),
                     }
                 }
                 Ok(Some(RemoteEvent::Gap { first, last })) => {
@@ -278,6 +291,7 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
                         break "stopped".to_owned();
                     }
                 }
+                Err(ClientError::Cancelled) => break "stopped".to_owned(),
                 Err(error) => break format!("error: {error:?}"),
             }
         };
@@ -297,6 +311,7 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
         "end": end,
         "markers": markers,
         "end_event": tally.end_event,
+        "handoff_ack_unknown": tally.handoff_ack_unknown,
         "flush": flush,
         "unique": tally.unique,
         "unique_total": tally.unique[0] + tally.unique[1],

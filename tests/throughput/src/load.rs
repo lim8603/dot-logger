@@ -121,6 +121,16 @@ pub enum Handle {
     Raw(Channel<Raw>),
 }
 
+/// Counts a writer as finished when it leaves `run_class`, also by panic,
+/// so the sampling loop never waits for a writer that is gone.
+struct DoneOnDrop<'a>(&'a AtomicUsize);
+
+impl Drop for DoneOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Release);
+    }
+}
+
 /// Everything one writer thread needs besides its writer.
 pub struct Job<'a> {
     pub schedule: &'a Schedule,
@@ -144,6 +154,7 @@ pub fn run_class(job: &Job<'_>, mut writer: Writer) -> ClassResult {
         window,
         done,
     } = *job;
+    let _done = DoneOnDrop(done);
     let mut result = ClassResult::default();
     let (mut index, mut seq) = (0u64, 0u64);
     let end = window.as_secs_f64();
@@ -183,7 +194,6 @@ pub fn run_class(job: &Job<'_>, mut writer: Writer) -> ClassResult {
     result.cpu_ms = crate::observe::own_cpu_ms();
     // Dropping the writer hands its state back to the logger's management side.
     drop(writer);
-    done.fetch_add(1, Ordering::Release);
     result
 }
 
@@ -234,5 +244,27 @@ fn wait_until(due: Instant) {
         } else {
             std::hint::spin_loop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A writer that panics still counts as finished, so the sampling loop
+    /// ends and the run reports the panic instead of waiting forever.
+    #[test]
+    fn a_panicking_writer_still_counts_as_done() {
+        let done = AtomicUsize::new(0);
+        let joined = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _guard = DoneOnDrop(&done);
+                    panic!("writer failed");
+                })
+                .join()
+        });
+        assert!(joined.is_err());
+        assert_eq!(done.load(Ordering::Acquire), 1);
     }
 }

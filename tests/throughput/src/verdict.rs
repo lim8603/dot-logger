@@ -49,12 +49,20 @@ pub struct Facts {
     pub slope_sigma: f64,
     pub file: Option<FileFacts>,
     pub shutdown_closed: bool,
+    /// A mode with the new network output returned no network report.
+    pub net_report_missing: bool,
+    /// `FacadeReport::is_success()`; `None` when there was no report.
+    pub core_success: Option<bool>,
 }
 
 /// Verdict and the reasons behind it.
 #[derive(Clone, Debug)]
 pub struct Verdict {
+    /// `true` only when nothing failed AND every condition was evaluated.
     pub lossless: bool,
+    /// `"lossless"`, `"lossy"` (a condition failed) or `"unevaluated"`
+    /// (nothing failed, but a condition could not be evaluated: not a pass).
+    pub state: &'static str,
     pub failed: Vec<String>,
     pub unchecked: Vec<String>,
 }
@@ -68,6 +76,14 @@ pub fn judge(f: &Facts) -> Verdict {
             "refused: generated {} but RT accepted {}",
             f.generated, f.accepted
         ));
+    }
+    if f.net_report_missing {
+        failed.push("network report missing from the shutdown report".into());
+    }
+    // File modes judge this through `file`; a network-only logger has no
+    // file, so the shutdown report's own verdict is checked here.
+    if f.file.is_none() && f.core_success == Some(false) {
+        failed.push("shutdown: FacadeReport::is_success() is false".into());
     }
     if !f.shutdown_closed {
         failed.push("shutdown: not Closed within the deadline".into());
@@ -134,8 +150,16 @@ pub fn judge(f: &Facts) -> Verdict {
             failed.push("file: completion totals not all complete".into());
         }
     }
+    let state = if !failed.is_empty() {
+        "lossy"
+    } else if !unchecked.is_empty() {
+        "unevaluated"
+    } else {
+        "lossless"
+    };
     Verdict {
-        lossless: failed.is_empty(),
+        lossless: state == "lossless",
+        state,
         failed,
         unchecked,
     }
@@ -167,6 +191,8 @@ mod tests {
                 totals_complete: true,
             }),
             shutdown_closed: true,
+            net_report_missing: false,
+            core_success: Some(true),
         }
     }
 
@@ -174,6 +200,34 @@ mod tests {
     fn a_clean_run_is_lossless() {
         let v = judge(&good());
         assert!(v.lossless, "{:?}", v.failed);
+    }
+
+    #[test]
+    fn an_unevaluated_slope_is_not_a_pass_in_either_rule() {
+        for sigma in [3.0, 0.0] {
+            let mut f = good();
+            f.slope_sigma = sigma;
+            f.slopes = vec![("ring", None)];
+            let v = judge(&f);
+            assert!(v.failed.is_empty() && v.unchecked.len() == 1);
+            assert!(!v.lossless, "sigma {sigma}");
+            assert_eq!(v.state, "unevaluated");
+        }
+    }
+
+    #[test]
+    fn a_network_only_run_needs_its_report_and_a_successful_core() {
+        let mut f = good();
+        f.file = None;
+        f.net_report_missing = true;
+        f.core_success = Some(false);
+        let v = judge(&f);
+        assert!(
+            v.failed
+                .iter()
+                .any(|m| m.contains("network report missing"))
+        );
+        assert!(v.failed.iter().any(|m| m.contains("is_success")));
     }
 
     #[test]

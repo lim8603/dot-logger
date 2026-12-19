@@ -157,14 +157,10 @@ fn measure(cfg: &Config) -> Result<Value, String> {
             .remote_addr()
             .ok_or("the logger has no listener address")?
             .to_string();
+        // The legacy tap has no End event or markers: a plain subscription.
+        let markers = cfg.markers && cfg.mode.has_network_output();
         for id in 0..cfg.subscribers {
-            children.push(Child::spawn(
-                &address,
-                ack_window,
-                max_bytes,
-                id,
-                cfg.markers,
-            )?);
+            children.push(Child::spawn(&address, ack_window, max_bytes, id, markers)?);
         }
         for child in &mut children {
             child.wait_ready(Duration::from_secs(30))?;
@@ -228,9 +224,8 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         .unwrap_or(0);
     let cpu_after = observe::thread_cpu();
     let last = logger.health();
-    let t_last = start.elapsed().as_secs_f64();
-    nets.extend(observe::net_sample(&last, t_last));
-    tels.extend(observe::tel_sample(&last, t_last));
+    // No extra sample here: the loop above took its last one after the
+    // writers finished, and a second one a few ms later only duplicates it.
     let health_state = format!("{:?}", last.state);
     let affinity = last.affinity;
 
@@ -271,7 +266,7 @@ fn measure(cfg: &Config) -> Result<Value, String> {
     let series = |f: fn(&NetSample) -> f64| -> Option<(f64, f64)> {
         let points: Vec<(f64, f64)> = nets
             .iter()
-            .filter(|s| in_window(s.t_s))
+            .filter(|s| in_window(s.t_s) && !s.stale)
             .map(|s| (s.t_s, f(s)))
             .collect();
         observe::slope_fit(&points)
@@ -320,6 +315,8 @@ fn measure(cfg: &Config) -> Result<Value, String> {
                 && t.pending == 0,
         }
     });
+    let net_report_missing = cfg.mode.has_network_output() && network.is_none();
+    let core_success = report.as_ref().map(FacadeReport::is_success);
     let clients: Vec<ClientFacts> = client_json.iter().map(client_facts).collect();
     let mut facts = Facts {
         generated,
@@ -332,6 +329,8 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         slope_sigma: cfg.slope_sigma,
         file,
         shutdown_closed: closed,
+        net_report_missing,
+        core_success,
     };
     if cfg.mode.has_file() && file.is_none() {
         facts.file = Some(FileFacts::default());
@@ -345,15 +344,19 @@ fn measure(cfg: &Config) -> Result<Value, String> {
     });
     let tap = report.as_ref().and_then(|r| r.tap);
     let tap_json = tap.map(|t| {
-        let ratio = share(t.gap.records, t.offered.records);
+        let valid = t.offered.records > 0 && t.finalized;
+        let ratio = (t.offered.records > 0).then(|| share(t.gap.records, t.offered.records));
         json!({
+            "valid": valid,
             "offered": t.offered.records, "acked": t.acked.records, "gap": t.gap.records,
             "cut": t.cut.records, "unacked": t.unacked.records, "finalized": t.finalized,
             "gap_ratio": ratio,
             "judged_by": "gap ratio over repeats, not lossless",
             "verdict_text": format!(
-                "tap: gap {} of {} offered = {:.6} (cut {}, unacked {}, finalized {})",
-                t.gap.records, t.offered.records, ratio, t.cut.records, t.unacked.records, t.finalized
+                "tap: gap {} of {} offered = {} (cut {}, unacked {}, finalized {}, valid {valid})",
+                t.gap.records, t.offered.records,
+                ratio.map_or("n/a (nothing offered)".to_owned(), |r| format!("{r:.6}")),
+                t.cut.records, t.unacked.records, t.finalized
             ),
         })
     });
@@ -378,7 +381,7 @@ fn measure(cfg: &Config) -> Result<Value, String> {
     // the window's rate as a difference.
     let tel_in_window: Vec<TelSample> = observe::distinct_tel(&tels)
         .into_iter()
-        .filter(|s| in_window(s.t_s) && s.accepted > 0)
+        .filter(|s| in_window(s.t_s) && s.accepted > 0 && !s.stale)
         .collect();
     let file_json = file_json(cfg, report.as_ref(), &tel_in_window, window_s, &results);
 
@@ -390,6 +393,8 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         "harness": "dot-logger-throughput",
         "schema": 1,
         "lossless": verdict.lossless,
+        "verdict_state": verdict.state,
+        "lossless_strict_state": strict.state,
         "failed": verdict.failed,
         "unchecked": verdict.unchecked,
         "lossless_strict": strict.lossless,
@@ -523,7 +528,8 @@ fn signed_ms(later_ns: u64, earlier_ns: u64) -> f64 {
     if later_ns == 0 {
         return f64::NAN;
     }
-    (later_ns as f64 - earlier_ns as f64) / 1e6
+    // Subtract as integers: Unix nanoseconds exceed an f64 mantissa.
+    (i128::from(later_ns) - i128::from(earlier_ns)) as f64 / 1e6
 }
 
 fn share(part: u64, total: u64) -> f64 {
@@ -574,15 +580,16 @@ fn client_facts(c: &Value) -> ClientFacts {
             format!("ended by {end:?}, not by the stream's own end"),
         ),
     };
-    let ack_unknown = event
-        .and_then(|e| e.get("ack_unknown"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        + u64::from(
+    // The End event's count is the client's whole view (`flush` fails exactly
+    // when it is above 0), so it is not added to the flush result again.
+    let ack_unknown = match event {
+        Some(e) => e.get("ack_unknown").and_then(Value::as_u64).unwrap_or(0),
+        None => n("handoff_ack_unknown").max(u64::from(
             c.get("flush")
                 .and_then(Value::as_str)
                 .is_some_and(|f| f != "ok"),
-        );
+        )),
+    };
     ClientFacts {
         id: n("id") as usize,
         unique: n("unique_total"),
@@ -681,7 +688,7 @@ fn profiling_json() -> Value {
     json!({
         "scope": "logger process only; the subscriber's Client* sections are in clients[].profiling",
         "on": true,
-        "not_covered": "L1 copy cost (observe) and the ring write have no section; see threads_cpu and rt.admission_call",
+        "not_covered": "not timed per record: the writers' admission (sampled in rt.admission_call), the dispatcher's other work, file IO and the server's runtime (threads_cpu has their CPU only); the L1 copy is Section ObserveCopy",
         "sections": sections,
         "counters": counters,
         "observe_copy": json!({

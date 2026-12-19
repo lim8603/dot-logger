@@ -167,6 +167,9 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
     if cfg.seconds == 0 || cfg.k <= 0.0 || cfg.rate <= 0.0 || cfg.ring_mib < 16 {
         return Err("--seconds, --k, --rate must be > 0 and --ring-mib >= 16".into());
     }
+    if cfg.ack_window == Some(0) || cfg.slope_sigma < 0.0 || cfg.slope_tolerance < 0.0 {
+        return Err("--ack-window must be > 0 and --slope-sigma, --slope-tolerance >= 0".into());
+    }
     if cfg.mode.has_file() && cfg.dir.is_none() {
         return Err("--dir is required for a mode with a file output".into());
     }

@@ -64,14 +64,21 @@ def run_bytes(profile, rate, seconds):
     return per_s * seconds
 
 
+def bisect_steps(args):
+    """Bisect runs after a bracket of relative width factor - 1."""
+    ratio = max(1.0, (args.factor - 1.0) / args.resolution)
+    return min(args.max_bisect, max(0, math.ceil(math.log2(ratio))))
+
+
 def estimate(args):
     """Worst-case runs, seconds and SSD bytes of the whole sweep."""
-    up = args.max_up
-    bisect = min(args.max_bisect, math.ceil(math.log2(max(1.0001, args.factor - 1) / args.resolution)))
-    runs_per_cell = up + bisect
+    bisect = bisect_steps(args)
+    # Worst: the first run fails (1), then step down (max_up), then bisect.
+    runs_per_cell = 1 + args.max_up + bisect
     cells = len(args.modes) * len(args.profiles)
     tap_cells = args.modes.count("tap") * len(args.profiles)
-    total_s = ((cells - tap_cells) * runs_per_cell + tap_cells * args.tap_repeats) * (args.seconds + OVERHEAD_S)
+    searched = cells - tap_cells
+    total_s = (searched * runs_per_cell + tap_cells * args.tap_repeats) * (args.seconds + OVERHEAD_S)
     written = 0.0
     cap = args.assume_mbps * 1e6 * args.seconds
     for mode in args.modes:
@@ -83,11 +90,12 @@ def estimate(args):
                 written += args.tap_repeats * min(run_bytes(profile, rate, args.seconds), cap)
                 continue
             rate = start_rate(profile)
-            for _ in range(up):
+            for _ in range(args.max_up):
                 written += min(run_bytes(profile, rate, args.seconds), cap)
                 rate *= args.factor
-            written += bisect * cap
-    return cells, runs_per_cell, total_s, written
+            # The step-down run and the bisect runs, each at the cap at worst.
+            written += (1 + bisect) * cap
+    return cells, runs_per_cell, max(0.0, total_s), max(0.0, written)
 
 
 def human_time(seconds):
@@ -95,7 +103,8 @@ def human_time(seconds):
 
 
 def one_run(args, mode, profile, rate, log):
-    cmd = [str(args.bin), "--mode", mode, "--seconds", str(args.seconds), "--seed", str(args.seed)]
+    cmd = [str(args.bin), "--mode", mode, "--seconds", str(args.seconds), "--seed", str(args.seed),
+           "--shutdown-s", str(args.shutdown_s)]
     if profile == "h6":
         cmd += ["--profile", "h6", "--k", repr(rate)]
     else:
@@ -167,17 +176,16 @@ def sweep_cell(args, mode, profile, log):
 
 
 def tap_cell(args, profile, log):
-    """Repeat the tap at one fixed load; returns (gap ratios, runs)."""
+    """Repeat the tap at one fixed load; returns (rate, run results)."""
     rate = args.tap_rate if args.tap_rate else start_rate(profile)
-    ratios = []
+    runs = []
     for i in range(args.tap_repeats):
         result = one_run(args, "tap", profile, rate, log)
         tap = result.get("tap") or {}
-        ratio = tap.get("gap_ratio")
-        ratios.append(ratio)
+        runs.append(result)
         print(f"  tap      {profile:>8} rate {rate:<10.4g} run {i + 1}/{args.tap_repeats} "
               f"{tap.get('verdict_text', 'no tap report')}", flush=True)
-    return rate, ratios
+    return rate, runs
 
 
 def describe(profile, rate):
@@ -191,8 +199,9 @@ def describe(profile, rate):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--bin", type=pathlib.Path, default=TARGET / "release" / "dot-logger-throughput")
-    p.add_argument("--dir", type=pathlib.Path, required=True,
-                   help="file output parent, passed to the harness (tmpfs or the /data/db device)")
+    p.add_argument("--dir", type=pathlib.Path, default=None,
+                   help="file output parent, passed to the harness (tmpfs or the /data/db device); "
+                        "required unless every mode is net")
     p.add_argument("--out", type=pathlib.Path, default=pathlib.Path("."),
                    help="where the JSONL log goes (default: current directory)")
     p.add_argument("--modes", default="file,file-net,net")
@@ -223,13 +232,31 @@ def main():
         if m not in {"file", "file-net", "net", "tap"}:
             p.error(f"unknown mode {m}")
     for x in args.profiles:
-        if x != "h6" and not x.isdigit():
-            p.error(f"profile {x}: h6 or a size in bytes")
+        if x != "h6" and not (x.isdigit() and int(x) >= 9):
+            p.error(f"profile {x}: h6 or a size in bytes (at least 9)")
+    if not args.modes or not args.profiles:
+        p.error("--modes and --profiles need at least one entry")
+    if not args.factor > 1.0:
+        p.error("--factor must be > 1")
+    if not args.resolution > 0.0:
+        p.error("--resolution must be > 0")
+    if args.seconds < 1 or args.max_up < 1 or args.max_bisect < 0 or args.tap_repeats < 1:
+        p.error("--seconds, --max-up, --tap-repeats must be >= 1 and --max-bisect >= 0")
+    if args.assume_mbps <= 0:
+        p.error("--assume-mbps must be > 0")
+    # Flags the driver owns: a pass-through value would change the run behind
+    # the estimate and the 1 h / 200 GB guard.
+    owned = {"--mode", "--profile", "--k", "--rate", "--seconds", "--seed", "--dir", "--shutdown-s"}
+    clash = sorted(owned.intersection(args.harness_args))
+    if clash:
+        p.error(f"{', '.join(clash)} are set by this driver, not passed through")
+    if args.dir is None and any(m in MODES_WITH_FILE for m in args.modes):
+        p.error("--dir is required for a mode with a file output")
 
     cells, runs, total_s, written = estimate(args)
     print(f"plan: {cells} cells x up to {runs} runs x ({args.seconds} s + {OVERHEAD_S} s)")
     print(f"estimated total time (worst case): {human_time(total_s)}  ({total_s:.0f} s)")
-    print(f"estimated bytes written to {args.dir} (worst case, file modes, "
+    print(f"estimated bytes written to {args.dir or '-'} (worst case, file modes, "
           f"{args.assume_mbps:.0f} MB/s cap): {written / GB:.0f} GB")
     if args.dry_run:
         return
@@ -246,8 +273,8 @@ def main():
         for mode in args.modes:
             for profile in args.profiles:
                 if mode == "tap":
-                    rate, ratios = tap_cell(args, profile, log)
-                    tap_rows.append((profile, rate, ratios))
+                    rate, runs = tap_cell(args, profile, log)
+                    tap_rows.append((profile, rate, runs))
                     continue
                 best, fail, cell_runs = sweep_cell(args, mode, profile, log)
                 lossy = next((r for rate, r in cell_runs if rate == fail), None)
@@ -257,14 +284,22 @@ def main():
     for mode, profile, best, fail, why in rows:
         print(f"{mode:9} {profile:>8}  {describe(profile, best):44} "
               f"{'-' if fail is None else f'{fail:.4g}'}  {why}")
-    for profile, rate, ratios in tap_rows:
-        good = [r for r in ratios if r is not None]
-        if good:
-            print(f"tap {profile:>8} at {describe(profile, rate)}: gap ratio mean {sum(good) / len(good):.3g} "
-                  f"min {min(good):.3g} max {max(good):.3g} over {len(good)} runs "
-                  f"({sum(1 for r in good if r == 0)} with no gap)")
-        else:
-            print(f"tap {profile:>8}: no tap report in any run")
+    for profile, rate, runs in tap_rows:
+        taps = [r.get("tap") or {} for r in runs]
+        valid = [t["gap_ratio"] for t in taps if t.get("valid") and t.get("gap_ratio") is not None]
+        no_tap = sum(1 for t in taps if not t)
+        nothing = sum(1 for t in taps if t and t.get("offered", 0) == 0)
+        unfinal = sum(1 for t in taps if t and not t.get("finalized"))
+        cut = [t.get("cut", 0) for t in taps if t]
+        unacked = [t.get("unacked", 0) for t in taps if t]
+        head = f"tap {profile:>8} at {describe(profile, rate)}: {len(taps)} runs, {len(valid)} valid"
+        if valid:
+            head += (f", gap ratio mean {sum(valid) / len(valid):.3g} min {min(valid):.3g} "
+                     f"max {max(valid):.3g} ({sum(1 for r in valid if r == 0)} with no gap)")
+        print(head)
+        print(f"    excluded: no tap report {no_tap}, offered==0 {nothing}, not finalized {unfinal}; "
+              f"cut sum {sum(cut)} max {max(cut, default=0)} ({sum(1 for c in cut if c > 0)} runs > 0); "
+              f"unacked sum {sum(unacked)} max {max(unacked, default=0)}")
     print(f"\nlog: {log_path}")
 
 

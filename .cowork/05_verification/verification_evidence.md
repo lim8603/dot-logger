@@ -2944,6 +2944,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **CI:** 브랜치 CI `50452978161`(`666f17a`) **19/19**(2026-12-19 15:12~16:17 KST) — feature 조합 23개·Windows·macOS 포함. main 반영(`d5b1366..5c84dc4`) 뒤 main CI `50458992917`(`5c84dc4`) **19/19**(17:32 KST).
 - **남은 것:** `unacked`에는 ACK만 늦은 수신분이 섞일 수 있음, 평문 구독자에게 종료 잘림 통보 없음(v0.1.1 wire 호환 — 결정대로), tap 손실은 `is_success`·`is_lossless`에 넣지 않음(구성 출력 기준).
 
+<a id="ev-172"></a>
 ### EV-172 — TASK-053 S0·S1: 상태 그림과 처리량 측정 하네스
 
 - **대상:** 브랜치 `task-053`(`5c84dc4..17e8f9b`). S0: [MS-013](../04_implementation/milestones/MS-013.md) §5.11 상태 그림 5개(문서·코드 불일치 6건 기록). S1: 측정 하네스 `tests/throughput`, 드라이버 `scripts/throughput-sweep.py`, 제품 코드는 feature `profiling` 안 `Section::ObserveCopy`만(feature 밖 변화 0). 내용은 [TASK-053](../04_implementation/tasks/TASK-053.md).
@@ -2951,3 +2952,13 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **리뷰:** [REV-103](reviews/REV-103_TASK053_S0_S1_REVIEW.md) 최초 Conditional(P1 1·P2 4·P3 2 — RV-411 기울기 미평가 거짓 무손실 등) → `429879d`·`c3c4892`·`2c92173`·`3315e44` → 1차 재확인 Pass(`17e8f9b`).
 - **CI:** 브랜치 CI `50479143935`(`17e8f9b`) **19/19**(2026-12-19 20:00~21:14 KST) — feature 조합·Windows·macOS 포함.
 - **남은 것:** 하네스의 60 s·`/data/db` 실행과 sweep 드라이버의 실제 실행은 S2에서 확인한다(S2 실행 기록).
+
+<a id="ev-173"></a>
+### EV-173 — TASK-053 S2: 처리량 측정 실행(예비)과 하네스 수신 창 판정
+
+- **대상:** 브랜치 `task-053`(`0ac1672..b8820b5`). S2 실행(2026-12-19 20:11~22:17, `7.0.0-44-realtime`, CPU 16, 60 s 창, loopback·TLS 없음, `/data/db` 172.9 GB) 결과와 원자료 `perf_runs/task053-s2-2026-12-19/`, 하네스 `--window-mib`(`08569d1`)·수신 창 판정(`c06124e`, 빌더 파생 창과 비교), `RunDir`의 `load-NNN` 정리(`1d06283`). 수치·원인 분석·H6 예비 판정은 [TASK-053](../04_implementation/tasks/TASK-053.md) 「S2 결과」.
+- **결과 요지:** 구독자가 붙은 실행 109회 모두 조용한 손실 0(구독자 누락 = 로거 손실 계수 = Gap 기록 수, cut 0). H6 **예비 통과**(0.8P 거절 0·파일 실패 0 × 3, 포화 k=78 1쌍 건/s −6.5%·B/s −4.9%·기울기 −7.3%) — 확정에는 P 반복·포화 쌍 추가 또는 Human 결정이 필요(S3).
+- **검사:** fmt·Clippy(`-p dot-logger-throughput --all-targets`) 0, 하네스 24/24(새 시험은 4 MiB 고정 판정으로 되돌리면 실패), `tc_012_performance` 38/38(리뷰 세션 실행), 수정 바이너리 1 s 실행으로 `size:64 --ack-window 32768` 거절·`size:8388608` 창 판정 통과(이어 하네스 메모리 512 MiB 예산에서 exit 2 — 기존 제약).
+- **리뷰:** [REV-104](reviews/REV-104_TASK053_S2_REVIEW.md) 최초 Conditional(P2 4·P3 1 — 원자료 불일치, 4 MiB 고정 창 판정, 원인 기전 누락, H6 B/s·표본) → `c06124e`·`901d49e` → 1차 재확인 Pass(`b8820b5`).
+- **CI:** 브랜치 CI `50546171058`(`b8820b5`) **19/19**(2026-12-20 07:11~08:10 KST) — feature 조합·Windows·macOS 포함.
+- **남은 것:** H6 확정 판정(S3), 작은 기록 상한 기전은 코드·계수 추정(변경 실험 없음), 64 KiB file-net RT 거절 풀·4 KiB 꼬리·구독자 프로세스 CPU 미확인, 하네스가 받는 큰 크기(약 8 MiB 이상)는 메모리 예산에서 거절.

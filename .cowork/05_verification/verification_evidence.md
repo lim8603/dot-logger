@@ -2943,3 +2943,12 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **리뷰:** [REV-102](reviews/REV-102_TASK057_TAP_LOSS_REVIEW.md) 최초 Conditional(P2 3·P3 1) → `2025a9e`·`7352570` → 1차 재확인 Pass(`666f17a`).
 - **CI:** 브랜치 CI `50452978161`(`666f17a`) **19/19**(2026-12-19 15:12~16:17 KST) — feature 조합 23개·Windows·macOS 포함. main 반영(`d5b1366..5c84dc4`) 뒤 main CI `50458992917`(`5c84dc4`) **19/19**(17:32 KST).
 - **남은 것:** `unacked`에는 ACK만 늦은 수신분이 섞일 수 있음, 평문 구독자에게 종료 잘림 통보 없음(v0.1.1 wire 호환 — 결정대로), tap 손실은 `is_success`·`is_lossless`에 넣지 않음(구성 출력 기준).
+
+### EV-172 — TASK-053 S0·S1: 상태 그림과 처리량 측정 하네스
+
+- **대상:** 브랜치 `task-053`(`5c84dc4..17e8f9b`). S0: [MS-013](../04_implementation/milestones/MS-013.md) §5.11 상태 그림 5개(문서·코드 불일치 6건 기록). S1: 측정 하네스 `tests/throughput`, 드라이버 `scripts/throughput-sweep.py`, 제품 코드는 feature `profiling` 안 `Section::ObserveCopy`만(feature 밖 변화 0). 내용은 [TASK-053](../04_implementation/tasks/TASK-053.md).
+- **검사:** fmt·Clippy 3종(feature `profiling` 포함) 0, 워크스페이스 두 Rust 각 1062 Pass·0 실패·5 ignored(`0f1462c` 시점), 모드별 3 s 자체 점검(tmpfs).
+- **리뷰:** [REV-103](reviews/REV-103_TASK053_S0_S1_REVIEW.md) 최초 Conditional(P1 1·P2 4·P3 2 — RV-411 기울기 미평가 거짓 무손실 등) → `429879d`·`c3c4892`·`2c92173`·`3315e44` → 1차 재확인 Pass(`17e8f9b`).
+- **CI:** 브랜치 CI `50479143935`(`17e8f9b`) **19/19**(2026-12-19 20:00~21:14 KST) — feature 조합·Windows·macOS 포함.
+- **남은 것:** 하네스의 60 s·`/data/db` 실행과 sweep 드라이버의 실제 실행은 S2에서 확인한다(S2 실행 기록).
+

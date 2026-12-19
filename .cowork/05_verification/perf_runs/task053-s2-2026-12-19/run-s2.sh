@@ -2,7 +2,7 @@
 # TASK-053 S2 stages approved 2026-12-19 (Human): 1, 2, 2', then 4 (tap baseline).
 # Runs sequentially; records kernel, load and /data/db device writes per stage.
 set -u
-cd /home/lim8603/src/dot-logger
+cd "$(git rev-parse --show-toplevel)"   # ran from the repository root (path masked, REV-104 RV-422)
 OUT=.cowork/05_verification/perf_runs/task053-s2-2026-12-19
 mkdir -p "$OUT"
 SWEEP="python3 scripts/throughput-sweep.py --bin /data/build/target/release/dot-logger-throughput --out $OUT --seconds 60"
@@ -30,7 +30,9 @@ stage 1-net    $SWEEP --yes --modes net --profiles h6,64,256,4096,65536,1048576 
 stage 2-h6     $SWEEP --yes --modes file,file-net --profiles h6 --dir /data/db || exit 1
 S2_START=$(awk '{print $1}' <(tail -1 "$OUT/device-writes.txt" | cut -d' ' -f2))
 S2_LOG=$(ls -t "$OUT"/throughput-sweep-*.jsonl | head -1)
-stage 2b-h6rep python3 /tmp/claude-1000/-home-lim8603-src-dot-logger/51864d44-1758-43f9-867a-c836113b7fb7/scratchpad/h6-repeats.py "$S2_LOG" "$OUT/h6-repeats.jsonl" /data/build/target/release/dot-logger-throughput "$S2_START" $DEV || exit 1
+# 2b ran h6-repeats.py from the session scratchpad (path masked, REV-104 RV-422); the copy kept
+# here is the archived script (identity with the run copy unverified: the scratchpad is gone).
+stage 2b-h6rep python3 "$OUT/h6-repeats.py" "$S2_LOG" "$OUT/h6-repeats.jsonl" /data/build/target/release/dot-logger-throughput "$S2_START" $DEV || exit 1
 stage 2p-w128  $SWEEP --yes --modes file-net,net --profiles h6 --dir /data/db -- --window-mib 8 --ack-window 128 || exit 1
 stage 4-tap    $SWEEP --yes --modes tap --profiles h6 --tap-rate 1 --dir /data/db || exit 1
 log "S2 done; /data/db left: $(ls -A /data/db | tr '\n' ' ')"

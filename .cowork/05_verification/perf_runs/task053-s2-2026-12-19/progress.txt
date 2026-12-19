@@ -9,11 +9,11 @@
 2026-12-19 21:44:05 KST stage 2p-w128 end rc=0: /data/db written 6 GB (13085032 sectors)
 2026-12-19 21:44:05 KST stage 4-tap start: load 1.71 1.69 1.85, df  445G
 2026-12-19 21:54:08 KST stage 4-tap end rc=0: /data/db written 1 GB (3321856 sectors)
-2026-12-19 21:54:08 KST S2 done; /data/db left: docker lost+found 
+2026-12-19 21:54:08 KST S2 done; /data/db left: docker lost+found
 2026-12-19 21:56:34 KST stage 3-256 start: max-rate 60000, load 0.72 1.20 1.55
 2026-12-19 22:03:37 KST stage 3-256 end rc=0: /data/db written 3 GB
 2026-12-19 22:03:37 KST stage 3-4096 start: max-rate 25000, load 1.30 1.50 1.60
 2026-12-19 22:10:41 KST stage 3-4096 end rc=0: /data/db written 24 GB
 2026-12-19 22:10:41 KST stage 3-65536 start: max-rate 5000, load 1.42 1.68 1.67
 2026-12-19 22:17:46 KST stage 3-65536 end rc=0: /data/db written 24 GB
-2026-12-19 22:17:46 KST stage 3 done; /data/db left: docker lost+found 
+2026-12-19 22:17:46 KST stage 3 done; /data/db left: docker lost+found

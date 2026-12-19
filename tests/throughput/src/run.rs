@@ -97,6 +97,32 @@ fn fail(error: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// The subscriber's receive window in records (`--ack-window`, else as many
+/// of the largest record as the server's subscription byte window holds, at
+/// most 64), checked against that window. The window is the one the server
+/// really uses: `--window-mib`, else the derived default (`limits(.., None)`),
+/// which is below 4 MiB for small schedules and up to the record size above it.
+fn receive_window(
+    cfg: &Config,
+    schedule: &Schedule,
+    explicit: Option<&RemoteLimits>,
+) -> Result<usize, String> {
+    let max_bytes = schedule.classes.iter().map(|c| c.bytes).max().unwrap_or(1);
+    let window_bytes = explicit.map_or_else(
+        || limits(schedule, None).subscription_bytes,
+        |l| l.subscription_bytes,
+    );
+    let ack_window = cfg
+        .ack_window
+        .unwrap_or_else(|| (window_bytes / max_bytes).clamp(1, 64));
+    if cfg.mode.has_subscriber() && ack_window.saturating_mul(max_bytes) > window_bytes {
+        return Err(format!(
+            "--ack-window {ack_window} x {max_bytes} B exceeds the server's {window_bytes} B subscription window (--window-mib)"
+        ));
+    }
+    Ok(ack_window)
+}
+
 fn measure(cfg: &Config) -> Result<Value, String> {
     let schedule = Schedule::new(cfg);
     let window = Duration::from_secs(cfg.seconds);
@@ -119,18 +145,7 @@ fn measure(cfg: &Config) -> Result<Value, String> {
             Some(usize::try_from(m << 20).unwrap_or(usize::MAX)),
         )
     });
-    let window_bytes = explicit_limits
-        .as_ref()
-        .map_or(WINDOW_BYTES, |l| l.subscription_bytes);
-    let ack_window = cfg
-        .ack_window
-        .unwrap_or_else(|| (window_bytes / max_bytes).clamp(1, 64));
-    if cfg.mode.has_subscriber() && ack_window.saturating_mul(max_bytes) > window_bytes {
-        return Err(format!(
-            "--ack-window {ack_window} x {max_bytes} B exceeds the server's {} MiB subscription window (--window-mib)",
-            window_bytes >> 20
-        ));
-    }
+    let ack_window = receive_window(cfg, &schedule, explicit_limits.as_ref())?;
     let server = || ServerConfig {
         enabled: true,
         ..Default::default()
@@ -866,6 +881,61 @@ mod tests {
             );
             assert!(wider > derived, "{profile}: an 8 MiB window must cost more");
         }
+    }
+
+    /// The receive window is checked against the window the server derives,
+    /// not a fixed 4 MiB (REV-104 RV-419), and the defaults the S2 run
+    /// recorded (`ack_window_records`) stay what they were.
+    #[test]
+    fn receive_window_follows_the_derived_subscription_window() {
+        let window = |extra: &[&str]| {
+            let mut a = vec!["--mode", "net"];
+            a.extend_from_slice(extra);
+            let cfg = args::parse(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+                .unwrap_or_else(|e| panic!("{e}"));
+            let schedule = Schedule::new(&cfg);
+            let explicit = cfg.window_mib.map(|m| {
+                limits(
+                    &schedule,
+                    Some(usize::try_from(m << 20).unwrap_or(usize::MAX)),
+                )
+            });
+            receive_window(&cfg, &schedule, explicit.as_ref())
+        };
+        // S2 defaults (raw data `ack_window_records`).
+        for (profile, recorded) in [
+            ("h6", 64),
+            ("size:64", 64),
+            ("size:256", 64),
+            ("size:4096", 64),
+            ("size:65536", 64),
+            ("size:1048576", 4),
+        ] {
+            assert_eq!(window(&["--profile", profile]), Ok(recorded), "{profile}");
+        }
+        assert_eq!(
+            window(&[
+                "--profile",
+                "h6",
+                "--window-mib",
+                "8",
+                "--ack-window",
+                "128"
+            ]),
+            Ok(128)
+        );
+        // An 8 MiB record gets an 8 MiB derived window: one record fits.
+        assert_eq!(window(&["--profile", "size:8388608"]), Ok(1));
+        // `size:64` derives 1 MiB, so 32768 x 64 B (2 MiB) is refused here,
+        // not at the server's subscribe.
+        let Err(err) = window(&["--profile", "size:64", "--ack-window", "32768"]) else {
+            panic!("2 MiB of 64 B records must exceed the 1 MiB window");
+        };
+        assert!(err.contains("1048576 B subscription window"), "{err}");
+        assert_eq!(
+            window(&["--profile", "size:64", "--ack-window", "16384"]),
+            Ok(16384)
+        );
     }
 
     #[test]

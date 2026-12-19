@@ -2,7 +2,7 @@
 # TASK-053 S2 stage 3 (Human approved 2026-12-19 ~22:00): file-net x 256 B, 4 KiB, 64 KiB,
 # each sweep capped just above the network-only limit from stage 1.
 set -u
-cd /home/lim8603/src/dot-logger
+cd "$(git rev-parse --show-toplevel)"   # ran from the repository root (path masked, REV-104 RV-422)
 OUT=.cowork/05_verification/perf_runs/task053-s2-2026-12-19
 SWEEP="python3 scripts/throughput-sweep.py --bin /data/build/target/release/dot-logger-throughput --out $OUT --seconds 60 --yes --modes file-net --dir /data/db"
 DEV=nvme2n1

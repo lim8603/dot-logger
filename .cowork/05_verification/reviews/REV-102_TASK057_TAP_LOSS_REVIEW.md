@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-19 / Antigravity (독립 리뷰 전용 세션 `cd632386`) |
 | 대상 | [요청서](REV-102_REQUEST.md), 브랜치 `task-057`의 `origin/main..task-057`(`df08c82`·`dd2f2d0`·`043d37a`), [TASK-057](../../04_implementation/tasks/TASK-057.md) S1, 제품 코드 6개 파일(`adapters/remote/{hub.rs,ledger.rs}`, `logger/{remote.rs,host.rs,health.rs,mod.rs}`), 시험 3개 파일(`adapters/remote/tests.rs`, `dot-logger-client/tests/{facade_remote.rs,tc_015_network.rs}`), `tests/api-surface/logger.txt`, `CHANGELOG.md`, `interface_contract.md` |
-| 종합 판정 | **Conditional** (P1 0건, P2 3건, P3 1건) |
-| 상태 | **Open** |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 3건, P3 1건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved** (2026-12-19) — RV-407~410 조치 및 추가 시험 안정화 확인(1차 재확인 Pass, `2025a9e`·`7352570`·`168a251`), 브랜치 CI 대기 |
 
 ## 1. 요약정리
 
@@ -47,10 +47,10 @@ RT 경로(`try_log`) 변경 0, host 턴에 ledger 잠금 추가 0, 기존 네트
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-407 | P2 | [ledger.rs](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L153-L246), [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L561-L563) | `TapTally`가 `gap`/`cut`을 먼저 올리고 `offered`를 나중에 올리는 반면 `snapshot()`은 `offered`를 먼저 읽고 `gap`/`cut`을 나중에 읽어 실행 중 `Health::tap`에서 `acked + gap + cut + unacked > offered` 역전(rustdoc "difference is..." 계약 위반) 및 `Volume`(`records`/`bytes`) 찢어짐이 발생할 수 있다 | 같은 파일 `Published`처럼 `TapTally`에 seqlock(`AtomicU64` 시퀀스 + 단일 writer가 홀/짝 전환, lock-free reader가 일관 스냅샷 획득)을 적용해 실행 중에도 `offered >= acked + gap + cut + unacked`와 `records`/`bytes` 쌍 정합성을 보장한다 | 수용 — 조치(재확인 대기) | Open |
-| RV-408 | P2 | [hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs#L953-L968), [ledger.rs](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L232-L235) | ① `hub.rs:963`이 `self.shared.closed`만 확인해 이미 스스로 끝난 구독(`EndCause::Lease`·`Limit`)에 hub 종료 후 `offer()`가 들어오면 `refused()`로 오계수된다 ② `try_close()` → `mark_ended()`(`ended == true`) 뒤에도 `offer()`가 `refused()`로 `tally`를 바꿔 `ledger.rs:233` 주석(`"once true, nothing below changes"`)과 어긋난다 | `s` 잠금 안에서 `s.end.is_none_or(|e| e.cause == EndCause::Shutdown)`일 때만 hub 종료 거절(`refused`)로 계수하고, `TapTally::ended` 주석을 실제 불변식(모든 스트림 종료; caller offer 종료 뒤 불변)과 일치시킨다 | 수용 — 조치(재확인 대기) | Open |
-| RV-409 | P2 | [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L646-L648) | `idle_tap()`이 `config.timeout = Duration::from_millis(200)`을 설정해 `TASK-056 S1`(REV-099 RV-399)에서 제거한 200 ms 연결·구독 핸드셰이크 시간 가정을 재도입했다 | 두 시험 모두 짧은 `next()` 대기에 의존하지 않으므로 `config.timeout = Duration::from_secs(5)`로 올린다 | 수용 — 조치(재확인 대기) | Open |
-| RV-410 | P3 | [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L580-L583), [interface_contract.md](../../03_design_artifacts/interface_contract.md#L1502), [adapters/remote/tests.rs](../../../crates/dot-logger/src/adapters/remote/tests.rs#L231) | `TapReport::cut` 문서 괄호에 `(at shutdown, or when its lease lapsed)`만 적어 `Disconnect` 넘침·클라이언트 단절·`discard_generations` 시 `cut` 처리가 빠진 것처럼 읽히며, 부분 전송 `cut`·필터 불일치·자체 종료 뒤 offer 미계수 단위 시험이 없다 | 문서에 disconnect/클라이언트 단절을 함께 명시하고, `adapters/remote/tests.rs`에 부분 전송 `cut`·필터 불일치·자체 종료(lease/Disconnect) 뒤 `offer` 미계수(RV-408 회귀 방지 포함) 단위 시험을 추가한다 | 수용 — 조치(재확인 대기) | Open |
+| RV-407 | P2 | [ledger.rs](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L153-L246), [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L561-L563) | `TapTally`가 `gap`/`cut`을 먼저 올리고 `offered`를 나중에 올리는 반면 `snapshot()`은 `offered`를 먼저 읽고 `gap`/`cut`을 나중에 읽어 실행 중 `Health::tap`에서 `acked + gap + cut + unacked > offered` 역전(rustdoc "difference is..." 계약 위반) 및 `Volume`(`records`/`bytes`) 찢어짐이 발생할 수 있다 | 같은 파일 `Published`처럼 `TapTally`에 seqlock(`AtomicU64` 시퀀스 + 단일 writer가 홀/짝 전환, lock-free reader가 일관 스냅샷 획득)을 적용해 실행 중에도 `offered >= acked + gap + cut + unacked`와 `records`/`bytes` 쌍 정합성을 보장한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-408 | P2 | [hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs#L953-L968), [ledger.rs](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L232-L235) | ① `hub.rs:963`이 `self.shared.closed`만 확인해 이미 스스로 끝난 구독(`EndCause::Lease`·`Limit`)에 hub 종료 후 `offer()`가 들어오면 `refused()`로 오계수된다 ② `try_close()` → `mark_ended()`(`ended == true`) 뒤에도 `offer()`가 `refused()`로 `tally`를 바꿔 `ledger.rs:233` 주석(`"once true, nothing below changes"`)과 어긋난다 | `s` 잠금 안에서 `s.end.is_none_or(|e| e.cause == EndCause::Shutdown)`일 때만 hub 종료 거절(`refused`)로 계수하고, `TapTally::ended` 주석을 실제 불변식(모든 스트림 종료; caller offer 종료 뒤 불변)과 일치시킨다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-409 | P2 | [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L646-L648) | `idle_tap()`이 `config.timeout = Duration::from_millis(200)`을 설정해 `TASK-056 S1`(REV-099 RV-399)에서 제거한 200 ms 연결·구독 핸드셰이크 시간 가정을 재도입했다 | 두 시험 모두 짧은 `next()` 대기에 의존하지 않으므로 `config.timeout = Duration::from_secs(5)`로 올린다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-410 | P3 | [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L580-L583), [interface_contract.md](../../03_design_artifacts/interface_contract.md#L1502), [adapters/remote/tests.rs](../../../crates/dot-logger/src/adapters/remote/tests.rs#L231) | `TapReport::cut` 문서 괄호에 `(at shutdown, or when its lease lapsed)`만 적어 `Disconnect` 넘침·클라이언트 단절·`discard_generations` 시 `cut` 처리가 빠진 것처럼 읽히며, 부분 전송 `cut`·필터 불일치·자체 종료 뒤 offer 미계수 단위 시험이 없다 | 문서에 disconnect/클라이언트 단절을 함께 명시하고, `adapters/remote/tests.rs`에 부분 전송 `cut`·필터 불일치·자체 종료(lease/Disconnect) 뒤 `offer` 미계수(RV-408 회귀 방지 포함) 단위 시험을 추가한다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-407 — `TapTally` 비원자 스냅샷으로 인한 실행 중 `Health::tap` 불변식 역전 및 `Volume` 찢어짐
 
@@ -97,3 +97,23 @@ RT 경로(`try_log`) 변경 0, host 턴에 ledger 잠금 추가 0, 기존 네트
   - `cargo +1.96.0 test --locked -p dot-logger-client --all-features --test tc_015_network -- a_subscriber_receives_the_network_routes_and_every_stage_conserves` → 1/1 Pass (2.03 s).
 - **미실행 검증:**
   - Rust 1.85.0(MSRV) 빌드·시험, 워크스페이스 전체 1039건 회귀, `cargo doc -D warnings`, feature 조합 28종, Windows·macOS 브랜치 CI, 돌연변이 재실행.
+
+## 5. 1차 재확인 (2026-12-19, `e574864..168a251`)
+
+- **판정:** **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건.
+- **검토 대상:** 조치 커밋 `2025a9e`, 추가 시험 안정화 커밋 `7352570`, 처리담당 답 커밋 `168a251`.
+
+| ID / 항목 | 조치 확인 | 판정 |
+|---|---|---|
+| RV-407 | [ledger.rs](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L175-L275)·[health.rs](../../../crates/dot-logger/src/logger/health.rs#L181-L183)·[#L470-L478](../../../crates/dot-logger/src/logger/health.rs#L470-L478) `TapTally` seqlock(`seq` 홀수 `Relaxed` + `fence(Release)` → 10개 원자 값 갱신 → 짝수 `Release`; 독자 `Acquire`·`fence(Acquire)` 64회 재시도, 실패 시 `tap_last` 직전 일관 스냅샷 유지) 확인. `ended` 선행 `Acquire`로 `end_all()` 선행 쓰기 가시성 보장, 동시성 시험(`tap_tally_snapshots_are_consistent_while_a_writer_counts`) 추가 확인. | Resolved |
+| RV-408 | [hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs#L958-L971) `s` 잠금 안에서 `hub_refused = s.end.is_none_or(\|end\| matches!(end.cause, EndCause::Shutdown))` 검사로 `Lease`/`Limit` 자체 종료 스트림의 hub 종료 후 오계수 제거, `TapTally::ended` 주석 정정 확인. | Resolved |
+| RV-409 | [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L651) `idle_tap()`의 `config.timeout`을 `Duration::from_secs(5)`로 상향 확인. | Resolved |
+| RV-410 | [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs#L580-L585)·[interface_contract.md](../../03_design_artifacts/interface_contract.md#L1502) `TapReport::cut` 종료 원인 설명 보강 확인. [adapters/remote/tests.rs](../../../crates/dot-logger/src/adapters/remote/tests.rs#L304-L420) 부분 전송 `cut`, 필터 불일치 미계수, `Disconnect`·`Lease` 자체 종료 뒤 hub 닫힘 전·후 offer 미계수 단위 시험 3건 추가 확인. | Resolved |
+| 추가 커밋 `7352570` | [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L884-L893) OFF 표시(`Epoch(1, false, off)`) 수신 뒤 ON 스위치로 느린 러너 `MarkerOverflow` 레이스 제거, [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L282-L287) 스위치 기한 1 s → 5 s 상향 확인. 계약 의미 보존 및 부작용 없음. | 확인(Pass) |
+
+- **1차 재확인 독립 실행(Linux Rust 1.96.0, `--locked`):**
+  - `cargo +1.96.0 fmt --all --check`, `git diff --check e574864..HEAD`, `cargo +1.96.0 clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo +1.96.0 clippy --locked -p dot-logger --no-default-features --all-targets -- -D warnings` → 경고 0 통과.
+  - `cargo +1.96.0 test --locked -p dot-logger --all-features --lib adapters::remote::` → 69/69 Pass (2.28 s, 신규 4건 포함).
+  - `cargo +1.96.0 test --locked -p dot-logger-client --all-features --test facade_remote -- tap` → 5/5 Pass (3.96 s).
+  - `tc_015_network -- a_marker_subscription_sees_switches_in_place_and_ends_with_end` 1/1 Pass (0.01 s), `tc_015_wire_compat -- a_v0_1_1_client_on_a_switch_output_reads_only_v0_1_1_frames` 1/1 Pass (0.01 s).
+- **미실행 검증:** Rust 1.85.0(MSRV), 워크스페이스 전체 1043건 회귀, feature 조합 28종, Windows·macOS 브랜치 CI, 돌연변이 재실행.

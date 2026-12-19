@@ -7,6 +7,19 @@ version.
 
 ## [Unreleased]
 
+### Changed
+
+- The default limits derived for `remote()` and `network_output` (no explicit
+  `RemoteLimits`) allow a subscription up to 8 MiB of unacknowledged payload,
+  up from 4 MiB, so a subscriber can keep 128 records of 64 KiB in flight.
+  The window is still at most the sum of all writer slots, so only
+  configurations whose slots hold more than 4 MiB change: each of the four
+  subscriptions, and the network output's copy ring (which follows the
+  window), reserve up to 4 MiB more, and `plan().required_bytes` grows by up
+  to 20 MiB for a network output. Small-record throughput is bounded by the
+  subscriber's receive window (measured on loopback with the h6 mix, network
+  only: 128 records carried 2.6× the records of 64).
+
 ### Added
 
 - `FacadeReport::tap` and `Health::tap` (feature `remote`): a logger with the

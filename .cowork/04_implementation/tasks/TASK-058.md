@@ -8,9 +8,9 @@
 | 설계 | 기본 한도 파생(API §18.11, `logger/remote.rs` `default_limits`), [TASK-053](TASK-053.md) 「S2 결과」 |
 | ADR | 없음 예상(기본값 변경 — 0.2 alpha, CHANGELOG). 착수 때 승격 기준 확인 |
 | 담당 | AI |
-| 상태 | Planned(2026-12-19 등록) |
-| 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | TASK-053 REV-104 처리 뒤 착수, TASK-026(Probe 반입) 전에 끝낸다 |
+| 상태 | In Progress(2026-12-20 착수, 브랜치 `task-058`) |
+| 마지막 갱신일 | 2026-12-20 |
+| 다음 액션 | S1 구현·로컬 검증 → 칸 수 파생 판단(아래 「S1 결과」 발견, Human) → S1 리뷰 → S2 확인 측정 → TASK-053 S3 재측정 |
 | 의존 | TASK-053 S2 |
 | 예상 소요 | 0.5~1 인일 |
 
@@ -24,8 +24,18 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
-| S1 | 기본값 변경 | 서버 기본 파생 상한 4 → 8 MiB(빌더 `default_limits`, legacy tap `remote()`도 같은 파생인지 확인), client 쪽 기본·예제·viewer가 64칸을 쓰는 곳을 128로(제품 기본이 없는 곳은 안내·예제), 메모리 예산 영향(`plan().required_bytes` 증가분)을 시험으로 고정. 실패 시험 먼저. rustdoc·API §18.11·보장표·CHANGELOG `[Unreleased]`·README 안내. 하네스 `tests/throughput`의 `WINDOW_BYTES` 등 4 MiB 가정 정리 | Planned |
+| S1 | 기본값 변경 | 서버 기본 파생 상한 4 → 8 MiB(빌더 `default_limits`, legacy tap `remote()`도 같은 파생인지 확인), client 쪽 기본·예제·viewer가 64칸을 쓰는 곳을 128로(제품 기본이 없는 곳은 안내·예제), 메모리 예산 영향(`plan().required_bytes` 증가분)을 시험으로 고정. 실패 시험 먼저. rustdoc·API §18.11·보장표·CHANGELOG `[Unreleased]`·README 안내. 하네스 `tests/throughput`의 `WINDOW_BYTES` 등 4 MiB 가정 정리 | In Progress(구현·로컬 검증) |
 | S2 | 확인 측정 | tmpfs·짧은 실행으로 기본 구성(플래그 없이)이 창 128 결과(TASK-053 ②′)와 같은 수준인지 확인 — 시간·쓰기량 먼저 알림 | Planned |
+
+## S1 결과 (2026-12-20, 브랜치 `task-058`)
+
+- **제품:** `logger/remote.rs` `default_limits`의 바이트 상한을 상수 `DEFAULT_SUBSCRIPTION_BYTES` = 8 MiB로(`pub(crate)`, 공개 표면 변화 없음). legacy tap `remote()`와 `network_output`이 같은 파생을 쓴다(`logger/mod.rs:1321`). 네트워크 복사 ring 기본은 창을 따른다(`logger/mod.rs:1368`).
+- **시험(실패 먼저 — 상수를 4 MiB로 되돌리면 둘 다 실패 확인):** `tc_015_network.rs` `the_default_window_accepts_128_records_of_64_kib`(기본 한도·slot 합 8 MiB 이상 구성에 client 128칸 × 64 KiB 구독 → 예전 `InvalidInput`, 지금 64 KiB raw 기록 1건 수신·무손실), `tc_015_network_output.rs` `the_8_mib_default_window_costs_four_subscriptions_and_the_ring`(같은 구성의 `required_bytes` 증가 = 정확히 (구독 4 + ring 1) × 4 MiB = 20 MiB).
+- **영향 없는 곳:** 골든 `l1_remote`(slot 합 320,000 B < 4 MiB), `facade_remote.rs` tap 종료 시험(slot 합 정확히 4 MiB), viewer(기본 4칸 — 표시용, 64칸을 쓰는 곳이 아님), `lan_probe`·`dot_probe` 예제(한도를 직접 지정). client에는 제품 기본 칸 수가 없다(`ReceiverConfig.records`는 호출자가 정함) — 안내로 대신(client README·README).
+- **하네스:** `WINDOW_BYTES` 8 MiB(빌더와 같음 — `limits_copy_charges_what_the_builder_derives`가 대조), 기본 칸 상한 64 → 128(`RECEIVE_RECORDS`). 새 기본: h6·64 B·256 B·4 KiB 128칸, 64 KiB 64칸(slot 합 4 MiB + 1 KiB), 1 MiB 8칸. TASK-053 S2 조건 재현은 `--window-mib 4 --ack-window 64`(64 B는 `--ack-window 64`).
+- **문서:** API §18.11, MS-013 기본 한도 표, CHANGELOG `[Unreleased]` Changed, README·client README 안내. 보장표(README 모드별 표)에는 창 값이 없어 변경 없음.
+- **ADR:** 만들지 않음 — 0.2 alpha 기본값이고 `RemoteLimits`로 되돌릴 수 있어 승격 기준(장기·되돌리기 어려움)에 못 미침. 근거는 API §18.11·CHANGELOG.
+- **발견(Human 판단 필요):** 기본 파생은 칸 수도 「모든 slot 수 합」으로 정한다(`subscription_records`). 그래서 slot이 128개보다 적거나 slot 바이트 합이 작은 구성(예: 64 KiB raw만 64개 → 68칸·4 MiB)은 바이트 상한을 올려도 client 128칸 요청이 거절된다. 128칸을 기본으로 보장하려면 파생을 「칸 수 ≥ 128, 바이트 ≥ min(128 × record_bytes, 8 MiB)」로 넓혀야 한다(구독·ring 예약이 그만큼 더 듦).
 
 ## 범위 밖
 

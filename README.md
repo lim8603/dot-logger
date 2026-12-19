@@ -311,6 +311,10 @@ files, without counting them, and cannot be combined with a network output.
 Enable the gRPC server on the default path with `LoggerBuilder::remote` or
 `LoggerBuilder::network_output`. It binds to loopback by default, on a port chosen by the system; read the actual
 address from `logger.remote_addr()`. Remote hosts need HTTPS and a token.
+Without explicit `RemoteLimits`, each subscription may hold up to 8 MiB of
+unacknowledged records (at most the sum of the writer slots); for
+throughput, subscribe with a receive window of 128 records where that fits
+(see the [client README](crates/dot-logger-client/README.md)).
 
 The viewer turns that server into a Foxglove WebSocket and an operations
 dashboard. With the demo host:

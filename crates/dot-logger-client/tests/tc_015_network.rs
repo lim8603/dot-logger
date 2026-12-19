@@ -646,6 +646,59 @@ fn profiling_measures_every_point_of_the_network_path() {
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
 }
 
+/// TASK-058: the derived default subscription byte window is 8 MiB, so a
+/// default network output whose writer slots hold at least that much accepts
+/// the 128-record receive window for 64 KiB records (8 MiB) and delivers a
+/// full-size record. Under the old 4 MiB cap this subscribe was refused.
+#[test]
+fn the_default_window_accepts_128_records_of_64_kib() {
+    const RECORD: usize = 64 * 1024;
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(256 * MIB)
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(4, 256).with_raw(128, RECORD)),
+        )
+        .network_output("n", NetworkOutput::new(server()))
+        .channel::<[u8]>("net")
+        .writer("w")
+        .start()
+        .unwrap();
+    let budget = client_budget();
+    let mut subscriber = Subscriber::connect_mode(&logger, &budget, RECORD, 128, EpochMarkers::Off)
+        .unwrap_or_else(|e| panic!("128 x 64 KiB must fit the default window: {e:?}"));
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    let net = logger.channel::<[u8]>("net").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    // A full 64 KiB original through the raw path (the `Channel::metadata` way).
+    let payload = vec![7_u8; RECORD];
+    let metadata = net.metadata(writer.now_ns(), 0);
+    let mut producer = writer.producer();
+    let mut loan = producer
+        .try_acquire(RECORD, dot_logger::capture::Importance::Normal)
+        .unwrap();
+    loan.payload_mut().copy_from_slice(&payload);
+    assert!(matches!(
+        producer.try_record_raw(metadata, loan),
+        Ok(dot_logger::pool::RawRecordOutcome::Accepted(_))
+    ));
+    let begun = Instant::now();
+    let received = loop {
+        assert!(begun.elapsed() < Duration::from_secs(10), "no record");
+        if let Some(record) = subscriber.next() {
+            break record;
+        }
+    };
+    assert_eq!(received, (1, payload));
+    subscriber.flush();
+    drop(writer);
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("closes");
+    };
+    assert!(report.is_lossless(), "{report:?}");
+}
+
 fn network_only() -> Logger {
     Logger::builder()
         .budget(

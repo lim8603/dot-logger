@@ -78,7 +78,7 @@ usage: dot-logger-throughput --mode file|file-net|net|tap [flags]
   --dir <path>                file output parent; tmpfs or the /data/db device only
   --ring-mib <n>              file retention ring (default 2048)
   --subscribers <n>           subscriber processes (default 1 where one is meaningful)
-  --ack-window <n>            client ReceiverConfig.records (default min(64, window / record size))
+  --ack-window <n>            client ReceiverConfig.records (default min(128, window / record size))
   --window-mib <n>            server subscription_bytes per subscription (1..=64; default: derived, at most 4 MiB)
   --shutdown-s <n>            shutdown deadline (default 30)
   --worker-cpus a,b,c         Budget::worker_cpus (Optional)

@@ -25,8 +25,11 @@ const SMALL_SLOTS: usize = 16_384;
 const RAW_SLOTS: usize = 64;
 const SYNC_EVERY: Duration = Duration::from_millis(100);
 const START_DELAY: Duration = Duration::from_millis(300);
-/// Largest subscription window the default limits allow.
-const WINDOW_BYTES: usize = 4 << 20;
+/// Largest subscription window the default limits allow (8 MiB since
+/// TASK-058; the S2 run of TASK-053 had 4 MiB).
+const WINDOW_BYTES: usize = 8 << 20;
+/// Most records the subscriber asks by default (128 since TASK-058; S2 had 64).
+const RECEIVE_RECORDS: usize = 128;
 
 /// The writer quota of one class (the builder and `limits` share it).
 fn quota(class: &Class) -> WriterQuota {
@@ -99,7 +102,7 @@ fn fail(error: &str) -> ExitCode {
 
 /// The subscriber's receive window in records (`--ack-window`, else as many
 /// of the largest record as the server's subscription byte window holds, at
-/// most 64), checked against that window. The window is the one the server
+/// most [`RECEIVE_RECORDS`]), checked against that window. The window is the one the server
 /// really uses: `--window-mib`, else the derived default (`limits(.., None)`),
 /// which is below 4 MiB for small schedules and up to the record size above it.
 fn receive_window(
@@ -114,7 +117,7 @@ fn receive_window(
     );
     let ack_window = cfg
         .ack_window
-        .unwrap_or_else(|| (window_bytes / max_bytes).clamp(1, 64));
+        .unwrap_or_else(|| (window_bytes / max_bytes).clamp(1, RECEIVE_RECORDS));
     if cfg.mode.has_subscriber() && ack_window.saturating_mul(max_bytes) > window_bytes {
         return Err(format!(
             "--ack-window {ack_window} x {max_bytes} B exceeds the server's {window_bytes} B subscription window (--window-mib)"
@@ -877,15 +880,16 @@ mod tests {
             assert_eq!(derived, copied, "{profile}");
             let wider = required(
                 &schedule,
-                NetworkOutput::new(server()).limits(limits(&schedule, Some(8 << 20))),
+                NetworkOutput::new(server()).limits(limits(&schedule, Some(16 << 20))),
             );
-            assert!(wider > derived, "{profile}: an 8 MiB window must cost more");
+            assert!(wider > derived, "{profile}: a 16 MiB window must cost more");
         }
     }
 
     /// The receive window is checked against the window the server derives,
-    /// not a fixed 4 MiB (REV-104 RV-419), and the defaults the S2 run
-    /// recorded (`ack_window_records`) stay what they were.
+    /// not a fixed size (REV-104 RV-419). Defaults follow the 8 MiB derived
+    /// window and 128 records (TASK-058); the S2 conditions of TASK-053
+    /// (raw data `ack_window_records`) are reproduced with explicit flags.
     #[test]
     fn receive_window_follows_the_derived_subscription_window() {
         let window = |extra: &[&str]| {
@@ -902,16 +906,33 @@ mod tests {
             });
             receive_window(&cfg, &schedule, explicit.as_ref())
         };
-        // S2 defaults (raw data `ack_window_records`).
-        for (profile, recorded) in [
-            ("h6", 64),
-            ("size:64", 64),
-            ("size:256", 64),
-            ("size:4096", 64),
+        // Defaults: 128 records where the derived window holds them; a
+        // 64 KiB-only schedule derives its slot sum (64 raw + 4 small slots,
+        // 4 MiB + 1 KiB), so 64 records; 1 MiB records fill 8 MiB with 8.
+        for (profile, records) in [
+            ("h6", 128),
+            ("size:64", 128),
+            ("size:256", 128),
+            ("size:4096", 128),
             ("size:65536", 64),
-            ("size:1048576", 4),
+            ("size:1048576", 8),
         ] {
-            assert_eq!(window(&["--profile", profile]), Ok(recorded), "{profile}");
+            assert_eq!(window(&["--profile", profile]), Ok(records), "{profile}");
+        }
+        // S2 (TASK-053) conditions: a 4 MiB window and 64 records.
+        for profile in ["h6", "size:256", "size:4096", "size:65536"] {
+            assert_eq!(
+                window(&[
+                    "--profile",
+                    profile,
+                    "--window-mib",
+                    "4",
+                    "--ack-window",
+                    "64"
+                ]),
+                Ok(64),
+                "{profile}"
+            );
         }
         assert_eq!(
             window(&[

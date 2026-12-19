@@ -329,9 +329,14 @@ mod imp {
     use super::super::affinity::pin_current;
     use super::super::budget::{STACK_BYTES, WriterQuota};
 
+    /// Largest derived subscription byte window: 128 records of 64 KiB, the
+    /// receive window the network output is measured with (TASK-058).
+    pub(crate) const DEFAULT_SUBSCRIPTION_BYTES: usize = 8 * 1024 * 1024;
+
     /// Deterministic limits from the writer quotas (API §18.11): four
     /// connections/subscriptions/commands, one record = the largest slot, a
-    /// subscription holds every slot's records up to 4 MiB, 32 KiB messages.
+    /// subscription holds every slot's records up to
+    /// [`DEFAULT_SUBSCRIPTION_BYTES`], 32 KiB messages.
     pub(crate) fn default_limits(quotas: &[WriterQuota]) -> RemoteLimits {
         let record = quotas
             .iter()
@@ -358,7 +363,7 @@ mod imp {
             message_bytes: 32 * 1024,
             record_bytes: record,
             subscription_records: records.max(1),
-            subscription_bytes: bytes.min(4 * 1024 * 1024).max(record),
+            subscription_bytes: bytes.min(DEFAULT_SUBSCRIPTION_BYTES).max(record),
             max_age: Duration::from_secs(10),
             request_timeout: Duration::from_secs(5),
         }

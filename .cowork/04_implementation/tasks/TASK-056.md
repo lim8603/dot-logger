@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress(2026-12-18 착수) |
 | 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | S3(REV-097 후속 Gap·`Disconnect` wire 호환 행) |
+| 다음 액션 | S3 독립 리뷰 [REV-101](../../05_verification/reviews/REV-101_REQUEST.md) → 브랜치 CI → main → Task Done |
 | 의존 | TASK-052 |
 | 예상 소요 | 2~3 인일 |
 
@@ -58,7 +58,7 @@
 | S0 | 분류 | 위 표, 처리 원칙 | Done(2026-12-18) |
 | S1 | (가)·(다) | 위 표의 (가)·(다) 시험 수정, CI 이력 시험 대조. 확인: 두 Rust 전체 시험 + 느린 러너 흉내(CPU 1개 + 부하, 참고용) | **Done**(2026-12-19 — REV-099 Closed, 브랜치 CI `50312724736`(`c9129be`) 19/19, [EV-167](../../05_verification/verification_evidence.md#ev-167), main 반영) |
 | S2 | (나) | 크레이트 안 훅·정지 시계 시험. 돌연변이로 판정 경로 검출력 유지 확인 | **Done**(2026-12-19 — [REV-100](../../05_verification/reviews/REV-100_TASK056_S2_REVIEW.md) Closed, 브랜치 CI `50411867502`(`f21b4fd`) 19/19, [EV-169](../../05_verification/verification_evidence.md#ev-169), main 반영) |
-| S3 | REV-097 후속 | Gap·`Disconnect` wire 호환 행(구독 큐를 결정적으로 넘침) | Planned |
+| S3 | REV-097 후속 | Gap·`Disconnect` wire 호환 행(구독 큐를 결정적으로 넘침) | 구현 Done(2026-12-19, 브랜치 `task-056-s3` `42c0f04`) — 리뷰 대기 |
 
 단계마다 독립 리뷰 → 지적 처리·재확인 → 브랜치 CI(Windows 포함) 초록 → push(2026-12-03 Human push 규칙).
 
@@ -85,6 +85,16 @@
 - **느린 러너 흉내(참고):** 묶음별 `taskset` + `stress-ng --cpu 4`에서 바꾼 시험 5회 반복 모두 통과.
 - **REV-100 조치(2026-12-19):** 최초 Conditional(P2 3·P3 1) → `50b8b96` → 1차 재확인 Pass(`f21b4fd`). RV-402 청크 대기 루프 전체 상한 10 s, RV-403 프록시 보류 도달 신호 뒤에 타임아웃 확인(거짓 통과 경로 제거), RV-404 `hold_wake`는 committed를 본 호출자만, RV-405 `cfg(test)` 플래그 `network_parked` — 매 라운드 park 확인 뒤 기록(`network.wake()` 제거 돌연변이 검출).
 - **남은 것:** `examples/support/tail/scenario.rs:288`(닫은 직후 구독 수 단정, 예제·위험 낮음), `transport.rs` 안 2 s 대기 상한(`command`·ACK 상태 — REV-100 후속 의견, CI 실패 이력 없음), `f32` 경합 지연(CPU 기아, 공용 `budget()` 칸 확대는 별도 안건), `tc_015_network` 연결 핸드셰이크 200~500 ms(S1부터).
+
+## S3 결과 (2026-12-19, 구현 서브 에이전트 Sonnet → 팀장 검수)
+
+- **시험(`dot-logger-client/tests/tc_015_wire_compat.rs`, 2개 추가, 제품 코드 변경 0):** 스위치가 있는 새 hub에 v0.1.1 client(vendored `wire_v0_1_1`)가 표시 없는 구독으로 붙는 두 행. 넘침은 시간이 아니라 관찰 상태로 만든다 — 구독 창은 ACK 안 한 기록 수(16)라, 옛 client가 읽기·ACK를 하지 않는 동안 `Logger`로 기록을 쓰고 `health().network.subscriptions.gap.records`가 목표 값이 될 때까지 기다린다.
+  - **Gap:** 19건 → `gap.records` 3. 옛 client는 기록 16건, 이어 누락 3건을 알리는 Gap(kind 2, `gap_first` = 첫 transfer + 16) 프레임을 받는다. 16건 ACK 뒤 쓴 기록 1건이 `transfer = gap_last + 1`로 온다. 종료 `NotFound`, 계수 보존식 성립.
+  - **Disconnect:** 17건 → `gap.records` 1·구독 `ended`. 옛 client는 순서대로 온 완전한 기록(16건 이하 앞부분)만 받고 Gap 프레임 없이 `NotFound`로 끝난다(v0.1.1 hub와 같은 동작). `sent + cut == 16`, 보존식 성립.
+  - 두 행 모두 기존 `OldClient::next`가 모든 프레임에서 새 필드(16~18) 비어 있음·kind ≤ 2를 단정.
+- **돌연변이:** Gap 범위를 `(first, first)`로 → 「missing count」(1 대 3) 실패, Disconnect 분기의 `EndCause::Limit` 종료 제거 → 「overflowed」 대기 실패. 되돌림.
+- **검증:** fmt·Clippy 0, `tc_015_wire_compat` 1.96.0·1.85.0 5/5(팀장 재실행 포함), CPU 1개 + `stress-ng` 5회 통과.
+- **한계:** 종료 원인(`Limit`)은 `health`에 공개되지 않아 wire 상태 `NotFound`와 `ended`·`gap` 계수로 판정한다.
 
 ## Human 확인 필요 사항
 

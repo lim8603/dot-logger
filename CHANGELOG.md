@@ -7,6 +7,24 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- `FacadeReport::tap` and `Health::tap` (feature `remote`): a logger with the
+  `remote()` tap now counts every copy the tap loses, summed over its
+  subscriptions, in records and payload bytes. `TapReport` gives the copies
+  offered and acknowledged, the ones dropped because a subscription window was
+  full (`gap`), the ones still queued or half sent when the subscription ended
+  at shutdown (`cut`), and the ones sent whose acknowledgement never came
+  (`unacked`). Shutdown still does not wait for the tap to drain.
+
+### Fixed
+
+- The `remote()` tap lost copies without a trace: a subscriber that read
+  slowly saw only a gap, and copies still queued when shutdown closed the tap
+  were missing from the subscriber and from every report (a plain subscription
+  ends with no end marker). They are now counted and reported as above; the
+  tap's behavior itself is unchanged.
+
 ## [0.2.0-alpha.1] — 2026-12-18 (alpha)
 
 The first 0.2 alpha. A logger can now pick its outputs: files, one network

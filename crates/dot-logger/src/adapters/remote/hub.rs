@@ -1,4 +1,4 @@
-use super::ledger::{self, Ledger, Published, Snapshot, Step};
+use super::ledger::{self, Ledger, Published, Snapshot, Step, TapTally};
 use super::types::*;
 use crate::profiling::{self, Counter, Section};
 use crate::{
@@ -35,6 +35,8 @@ pub(crate) struct Shared {
     /// L2/L3 accounting; taken before the registry and any subscription
     /// state (lock order ledger → registry → state).
     ledger: Mutex<Ledger>,
+    /// The legacy tap's copy totals, readable without the ledger lock.
+    tally: Arc<TapTally>,
     published: Published,
     _reservation: Reservation,
 }
@@ -702,8 +704,10 @@ impl RemoteHub {
         let (commands, receiver) = mpsc::channel(limits.commands);
         let permits = Arc::new(Semaphore::new(limits.commands));
         let slots = Vec::with_capacity(limits.subscriptions);
+        let ledger = Ledger::new(limits.subscriptions, accounting);
         let shared = Arc::new(Shared {
-            ledger: crate::sync::warm_mutex(Ledger::new(limits.subscriptions, accounting)),
+            tally: ledger.tally.clone(),
+            ledger: crate::sync::warm_mutex(ledger),
             published: Published::new(limits.subscriptions, accounting),
             limits,
             closed: AtomicBool::new(false),
@@ -949,6 +953,19 @@ impl RemoteHub {
         };
         let result = self.enqueue(&sub, &mut s, &mut ledger, copy);
         drop(s);
+        if !ledger.accounting() {
+            // A legacy (tap) hub has no item protocol: this is where a copy
+            // is counted. A stream that ended on its own (lease, its own
+            // limit) is not: its subscriber was told or is gone.
+            match &result {
+                Ok(Offered::Queued(_)) => ledger.step(usize::MAX, Step::Enqueued, payload.len()),
+                Ok(Offered::Overflow(_)) => ledger.step(usize::MAX, Step::Gap, payload.len()),
+                Ok(Offered::Closed) if self.shared.closed.load(Ordering::Acquire) => {
+                    ledger.refused(payload.len());
+                }
+                _ => {}
+            }
+        }
         ledger.publish(&self.shared.published);
         drop(ledger);
         match result? {
@@ -1177,6 +1194,13 @@ impl RemoteHub {
                 sub.ended.store(true, Ordering::Release);
             }
         }
+        ledger.mark_ended();
+    }
+    /// The copy totals of a legacy (`remote()` tap) hub, shared so a reader
+    /// outlives the hub and never takes the ledger lock. All zero on an
+    /// accounting hub, whose counts are [`counts`](Self::counts).
+    pub(crate) fn tap_tally(&self) -> Arc<TapTally> {
+        self.shared.tally.clone()
     }
     /// The published L2/L3 counters, without the ledger lock (§5.4 Health).
     pub(crate) fn counts(&self) -> Snapshot {

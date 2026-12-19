@@ -376,6 +376,8 @@ fn a_subscriber_receives_the_network_routes_and_every_stage_conserves() {
         panic!("shutdown must close");
     };
     assert!(report.is_success(), "{report:?}");
+    // The legacy tap's accounting is not the network output's.
+    assert!(report.tap.is_none(), "{report:?}");
 }
 
 /// Without a subscription each observed original is `no_subscriber`; the

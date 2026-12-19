@@ -12,8 +12,8 @@
 
 use super::types::SubscriptionFilter;
 use crate::routing::Volume;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 thread_local! {
@@ -149,11 +149,110 @@ pub(crate) struct Progress {
     entries: Vec<(u64, usize, bool)>,
 }
 
+/// One counter pair, written only under the ledger mutex and read without it.
+#[derive(Default)]
+struct Tally {
+    records: AtomicU64,
+    bytes: AtomicU64,
+}
+
+impl Tally {
+    /// Single writer (the ledger holder), so load and store need no CAS.
+    fn add(&self, bytes: usize) {
+        let records = self.records.load(Ordering::Relaxed).saturating_add(1);
+        let bytes = self
+            .bytes
+            .load(Ordering::Relaxed)
+            .saturating_add(bytes as u64);
+        self.records.store(records, Ordering::Release);
+        self.bytes.store(bytes, Ordering::Release);
+    }
+    fn get(&self) -> Volume {
+        Volume {
+            records: self.records.load(Ordering::Acquire),
+            bytes: self.bytes.load(Ordering::Acquire),
+        }
+    }
+}
+
+/// What a legacy (`remote()` tap) hub did with the copies offered to its
+/// subscriptions. A legacy hub keeps no per-subscription slots; this is the
+/// one total over all of them, readable without the ledger lock.
+#[derive(Default)]
+pub(crate) struct TapTally {
+    offered: Tally,
+    acked: Tally,
+    gap: Tally,
+    cut: Tally,
+    unacked: Tally,
+    /// Every stream was ended (the hub closed for good).
+    ended: AtomicBool,
+}
+
+/// A read of [`TapTally`]. Each value is exact; across values a live read
+/// can differ by the copy being counted, a final one (`ended`) cannot.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct TapCounts {
+    /// Copies offered to a subscription.
+    pub offered: Volume,
+    /// Acknowledged by the receiver.
+    pub acked: Volume,
+    /// Dropped: the subscription window was full.
+    pub gap: Volume,
+    /// Never sent: queued or partly sent when the stream ended, or refused
+    /// because the hub had closed.
+    pub cut: Volume,
+    /// Sent, but the stream ended before the acknowledgement.
+    pub unacked: Volume,
+    /// Every stream ended.
+    pub ended: bool,
+}
+
+impl TapTally {
+    fn count(&self, step: Step, bytes: usize) {
+        match step {
+            Step::Enqueued => self.offered.add(bytes),
+            // The outcome first, then `offered`: a reader that sees a copy
+            // offered (it reads `offered` first) sees its outcome too.
+            Step::Gap => {
+                self.gap.add(bytes);
+                self.offered.add(bytes);
+            }
+            Step::Acked => self.acked.add(bytes),
+            Step::Cut => self.cut.add(bytes),
+            Step::Unacked => self.unacked.add(bytes),
+            _ => {}
+        }
+    }
+    /// A copy offered after the hub closed: counted as offered and cut.
+    fn refused(&self, bytes: usize) {
+        self.cut.add(bytes);
+        self.offered.add(bytes);
+    }
+    pub(crate) fn snapshot(&self) -> TapCounts {
+        // The ended flag first: once true, nothing below changes. `offered`
+        // before the outcomes (see `count`).
+        let ended = self.ended.load(Ordering::Acquire);
+        let offered = self.offered.get();
+        TapCounts {
+            offered,
+            acked: self.acked.get(),
+            gap: self.gap.get(),
+            cut: self.cut.get(),
+            unacked: self.unacked.get(),
+            ended,
+        }
+    }
+}
+
 /// Mutable accounting state, only behind the hub's ledger mutex.
 pub(crate) struct Ledger {
     /// Counting enabled (network output hubs). Legacy hubs keep the lock
-    /// order but count nothing and allocate no slots.
+    /// order and allocate no slots; they keep only the tap's totals in
+    /// `tally`.
     accounting: bool,
+    /// The legacy hub's copy totals; unused (all zero) with `accounting`.
+    pub(crate) tally: Arc<TapTally>,
     pub sealed: bool,
     saturated: bool,
     ring: Ring,
@@ -292,6 +391,7 @@ impl Ledger {
         let entries = if accounting { subscriptions } else { 0 };
         Self {
             accounting,
+            tally: Arc::default(),
             sealed: false,
             saturated: false,
             ring: Ring::default(),
@@ -314,6 +414,17 @@ impl Ledger {
 
     pub(crate) fn accounting(&self) -> bool {
         self.accounting
+    }
+
+    /// A legacy hub's copy offered after the hub closed (offered and cut).
+    pub(crate) fn refused(&self, bytes: usize) {
+        self.tally.refused(bytes);
+    }
+
+    /// Every stream of a legacy hub ended: its totals are final once the
+    /// offering side has stopped.
+    pub(crate) fn mark_ended(&self) {
+        self.tally.ended.store(true, Ordering::Release);
     }
 
     pub(crate) fn active(&self) -> usize {
@@ -357,8 +468,13 @@ impl Ledger {
     /// Count one transition of a copy of `bytes` for the subscription in
     /// `slot` and in the totals.
     pub(crate) fn step(&mut self, slot: usize, step: Step, bytes: usize) {
+        if !self.accounting {
+            // A legacy hub counts its tap copies, with no slots.
+            self.tally.count(step, bytes);
+            return;
+        }
         // Sealed counts are final: a late transition changes nothing (RV-293).
-        if !self.accounting || self.sealed {
+        if self.sealed {
             return;
         }
         apply(&mut self.totals, step, bytes, &mut self.saturated);

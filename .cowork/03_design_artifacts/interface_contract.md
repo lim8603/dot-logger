@@ -1488,6 +1488,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | S1 | `StartError::Conflict` | `network_output` 2회, 또는 `remote()`/`remote_with()`와 함께 선언 |
 | S1 | 이름 규칙 | 빈 이름·출력 사이 이름 중복은 `StartError::Duplicate`(채널·writer 이름과는 따로 센다) |
 | S2 | `Health.network: Option<NetworkHealth>` | 네트워크 출력이 없으면 `None`(legacy tap 구성 포함) |
+| TASK-057 | `Health.tap: Option<TapReport>` | legacy `remote()` tap의 사본 계수(실행 중, `finalized`는 늘 거짓). tap이 없으면(네트워크 출력 포함) `None`. 락 없이 읽는다 |
 | S2 | `Health.durability: Durability` | `Durability::File { sync_every: Duration }` 또는 `Durability::None`(파일 출력 없음, §5.8) |
 | S2 | `Degradation::OutputLosing` | 네트워크 출력 스레드 실패(그 출력만 Failed, 이후 복사는 L1 `output_failed`), `loss_file` 쓰기 오류. 전역 `worker_failed`·`Failure::IoPoisoned`는 켜지 않는다(IoPoisoned는 파일 한정) |
 | S2 | `NetworkHealth` | `failed: bool`, `stale: bool`, `saturated: bool`, `observed: ObserverCounts`(L1, core 타입 재사용), `ring: RingCounts`(L2), `subscriptions: SubscriptionCounts`(L3, 끝난 구독 포함 누적), `recent: Vec<SubscriptionReport>`(활성 + 최근 끝난 8개), `retired: u64`(상세가 빠진 끝난 구독 수), `loss_file_coarsened: Option<u64>`, `loss_file_dropped: Option<u64>`(`loss_file`이 없으면 `None`) |
@@ -1497,6 +1498,8 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | S3 | `Plan.sync_every` | 파일 출력이 없으면 `Duration::ZERO`(「주기 sync 없음」) |
 | S3 | `PlanWarning::Unused(Missing)` | 쓰이지 않는 값을 받았다. 0.2에서는 파일 출력 없이 `sync_every`를 준 경우(`Unused(Missing::SyncEvery)`)뿐. 프리셋이 채운 `sync_every`는 경고하지 않고 `preset_filled`에도 넣지 않는다 |
 | S4 | `FacadeReport.network: Option<NetworkReport>` | 네트워크 출력이 없으면 `None` |
+| TASK-057 | `FacadeReport.tap: Option<TapReport>` | legacy `remote()` tap이 잃은 사본의 종료 보고. tap이 없으면(네트워크 출력 포함) `None`. 종료 대기를 늘리지 않는다 — 구독자가 뒤처진 채 닫히면 대기 대신 이 수로 드러난다. `is_success()`·`is_lossless()`는 바꾸지 않는다(tap은 파일 내용의 최선 복사본) |
+| TASK-057 | `TapReport` | `offered`·`acked`·`gap`·`cut`·`unacked: Volume`(사본 수·payload 바이트, 모든 구독의 합)과 `finalized: bool`. 사본 = 기록 하나를 구독 하나에 낸 것(구독 없을 때 쓴 기록은 사본이 아니라 세지 않는다). `gap` = 구독 창(기록 수·바이트)이 차서 버림, `cut` = 끝날 때(종료·리스 만료) 아직 보내지 못함 또는 hub가 닫힌 뒤에 냄, `unacked` = 보냈으나 ACK 전에 끝남(구독자가 받았을 수도 있다). 사본마다 `acked`·`gap`·`cut`·`unacked` 중 정확히 하나로 끝나, `finalized`이면 `offered = acked + gap + cut + unacked`. `finalized` = hub가 모든 구독을 끝냈고 IO 스레드가 모두 발행한 뒤(기한 보고에서는 거짓일 수 있음) |
 | S4 | `FacadeReport.files_closed_at: Option<Instant>` | 모든 IO 발행 셀이 `Published`일 때 그중 최대 `at`(마지막 `finish` 반환 직후의 단조 시각). 그 밖, 그리고 파일 출력이 없으면 `None` |
 | S4 | `FacadeReport.files_late: Option<bool>` | `Some(at > 기한)`(모두 `Published`), `None`(`Pending` 남음 또는 `Failed`). 파일 출력이 없으면 `Some(false)` |
 | S4 | `NetworkReport` | `counts: NetworkHealth`(host가 직접 읽은 값이라 `stale`은 늘 거짓), `finalized: bool`, `reclaimed: bool` |
@@ -1602,7 +1605,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 **결정(2026-11-29 Human 「권고안」):** 위 표 「권고」 열 그대로. facade 15개 + `ObserverCounts`는 TASK-050 S1, `RemoteEvent`·`ClientError`는 TASK-052. core의 다른 공개 보고 타입(`ShutdownReport` 등)은 Q7 범위(facade 기존 보고 타입) 밖이다. 필요하면 별도 안건으로 다룬다.
 
-**공개 표면 예상(gate ≤ 60, 현재 35):** TASK-050 +7(`NetworkOutput`·`Durability`·`NetworkHealth`·`NetworkReport`·`RingCounts`·`SubscriptionCounts`·`SubscriptionReport`) → **42**. 변형·필드·메서드는 세지 않는다. `ObserverCounts`·`Volume`은 core 경로라 facade 항목이 아니다. 이후 예상: TASK-051 +6~8(`LoggerConfig`와 하위 설정 타입·`PlanSources`·`ConfigFileError`·`ConfigFileErrorKind`), TASK-052 +5(`SwitchReceipt`·`SwitchError`·`CommandId`·`SwitchStatus`·`OutputState`) → **53~55**. 여유가 5~7개뿐이라 TASK-051에서 하위 설정 타입 수를 먼저 센다.
+**공개 표면 예상(gate ≤ 60, 현재 35):** TASK-050 +7(`NetworkOutput`·`Durability`·`NetworkHealth`·`NetworkReport`·`RingCounts`·`SubscriptionCounts`·`SubscriptionReport`) → **42**. 변형·필드·메서드는 세지 않는다. `ObserverCounts`·`Volume`은 core 경로라 facade 항목이 아니다. 이후 예상: TASK-051 +6~8(`LoggerConfig`와 하위 설정 타입·`PlanSources`·`ConfigFileError`·`ConfigFileErrorKind`), TASK-052 +5(`SwitchReceipt`·`SwitchError`·`CommandId`·`SwitchStatus`·`OutputState`) → **53~55**. TASK-057 +1(`TapReport`, legacy tap 사본 계수 — `#[non_exhaustive]` 처음부터). 여유가 5~7개뿐이라 TASK-051에서 하위 설정 타입 수를 먼저 센다.
 
 ### 25.3 설정 타입·옵션 파일 (TASK-051, 단계 3)
 

@@ -224,6 +224,102 @@ fn disconnect_overflow_is_local_and_fragmented_records_need_final_ack() {
     hub.ack(receipt, peer).unwrap();
     assert_eq!(ack.state(), AckState::Acknowledged);
 }
+/// TASK-057: a legacy (tap) hub counts every offered copy's fate: queued
+/// copies end as acked, cut or unacked, a full window is a gap, and a copy
+/// offered after the hub closed is cut. The counts read without the lock.
+#[test]
+fn legacy_hub_counts_gap_ack_cut_and_unacked_copies() {
+    let b = budget();
+    let (hub, _inbox) = RemoteHub::new(&b, limits()).unwrap();
+    let tally = hub.tap_tally();
+    assert_eq!(tally.snapshot(), Default::default());
+    let peer = "127.0.0.1:5".parse().unwrap();
+    let sub = hub
+        .subscribe(
+            peer,
+            filter(OverflowPolicy::Gap),
+            2,
+            8192,
+            Duration::from_secs(2),
+            false,
+        )
+        .unwrap();
+    for seq in 1..=3 {
+        let _ = hub.offer(sub.id, record(seq, 3), &[1, 2, 3], false, 1);
+    }
+    let vol = |records: u64| crate::routing::Volume {
+        records,
+        bytes: 3 * records,
+    };
+    let c = tally.snapshot();
+    assert_eq!((c.offered, c.gap), (vol(3), vol(1)));
+    // Send and acknowledge the first; send the second; the third overflowed.
+    let Event::Chunk(first) = sub.next(&waker()).unwrap().unwrap() else {
+        panic!("chunk")
+    };
+    let ack = Ack {
+        subscription: sub.id,
+        transfer: first.transfer,
+        generation: 1,
+        receipt: first.record.receipt,
+    };
+    hub.ack(ack, peer).unwrap();
+    assert!(matches!(sub.next(&waker()).unwrap(), Some(Event::Chunk(_))));
+    // The subscriber learns the gap; one more copy then fits the window (one
+    // copy is left in it), and the hub closes with one sent-unacknowledged
+    // copy and one queued copy.
+    assert!(matches!(
+        sub.next(&waker()).unwrap(),
+        Some(Event::Gap { .. })
+    ));
+    let _ = hub.offer(sub.id, record(4, 3), &[1, 2, 3], false, 1);
+    assert!(!tally.snapshot().ended);
+    assert!(hub.try_close());
+    let c = tally.snapshot();
+    assert!(c.ended);
+    assert_eq!(c.acked, vol(1));
+    assert_eq!(c.unacked, vol(1));
+    assert_eq!(c.cut, vol(1));
+    assert_eq!((c.offered, c.gap), (vol(4), vol(1)));
+    // Offered after the close: counted offered and cut, never queued.
+    assert!(
+        hub.offer(sub.id, record(5, 3), &[1, 2, 3], false, 1)
+            .is_err()
+    );
+    let c = tally.snapshot();
+    assert_eq!((c.offered, c.cut), (vol(5), vol(2)));
+    assert_eq!(
+        c.offered.records,
+        c.acked.records + c.gap.records + c.cut.records + c.unacked.records
+    );
+    assert_eq!(
+        c.offered.bytes,
+        c.acked.bytes + c.gap.bytes + c.cut.bytes + c.unacked.bytes
+    );
+}
+
+/// An accounting hub keeps its ledger's counts; the tap totals stay zero.
+#[test]
+fn accounting_hub_leaves_the_tap_totals_alone() {
+    let b = budget();
+    let (hub, _inbox) = RemoteHub::accounting(&b, limits(), None).unwrap();
+    let peer = "127.0.0.1:6".parse().unwrap();
+    let sub = hub
+        .subscribe(
+            peer,
+            filter(OverflowPolicy::Gap),
+            1,
+            8192,
+            Duration::from_secs(2),
+            false,
+        )
+        .unwrap();
+    let _ = hub.offer(sub.id, record(1, 3), &[1, 2, 3], false, 1);
+    let _ = hub.offer(sub.id, record(2, 3), &[1, 2, 3], false, 1);
+    assert!(hub.try_close());
+    assert_eq!(hub.tap_tally().snapshot().offered, Default::default());
+    assert_eq!(hub.tap_tally().snapshot().cut, Default::default());
+}
 #[test]
 fn receiver_identity_ttl_and_shared_reservation_survive_owner_drop() {
     let b = budget();

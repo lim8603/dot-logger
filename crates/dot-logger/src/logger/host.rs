@@ -461,6 +461,11 @@ fn run(
         .max(config.plan.config().producers.len() * size_of::<u64>());
     let mut network =
         remote.network(router.take_observer(), largest, config.flags, config.origin)?;
+    // Before the logger is ready: `Health::tap` and the reports read it.
+    #[cfg(feature = "remote")]
+    if let Some(tally) = remote.tap_tally() {
+        let _ = config.flags.tap.set(tally);
+    }
     // A failed network output is sealed once its ledger is free (RV-270).
     let mut sealing = false;
     let (mut logs, directories) = open_logs(&router, config)?;
@@ -1132,6 +1137,7 @@ fn facade_report(
     #[cfg(feature = "remote")]
     {
         report.network = network;
+        report.tap = config.flags.tap_report(files.published);
     }
     if !report.is_success() {
         report.unconfirmed = unconfirmed(control, producers);

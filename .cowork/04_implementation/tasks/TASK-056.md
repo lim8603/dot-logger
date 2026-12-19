@@ -8,9 +8,9 @@
 | 설계 | [TASK-052 S2-T](TASK-052.md#s2-t-종료-기한-시험-결정화-계획-2026-12-09-human-결정-기한-시점을-직접-정하게리뷰-후-별도-단계) 훅 방식, 2026-12-09 Human 「기한 시점을 직접 정하게」 |
 | ADR | 없음(시험 코드만, 제품 경로 변화 0 — 바뀌면 멈추고 묻는다) |
 | 담당 | AI |
-| 상태 | In Progress(2026-12-18 착수) |
+| 상태 | Done(2026-12-19) |
 | 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | S3 독립 리뷰 [REV-101](../../05_verification/reviews/REV-101_REQUEST.md) → 브랜치 CI → main → Task Done |
+| 다음 액션 | 없음 — 완료. 남은 것은 각 단계 결과의 「남은 것」(다음 정리 때) |
 | 의존 | TASK-052 |
 | 예상 소요 | 2~3 인일 |
 
@@ -58,7 +58,7 @@
 | S0 | 분류 | 위 표, 처리 원칙 | Done(2026-12-18) |
 | S1 | (가)·(다) | 위 표의 (가)·(다) 시험 수정, CI 이력 시험 대조. 확인: 두 Rust 전체 시험 + 느린 러너 흉내(CPU 1개 + 부하, 참고용) | **Done**(2026-12-19 — REV-099 Closed, 브랜치 CI `50312724736`(`c9129be`) 19/19, [EV-167](../../05_verification/verification_evidence.md#ev-167), main 반영) |
 | S2 | (나) | 크레이트 안 훅·정지 시계 시험. 돌연변이로 판정 경로 검출력 유지 확인 | **Done**(2026-12-19 — [REV-100](../../05_verification/reviews/REV-100_TASK056_S2_REVIEW.md) Closed, 브랜치 CI `50411867502`(`f21b4fd`) 19/19, [EV-169](../../05_verification/verification_evidence.md#ev-169), main 반영) |
-| S3 | REV-097 후속 | Gap·`Disconnect` wire 호환 행(구독 큐를 결정적으로 넘침) | 구현 Done(2026-12-19, 브랜치 `task-056-s3` `42c0f04`) — 리뷰 대기 |
+| S3 | REV-097 후속 | Gap·`Disconnect` wire 호환 행(구독 큐를 결정적으로 넘침) | **Done**(2026-12-19 — [REV-101](../../05_verification/reviews/REV-101_TASK056_S3_REVIEW.md) Closed, 브랜치 CI `50431346378`(`de1649b`) 19/19, [EV-170](../../05_verification/verification_evidence.md#ev-170), main 반영) |
 
 단계마다 독립 리뷰 → 지적 처리·재확인 → 브랜치 CI(Windows 포함) 초록 → push(2026-12-03 Human push 규칙).
 
@@ -95,6 +95,7 @@
 - **돌연변이:** Gap 범위를 `(first, first)`로 → 「missing count」(1 대 3) 실패, Disconnect 분기의 `EndCause::Limit` 종료 제거 → 「overflowed」 대기 실패. 되돌림.
 - **검증:** fmt·Clippy 0, `tc_015_wire_compat` 1.96.0·1.85.0 5/5(팀장 재실행 포함), CPU 1개 + `stress-ng` 5회 통과.
 - **한계:** 종료 원인(`Limit`)은 `health`에 공개되지 않아 wire 상태 `NotFound`와 `ended`·`gap` 계수로 판정한다.
+- **REV-101 조치:** RV-406(P2) — 첫 판은 넘친 3건이 Gap 프레임 하나로 온다고 가정했다(서버 스트림이 대기 범위를 가져가는 시점에 따라 17~18 + 19로 나뉨, 리뷰 세션 첫 실행 재현). 구현 에이전트 반복·팀장 검수에서 못 잡았다 — 이 Task가 없애려던 「시점에 기댄 판정」을 새 시험에 다시 넣은 것. 조치 `d429562`: 누락 합 3까지 Gap 프레임을 읽고 번호가 끊김·겹침 없이 이어지는지 단정. 1차 재확인 Pass(`de1649b`).
 
 ## Human 확인 필요 사항
 
@@ -102,5 +103,5 @@
 
 ## 완료 기준
 
-- [ ] 분류표의 A·빡빡한 B에 실제 시간 하한 가정이 남지 않음(시간 계약 시험의 하한·넉넉한 상한 제외).
-- [ ] 느린 러너 흉내에서 반복 통과, 두 Rust 전체 시험·Clippy, 독립 리뷰, 브랜치 CI 초록.
+- [x] 분류표의 A·빡빡한 B에 실제 시간 하한 가정이 남지 않음(시간 계약 시험의 하한·넉넉한 상한 제외). 남은 것은 S1·S2 결과의 「남은 것」에 이름을 들어 적었다(연결 핸드셰이크 200~500 ms — `next()` 대기와 timeout 하나라 시험에서 못 나눔, `transport.rs` 2 s 상한, 예제 `scenario.rs:288`, `f32` CPU 기아).
+- [x] 느린 러너 흉내에서 반복 통과, 두 Rust 전체 시험·Clippy, 독립 리뷰(REV-099~101), 브랜치 CI 초록(EV-167·169·170).

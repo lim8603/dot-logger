@@ -2921,3 +2921,14 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **리뷰:** [REV-100](reviews/REV-100_TASK056_S2_REVIEW.md) 최초 Conditional(P2 3·P3 1) → 조치 `50b8b96` → 1차 재확인 Pass(`f21b4fd`).
 - **CI:** 브랜치 CI `50411867502`(`f21b4fd`) **19/19**(2026-12-19 08:38~09:37 KST) — `f15` 새 시험이 Linux 전용 조건 없이 Ubuntu·macOS 각 23개 조합, Windows 묶음 3개 합 23개 조합에서 통과. main 반영(`8589b3c..2c18e01`) 뒤 main CI `50419686760`(`2c18e01`) **19/19**(2026-12-19 10:45 KST).
 - **미확인:** client `a_closed_connection_with_queued_acks…`의 원래 경합(main CI `50324450697`)은 로컬 재현 못 함 — 수정은 CI 로그 기준. RV-403·404 수정은 돌연변이로 따로 보지 않음(통과·CPU 1개 반복만).
+
+<a id="ev-170"></a>
+### EV-170 — TASK-056 S3: v0.1.1 client Gap·Disconnect 호환 행
+
+- **대상:** 브랜치 `task-056-s3`(`e7ad657..de1649b`), `crates/dot-logger-client/tests/tc_015_wire_compat.rs` 시험 2개 추가(제품 코드 변경 0). 내용은 [TASK-056](../04_implementation/tasks/TASK-056.md) 「S3 결과」. REV-097 후속 의견(호환 행렬 `Gap`·`Disconnect` 빈칸)을 채움.
+- **결정적 넘침:** 구독 창(ACK 안 한 기록 16)을 옛 client가 읽기·ACK를 안 하는 동안 `Logger` 기록으로 넘기고 `health().network.subscriptions.gap.records`가 목표 값이 될 때까지 기다린다(시간 가정 없음, 공개 API만).
+- **검사:** fmt·Clippy 0, `tc_015_wire_compat` 1.96.0·1.85.0 5/5. RV-406 조치 뒤 Gap 시험 20회 20/20, CPU 1개 + `stress-ng` 10회 10/10.
+- **돌연변이:** Gap 범위를 첫 번호만(`last: first`) → 실패(RV-406 뒤에도 — 남은 누락을 기다리다 `OldClient::next` 10 s 상한), Disconnect 분기의 `EndCause::Limit` 종료 제거 → 「overflowed」 대기 실패. 되돌림.
+- **리뷰:** [REV-101](reviews/REV-101_TASK056_S3_REVIEW.md) 최초 Conditional(P2 1 — 나뉜 Gap 프레임, 리뷰 세션 첫 실행 재현) → 조치 `d429562` → 1차 재확인 Pass(`de1649b`).
+- **CI:** 브랜치 CI `50431346378`(`de1649b`) **19/19**(2026-12-19 11:24~12:14 KST).
+- **미확인:** 이 PC 실행에서 Gap 프레임이 실제로 나뉜 경우가 있었는지(관찰 수단 없음 — 나뉜 경로의 판정은 리뷰 세션 재확인).

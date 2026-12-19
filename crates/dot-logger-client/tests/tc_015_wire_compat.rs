@@ -9,6 +9,8 @@
 //! | client | server | marker modes | test |
 //! |---|---|---|---|
 //! | v0.1.1 | this, network output (switch) | none to ask (no field) | `a_v0_1_1_client_on_a_switch_output_reads_only_v0_1_1_frames` |
+//! | v0.1.1 | this, network output, window overflow, Gap | none to ask | `a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows` |
+//! | v0.1.1 | this, network output, window overflow, Disconnect | none to ask | `a_v0_1_1_client_on_a_switch_output_is_ended_when_its_window_overflows` |
 //! | v0.1.1 | this, legacy tap `remote()` | none to ask | `a_v0_1_1_client_on_the_legacy_tap_reads_only_v0_1_1_frames` |
 //! | this | v0.1.1 (stand-in on v0.1.1 types) | Off, Preferred, Required | `this_client_on_a_v0_1_1_server_in_each_marker_mode` |
 //! | this | this (switch, legacy tap) | Off, Preferred, Required | `tc_015_network.rs` (S4), `marker_wire_tests.rs` (S3) |
@@ -55,6 +57,9 @@ use tonic::codegen::{BoxFuture, BoxStream, Context, Poll, Service, http};
 use tonic::transport::Endpoint;
 use tonic::{Code, Request, Response, Status};
 
+/// The records window v0.1.1's request asks for; its byte window is
+/// `WINDOW * 64`, which 4-byte records never reach.
+const WINDOW: u64 = 16;
 const MIB: usize = 1024 * 1024;
 const SUBSCRIBE: &str = "/dot_logger.remote.v1.Logger/Subscribe";
 const ACK: &str = "/dot_logger.remote.v1.Logger/Ack";
@@ -163,6 +168,11 @@ impl OldClient {
     /// What a v0.1.1 `RemoteClient::subscribe` sends: no `epoch_markers`
     /// field exists for it to set.
     async fn subscribe(address: std::net::SocketAddr) -> Self {
+        Self::subscribe_with(address, false).await
+    }
+    /// [`subscribe`](Self::subscribe) with v0.1.1's `disconnect` flag: its
+    /// overflow policy (`false`: Gap, `true`: Disconnect).
+    async fn subscribe_with(address: std::net::SocketAddr, disconnect: bool) -> Self {
         let channel = Endpoint::from_shared(format!("http://{address}"))
             .unwrap()
             .connect()
@@ -177,9 +187,9 @@ impl OldClient {
                     channel: None,
                     minimum_level: Level::Trace as u32,
                     originals: true,
-                    disconnect: false,
-                    records: 16,
-                    bytes: 16 * 64,
+                    disconnect,
+                    records: WINDOW as u32,
+                    bytes: WINDOW * 64,
                     age_ms: 10_000,
                 }),
                 PathAndQuery::from_static(SUBSCRIBE),
@@ -356,6 +366,172 @@ fn a_v0_1_1_client_on_the_legacy_tap_reads_only_v0_1_1_frames() {
         "{end:?}"
     );
     assert!(matches!(closing.join().unwrap(), Ok(Shutdown::Closed(_))));
+}
+
+/// A switch output with a v0.1.1 client that has joined and read its
+/// handshake: `old` has `disconnect` as its overflow policy.
+struct Overflowing {
+    logger: Logger,
+    net: Channel<[u8]>,
+    writer: Writer,
+    rt: tokio::runtime::Runtime,
+    old: OldClient,
+}
+impl Overflowing {
+    fn start(disconnect: bool) -> Self {
+        let logger = Logger::builder()
+            .budget(budget())
+            .network_output("n", NetworkOutput::new(server()))
+            .channel::<[u8]>("net")
+            .writer("w")
+            .start()
+            .unwrap();
+        let net = logger.channel::<[u8]>("net").unwrap();
+        let writer = logger.take_writer("w").unwrap();
+        let rt = runtime();
+        let mut old = rt.block_on(OldClient::subscribe_with(
+            logger.remote_addr().unwrap(),
+            disconnect,
+        ));
+        let handshake = rt.block_on(old.next()).unwrap().unwrap();
+        assert_eq!((handshake.major, handshake.kind), (PROTOCOL_MAJOR, 0));
+        until(&logger, "joined", |n| n.recent.len() == 1);
+        Self {
+            logger,
+            net,
+            writer,
+            rt,
+            old,
+        }
+    }
+    /// Log `count` records of `[first; 4]`, `[first + 1; 4]`, ...; the old
+    /// client reads and acknowledges nothing meanwhile.
+    fn log(&mut self, first: u8, count: u64) {
+        for i in 0..count {
+            send(&mut self.writer, self.net, &[first + i as u8; 4]);
+        }
+    }
+}
+
+/// MS-013 §6 wire 행 (v0.1.1 client × this server, switch output, overflow
+/// policy Gap — REV-097 follow-up). The client acknowledges nothing, so its
+/// window of `WINDOW` records fills; the three records logged after that
+/// overflow it. The overflow is judged by the output's own counters (`gap`
+/// reaches 3), never by a delay. The client then reads the `WINDOW` records,
+/// one Gap frame (kind 2) that names exactly the three missing transfers,
+/// and — once it acknowledges and frees the window — the next record. Every
+/// frame is v0.1.1's own (no field 16-18, no kind 3-5, see `OldClient::next`).
+#[test]
+fn a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows() {
+    let mut t = Overflowing::start(false);
+    t.log(1, WINDOW + 3);
+    until(&t.logger, "overflowed", |n| {
+        n.subscriptions.gap.records == 3
+    });
+
+    let mut chunks = Vec::new();
+    for i in 0..WINDOW {
+        let chunk = t.rt.block_on(t.old.next()).unwrap().unwrap();
+        assert_eq!(whole(&chunk), [1 + i as u8; 4]);
+        chunks.push(chunk);
+    }
+    let gap = t.rt.block_on(t.old.next()).unwrap().unwrap();
+    assert_eq!(gap.kind, 2, "{gap:?}");
+    assert_eq!(gap.subscription, chunks[0].subscription);
+    assert_eq!(gap.gap_reason, 1, "{gap:?}");
+    assert_eq!(gap.gap_first, chunks[0].transfer + WINDOW, "{gap:?}");
+    assert_eq!(gap.gap_last - gap.gap_first + 1, 3, "missing count {gap:?}");
+
+    // The window is full until the client acknowledges, so only now can a
+    // later record get in.
+    for chunk in &chunks {
+        t.rt.block_on(t.old.ack(chunk));
+    }
+    until(&t.logger, "acknowledged", |n| {
+        n.subscriptions.acked.records == WINDOW
+    });
+    t.log(100, 1);
+    let later = t.rt.block_on(t.old.next()).unwrap().unwrap();
+    assert_eq!(whole(&later), [100; 4]);
+    assert_eq!(later.transfer, gap.gap_last + 1, "{later:?}");
+    t.rt.block_on(t.old.ack(&later));
+    until(&t.logger, "later acknowledged", |n| {
+        n.subscriptions.acked.records == WINDOW + 1
+    });
+    let health = t.logger.health();
+    let network = health.network.as_ref().unwrap();
+    assert!(network.subscriptions.is_conserved(), "{network:?}");
+    assert_eq!(network.subscriptions.gap.records, 3, "{network:?}");
+
+    let Overflowing {
+        logger,
+        writer,
+        rt,
+        mut old,
+        ..
+    } = t;
+    drop(writer);
+    let closing = std::thread::spawn(move || logger.shutdown(Duration::from_secs(5)));
+    let end = rt.block_on(old.next());
+    assert_eq!(
+        end.as_ref().map_err(Status::code).err(),
+        Some(V0_1_1_ENDING),
+        "{end:?}"
+    );
+    assert!(matches!(closing.join().unwrap(), Ok(Shutdown::Closed(_))));
+}
+
+/// MS-013 §6 wire 행 (v0.1.1 client × this server, switch output, overflow
+/// policy Disconnect — REV-097 follow-up). The overflow (the record after
+/// the full window, seen as `gap` 1 and the subscription `ended` in the
+/// output's counters) ends the stream with the status v0.1.1's server gave
+/// then (`Gone`, [`V0_1_1_ENDING`]), as the plain stream's end: no Gap frame
+/// and no frame v0.1.1 does not know. Records the server had already handed
+/// to the connection may arrive first — in order, whole, and never more
+/// than the window — the queued rest is cut.
+#[test]
+fn a_v0_1_1_client_on_a_switch_output_is_ended_when_its_window_overflows() {
+    let mut t = Overflowing::start(true);
+    t.log(1, WINDOW + 1);
+    until(&t.logger, "overflowed", |n| {
+        n.subscriptions.gap.records == 1 && n.recent.first().is_some_and(|r| r.ended)
+    });
+
+    let mut received = 0_u8;
+    let end = loop {
+        match t.rt.block_on(t.old.next()) {
+            Ok(Some(frame)) => {
+                received += 1;
+                assert_eq!(whole(&frame), [received; 4], "{frame:?}");
+            }
+            end => break end,
+        }
+    };
+    assert!(u64::from(received) <= WINDOW, "{received}");
+    assert_eq!(
+        end.as_ref().map_err(Status::code).err(),
+        Some(V0_1_1_ENDING),
+        "{end:?}"
+    );
+    let health = t.logger.health();
+    let network = health.network.as_ref().unwrap();
+    let counts = &network.subscriptions;
+    assert!(counts.is_conserved(), "{network:?}");
+    // Every record before the overflow was either sent or cut, none lost
+    // silently; the overflowing one is the gap.
+    assert_eq!(
+        counts.sent.records + counts.cut.records,
+        WINDOW,
+        "{network:?}"
+    );
+    assert!(counts.sent.records >= u64::from(received), "{network:?}");
+
+    let Overflowing { logger, writer, .. } = t;
+    drop(writer);
+    assert!(matches!(
+        logger.shutdown(Duration::from_secs(5)),
+        Ok(Shutdown::Closed(_))
+    ));
 }
 
 // ---------------------------------------------------------------------------

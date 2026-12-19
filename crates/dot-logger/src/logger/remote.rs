@@ -158,6 +158,18 @@ pub(crate) struct Tap {
 }
 
 impl Remote {
+    /// The tap's copy totals, when a tap serves this logger. They outlive the
+    /// listener: the shutdown report reads them after it stopped.
+    #[cfg(feature = "remote")]
+    pub(crate) fn tap_tally(
+        &self,
+    ) -> Option<std::sync::Arc<crate::adapters::remote::ledger::TapTally>> {
+        if self.observed {
+            return None;
+        }
+        self.runtime.as_ref().map(|r| r.hub.tap_tally())
+    }
+
     /// A tap for the first file output, when remote is running.
     pub(crate) fn tap(&self) -> Option<Tap> {
         #[cfg(feature = "remote")]
@@ -263,8 +275,11 @@ impl Remote {
 
 impl Tap {
     /// Offer a copy of each written record to every active subscription.
-    /// Subscription overflow is that stream's Gap/Disconnect; nothing here
-    /// waits or reports completion.
+    /// Nothing here waits for a subscriber or for an acknowledgement. The hub
+    /// counts each copy's fate (`FacadeReport::tap`, `Health::tap`): offered,
+    /// dropped on a full window (the subscriber sees that stream's
+    /// Gap/Disconnect), cut or unacknowledged when the streams end at
+    /// shutdown, acknowledged. A filter mismatch is no copy and no loss.
     #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
     pub(crate) fn offer(&mut self, written: &[&Delivery<'_>]) {
         #[cfg(feature = "remote")]
@@ -273,7 +288,7 @@ impl Tap {
             for delivery in written {
                 for &id in &self.ids[..count] {
                     // Filter mismatch, a closed stream or overflow only affect
-                    // that subscriber, which observes Gap or Disconnect.
+                    // that subscriber; the hub counts what is a loss.
                     let _ = self.hub.offer(
                         id,
                         delivery.record(),

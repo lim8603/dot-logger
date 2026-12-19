@@ -2932,3 +2932,14 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **리뷰:** [REV-101](reviews/REV-101_TASK056_S3_REVIEW.md) 최초 Conditional(P2 1 — 나뉜 Gap 프레임, 리뷰 세션 첫 실행 재현) → 조치 `d429562` → 1차 재확인 Pass(`de1649b`).
 - **CI:** 브랜치 CI `50431346378`(`de1649b`) **19/19**(2026-12-19 11:24~12:14 KST). main 반영(`e7ad657..d5b1366`) 뒤 main CI `50436578545`(`d5b1366`) **19/19**(13:15 KST).
 - **미확인:** 이 PC 실행에서 Gap 프레임이 실제로 나뉜 경우가 있었는지(관찰 수단 없음 — 나뉜 경로의 판정은 리뷰 세션 재확인).
+
+<a id="ev-171"></a>
+### EV-171 — TASK-057: legacy tap 손실을 세고 드러내기
+
+- **대상:** 브랜치 `task-057`(`origin/main d5b1366..666f17a`). 제품: `adapters/remote/hub.rs`·`ledger.rs`(tap hub 계수 `TapTally`, seqlock), `logger/remote.rs`·`host.rs`·`health.rs`·`mod.rs`(공개 `TapReport` — `FacadeReport::tap`·`Health::tap`, feature `remote`). 문서: 보장표·rustdoc·CHANGELOG `[Unreleased]`·API 계약, 공개 표면 gate +16줄(추가만). 내용은 [TASK-057](../04_implementation/tasks/TASK-057.md).
+- **계기·확인(TASK-053 조사):** tap h6 k=1 손실 = 구독 창 넘침 Gap(10회 중 5회 1~2건, 빈 번호 중간·수 = Gap). 종료 꼬리 잘림은 hub 단위 확인(256 KiB 8건 offer 직후 닫기 → 받은 1~3건·Gap 0·`Gone`, 핸들 8건 `Unknown`) — 수정 전에는 로거·보고·구독자 어디에도 안 보였다.
+- **시험(실패 먼저):** facade tap 시험(읽지 않는 구독자 종료 → 16건 중 cut 8·unacked 8, 창 넘침 gap, tap 없음 `None`), hub 단위(부분 전송 cut, filter 불일치·스스로 끝난 스트림 미계수), 동시 읽기·쓰기 seqlock 불변식. 돌연변이: `Cut` 계수 제거·seq 확인 제거(3/3)·거절 판정 항상 참 → 각각 실패.
+- **검사:** fmt·Clippy(워크스페이스 all-features·`-p dot-logger` 기본) 0, 워크스페이스 `--all-features` 1.96.0·1.85.0 각 **1043 Pass**·0 실패·5 ignored. 1.85 첫 실행에서 기존 시험 흔들림 1건(표시 구독 OFF 직후 ON → `MarkerOverflow`) → 원인 조치(`7352570`), 1 CPU + stress 2/15 → 0/15, 전체 6회 반복 통과.
+- **리뷰:** [REV-102](reviews/REV-102_TASK057_TAP_LOSS_REVIEW.md) 최초 Conditional(P2 3·P3 1) → `2025a9e`·`7352570` → 1차 재확인 Pass(`666f17a`).
+- **CI:** 브랜치 CI `50452978161`(`666f17a`) **19/19**(2026-12-19 15:12~16:17 KST) — feature 조합 23개·Windows·macOS 포함.
+- **남은 것:** `unacked`에는 ACK만 늦은 수신분이 섞일 수 있음, 평문 구독자에게 종료 잘림 통보 없음(v0.1.1 wire 호환 — 결정대로), tap 손실은 `is_success`·`is_lossless`에 넣지 않음(구성 출력 기준).

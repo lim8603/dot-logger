@@ -43,7 +43,7 @@
 //! | Outputs | Durability | By the shutdown deadline | Who knows about losses | [`Health::durability`](crate::logger::Health::durability) |
 //! |---|---|---|---|---|
 //! | Files only | Synchronized every `sync_every` | Records written and synchronized | The logger: shutdown report and the `.logger/loss` topic in the files | `File { sync_every }` |
-//! | Files + `remote()` tap | Files as above | Files only | Files: the logger. Tap copies: only the subscriber, as gaps (not counted) | `File { .. }` |
+//! | Files + `remote()` tap | Files as above | Files only; shutdown does not wait for the tap | Files: the logger. Tap copies: the logger counts the copies dropped on a full window (`gap`), never sent at shutdown (`cut`) and sent without an acknowledgement (`unacked`) in `FacadeReport::tap` and live in `Health::tap` (feature `remote`); the subscriber sees the gaps, a plain subscription is not told of the rest | `File { .. }` |
 //! | Files + network output | Files as above; copies are not stored | Files written and synchronized. Copies: sent and acknowledged where possible; what is still queued or unacknowledged at the deadline is counted as lost | Files: the logger. Network: `Health::network` accounting and the subscriber's gaps | `File { .. }` |
 //! | Network output only | None: records live in memory only | Copies sent and acknowledged where possible; at the deadline the rest is counted as lost | `Health::network` accounting (and the optional `NetworkOutput::loss_file`) and the subscriber's gaps | `None` |
 //!
@@ -413,6 +413,15 @@ pub struct FacadeReport {
     /// `LoggerBuilder::network_output` (including `remote()` alone).
     #[cfg(feature = "remote")]
     pub network: Option<NetworkReport>,
+    /// What the legacy `remote()` tap lost: copies dropped because a
+    /// subscription window was full, never sent at shutdown, or sent without
+    /// an acknowledgement, summed over every subscription. `None` without a
+    /// `remote()` tap (also with a network output, which has
+    /// [`network`](Self::network)). Not part of
+    /// [`is_success`](Self::is_success) or [`is_lossless`](Self::is_lossless):
+    /// the tap is a best-effort copy of what the files hold.
+    #[cfg(feature = "remote")]
+    pub tap: Option<TapReport>,
     /// Every IO thread's publication result is known (internal, for
     /// [`files_settled`](Self::files_settled)).
     files_published: bool,
@@ -438,6 +447,8 @@ impl FacadeReport {
             files_late,
             #[cfg(feature = "remote")]
             network: None,
+            #[cfg(feature = "remote")]
+            tap: None,
             files_published,
         }
     }
@@ -538,6 +549,49 @@ pub struct NetworkReport {
     pub finalized: bool,
     /// The network thread ended and was joined (its memory is released).
     pub reclaimed: bool,
+}
+
+/// What the legacy `LoggerBuilder::remote` tap did with the copies it offered
+/// to its subscriptions, in [`FacadeReport::tap`] (final) and
+/// [`Health::tap`] (running).
+///
+/// A *copy* is one written record offered to one subscription; with two
+/// subscribers a record is two copies. A record written while no subscription
+/// is active is not offered and is not counted. Every offered copy ends in
+/// exactly one of `acked`, `gap`, `cut` and `unacked`, so once `finalized`
+/// `offered == acked + gap + cut + unacked` (records and bytes). While the
+/// logger runs the difference is the copies still queued or awaiting their
+/// acknowledgement.
+///
+/// The tap never waits for a subscriber: shutdown does not drain it, so a
+/// subscriber that is behind at shutdown shows up here, not as a delay.
+/// Bytes are payload bytes.
+#[cfg(feature = "remote")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct TapReport {
+    /// Copies offered to a subscription.
+    pub offered: crate::routing::Volume,
+    /// Acknowledged by the subscriber's receiver.
+    pub acked: crate::routing::Volume,
+    /// Dropped: the subscription window (records or bytes) was full. The
+    /// subscriber sees each run as a gap; this counts them on the logger side.
+    pub gap: crate::routing::Volume,
+    /// Never sent: still queued or partly sent when its subscription ended,
+    /// whatever the reason (shutdown, the subscriber's `Disconnect` overflow
+    /// or its connection dropping, a lapsed lease, a discarded generation),
+    /// or offered after shutdown closed the tap. A plain subscription is told
+    /// nothing: its stream just ends. A stream that had already ended on its
+    /// own refuses later copies without counting them.
+    pub cut: crate::routing::Volume,
+    /// Sent, but the subscription ended before the acknowledgement arrived.
+    /// The subscriber may or may not have received them.
+    pub unacked: crate::routing::Volume,
+    /// The counts are final: every subscription ended and every IO thread
+    /// published, so no later copy can change them. Always `false` in
+    /// [`Health::tap`] and in a report taken at the shutdown deadline before
+    /// the files closed.
+    pub finalized: bool,
 }
 
 /// Result of [`Logger::shutdown`].

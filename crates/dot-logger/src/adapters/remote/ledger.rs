@@ -12,8 +12,8 @@
 
 use super::types::SubscriptionFilter;
 use crate::routing::Volume;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 thread_local! {
@@ -149,11 +149,142 @@ pub(crate) struct Progress {
     entries: Vec<(u64, usize, bool)>,
 }
 
+/// Counter slots of [`TapTally`]: records and bytes of offered, acked, gap,
+/// cut and unacked.
+const TAP_VALUES: usize = 10;
+const OFFERED: usize = 0;
+const ACKED: usize = 2;
+const GAP: usize = 4;
+const CUT: usize = 6;
+const UNACKED: usize = 8;
+/// Reader tries before a snapshot gives up (the writer's odd window is a few
+/// stores; only a descheduled writer makes a reader fail).
+const TAP_READ_TRIES: usize = 64;
+
+/// What a legacy (`remote()` tap) hub did with the copies offered to its
+/// subscriptions. A legacy hub keeps no per-subscription slots; this is the
+/// one total over all of them, readable without the ledger lock.
+///
+/// A sequence lock like [`Published`]: the one writer (whoever holds the
+/// ledger mutex) makes `seq` odd, changes the counters, makes it even; a
+/// reader keeps a read only if `seq` was even and unchanged around it. So
+/// every snapshot is one state: its records and bytes agree, and
+/// `offered >= acked + gap + cut + unacked` (a copy's `offered` and its
+/// outcome change in the same write).
+#[derive(Default)]
+pub(crate) struct TapTally {
+    seq: AtomicU64,
+    values: [AtomicU64; TAP_VALUES],
+    /// Every stream was ended by a hub close. Copies offered after it (and
+    /// refused) still count as cut, so the counts are fixed only once the
+    /// offering threads have stopped (the facade requires every IO thread
+    /// published before it calls its report final).
+    ended: AtomicBool,
+}
+
+/// A read of [`TapTally`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct TapCounts {
+    /// Copies offered to a subscription.
+    pub offered: Volume,
+    /// Acknowledged by the receiver.
+    pub acked: Volume,
+    /// Dropped: the subscription window was full.
+    pub gap: Volume,
+    /// Never sent: queued or partly sent when the stream ended, or refused
+    /// because the hub had closed.
+    pub cut: Volume,
+    /// Sent, but the stream ended before the acknowledgement.
+    pub unacked: Volume,
+    /// Every stream ended.
+    pub ended: bool,
+}
+
+impl TapTally {
+    /// Apply one change as a single write. Only the ledger holder calls it,
+    /// so there is one writer and plain loads and stores suffice.
+    fn write(&self, change: impl FnOnce(&mut [u64; TAP_VALUES])) {
+        let mut v = [0u64; TAP_VALUES];
+        for (o, a) in v.iter_mut().zip(&self.values) {
+            *o = a.load(Ordering::Relaxed);
+        }
+        change(&mut v);
+        let seq = self.seq.load(Ordering::Relaxed);
+        self.seq.store(seq.wrapping_add(1), Ordering::Relaxed);
+        fence(Ordering::Release);
+        for (a, n) in self.values.iter().zip(v) {
+            a.store(n, Ordering::Relaxed);
+        }
+        self.seq.store(seq.wrapping_add(2), Ordering::Release);
+    }
+    pub(crate) fn count(&self, step: Step, bytes: usize) {
+        let add = |v: &mut [u64; TAP_VALUES], at: usize| {
+            v[at] = v[at].saturating_add(1);
+            v[at + 1] = v[at + 1].saturating_add(bytes as u64);
+        };
+        match step {
+            Step::Enqueued => self.write(|v| add(v, OFFERED)),
+            Step::Gap => self.write(|v| {
+                add(v, OFFERED);
+                add(v, GAP);
+            }),
+            Step::Acked => self.write(|v| add(v, ACKED)),
+            Step::Cut => self.write(|v| add(v, CUT)),
+            Step::Unacked => self.write(|v| add(v, UNACKED)),
+            _ => {}
+        }
+    }
+    /// A copy offered after the hub closed: counted as offered and cut.
+    pub(crate) fn refused(&self, bytes: usize) {
+        self.write(|v| {
+            for at in [OFFERED, CUT] {
+                v[at] = v[at].saturating_add(1);
+                v[at + 1] = v[at + 1].saturating_add(bytes as u64);
+            }
+        });
+    }
+    /// One consistent state, or `None` when the writer kept overlapping
+    /// (the caller keeps its last one). Never waits for the writer.
+    pub(crate) fn snapshot(&self) -> Option<TapCounts> {
+        let ended = self.ended.load(Ordering::Acquire);
+        let mut v = [0u64; TAP_VALUES];
+        for _ in 0..TAP_READ_TRIES {
+            let before = self.seq.load(Ordering::Acquire);
+            if before % 2 == 1 {
+                std::hint::spin_loop();
+                continue;
+            }
+            for (o, a) in v.iter_mut().zip(&self.values) {
+                *o = a.load(Ordering::Relaxed);
+            }
+            fence(Ordering::Acquire);
+            if self.seq.load(Ordering::Relaxed) == before {
+                let pair = |at: usize| Volume {
+                    records: v[at],
+                    bytes: v[at + 1],
+                };
+                return Some(TapCounts {
+                    offered: pair(OFFERED),
+                    acked: pair(ACKED),
+                    gap: pair(GAP),
+                    cut: pair(CUT),
+                    unacked: pair(UNACKED),
+                    ended,
+                });
+            }
+        }
+        None
+    }
+}
+
 /// Mutable accounting state, only behind the hub's ledger mutex.
 pub(crate) struct Ledger {
     /// Counting enabled (network output hubs). Legacy hubs keep the lock
-    /// order but count nothing and allocate no slots.
+    /// order and allocate no slots; they keep only the tap's totals in
+    /// `tally`.
     accounting: bool,
+    /// The legacy hub's copy totals; unused (all zero) with `accounting`.
+    pub(crate) tally: Arc<TapTally>,
     pub sealed: bool,
     saturated: bool,
     ring: Ring,
@@ -292,6 +423,7 @@ impl Ledger {
         let entries = if accounting { subscriptions } else { 0 };
         Self {
             accounting,
+            tally: Arc::default(),
             sealed: false,
             saturated: false,
             ring: Ring::default(),
@@ -314,6 +446,17 @@ impl Ledger {
 
     pub(crate) fn accounting(&self) -> bool {
         self.accounting
+    }
+
+    /// A legacy hub's copy offered after the hub closed (offered and cut).
+    pub(crate) fn refused(&self, bytes: usize) {
+        self.tally.refused(bytes);
+    }
+
+    /// Every stream of a legacy hub ended: its totals are final once the
+    /// offering side has stopped.
+    pub(crate) fn mark_ended(&self) {
+        self.tally.ended.store(true, Ordering::Release);
     }
 
     pub(crate) fn active(&self) -> usize {
@@ -357,8 +500,13 @@ impl Ledger {
     /// Count one transition of a copy of `bytes` for the subscription in
     /// `slot` and in the totals.
     pub(crate) fn step(&mut self, slot: usize, step: Step, bytes: usize) {
+        if !self.accounting {
+            // A legacy hub counts its tap copies, with no slots.
+            self.tally.count(step, bytes);
+            return;
+        }
         // Sealed counts are final: a late transition changes nothing (RV-293).
-        if !self.accounting || self.sealed {
+        if self.sealed {
             return;
         }
         apply(&mut self.totals, step, bytes, &mut self.saturated);

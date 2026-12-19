@@ -190,6 +190,7 @@ struct logger::EventMark
   field tracing_dropped: Option<u64>
   field durability: Durability
   field network: Option<super::NetworkHealth>
+  field tap: Option<super::TapReport>
   impl Clone for Health
   impl Debug for Health
   impl Eq for Health
@@ -525,6 +526,7 @@ struct logger::Writer
   field files_closed_at: Option<std::time::Instant>
   field files_late: Option<bool>
   field network: Option<NetworkReport>
+  field tap: Option<TapReport>
   field .. (private)
   fn files_complete(&Self) -> bool
   fn files_settled(&Self) -> bool
@@ -542,6 +544,20 @@ struct logger::Writer
   impl Eq for NetworkReport
   impl StructuralPartialEq for NetworkReport
   impl PartialEq for NetworkReport
+#[non_exhaustive] struct logger::TapReport
+  field offered: crate::routing::Volume
+  field acked: crate::routing::Volume
+  field gap: crate::routing::Volume
+  field cut: crate::routing::Volume
+  field unacked: crate::routing::Volume
+  field finalized: bool
+  impl Clone for TapReport
+  impl Copy for TapReport
+  impl Debug for TapReport
+  impl Default for TapReport
+  impl Eq for TapReport
+  impl StructuralPartialEq for TapReport
+  impl PartialEq for TapReport
 enum logger::Shutdown
   variant Closed(FacadeReport)
   variant Incomplete { report: FacadeReport, pending: PendingShutdown }

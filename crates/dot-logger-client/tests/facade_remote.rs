@@ -612,3 +612,247 @@ fn f13_tap_copies_every_record_the_file_holds_after_a_full_retention() {
     );
     assert_eq!(stored.len() as u64 + failed, sent);
 }
+
+/// A logger with the legacy tap and one subscription that never reads.
+struct IdleTap {
+    _temp: Temp,
+    logger: Logger,
+    rt: tokio::runtime::Runtime,
+    cancel: Cancellation,
+    _receive: QueryBudget,
+    _client: RemoteClient,
+    stream: dot_logger_client::RemoteSubscription,
+}
+
+/// `slots` writer slots of `slot_bytes`; the subscription window is
+/// `records` records of `slot_bytes`. The client's runtime is not polled, so
+/// nothing is read and nothing is acknowledged until the test reads.
+fn idle_tap(slots: usize, slot_bytes: usize, records: usize) -> IdleTap {
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(slots, slot_bytes)),
+        )
+        .file_output(&temp.0, Retention::continuous(64 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("w")
+        .remote(server())
+        .start()
+        .unwrap();
+    let address = logger.remote_addr().unwrap();
+    let rt = runtime();
+    let cancel = Cancellation::new();
+    let receive = client_budget();
+    let mut config = RemoteConfig::new(format!("http://{address}"));
+    config.timeout = Duration::from_secs(5);
+    let mut client = rt.block_on(RemoteClient::connect(config, &cancel)).unwrap();
+    let stream = rt
+        .block_on(client.subscribe(
+            &receive,
+            SubscriptionFilter {
+                channel: None,
+                minimum_level: Level::Trace,
+                originals: true,
+                overflow: OverflowPolicy::Gap,
+            },
+            ReceiverConfig {
+                records,
+                record_bytes: slot_bytes,
+                ttl: Duration::from_secs(10),
+            },
+            &cancel,
+        ))
+        .unwrap();
+    IdleTap {
+        _temp: temp,
+        logger,
+        rt,
+        cancel,
+        _receive: receive,
+        _client: client,
+        stream,
+    }
+}
+
+fn log_blobs(logger: &Logger, count: usize, len: usize) {
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    for i in 0..count {
+        let payload = vec![i as u8; len];
+        while let Err(error) = writer.try_log(blob, &payload[..]) {
+            assert!(error.is_capacity(), "{error:?}");
+            std::thread::yield_now();
+        }
+    }
+}
+
+/// Wait (bounded) until the tap has been offered `copies` copies.
+fn wait_offered(logger: &Logger, copies: u64) -> dot_logger::logger::TapReport {
+    let begun = std::time::Instant::now();
+    loop {
+        let tap = logger.health().tap.expect("tap declared");
+        if tap.offered.records >= copies {
+            return tap;
+        }
+        assert!(
+            begun.elapsed() < Duration::from_secs(30),
+            "{tap:?} {:?}",
+            logger.health()
+        );
+        std::thread::yield_now();
+    }
+}
+
+/// Read what the stream still delivers after shutdown; returns the records.
+fn read_to_end(
+    rt: &tokio::runtime::Runtime,
+    stream: &mut dot_logger_client::RemoteSubscription,
+    cancel: &Cancellation,
+) -> u64 {
+    let mut received = 0;
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < Duration::from_secs(20) {
+        match rt.block_on(stream.next(cancel)) {
+            Ok(Some(RemoteEvent::Record(record))) => {
+                let _ = rt.block_on(stream.handoff(
+                    record,
+                    |_, _| {
+                        received += 1;
+                        true
+                    },
+                    cancel,
+                ));
+            }
+            Ok(Some(_)) | Err(ClientError::Remote(RemoteError::TimedOut)) => {}
+            Ok(None) | Err(_) => return received,
+        }
+    }
+    panic!("the stream did not end");
+}
+
+/// TASK-057 loss path A: a subscription window that overflows while the
+/// logger runs is counted as gap, live in `Health::tap` and finally in the
+/// shutdown report.
+#[test]
+fn tap_counts_window_overflow_as_gap() {
+    // A 4-record window; sent copies stay in it until acknowledged, and
+    // nothing acknowledges here: 4 copies queue, 16 overflow.
+    let tap = idle_tap(64, 64, 4);
+    let IdleTap {
+        logger,
+        rt,
+        cancel,
+        mut stream,
+        ..
+    } = tap;
+    log_blobs(&logger, 20, 3);
+    let live = wait_offered(&logger, 20);
+    assert_eq!(live.gap.records, 16, "{live:?}");
+    assert_eq!(live.gap.bytes, 16 * 3, "{live:?}");
+    assert!(!live.finalized, "{live:?}");
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(30)).unwrap() else {
+        panic!("shutdown must close");
+    };
+    let t = report.tap.expect("tap declared");
+    assert!(t.finalized, "{report:?}");
+    assert_eq!((t.offered.records, t.offered.bytes), (20, 20 * 3), "{t:?}");
+    assert_eq!((t.gap.records, t.gap.bytes), (16, 16 * 3), "{t:?}");
+    assert_eq!(t.acked.records, 0, "{t:?}");
+    // The window's 4 copies are cut or sent without an acknowledgement.
+    assert_eq!(t.cut.records + t.unacked.records, 4, "{t:?}");
+    assert_eq!(t.cut.bytes + t.unacked.bytes, 4 * 3, "{t:?}");
+    // The file output is whole: the tap's losses do not touch it.
+    assert!(report.is_success(), "{report:?}");
+    assert!(read_to_end(&rt, &mut stream, &cancel) <= t.unacked.records);
+}
+
+/// TASK-057 loss path B: copies still queued when shutdown closes the tap are
+/// `cut`, sent but unacknowledged ones `unacked`; every offered copy is
+/// accounted for, and what the subscriber reads afterwards is within them.
+#[test]
+fn tap_counts_the_tail_cut_at_shutdown() {
+    let big = 256 * 1024;
+    // 16 records of 256 KiB fill the window exactly (no gap); the transport
+    // cannot take 4 MiB from a client that reads nothing.
+    // Bound, so the temp directory and the client stay alive.
+    let tap = idle_tap(16, big, 16);
+    let IdleTap {
+        logger,
+        rt,
+        cancel,
+        mut stream,
+        ..
+    } = tap;
+    log_blobs(&logger, 16, big);
+    wait_offered(&logger, 16);
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(30)).unwrap() else {
+        panic!("shutdown must close");
+    };
+    let t = report.tap.expect("tap declared");
+    assert!(t.finalized, "{report:?}");
+    assert_eq!(t.offered.records, 16, "{t:?}");
+    assert_eq!(t.offered.bytes, 16 * big as u64, "{t:?}");
+    assert_eq!((t.gap.records, t.acked.records), (0, 0), "{t:?}");
+    assert!(t.cut.records > 0, "nothing cut: {t:?}");
+    assert_eq!(t.cut.records + t.unacked.records, 16, "{t:?}");
+    assert_eq!(t.cut.bytes + t.unacked.bytes, 16 * big as u64, "{t:?}");
+    // Now the subscriber reads to the end: it gets at most the copies that
+    // were sent, so received + gap + cut never exceeds what was offered, and
+    // the copies it never gets are all counted.
+    let received = read_to_end(&rt, &mut stream, &cancel);
+    assert!(received <= t.unacked.records, "{received} {t:?}");
+    assert!(
+        received + t.gap.records + t.cut.records <= t.offered.records,
+        "{received} {t:?}"
+    );
+}
+
+/// No subscription: nothing is offered, so nothing is counted; the tap
+/// exists and its counts are final and zero.
+#[test]
+fn tap_without_a_subscriber_counts_nothing() {
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(budget())
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("w")
+        .remote(server())
+        .start()
+        .unwrap();
+    log_blobs(&logger, 5, 3);
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("shutdown must close");
+    };
+    let t = report.tap.expect("tap declared");
+    let zero = dot_logger::routing::Volume::default();
+    assert!(t.finalized, "{t:?}");
+    assert_eq!(
+        [t.offered, t.acked, t.gap, t.cut, t.unacked],
+        [zero; 5],
+        "{t:?}"
+    );
+}
+
+/// Without `remote()` there is no tap report, live or final.
+#[test]
+fn no_tap_means_no_tap_report() {
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(budget())
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("w")
+        .start()
+        .unwrap();
+    log_blobs(&logger, 3, 3);
+    assert!(logger.health().tap.is_none());
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("shutdown must close");
+    };
+    assert!(report.tap.is_none(), "{report:?}");
+}

@@ -376,6 +376,8 @@ fn a_subscriber_receives_the_network_routes_and_every_stage_conserves() {
         panic!("shutdown must close");
     };
     assert!(report.is_success(), "{report:?}");
+    // The legacy tap's accounting is not the network output's.
+    assert!(report.tap.is_none(), "{report:?}");
 }
 
 /// Without a subscription each observed original is `no_subscriber`; the
@@ -879,12 +881,16 @@ fn a_marker_subscription_sees_switches_in_place_and_ends_with_end() {
         .unwrap();
     send(&mut writer, net, &[2; 4]);
     until(&logger, "off", |n| n.observed.switched_off.records == 1);
+    // The stream has one control place: the OFF marker must reach the
+    // subscriber before the next change, or the stream ends with
+    // `MarkerOverflow` (API §25.4) — a slow runner showed exactly that
+    // when the ON came right after the OFF (TASK-057 verification).
+    assert_eq!(subscriber.event(), format!("Epoch(1, false, {off:?})"));
     let mut on = vec![0; producers];
     logger
         .set_output_enabled("n", true, Duration::from_secs(5), &mut on)
         .unwrap();
     send(&mut writer, net, &[3; 4]);
-    assert_eq!(subscriber.event(), format!("Epoch(1, false, {off:?})"));
     assert_eq!(subscriber.event(), format!("Epoch(2, true, {on:?})"));
     assert_eq!(subscriber.event(), "Record([3, 3, 3, 3])");
     subscriber

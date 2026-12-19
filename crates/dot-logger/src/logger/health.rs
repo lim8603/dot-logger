@@ -96,6 +96,11 @@ pub struct Health {
     /// `LoggerBuilder::network_output` (including `remote()` alone).
     #[cfg(feature = "remote")]
     pub network: Option<super::NetworkHealth>,
+    /// The legacy `remote()` tap's copy accounting so far (never
+    /// `finalized`); `None` without a tap. Read without a lock, like
+    /// [`network`](Self::network): the writers never wait for this call.
+    #[cfg(feature = "remote")]
+    pub tap: Option<super::TapReport>,
 }
 
 /// Where `Health.network` reads its counters (no lock of the writers).
@@ -169,6 +174,12 @@ pub(crate) struct Shared {
     /// The loss file's counters, set when its writer starts.
     #[cfg(feature = "remote")]
     pub(crate) loss: std::sync::OnceLock<std::sync::Arc<super::loss_file::Stats>>,
+    /// The legacy tap's copy totals, set when the host starts.
+    #[cfg(feature = "remote")]
+    pub(crate) tap: std::sync::OnceLock<std::sync::Arc<crate::adapters::remote::ledger::TapTally>>,
+    /// Last consistent tap read (see [`tap_report`](Self::tap_report)).
+    #[cfg(feature = "remote")]
+    tap_last: Mutex<crate::adapters::remote::ledger::TapCounts>,
     /// Last consistent L1 snapshot a `Health` reader saw.
     #[cfg(feature = "remote")]
     network_last: Mutex<crate::routing::ObserverCounts>,
@@ -280,6 +291,10 @@ impl Shared {
             switch: std::sync::OnceLock::new(),
             #[cfg(feature = "remote")]
             loss: std::sync::OnceLock::new(),
+            #[cfg(feature = "remote")]
+            tap: std::sync::OnceLock::new(),
+            #[cfg(feature = "remote")]
+            tap_last: crate::sync::warm_mutex(Default::default()),
             #[cfg(feature = "remote")]
             network_last: crate::sync::warm_mutex(Default::default()),
             sync_every,
@@ -443,7 +458,32 @@ impl Shared {
             },
             #[cfg(feature = "remote")]
             network: self.network_health(),
+            #[cfg(feature = "remote")]
+            tap: self.tap_report(false),
         }
+    }
+
+    /// The legacy tap's copy accounting; `None` without a tap. `settled`:
+    /// every IO thread published, so once the hub ended its streams the
+    /// counts are final.
+    #[cfg(feature = "remote")]
+    pub(crate) fn tap_report(&self, settled: bool) -> Option<super::TapReport> {
+        // A read the writer kept overlapping keeps the last consistent one.
+        let c = {
+            let mut last = self.tap_last.lock().ok()?;
+            if let Some(now) = self.tap.get()?.snapshot() {
+                *last = now;
+            }
+            *last
+        };
+        Some(super::TapReport {
+            offered: c.offered,
+            acked: c.acked,
+            gap: c.gap,
+            cut: c.cut,
+            unacked: c.unacked,
+            finalized: settled && c.ended,
+        })
     }
 
     /// L2/L3 first, then L1, so the ring's `copied` covers what L2 counted.

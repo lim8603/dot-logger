@@ -337,6 +337,26 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         facts.file = Some(FileFacts::default());
     }
     let verdict = verdict::judge(&facts);
+    // Both published: the approved 3-sigma rule above (or the flag's value)
+    // and the strict "slope <= tolerance" rule.
+    let strict = verdict::judge(&Facts {
+        slope_sigma: 0.0,
+        ..facts.clone()
+    });
+    let tap = report.as_ref().and_then(|r| r.tap);
+    let tap_json = tap.map(|t| {
+        let ratio = share(t.gap.records, t.offered.records);
+        json!({
+            "offered": t.offered.records, "acked": t.acked.records, "gap": t.gap.records,
+            "cut": t.cut.records, "unacked": t.unacked.records, "finalized": t.finalized,
+            "gap_ratio": ratio,
+            "judged_by": "gap ratio over repeats, not lossless",
+            "verdict_text": format!(
+                "tap: gap {} of {} offered = {:.6} (cut {}, unacked {}, finalized {})",
+                t.gap.records, t.offered.records, ratio, t.cut.records, t.unacked.records, t.finalized
+            ),
+        })
+    });
 
     let ns_to_ms = |ns: u64| ns as f64 / 1e6;
     let drains: Vec<Value> = client_json
@@ -372,6 +392,10 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         "lossless": verdict.lossless,
         "failed": verdict.failed,
         "unchecked": verdict.unchecked,
+        "lossless_strict": strict.lossless,
+        "failed_strict": strict.failed,
+        "slope_rule": format!("tolerance {} + {} sigma (strict: sigma 0)", cfg.slope_tolerance, cfg.slope_sigma),
+        "tap": tap_json,
         "conditions": {
             "mode": cfg.mode.name(),
             "profile": match cfg.profile { Profile::H6 => "h6".to_owned(), Profile::Size(b) => format!("size:{b}") },
@@ -636,6 +660,7 @@ fn file_json(
 /// the `Client*` entries here stay 0 by design.
 fn profiling_json() -> Value {
     use dot_logger::profiling::{count, timing};
+    let oc = timing(Section::ObserveCopy);
     let sections: Vec<Value> = Section::ALL
         .iter()
         .map(|s| {
@@ -659,6 +684,14 @@ fn profiling_json() -> Value {
         "not_covered": "L1 copy cost (observe) and the ring write have no section; see threads_cpu and rt.admission_call",
         "sections": sections,
         "counters": counters,
+        "observe_copy": json!({
+            "section": "ObserveCopy",
+            "copies": oc.count,
+            "total_ns": oc.total_ns,
+            "ns_per_copied_record": oc.total_ns.checked_div(oc.count),
+            "max_ns": oc.max_ns,
+            "note": "one record's payload write and entry publish in the copy ring; clock reads (~tens of ns) are inside",
+        }),
     })
 }
 

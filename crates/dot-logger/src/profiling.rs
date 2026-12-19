@@ -1,5 +1,7 @@
 //! Opt-in cost measurement of the network output path (feature `profiling`,
-//! MS-013 K14).
+//! MS-013 K14): the dispatcher's copy of an observed record into the copy
+//! ring ([`Section::ObserveCopy`](crate::profiling::Section::ObserveCopy)), the network thread, the hub and server,
+//! and the client.
 //!
 //! Each [`Section`](crate::profiling::Section) accumulates how often it ran, its total and its longest
 //! time; each [`Counter`](crate::profiling::Counter) counts events whose ratios explain per-record cost
@@ -42,6 +44,10 @@ pub enum Section {
     ClientFrame,
     /// Client: handing a record to the consumer and queueing its ACK.
     ClientHandoff,
+    /// Dispatcher thread: copying one observed record into the copy ring,
+    /// from the payload write through publishing its entry (records that
+    /// pass the switch, budget and room checks; refusals are not timed).
+    ObserveCopy,
 }
 
 /// A counted event of the network output path.
@@ -72,7 +78,7 @@ pub enum Counter {
 
 impl Section {
     /// Every section, in declaration order.
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 9] = [
         Section::NetworkItem,
         Section::HubLockWait,
         Section::HubLockHold,
@@ -81,6 +87,7 @@ impl Section {
         Section::ServerAck,
         Section::ClientFrame,
         Section::ClientHandoff,
+        Section::ObserveCopy,
     ];
 }
 
@@ -237,7 +244,7 @@ mod tests {
         let c = count(Counter::ClientAcks);
         add(Counter::ClientAcks, 3);
         assert!(count(Counter::ClientAcks) >= c + 3);
-        assert_eq!(Section::ALL.len(), Section::ClientHandoff as usize + 1);
+        assert_eq!(Section::ALL.len(), Section::ObserveCopy as usize + 1);
         assert_eq!(Counter::ALL.len(), Counter::ClientAcks as usize + 1);
     }
 }

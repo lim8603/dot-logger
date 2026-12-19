@@ -388,8 +388,11 @@ impl Observer {
             stats.record(&stats.ring_full, len);
             return;
         }
+        // Only a record that is really copied is timed (feature `profiling`).
+        let copy_span = crate::profiling::span(crate::profiling::Section::ObserveCopy);
         if len > 0 {
             let Ok(mut chunk) = self.payload.write_chunk(len) else {
+                copy_span.cancel();
                 stats.record(&stats.ring_full, len);
                 return;
             };
@@ -409,9 +412,11 @@ impl Observer {
             .is_err()
         {
             // Unreachable: free slots were checked above and only we push.
+            copy_span.cancel();
             stats.record(&stats.ring_full, len);
             return;
         }
+        drop(copy_span);
         *turn_bytes += len;
         stats.record(&stats.copied, len);
     }
@@ -622,6 +627,19 @@ mod tests {
             reservation_bytes(&more, 1).unwrap() - one,
             size_of::<Entry>()
         );
+    }
+
+    /// Feature `profiling`: each record copied into the ring runs the
+    /// `ObserveCopy` section once (process-wide counter, so a lower bound).
+    #[cfg(feature = "profiling")]
+    #[test]
+    fn a_copied_record_runs_the_copy_section() {
+        use crate::profiling::{Section, timing};
+        let (mut o, _r) = ring();
+        let before = timing(Section::ObserveCopy).count;
+        copy(&mut o, 1);
+        copy(&mut o, 2);
+        assert!(timing(Section::ObserveCopy).count >= before + 2);
     }
 
     /// An OFF marker follows the records copied before it and an ON marker

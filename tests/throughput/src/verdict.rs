@@ -177,6 +177,15 @@ mod tests {
     }
 
     #[test]
+    fn strict_sigma_zero_fails_a_slope_that_the_noise_band_accepts() {
+        let mut f = good();
+        f.slopes = vec![("in_queue", Some((0.03, 0.05)))];
+        assert!(judge(&f).lossless);
+        f.slope_sigma = 0.0;
+        assert!(!judge(&f).lossless);
+    }
+
+    #[test]
     fn each_failure_is_named() {
         let mut f = good();
         f.generated = 101;

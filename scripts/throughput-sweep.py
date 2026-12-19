@@ -17,6 +17,11 @@ Prints the estimated total time and bytes written before it starts
 Each run's JSON line goes to `<out>/throughput-sweep-<utc>.jsonl`, and the
 table is printed at the end.
 
+Mode `tap` (the legacy tap baseline) is not searched: it is judged by its
+gap ratio (TapReport gap / offered), so it runs --tap-repeats runs at the
+fixed load --tap-rate (k for h6, records/s for a size) and prints the ratio's
+mean, min and max over the repeats.
+
 Profiles: `h6` (rate is the load factor k of 5,000 + 10 records/s) or a
 record size in bytes (rate is records/s of one writer).
 
@@ -65,13 +70,18 @@ def estimate(args):
     bisect = min(args.max_bisect, math.ceil(math.log2(max(1.0001, args.factor - 1) / args.resolution)))
     runs_per_cell = up + bisect
     cells = len(args.modes) * len(args.profiles)
-    total_s = cells * runs_per_cell * (args.seconds + OVERHEAD_S)
+    tap_cells = args.modes.count("tap") * len(args.profiles)
+    total_s = ((cells - tap_cells) * runs_per_cell + tap_cells * args.tap_repeats) * (args.seconds + OVERHEAD_S)
     written = 0.0
     cap = args.assume_mbps * 1e6 * args.seconds
     for mode in args.modes:
         if mode not in MODES_WITH_FILE:
             continue
         for profile in args.profiles:
+            if mode == "tap":
+                rate = args.tap_rate if args.tap_rate else start_rate(profile)
+                written += args.tap_repeats * min(run_bytes(profile, rate, args.seconds), cap)
+                continue
             rate = start_rate(profile)
             for _ in range(up):
                 written += min(run_bytes(profile, rate, args.seconds), cap)
@@ -156,6 +166,20 @@ def sweep_cell(args, mode, profile, log):
     return best, fail, runs
 
 
+def tap_cell(args, profile, log):
+    """Repeat the tap at one fixed load; returns (gap ratios, runs)."""
+    rate = args.tap_rate if args.tap_rate else start_rate(profile)
+    ratios = []
+    for i in range(args.tap_repeats):
+        result = one_run(args, "tap", profile, rate, log)
+        tap = result.get("tap") or {}
+        ratio = tap.get("gap_ratio")
+        ratios.append(ratio)
+        print(f"  tap      {profile:>8} rate {rate:<10.4g} run {i + 1}/{args.tap_repeats} "
+              f"{tap.get('verdict_text', 'no tap report')}", flush=True)
+    return rate, ratios
+
+
 def describe(profile, rate):
     if rate is None:
         return "-"
@@ -184,6 +208,9 @@ def main():
     p.add_argument("--shutdown-s", type=int, default=30)
     p.add_argument("--assume-mbps", type=float, default=300.0,
                    help="payload MB/s a file run is assumed to reach, for the bytes estimate")
+    p.add_argument("--tap-repeats", type=int, default=10, help="runs per tap cell")
+    p.add_argument("--tap-rate", type=float, default=0.0,
+                   help="fixed load of tap runs (k for h6, records/s for a size); default: the start rate")
     p.add_argument("--dry-run", action="store_true", help="print the estimate and stop")
     p.add_argument("--yes", action="store_true", help="accept a plan over 1 h or 200 GB")
     p.add_argument("harness_args", nargs=argparse.REMAINDER,
@@ -214,9 +241,14 @@ def main():
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     log_path = args.out / f"throughput-sweep-{stamp}.jsonl"
     rows = []
+    tap_rows = []
     with log_path.open("w") as log:
         for mode in args.modes:
             for profile in args.profiles:
+                if mode == "tap":
+                    rate, ratios = tap_cell(args, profile, log)
+                    tap_rows.append((profile, rate, ratios))
+                    continue
                 best, fail, cell_runs = sweep_cell(args, mode, profile, log)
                 lossy = next((r for rate, r in cell_runs if rate == fail), None)
                 rows.append((mode, profile, best, fail, lossy["failed"][0] if lossy and lossy["failed"] else ""))
@@ -225,6 +257,14 @@ def main():
     for mode, profile, best, fail, why in rows:
         print(f"{mode:9} {profile:>8}  {describe(profile, best):44} "
               f"{'-' if fail is None else f'{fail:.4g}'}  {why}")
+    for profile, rate, ratios in tap_rows:
+        good = [r for r in ratios if r is not None]
+        if good:
+            print(f"tap {profile:>8} at {describe(profile, rate)}: gap ratio mean {sum(good) / len(good):.3g} "
+                  f"min {min(good):.3g} max {max(good):.3g} over {len(good)} runs "
+                  f"({sum(1 for r in good if r == 0)} with no gap)")
+        else:
+            print(f"tap {profile:>8}: no tap report in any run")
     print(f"\nlog: {log_path}")
 
 

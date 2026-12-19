@@ -12,6 +12,9 @@
 //! observation kept open through the logger's shutdown report and the
 //! client's end.
 
+// The result is one large `json!` literal.
+#![recursion_limit = "512"]
+
 #[cfg(target_os = "linux")]
 mod args;
 #[cfg(target_os = "linux")]

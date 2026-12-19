@@ -2919,5 +2919,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **돌연변이:** 판정을 바꾼 시험마다 — 묶음 A 9건 중 8건 검출(못 잡은 1건은 넓혀 되살린 `sequential_calls…`가 호출당 +1 ms 누적 돌연변이로 검출), B 4건 검출(1065는 offer 때 `expire` 제거를 다른 깨움 경로가 대신해 미검출), C 3건 검출(임대 만료 제거, heartbeat 항상 도래, 배치 상한 제거 — 옛 동작 40 s). RV-405 뒤 `network.wake()` 제거 → 새 깨우기 시험 실패.
 - **느린 러너 흉내(참고):** `taskset` CPU 1개 + `stress-ng --cpu 4`에서 바꾼 시험 5회 반복 통과(묶음별).
 - **리뷰:** [REV-100](reviews/REV-100_TASK056_S2_REVIEW.md) 최초 Conditional(P2 3·P3 1) → 조치 `50b8b96` → 1차 재확인 Pass(`f21b4fd`).
-- **CI:** 브랜치 CI `50411867502`(`f21b4fd`) **19/19**(2026-12-19 08:38~09:37 KST) — `f15` 새 시험이 Linux 전용 조건 없이 Ubuntu·macOS 각 23개 조합, Windows 묶음 3개 합 23개 조합에서 통과.
+- **CI:** 브랜치 CI `50411867502`(`f21b4fd`) **19/19**(2026-12-19 08:38~09:37 KST) — `f15` 새 시험이 Linux 전용 조건 없이 Ubuntu·macOS 각 23개 조합, Windows 묶음 3개 합 23개 조합에서 통과. main 반영(`8589b3c..2c18e01`) 뒤 main CI `50419686760`(`2c18e01`) **19/19**(2026-12-19 10:45 KST).
 - **미확인:** client `a_closed_connection_with_queued_acks…`의 원래 경합(main CI `50324450697`)은 로컬 재현 못 함 — 수정은 CI 로그 기준. RV-403·404 수정은 돌연변이로 따로 보지 않음(통과·CPU 1개 반복만).

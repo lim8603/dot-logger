@@ -42,7 +42,7 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-406 | P2 | [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L438-L456) | `a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows`가 `WINDOW + 3` 넘침이 항상 단일 `Gap` 프레임(3건 병합)으로 온다고 단정해, 서버 스트림 태스크가 19번째 기록 offer 전에 `s.gap.take()`를 수행하면 분할 전송(`17..=18` + `19..=19`)으로 **실제 실패**한다(독립 실행 첫 회에 재현됨) | `chunks[0].transfer + WINDOW`부터 연속된 1개 이상의 `Gap` 프레임(`kind == 2`, `gap_reason == 1`, `gap_first == prev_last + 1`, `gap_last >= gap_first`)을 읽어 누적 누락 건수가 정확히 3이 될 때까지 소비하고, 뒤 기록의 `transfer == last + 1`을 단정한다 | — | Open |
+| RV-406 | P2 | [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L438-L456) | `a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows`가 `WINDOW + 3` 넘침이 항상 단일 `Gap` 프레임(3건 병합)으로 온다고 단정해, 서버 스트림 태스크가 19번째 기록 offer 전에 `s.gap.take()`를 수행하면 분할 전송(`17..=18` + `19..=19`)으로 **실제 실패**한다(독립 실행 첫 회에 재현됨) | `chunks[0].transfer + WINDOW`부터 연속된 1개 이상의 `Gap` 프레임(`kind == 2`, `gap_reason == 1`, `gap_first == prev_last + 1`, `gap_last >= gap_first`)을 읽어 누적 누락 건수가 정확히 3이 될 때까지 소비하고, 뒤 기록의 `transfer == last + 1`을 단정한다 | 수용 — 조치(재확인 대기) | Open |
 
 ### RV-406 — `Gap` 호환 시험의 단일 `Gap` 프레임 병합 가정으로 인한 비결정성 실패
 
@@ -59,7 +59,7 @@ assertion `left == right` failed: missing count Frame { ..., gap_first: 17, gap_
 
 **수정 제안:** `let mut last = chunks[0].transfer + WINDOW - 1; let mut missing = 0_u64;`로 두고 `while missing < 3` 루프에서 `t.old.next()`로 `Gap` 프레임을 읽으며 매 프레임마다 `gap.kind == 2`, `gap.subscription == chunks[0].subscription`, `gap.gap_reason == 1`, `gap.gap_first == last + 1`, `gap.gap_last >= gap.gap_first`를 단정하고 `missing += gap.gap_last - gap.gap_first + 1; last = gap.gap_last;`로 누적한 뒤 루프 종료 시 `assert_eq!(missing, 3)`과 뒤 기록 `later.transfer == last + 1`을 검증한다. 이렇게 하면 1~3개 분할 여부와 무관하게 100% 결정적이면서 연속 범위·누락 3건·v0.1.1 스키마 및 `(first, first)` 돌연변이 검출력이 모두 유지된다.
 
-**[처리담당]** —
+**[처리담당]** 수용. 서버 스트림이 대기 중인 범위를 가져가는 시점에 따라 누락 3건은 Gap 프레임 하나로도, 연달아 여러 개로도 올 수 있다. 시험은 16건 뒤 Gap 프레임을 누락 합이 3이 될 때까지 읽고, 각 프레임이 앞 프레임 바로 다음 번호에서 시작하는지(구멍·겹침 없음)를 단정한다. 뒤 기록은 마지막 `gap_last + 1`. 확인: 20회 반복 20/20, CPU 1개 + `stress-ng` 10회 10/10, 1.85.0 통과, 돌연변이(hub가 Gap 범위의 첫 번호만 보냄) → 실패(남은 누락을 기다리다 `OldClient::next` 10 s 상한), 되돌림.
 
 ### 후속 의견 (Pass를 막지 않음)
 

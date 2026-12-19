@@ -2930,5 +2930,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사:** fmt·Clippy 0, `tc_015_wire_compat` 1.96.0·1.85.0 5/5. RV-406 조치 뒤 Gap 시험 20회 20/20, CPU 1개 + `stress-ng` 10회 10/10.
 - **돌연변이:** Gap 범위를 첫 번호만(`last: first`) → 실패(RV-406 뒤에도 — 남은 누락을 기다리다 `OldClient::next` 10 s 상한), Disconnect 분기의 `EndCause::Limit` 종료 제거 → 「overflowed」 대기 실패. 되돌림.
 - **리뷰:** [REV-101](reviews/REV-101_TASK056_S3_REVIEW.md) 최초 Conditional(P2 1 — 나뉜 Gap 프레임, 리뷰 세션 첫 실행 재현) → 조치 `d429562` → 1차 재확인 Pass(`de1649b`).
-- **CI:** 브랜치 CI `50431346378`(`de1649b`) **19/19**(2026-12-19 11:24~12:14 KST).
+- **CI:** 브랜치 CI `50431346378`(`de1649b`) **19/19**(2026-12-19 11:24~12:14 KST). main 반영(`e7ad657..d5b1366`) 뒤 main CI `50436578545`(`d5b1366`) **19/19**(13:15 KST).
 - **미확인:** 이 PC 실행에서 Gap 프레임이 실제로 나뉜 경우가 있었는지(관찰 수단 없음 — 나뉜 경로의 판정은 리뷰 세션 재확인).

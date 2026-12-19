@@ -1,0 +1,19 @@
+plan: 1 cells x up to 14 runs x (60 s + 10 s)
+estimated total time (worst case): 12 min  (700 s)
+estimated bytes written to /data/db (worst case, file modes, 300 MB/s cap): 1 GB
+  tap            h6 rate 1          run 1/10 tap: gap 86 of 300600 offered = 0.000286 (cut 0, unacked 0, finalized true, valid true)
+  tap            h6 rate 1          run 2/10 tap: gap 117 of 300600 offered = 0.000389 (cut 0, unacked 36, finalized true, valid true)
+  tap            h6 rate 1          run 3/10 tap: gap 45 of 300600 offered = 0.000150 (cut 0, unacked 0, finalized true, valid true)
+  tap            h6 rate 1          run 4/10 tap: gap 101 of 300600 offered = 0.000336 (cut 0, unacked 39, finalized true, valid true)
+  tap            h6 rate 1          run 5/10 tap: gap 60 of 300600 offered = 0.000200 (cut 0, unacked 0, finalized true, valid true)
+  tap            h6 rate 1          run 6/10 tap: gap 102 of 300600 offered = 0.000339 (cut 0, unacked 0, finalized true, valid true)
+  tap            h6 rate 1          run 7/10 tap: gap 56 of 300600 offered = 0.000186 (cut 0, unacked 2, finalized true, valid true)
+  tap            h6 rate 1          run 8/10 tap: gap 90 of 300600 offered = 0.000299 (cut 0, unacked 0, finalized true, valid true)
+  tap            h6 rate 1          run 9/10 tap: gap 53 of 300600 offered = 0.000176 (cut 0, unacked 33, finalized true, valid true)
+  tap            h6 rate 1          run 10/10 tap: gap 93 of 300600 offered = 0.000309 (cut 0, unacked 35, finalized true, valid true)
+
+mode       profile  highest lossless                             first lossy / why
+tap       h6 at k=1 (5010 rec/s, 1.9 MB/s): 10 runs, 10 valid, gap ratio mean 0.000267 min 0.00015 max 0.000389 (0 with no gap)
+    excluded: no tap report 0, offered==0 0, not finalized 0; cut sum 0 max 0 (0 runs > 0); unacked sum 145 max 39
+
+log: .cowork/05_verification/perf_runs/task053-s2-2026-12-19/throughput-sweep-20261219T124405Z.jsonl

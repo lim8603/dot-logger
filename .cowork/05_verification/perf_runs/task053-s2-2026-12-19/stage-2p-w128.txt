@@ -1,0 +1,26 @@
+plan: 2 cells x up to 14 runs x (60 s + 10 s)
+estimated total time (worst case): 33 min  (1960 s)
+estimated bytes written to /data/db (worst case, file modes, 300 MB/s cap): 138 GB
+  file-net       h6 rate 1            lossless
+  file-net       h6 rate 2            lossless
+  file-net       h6 rate 4            lossless
+  file-net       h6 rate 8            LOSSY: missing: subscriber 0 got 2404164 unique of 2404800 accepted; gap: subscriber 0 278 Gap events
+  file-net       h6 rate 6            lossless
+  file-net       h6 rate 7            lossless
+  file-net       h6 rate 7.5          LOSSY: missing: subscriber 0 got 2254487 unique of 2254500 accepted; gap: subscriber 0 6 Gap events
+  file-net       h6 rate 7.25         LOSSY: missing: subscriber 0 got 2179330 unique of 2179350 accepted; gap: subscriber 0 3 Gap events
+  net            h6 rate 1            lossless
+  net            h6 rate 2            lossless
+  net            h6 rate 4            lossless
+  net            h6 rate 8            lossless
+  net            h6 rate 16           LOSSY: missing: subscriber 0 got 4807245 unique of 4809600 accepted; gap: subscriber 0 809 Gap events
+  net            h6 rate 12           LOSSY: missing: subscriber 0 got 3604609 unique of 3607200 accepted; gap: subscriber 0 2409 Gap events
+  net            h6 rate 10           lossless
+  net            h6 rate 11           LOSSY: missing: subscriber 0 got 3306426 unique of 3306600 accepted; gap: subscriber 0 112 Gap events
+  net            h6 rate 10.5         lossless
+
+mode       profile  highest lossless                             first lossy / why
+file-net        h6  k=7 (35070 rec/s, 13.5 MB/s)                 7.25  missing: subscriber 0 got 2179330 unique of 2179350 accepted
+net             h6  k=10.5 (52605 rec/s, 20.3 MB/s)              11  missing: subscriber 0 got 3306426 unique of 3306600 accepted
+
+log: .cowork/05_verification/perf_runs/task053-s2-2026-12-19/throughput-sweep-20261219T122658Z.jsonl

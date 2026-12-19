@@ -1,0 +1,27 @@
+plan: 2 cells x up to 14 runs x (60 s + 10 s)
+estimated total time (worst case): 33 min  (1960 s)
+estimated bytes written to /data/db (worst case, file modes, 300 MB/s cap): 275 GB
+  file           h6 rate 1            lossless
+  file           h6 rate 2            lossless
+  file           h6 rate 4            lossless
+  file           h6 rate 8            lossless
+  file           h6 rate 16           lossless
+  file           h6 rate 32           lossless
+  file           h6 rate 64           LOSSY: refused: generated 19238400 but RT accepted 19238381
+  file           h6 rate 48           lossless
+  file           h6 rate 56           LOSSY: refused: generated 16833600 but RT accepted 16833599
+  file           h6 rate 52           lossless
+  file           h6 rate 54           LOSSY: refused: generated 16232400 but RT accepted 16232399
+  file-net       h6 rate 1            lossless
+  file-net       h6 rate 2            lossless
+  file-net       h6 rate 4            LOSSY: missing: subscriber 0 got 1202382 unique of 1202400 accepted; gap: subscriber 0 5 Gap events
+  file-net       h6 rate 3            lossless
+  file-net       h6 rate 3.5          lossless
+  file-net       h6 rate 3.75         lossless
+  file-net       h6 rate 3.875        LOSSY: missing: subscriber 0 got 1164806 unique of 1164825 accepted; gap: subscriber 0 1 Gap events
+
+mode       profile  highest lossless                             first lossy / why
+file            h6  k=52 (260520 rec/s, 100.6 MB/s)              54  refused: generated 16232400 but RT accepted 16232399
+file-net        h6  k=3.75 (18788 rec/s, 7.3 MB/s)               3.875  missing: subscriber 0 got 1164806 unique of 1164825 accepted
+
+log: .cowork/05_verification/perf_runs/task053-s2-2026-12-19/throughput-sweep-20261219T120145Z.jsonl

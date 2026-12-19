@@ -1,0 +1,8 @@
+P (file) k=52; file-net best k=3.75
+file-net k=41.6     seed 2: lossless False refused 0 complete/s 208416.0 failed ['missing: subscriber 0 got 1970957 unique of 12504960 accepted', 'gap: subscriber 0 2434877 Gap events'] err None
+file-net k=41.6     seed 3: lossless False refused 0 complete/s 208416.0 failed ['missing: subscriber 0 got 1969890 unique of 12504960 accepted', 'gap: subscriber 0 2510379 Gap events'] err None
+file-net k=41.6     seed 4: lossless False refused 0 complete/s 208416.0 failed ['missing: subscriber 0 got 1961830 unique of 12504960 accepted', 'gap: subscriber 0 2451426 Gap events'] err None
+file     k=52       seed 2: lossless True refused 0 complete/s 260520.0 failed [] err None
+file     k=52       seed 3: lossless False refused 1 complete/s 260519.98333333334 failed ['refused: generated 15631200 but RT accepted 15631199'] err None
+file     k=78       seed 5: lossless False refused 3793415 complete/s 327556.4166666667 failed ['refused: generated 23446800 but RT accepted 19653385'] err None
+file-net k=78       seed 5: lossless False refused 5067400 complete/s 306323.3333333333 failed ['refused: generated 23446800 but RT accepted 18379400', 'missing: subscriber 0 got 1770143 unique of 18379400 accepted'] err None

@@ -88,6 +88,36 @@ impl Seen {
         self.0[word] |= 1 << bit;
         fresh
     }
+
+    /// The highest sequence number seen and the unseen ranges below it (at
+    /// most `limit` ranges listed, every hole counted): a hole in the middle
+    /// is a record lost while the stream ran, records missing above the
+    /// highest one were cut at the end.
+    pub fn holes(&self, limit: usize) -> (Option<u64>, u64, Vec<(u64, u64)>) {
+        let max = self
+            .0
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, w)| **w != 0)
+            .map(|(i, w)| i as u64 * 64 + 63 - u64::from(w.leading_zeros()));
+        let (mut count, mut ranges, mut open) = (0, Vec::new(), None::<u64>);
+        for n in 0..max.map_or(0, |m| m + 1) {
+            let seen = self.0[(n / 64) as usize] & (1 << (n % 64)) != 0;
+            match (seen, open) {
+                (false, None) => open = Some(n),
+                (true, Some(first)) => {
+                    count += n - first;
+                    if ranges.len() < limit {
+                        ranges.push((first, n - 1));
+                    }
+                    open = None;
+                }
+                _ => {}
+            }
+        }
+        (max, count, ranges)
+    }
 }
 
 /// Counts of one subscriber.
@@ -275,6 +305,10 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
         "bad_header": tally.bad_header,
         "gap_events": tally.gap_events,
         "gap_records": tally.gap_records,
+        "seq": tally.seen.iter().map(|s| {
+            let (max, holes, ranges) = s.holes(16);
+            serde_json::json!({"max": max, "holes": holes, "hole_ranges": ranges})
+        }).collect::<Vec<_>>(),
         "first_rx_unix_ns": tally.first_rx_unix_ns,
         "last_rx_unix_ns": tally.last_rx_unix_ns,
         "end_unix_ns": unix_ns(),
@@ -406,6 +440,19 @@ mod tests {
         assert!(seen.insert(64));
         assert!(seen.insert(1_000_000));
         assert!(!seen.insert(64));
+    }
+
+    #[test]
+    fn holes_list_the_unseen_ranges_below_the_highest() {
+        let mut s = Seen::default();
+        for n in [0, 1, 4, 5, 9, 70] {
+            s.insert(n);
+        }
+        let (max, count, ranges) = s.holes(2);
+        assert_eq!(max, Some(70));
+        assert_eq!(count, 2 + 3 + 60);
+        assert_eq!(ranges, vec![(2, 3), (6, 8)]);
+        assert_eq!(Seen::default().holes(4), (None, 0, vec![]));
     }
 
     #[test]

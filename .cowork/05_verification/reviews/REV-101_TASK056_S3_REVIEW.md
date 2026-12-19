@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-19 / Antigravity (독립 리뷰 전용 세션 `cd632386`) |
 | 대상 | [요청서](REV-101_REQUEST.md), 브랜치 `task-056-s3`의 `e7ad657..de6e3bf`(코드 기준 `42c0f04`), [TASK-056](../../04_implementation/tasks/TASK-056.md) S3 결과, [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs) (시험 2개 추가) |
-| 종합 판정 | **Conditional** (P1 0건, P2 1건, P3 0건) |
-| 상태 | **Open** |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 1건, P3 0건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved** (2026-12-19) — RV-406 조치 확인(1차 재확인 Pass, `d429562`·`1d3cf33`), 브랜치 CI 대기 |
 
 ## 1. 요약정리
 
@@ -42,7 +42,7 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-406 | P2 | [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L438-L456) | `a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows`가 `WINDOW + 3` 넘침이 항상 단일 `Gap` 프레임(3건 병합)으로 온다고 단정해, 서버 스트림 태스크가 19번째 기록 offer 전에 `s.gap.take()`를 수행하면 분할 전송(`17..=18` + `19..=19`)으로 **실제 실패**한다(독립 실행 첫 회에 재현됨) | `chunks[0].transfer + WINDOW`부터 연속된 1개 이상의 `Gap` 프레임(`kind == 2`, `gap_reason == 1`, `gap_first == prev_last + 1`, `gap_last >= gap_first`)을 읽어 누적 누락 건수가 정확히 3이 될 때까지 소비하고, 뒤 기록의 `transfer == last + 1`을 단정한다 | 수용 — 조치(재확인 대기) | Open |
+| RV-406 | P2 | [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L438-L456) | `a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows`가 `WINDOW + 3` 넘침이 항상 단일 `Gap` 프레임(3건 병합)으로 온다고 단정해, 서버 스트림 태스크가 19번째 기록 offer 전에 `s.gap.take()`를 수행하면 분할 전송(`17..=18` + `19..=19`)으로 **실제 실패**한다(독립 실행 첫 회에 재현됨) | `chunks[0].transfer + WINDOW`부터 연속된 1개 이상의 `Gap` 프레임(`kind == 2`, `gap_reason == 1`, `gap_first == prev_last + 1`, `gap_last >= gap_first`)을 읽어 누적 누락 건수가 정확히 3이 될 때까지 소비하고, 뒤 기록의 `transfer == last + 1`을 단정한다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-406 — `Gap` 호환 시험의 단일 `Gap` 프레임 병합 가정으로 인한 비결정성 실패
 
@@ -76,3 +76,18 @@ assertion `left == right` failed: missing count Frame { ..., gap_first: 17, gap_
   - `cargo +1.96.0 test --locked -p dot-logger-client --all-features --test tc_015_wire_compat` → **4/5 Pass, 1 Failed** (`a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows`, `tc_015_wire_compat.rs:443` `gap_first: 17, gap_last: 18`, RV-406 재현).
 - **미실행 검증:**
   - Rust 1.85.0(MSRV) 빌드·시험, Windows·macOS 브랜치 CI, `stress-ng` 경합 반복, 돌연변이 재실행.
+
+## 5. 1차 재확인 (2026-12-19, `ea6a51e..1d3cf33`)
+
+- **판정:** **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건.
+- **검토 대상:** 조치 커밋 `d429562`, 처리담당 답 커밋 `1d3cf33`. 제품 코드 변경 0.
+
+| ID | 조치 확인 | 판정 |
+|---|---|---|
+| RV-406 | [tc_015_wire_compat.rs](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L438-L469) `while missing < 3` 루프로 `Gap` 프레임을 소비하며 매 프레임 `kind == 2`, `subscription`, `gap_reason == 1`, `gap_first == next_missing`(구멍·겹침 없음), `gap_last >= gap_first`(최대 3회 반복, 무한 루프 불가)를 단정하고, 누적 `missing == 3`과 뒤 기록 `later.transfer == gap_last + 1`을 검증함을 확인. 분할/병합 모두 결정적으로 처리된다. | Resolved |
+
+- **1차 재확인 독립 실행(Linux Rust 1.96.0, `--locked`):**
+  - `cargo +1.96.0 fmt --all --check`, `git diff --check ea6a51e..HEAD`, `cargo +1.96.0 clippy --workspace --all-targets --all-features --locked -- -D warnings` → 경고 0 통과.
+  - `a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows` 5회 연속 실행 → 5/5 Pass.
+  - `cargo +1.96.0 test --locked -p dot-logger-client --all-features --test tc_015_wire_compat` → 5/5 Pass (2.02 s).
+- **미실행 검증:** Rust 1.85.0(MSRV), Windows·macOS 브랜치 CI, `stress-ng` 경합 반복, 돌연변이 재실행.

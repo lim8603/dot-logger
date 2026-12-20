@@ -2960,5 +2960,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **결과 요지:** 구독자가 붙은 실행 109회 모두 조용한 손실 0(구독자 누락 = 로거 손실 계수 = Gap 기록 수, cut 0). H6 **예비 통과**(0.8P 거절 0·파일 실패 0 × 3, 포화 k=78 1쌍 건/s −6.5%·B/s −4.9%·기울기 −7.3%) — 확정에는 P 반복·포화 쌍 추가 또는 Human 결정이 필요(S3).
 - **검사:** fmt·Clippy(`-p dot-logger-throughput --all-targets`) 0, 하네스 24/24(새 시험은 4 MiB 고정 판정으로 되돌리면 실패), `tc_012_performance` 38/38(리뷰 세션 실행), 수정 바이너리 1 s 실행으로 `size:64 --ack-window 32768` 거절·`size:8388608` 창 판정 통과(이어 하네스 메모리 512 MiB 예산에서 exit 2 — 기존 제약).
 - **리뷰:** [REV-104](reviews/REV-104_TASK053_S2_REVIEW.md) 최초 Conditional(P2 4·P3 1 — 원자료 불일치, 4 MiB 고정 창 판정, 원인 기전 누락, H6 B/s·표본) → `c06124e`·`901d49e` → 1차 재확인 Pass(`b8820b5`).
-- **CI:** 브랜치 CI `50546171058`(`b8820b5`) **19/19**(2026-12-20 07:11~08:10 KST) — feature 조합·Windows·macOS 포함.
+- **CI:** 브랜치 CI `50546171058`(`b8820b5`) **19/19**(2026-12-20 07:11~08:10 KST) — feature 조합·Windows·macOS 포함. main 반영(`5c84dc4..3f1009f`, fast-forward, Human 「권고대로 main 반영해」) 뒤 main CI `50554371538`(`3f1009f`) **19/19**(08:34~09:38 KST).
 - **남은 것:** H6 확정 판정(S3), 작은 기록 상한 기전은 코드·계수 추정(변경 실험 없음), 64 KiB file-net RT 거절 풀·4 KiB 꼬리·구독자 프로세스 CPU 미확인, 하네스가 받는 큰 크기(약 8 MiB 이상)는 메모리 예산에서 거절.

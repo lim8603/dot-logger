@@ -8,9 +8,9 @@
 | 설계 | 기본 한도 파생(API §18.11, `logger/remote.rs` `default_limits`), [TASK-053](TASK-053.md) 「S2 결과」 |
 | ADR | 없음 예상(기본값 변경 — 0.2 alpha, CHANGELOG). 착수 때 승격 기준 확인 |
 | 담당 | AI |
-| 상태 | In Progress(2026-12-20 착수, 브랜치 `task-058`) |
+| 상태 | Done(2026-12-20) |
 | 마지막 갱신일 | 2026-12-20 |
-| 다음 액션 | S1·S1b push됨(브랜치 CI) → S2 리뷰 → main 반영 판단 → TASK-053 S3 재측정 |
+| 다음 액션 | 완료 — main 반영은 Human 판단, 이어서 TASK-053 S3 재측정 |
 | 의존 | TASK-053 S2 |
 | 예상 소요 | 0.5~1 인일 |
 
@@ -24,9 +24,9 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
-| S1 | 기본값 변경 | 서버 기본 파생 상한 4 → 8 MiB(빌더 `default_limits`, legacy tap `remote()`도 같은 파생인지 확인), client 쪽 기본·예제·viewer가 64칸을 쓰는 곳을 128로(제품 기본이 없는 곳은 안내·예제), 메모리 예산 영향(`plan().required_bytes` 증가분)을 시험으로 고정. 실패 시험 먼저. rustdoc·API §18.11·보장표·CHANGELOG `[Unreleased]`·README 안내. 하네스 `tests/throughput`의 `WINDOW_BYTES` 등 4 MiB 가정 정리 | Done(REV-105 1차 재확인 Pass `7347408`, 브랜치 CI 대기) |
-| S1b | 창만 덮어쓰는 설정 | (2026-12-20 Human 「권고대로」 — 기본 128칸·8 MiB 유지, 창 두 값만 덮어쓰는 설정 추가) 파생 기본 한도의 나머지는 그대로 두고 구독 창(칸 수·바이트)만 바꾸는 코드 API와 옵션 파일 키. legacy tap 적용 여부·이름·공개 표면 검사는 설계에서 정한다. 실패 시험 먼저, 리뷰 | Done(REV-106 1차 재확인 Pass `4564cce`, push됨, 브랜치 CI 대기) |
-| S2 | 확인 측정 | tmpfs·짧은 실행으로 기본 구성(플래그 없이)이 창 128 결과(TASK-053 ②′)와 같은 수준인지 확인 — 시간·쓰기량 먼저 알림 | 실행 Done(2026-12-20 09:35~09:36, 리뷰 대기) |
+| S1 | 기본값 변경 | 서버 기본 파생 상한 4 → 8 MiB(빌더 `default_limits`, legacy tap `remote()`도 같은 파생인지 확인), client 쪽 기본·예제·viewer가 64칸을 쓰는 곳을 128로(제품 기본이 없는 곳은 안내·예제), 메모리 예산 영향(`plan().required_bytes` 증가분)을 시험으로 고정. 실패 시험 먼저. rustdoc·API §18.11·보장표·CHANGELOG `[Unreleased]`·README 안내. 하네스 `tests/throughput`의 `WINDOW_BYTES` 등 4 MiB 가정 정리 | Done(REV-105 Closed, 브랜치 CI `50558415710` 19/19) |
+| S1b | 창만 덮어쓰는 설정 | (2026-12-20 Human 「권고대로」 — 기본 128칸·8 MiB 유지, 창 두 값만 덮어쓰는 설정 추가) 파생 기본 한도의 나머지는 그대로 두고 구독 창(칸 수·바이트)만 바꾸는 코드 API와 옵션 파일 키. legacy tap 적용 여부·이름·공개 표면 검사는 설계에서 정한다. 실패 시험 먼저, 리뷰 | Done(REV-106 Closed, 브랜치 CI `50564859169` 19/19) |
+| S2 | 확인 측정 | tmpfs·짧은 실행으로 기본 구성(플래그 없이)이 창 128 결과(TASK-053 ②′)와 같은 수준인지 확인 — 시간·쓰기량 먼저 알림 | Done(REV-107 Closed, EV-174) |
 
 ## S1 결과 (2026-12-20, 브랜치 `task-058`)
 

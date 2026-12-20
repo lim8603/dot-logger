@@ -72,7 +72,7 @@
 | TASK-055 | v0.2.0-alpha.1 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | Done | 2026-12-19 | 태그 `v0.2.0-alpha.1`(`8589b3c`)·[pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0-alpha.1)·태그 소비자 Pass(EV-168) | TASK-052 | [상세](tasks/TASK-055.md) | 0.5 |
 | TASK-056 | 시험의 실제 시간 가정 정리 | MS-013 | INT-001 | — | AI | Done | 2026-12-19 | S0~S3 Done(REV-099~101 Closed, EV-167·169·170) | TASK-052 | [상세](tasks/TASK-056.md) | 2~3 |
 | TASK-057 | legacy tap 손실을 세고 드러내기 | MS-013 | INT-001 | US-001·003 | AI | Done | 2026-12-19 | `TapReport`(FacadeReport·Health), REV-102 Closed, EV-171 | TASK-052 | [상세](tasks/TASK-057.md) | 0.5~1 |
-| TASK-058 | 기본 수신 창 128칸(구독 바이트 창 8 MiB) | MS-013 | INT-001 | US-001·004 | AI | Planned | 2026-12-19 | Human 「램을 늘려 성능」 — TASK-053 REV-104 뒤·TASK-026 전 | TASK-053 | [상세](tasks/TASK-058.md) | 0.5~1 |
+| TASK-058 | 기본 수신 창 128칸(구독 바이트 창 8 MiB)·`NetworkOutput::window` | MS-013 | INT-001 | US-001·004 | AI | Done | 2026-12-20 | 완료: REV-105~107 Closed, 브랜치 CI 19/19, EV-174 | TASK-053 | [상세](tasks/TASK-058.md) | 0.5~1 |
 
 2026-10-30 Human 「승인, TASK-008 진행하자.」: TASK-007 최신 구현 승인·REV-008 Closed, native 이월 상태로 TASK-008 착수.
 

@@ -2962,3 +2962,14 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **리뷰:** [REV-104](reviews/REV-104_TASK053_S2_REVIEW.md) 최초 Conditional(P2 4·P3 1 — 원자료 불일치, 4 MiB 고정 창 판정, 원인 기전 누락, H6 B/s·표본) → `c06124e`·`901d49e` → 1차 재확인 Pass(`b8820b5`).
 - **CI:** 브랜치 CI `50546171058`(`b8820b5`) **19/19**(2026-12-20 07:11~08:10 KST) — feature 조합·Windows·macOS 포함. main 반영(`5c84dc4..3f1009f`, fast-forward, Human 「권고대로 main 반영해」) 뒤 main CI `50554371538`(`3f1009f`) **19/19**(08:34~09:38 KST).
 - **남은 것:** H6 확정 판정(S3), 작은 기록 상한 기전은 코드·계수 추정(변경 실험 없음), 64 KiB file-net RT 거절 풀·4 KiB 꼬리·구독자 프로세스 CPU 미확인, 하네스가 받는 큰 크기(약 8 MiB 이상)는 메모리 예산에서 거절.
+
+<a id="ev-174"></a>
+### EV-174 — TASK-058: 기본 수신 창 128칸과 `NetworkOutput::window`
+
+- **대상:** 브랜치 `task-058`(`3f1009f..d03ac85`). S1 `default_limits` 파생 — `subscription_records` = max(slot 수 합, 128), `subscription_bytes` = min(max(slot 바이트 합, 128 × record_bytes), 8 MiB)(이전: slot 수 합, min(slot 바이트 합, 4 MiB)); S1b `NetworkOutput::window(records, bytes)`·옵션 키 `window`; S2 확인 측정. 내용은 [TASK-058](../04_implementation/tasks/TASK-058.md).
+- **검사:** fmt·Clippy 3종(워크스페이스 1.96·1.85, `-p dot-logger` 기본) 0, `cargo doc --workspace --all-features --no-deps`(`-D warnings`), 공개 표면 스냅샷 `fn window` 한 줄(facade 이름 53), 워크스페이스 두 Rust 각 **1074 Pass**·0 실패·5 ignored. 새 시험은 모두 실패 먼저 확인(상한 4 MiB·하한 1·덮어쓰기 끔·`Debug` 필드 누락 각각에서 실패).
+- **비용(실측):** 옛 파생 대비 `required_bytes` — 64 KiB raw 1개 network_output +40.2 MiB·tap +32.2 MiB, raw 64개 +20.2·+16.2 MiB, 4 KiB +3.0·+2.5 MiB(CHANGELOG). `window`로 줄일 수 있다.
+- **확인 측정(S2):** 플래그 없이 기본값(128칸·8 MiB·ring 8 MiB), 10 s·tmpfs — h6 net k=10.5 무손실/11 손실(계수 일치), file-net k=7·7.5 무손실. TASK-053 ②′와 같은 수준. 원자료 `perf_runs/task058-s2-2026-12-20/`.
+- **리뷰:** [REV-105](reviews/REV-105_TASK058_S1_REVIEW.md) Conditional(P2 2·P3 2) → `14abea1` → Pass, [REV-106](reviews/REV-106_TASK058_S1B_REVIEW.md) Conditional(P3 2) → `8fe0059` → Pass, [REV-107](reviews/REV-107_TASK058_S2_REVIEW.md) 최초 Pass.
+- **CI:** 브랜치 CI `50558415710`(`3fe0f16`, S1) **19/19**(09:17~10:24 KST), `50564859169`(`d03ac85`, S1b·S2 포함) **19/19**(10:26~11:32 KST).
+- **남은 것:** 60 s 정밀 처리량 표는 TASK-053 S3. 1 MiB 같은 큰 기록은 8 MiB 상한 때문에 128칸이 아니라 `min(128, 8 MiB / record_bytes)`칸(README에 적음).

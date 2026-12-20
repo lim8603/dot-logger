@@ -646,19 +646,27 @@ fn profiling_measures_every_point_of_the_network_path() {
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
 }
 
-/// TASK-058: the derived default subscription byte window is 8 MiB, so a
-/// default network output whose writer slots hold at least that much accepts
-/// the 128-record receive window for 64 KiB records (8 MiB) and delivers a
-/// full-size record. Under the old 4 MiB cap this subscribe was refused.
+/// TASK-058: a default network output accepts the 128-record receive window
+/// for 64 KiB records (8 MiB) and delivers a full-size record, whatever its
+/// writer slots: the derived window is at least 128 records and
+/// min(128 x the largest slot, 8 MiB). Before, it was the slots' sum capped at
+/// 4 MiB, so both subscriptions were refused (`InvalidInput`): 128 raw slots
+/// (8 MiB) hit the cap, 64 raw slots (68 records, 4 MiB) the slot sum.
 #[test]
 fn the_default_window_accepts_128_records_of_64_kib() {
+    for raw_slots in [128, 64] {
+        receive_128_records_of_64_kib(raw_slots);
+    }
+}
+
+fn receive_128_records_of_64_kib(raw_slots: usize) {
     const RECORD: usize = 64 * 1024;
     let logger = Logger::builder()
         .budget(
             Budget::new()
                 .memory_bytes(256 * MIB)
                 .drop_deadline(Duration::from_secs(3))
-                .writer_quota(WriterQuota::small(4, 256).with_raw(128, RECORD)),
+                .writer_quota(WriterQuota::small(4, 256).with_raw(raw_slots, RECORD)),
         )
         .network_output("n", NetworkOutput::new(server()))
         .channel::<[u8]>("net")
@@ -667,7 +675,9 @@ fn the_default_window_accepts_128_records_of_64_kib() {
         .unwrap();
     let budget = client_budget();
     let mut subscriber = Subscriber::connect_mode(&logger, &budget, RECORD, 128, EpochMarkers::Off)
-        .unwrap_or_else(|e| panic!("128 x 64 KiB must fit the default window: {e:?}"));
+        .unwrap_or_else(|e| {
+            panic!("{raw_slots} raw slots: 128 x 64 KiB must fit the default window: {e:?}")
+        });
     until(&logger, "joined", |n| n.recent.len() == 1);
     let net = logger.channel::<[u8]>("net").unwrap();
     let mut writer = logger.take_writer("w").unwrap();
@@ -690,13 +700,13 @@ fn the_default_window_accepts_128_records_of_64_kib() {
             break record;
         }
     };
-    assert_eq!(received, (1, payload));
+    assert_eq!(received, (1, payload), "{raw_slots} raw slots");
     subscriber.flush();
     drop(writer);
     let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
         panic!("closes");
     };
-    assert!(report.is_lossless(), "{report:?}");
+    assert!(report.is_lossless(), "{raw_slots} raw slots: {report:?}");
 }
 
 fn network_only() -> Logger {

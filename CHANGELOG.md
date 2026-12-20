@@ -10,13 +10,14 @@ version.
 ### Changed
 
 - The default limits derived for `remote()` and `network_output` (no explicit
-  `RemoteLimits`) allow a subscription up to 8 MiB of unacknowledged payload,
-  up from 4 MiB, so a subscriber can keep 128 records of 64 KiB in flight.
-  The window is still at most the sum of all writer slots, so only
-  configurations whose slots hold more than 4 MiB change: each of the four
-  subscriptions, and the network output's copy ring (which follows the
-  window), reserve up to 4 MiB more, and `plan().required_bytes` grows by up
-  to 20 MiB for a network output. Small-record throughput is bounded by the
+  `RemoteLimits`) admit a subscription window of at least 128 records,
+  whatever the writer slots: `subscription_records` is at least 128 and
+  `subscription_bytes` at least 128 records of the largest slot, capped at
+  8 MiB (up from the slots' sum capped at 4 MiB), so a subscriber can keep 128
+  records of 64 KiB in flight. Each of the four subscriptions, and the network
+  output's copy ring (which follows the window), reserve the larger window:
+  `plan().required_bytes` grows by up to about 20 MiB for a network output
+  with 64 KiB records, and by little for small records. Small-record throughput is bounded by the
   subscriber's receive window (measured on loopback with the h6 mix, network
   only: 128 records carried 2.6× the records of 64).
 

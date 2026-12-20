@@ -64,9 +64,10 @@ and the TLS name from `DOT_LOGGER_TLS_DOMAIN`.
   `next` waits. At most 4 acknowledgement RPCs run at once.
 - `ReceiverConfig::records` also sets the window the subscription asks the
   server for: that many records and `records × record_bytes` bytes not yet
-  acknowledged. Small-record throughput is bounded by it, so ask 128 where the
-  server allows it. A server with default limits allows at most the sum of
-  its writer slots and 8 MiB; a larger request is refused as `InvalidInput`.
+  acknowledged. Small-record throughput is bounded by it, so ask 128. A
+  server with default limits admits at least 128 records of its largest
+  record, up to 8 MiB (more records when its writer slots are more); a larger
+  request is refused as `InvalidInput`.
 - `flush(&cancel)` sends the queue and waits for every acknowledgement RPC.
   `Ok` means the server confirmed every record handed off so far.
 - `acknowledged()` is the number of handed-off records the server has

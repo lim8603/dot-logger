@@ -29,13 +29,13 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 
 ## S1 결과 (2026-12-20, 브랜치 `task-058`)
 
-- **제품:** `logger/remote.rs` `default_limits`의 바이트 상한을 상수 `DEFAULT_SUBSCRIPTION_BYTES` = 8 MiB로(`pub(crate)`, 공개 표면 변화 없음). legacy tap `remote()`와 `network_output`이 같은 파생을 쓴다(`logger/mod.rs:1321`). 네트워크 복사 ring 기본은 창을 따른다(`logger/mod.rs:1368`).
-- **시험(실패 먼저 — 상수를 4 MiB로 되돌리면 둘 다 실패 확인):** `tc_015_network.rs` `the_default_window_accepts_128_records_of_64_kib`(기본 한도·slot 합 8 MiB 이상 구성에 client 128칸 × 64 KiB 구독 → 예전 `InvalidInput`, 지금 64 KiB raw 기록 1건 수신·무손실), `tc_015_network_output.rs` `the_8_mib_default_window_costs_four_subscriptions_and_the_ring`(같은 구성의 `required_bytes` 증가 = 정확히 (구독 4 + ring 1) × 4 MiB = 20 MiB).
+- **제품:** `logger/remote.rs` `default_limits`의 바이트 상한을 상수 `DEFAULT_SUBSCRIPTION_BYTES` = 8 MiB로, 칸 수·바이트 하한 128칸(아래 결정)(둘 다 `pub(crate)`, 공개 표면 변화 없음). legacy tap `remote()`와 `network_output`이 같은 파생을 쓴다(`logger/mod.rs:1321`). 네트워크 복사 ring 기본은 창을 따른다(`logger/mod.rs:1368`).
+- **시험(실패 먼저 — 상수를 4 MiB로 되돌리면 둘 다 실패 확인):** `tc_015_network.rs` `the_default_window_accepts_128_records_of_64_kib`(기본 한도·slot 합 8 MiB 이상 구성에 client 128칸 × 64 KiB 구독 → 예전 `InvalidInput`, 지금 64 KiB raw 기록 1건 수신·무손실), `tc_015_network_output.rs` `the_default_window_charges_128_records_up_to_8_mib`(raw 128 구성의 `required_bytes` 증가 = 정확히 (구독 4 + ring 1) × 4 MiB = 20 MiB).
 - **영향 없는 곳:** 골든 `l1_remote`(slot 합 320,000 B < 4 MiB), `facade_remote.rs` tap 종료 시험(slot 합 정확히 4 MiB), viewer(기본 4칸 — 표시용, 64칸을 쓰는 곳이 아님), `lan_probe`·`dot_probe` 예제(한도를 직접 지정). client에는 제품 기본 칸 수가 없다(`ReceiverConfig.records`는 호출자가 정함) — 안내로 대신(client README·README).
-- **하네스:** `WINDOW_BYTES` 8 MiB(빌더와 같음 — `limits_copy_charges_what_the_builder_derives`가 대조), 기본 칸 상한 64 → 128(`RECEIVE_RECORDS`). 새 기본: h6·64 B·256 B·4 KiB 128칸, 64 KiB 64칸(slot 합 4 MiB + 1 KiB), 1 MiB 8칸. TASK-053 S2 조건 재현은 `--window-mib 4 --ack-window 64`(64 B는 `--ack-window 64`).
+- **하네스:** `WINDOW_BYTES` 8 MiB(빌더와 같음 — `limits_copy_charges_what_the_builder_derives`가 대조), 기본 칸 상한 64 → 128(`RECEIVE_RECORDS`). 새 기본: h6·64 B·256 B·4 KiB·64 KiB 128칸, 1 MiB 8칸(8 MiB). TASK-053 S2 조건 재현은 `--window-mib 4 --ack-window 64`(64 B는 `--ack-window 64`).
 - **문서:** API §18.11, MS-013 기본 한도 표, CHANGELOG `[Unreleased]` Changed, README·client README 안내. 보장표(README 모드별 표)에는 창 값이 없어 변경 없음.
 - **ADR:** 만들지 않음 — 0.2 alpha 기본값이고 `RemoteLimits`로 되돌릴 수 있어 승격 기준(장기·되돌리기 어려움)에 못 미침. 근거는 API §18.11·CHANGELOG.
-- **발견(Human 판단 필요):** 기본 파생은 칸 수도 「모든 slot 수 합」으로 정한다(`subscription_records`). 그래서 slot이 128개보다 적거나 slot 바이트 합이 작은 구성(예: 64 KiB raw만 64개 → 68칸·4 MiB)은 바이트 상한을 올려도 client 128칸 요청이 거절된다. 128칸을 기본으로 보장하려면 파생을 「칸 수 ≥ 128, 바이트 ≥ min(128 × record_bytes, 8 MiB)」로 넓혀야 한다(구독·ring 예약이 그만큼 더 듦).
+- **발견 → 결정(2026-12-20 Human 「권고대로 넓혀서 진행해」):** 기본 파생은 칸 수도 「모든 slot 수 합」이라, slot이 적은 구성(예: 64 KiB raw만 64개 → 68칸·4 MiB)은 바이트 상한만 올려서는 client 128칸 요청이 거절됐다. 파생을 `subscription_records` = max(slot 수 합, 128), `subscription_bytes` = min(max(slot 바이트 합, 128 × record_bytes), 8 MiB)로 넓혔다(`DEFAULT_RECEIVE_RECORDS` = 128). 시험: client 시험이 raw 128·64 두 구성을 돌고(64는 예전 `InvalidInput`), 예약 시험이 64 구성의 기본 파생 = 128칸·8 MiB 직접 지정과 같은 예약임을 확인 — 하한 상수를 1로 되돌리면 둘 다 실패. 하네스 64 KiB 기본도 128칸.
 
 ## 범위 밖
 

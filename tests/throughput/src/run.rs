@@ -58,15 +58,20 @@ fn limits(schedule: &Schedule, subscription_bytes: Option<usize>) -> RemoteLimit
         .iter()
         .map(|q| q.small_slots * q.small_slot_bytes + q.raw_slots * q.raw_slot_bytes)
         .sum();
-    // `None`: the derived default (every slot's bytes, at most 4 MiB).
-    let subscription_bytes = subscription_bytes.unwrap_or(slot_bytes.min(WINDOW_BYTES));
+    // `None`: the derived default (every slot's bytes and at least 128
+    // records of the largest slot, at most 8 MiB).
+    let subscription_bytes = subscription_bytes.unwrap_or(
+        slot_bytes
+            .max(RECEIVE_RECORDS.saturating_mul(record))
+            .min(WINDOW_BYTES),
+    );
     RemoteLimits {
         connections: 4,
         subscriptions: 4,
         commands: 4,
         message_bytes: 32 * 1024,
         record_bytes: record,
-        subscription_records: records.max(1),
+        subscription_records: records.max(RECEIVE_RECORDS),
         subscription_bytes: subscription_bytes.max(record),
         max_age: Duration::from_secs(10),
         request_timeout: Duration::from_secs(5),
@@ -906,15 +911,14 @@ mod tests {
             });
             receive_window(&cfg, &schedule, explicit.as_ref())
         };
-        // Defaults: 128 records where the derived window holds them; a
-        // 64 KiB-only schedule derives its slot sum (64 raw + 4 small slots,
-        // 4 MiB + 1 KiB), so 64 records; 1 MiB records fill 8 MiB with 8.
+        // Defaults: 128 records (the derived window holds at least 128 of
+        // the largest record up to 8 MiB); 1 MiB records fill 8 MiB with 8.
         for (profile, records) in [
             ("h6", 128),
             ("size:64", 128),
             ("size:256", 128),
             ("size:4096", 128),
-            ("size:65536", 64),
+            ("size:65536", 128),
             ("size:1048576", 8),
         ] {
             assert_eq!(window(&["--profile", profile]), Ok(records), "{profile}");

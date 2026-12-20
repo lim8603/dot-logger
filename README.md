@@ -306,6 +306,47 @@ files, without counting them, and cannot be combined with a network output.
   shutdown report's final counts add up across all stages. `NetworkOutput::loss_file` keeps a local JSON Lines
   summary of losses (time interval, cause, subscription, records, bytes).
 
+## Network output throughput
+
+The highest lossless rate per record size, measured 2026-12-20 with the
+default limits (receive window 128 records, subscription up to 8 MiB, copy
+ring following it). Lossless means no real-time refusal, no Gap, nothing
+missing or duplicated, and a queue that does not grow over the 60 s window
+(slope within 3σ of 0). Each step is one 60 s run, so the step next to the
+limit is noise: one record can turn it.
+
+| Record | Network only | File and network |
+|---|---|---|
+| 64 B | 53,125 rec/s (3.4 MB/s) | — |
+| 256 B | 50,000 rec/s (12.8 MB/s) | 37,500 rec/s (9.6 MB/s) |
+| 4 KiB | 29,292 rec/s (120 MB/s) | 23,800 rec/s (97.5 MB/s) |
+| 64 KiB | 3,050 rec/s (200 MB/s)¹ | 953 rec/s (62.5 MB/s)¹ |
+| 1 MiB | 575 rec/s (603 MB/s)² | — |
+| mixed: 256 B + 64 KiB frames (h6) | 38,828 rec/s (15.0 MB/s)³ | — |
+
+1. The first loss is a real-time refusal (`CaptureError::Capacity`, not
+   `CompletionCapacity`) before any network loss; which pool runs out has
+   not been measured yet.
+2. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
+3. k = 7.75 of 5,000 × 256 B + 10 × 64 KiB per second. Repeated runs at
+   k = 8–10 lost 1–88 records each in about half of them, so this cell is a
+   lower bound rather than a sharp limit.
+
+Small records are bounded by the receive window, not CPU (the busiest
+thread, the server's, used at most 0.2 cores at 64 B–256 B): the default of
+128 records carried 2.0–2.1 times the records of
+64 at 64 B–4 KiB and 1.9 times for the h6 mix. The file side is not slowed
+by the network output: at 0.8 of the file-only limit (200,400 rec/s,
+77 MB/s) with the network output on, three runs had no refusal and no file
+failure, and at 1.5 of that limit the file completion rate fell 0.8–1.8 %
+(three pairs).
+
+Conditions: loopback, no TLS, one subscriber, one writer per record class
+(no CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime,
+files on a separate NVMe SSD (ext4), feature `profiling` on. Measured with
+`tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
+method are in `.cowork/05_verification/perf_runs/task053-s3-2026-12-20/`.
+
 ## Live view and dashboard
 
 Enable the gRPC server on the default path with `LoggerBuilder::remote` or

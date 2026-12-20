@@ -1,0 +1,16 @@
+file     k=48       seed 2: lossless True refused 0 complete/s 240480.0 failed [] err None
+file     k=48       seed 3: lossless True refused 0 complete/s 240480.0 failed [] err None
+file     k=48       seed 4: lossless True refused 0 complete/s 240480.0 failed [] err None
+file     k=50       seed 2: lossless True refused 0 complete/s 250500.0 failed [] err None
+file     k=50       seed 3: lossless True refused 0 complete/s 250500.0 failed [] err None
+file     k=50       seed 4: lossless True refused 0 complete/s 250500.0 failed [] err None
+P (file, lossless 3/3) = 50.0
+file-net k=40       seed 2: lossless False refused 0 complete/s 200400.0 failed ['missing: subscriber 0 got 4846294 unique of 12024000 accepted', 'gap: subscriber 0 1266303 Gap events'] err None
+file-net k=40       seed 3: lossless False refused 0 complete/s 200400.0 failed ['missing: subscriber 0 got 4851354 unique of 12024000 accepted', 'gap: subscriber 0 1288985 Gap events'] err None
+file-net k=40       seed 4: lossless False refused 0 complete/s 200400.0 failed ['missing: subscriber 0 got 4831758 unique of 12024000 accepted', 'gap: subscriber 0 1352239 Gap events'] err None
+file     k=75       seed 5: lossless False refused 3211840 complete/s 322219.3333333333 failed ['refused: generated 22545000 but RT accepted 19333160'] err None
+file-net k=75       seed 5: lossless False refused 3555898 complete/s 316485.0333333333 failed ['refused: generated 22545000 but RT accepted 18989102', 'missing: subscriber 0 got 4302511 unique of 18989102 accepted'] err None
+file-net k=75       seed 6: lossless False refused 3599640 complete/s 315756.0 failed ['refused: generated 22545000 but RT accepted 18945360', 'missing: subscriber 0 got 4304592 unique of 18945360 accepted'] err None
+file     k=75       seed 6: lossless False refused 3392056 complete/s 319215.73333333334 failed ['refused: generated 22545000 but RT accepted 19152944'] err None
+file     k=75       seed 7: lossless False refused 4503289 complete/s 300695.18333333335 failed ['refused: generated 22545000 but RT accepted 18041711'] err None
+file-net k=75       seed 7: lossless False refused 4801393 complete/s 295726.7833333333 failed ['refused: generated 22545000 but RT accepted 17743607', 'missing: subscriber 0 got 4082628 unique of 17743607 accepted'] err None

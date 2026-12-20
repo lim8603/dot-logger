@@ -1,0 +1,61 @@
+plan: 6 cells x up to 14 runs x (60 s + 10 s)
+estimated total time (worst case): 1.6 h  (5880 s)
+estimated bytes written to - (worst case, file modes, 300 MB/s cap): 0 GB
+  net            h6 rate 1            lossless
+  net            h6 rate 2            lossless
+  net            h6 rate 4            lossless
+  net            h6 rate 8            LOSSY: missing: subscriber 0 got 2404799 unique of 2404800 accepted; gap: subscriber 0 1 Gap events
+  net            h6 rate 6            lossless
+  net            h6 rate 7            lossless
+  net            h6 rate 7.5          lossless
+  net            h6 rate 7.75         lossless
+  net            64 rate 5e+04        lossless
+  net            64 rate 1e+05        LOSSY: missing: subscriber 0 got 5286733 unique of 6000000 accepted; gap: subscriber 0 175595 Gap events
+  net            64 rate 7.5e+04      LOSSY: missing: subscriber 0 got 4499095 unique of 4500000 accepted; gap: subscriber 0 255 Gap events
+  net            64 rate 6.25e+04     LOSSY: missing: subscriber 0 got 3749969 unique of 3750000 accepted; gap: subscriber 0 15 Gap events
+  net            64 rate 5.625e+04    LOSSY: missing: subscriber 0 got 3374843 unique of 3375000 accepted; gap: subscriber 0 113 Gap events
+  net            64 rate 5.312e+04    lossless
+  net            64 rate 5.469e+04    LOSSY: missing: subscriber 0 got 3281145 unique of 3281250 accepted; gap: subscriber 0 78 Gap events
+  net           256 rate 5e+04        lossless
+  net           256 rate 1e+05        LOSSY: missing: subscriber 0 got 5264255 unique of 6000000 accepted; gap: subscriber 0 208147 Gap events
+  net           256 rate 7.5e+04      LOSSY: missing: subscriber 0 got 4499182 unique of 4500000 accepted; gap: subscriber 0 283 Gap events
+  net           256 rate 6.25e+04     LOSSY: missing: subscriber 0 got 3749975 unique of 3750000 accepted; gap: subscriber 0 7 Gap events
+  net           256 rate 5.625e+04    LOSSY: missing: subscriber 0 got 3374734 unique of 3375000 accepted; gap: subscriber 0 176 Gap events
+  net           256 rate 5.312e+04    LOSSY: missing: subscriber 0 got 3187490 unique of 3187500 accepted; gap: subscriber 0 6 Gap events
+  net           256 rate 5.156e+04    LOSSY: missing: subscriber 0 got 3093748 unique of 3093750 accepted; gap: subscriber 0 2 Gap events
+  net          4096 rate 4882         lossless
+  net          4096 rate 9764         lossless
+  net          4096 rate 1.953e+04    lossless
+  net          4096 rate 3.906e+04    LOSSY: missing: subscriber 0 got 2341671 unique of 2343360 accepted; gap: subscriber 0 166 Gap events
+  net          4096 rate 2.929e+04    lossless
+  net          4096 rate 3.417e+04    LOSSY: missing: subscriber 0 got 2049945 unique of 2050440 accepted; gap: subscriber 0 34 Gap events
+  net          4096 rate 3.173e+04    LOSSY: missing: subscriber 0 got 1903927 unique of 1903980 accepted; gap: subscriber 0 3 Gap events
+  net          4096 rate 3.051e+04    LOSSY: missing: subscriber 0 got 1830708 unique of 1830750 accepted; gap: subscriber 0 3 Gap events
+  net         65536 rate 305          lossless
+  net         65536 rate 610          lossless
+  net         65536 rate 1220         lossless
+  net         65536 rate 2440         lossless
+  net         65536 rate 4880         LOSSY: refused: generated 292800 but RT accepted 225887
+  net         65536 rate 3660         LOSSY: refused: generated 219600 but RT accepted 219201
+  net         65536 rate 3050         lossless
+  net         65536 rate 3355         LOSSY: refused: generated 201300 but RT accepted 201297
+  net         65536 rate 3202         LOSSY: refused: generated 192150 but RT accepted 192146
+  net       1048576 rate 50           lossless
+  net       1048576 rate 100          lossless
+  net       1048576 rate 200          lossless
+  net       1048576 rate 400          lossless
+  net       1048576 rate 800          LOSSY: missing: subscriber 0 got 47954 unique of 48000 accepted; gap: subscriber 0 8 Gap events
+  net       1048576 rate 600          LOSSY: missing: subscriber 0 got 35996 unique of 36000 accepted; gap: subscriber 0 1 Gap events
+  net       1048576 rate 500          lossless
+  net       1048576 rate 550          lossless
+  net       1048576 rate 575          lossless
+
+mode       profile  highest lossless                             first lossy / why
+net             h6  k=7.75 (38828 rec/s, 15.0 MB/s)              8  missing: subscriber 0 got 2404799 unique of 2404800 accepted
+net             64  53125 rec/s (3.4 MB/s)                       5.469e+04  missing: subscriber 0 got 3281145 unique of 3281250 accepted
+net            256  50000 rec/s (12.8 MB/s)                      5.156e+04  missing: subscriber 0 got 3093748 unique of 3093750 accepted
+net           4096  29292 rec/s (120.0 MB/s)                     3.051e+04  missing: subscriber 0 got 1830708 unique of 1830750 accepted
+net          65536  3050 rec/s (199.9 MB/s)                      3202  refused: generated 192150 but RT accepted 192146
+net        1048576  575 rec/s (602.9 MB/s)                       600  missing: subscriber 0 got 35996 unique of 36000 accepted
+
+log: .cowork/05_verification/perf_runs/task053-s3-2026-12-20/throughput-sweep-20261220T053155Z.jsonl

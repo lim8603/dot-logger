@@ -2973,3 +2973,13 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **리뷰:** [REV-105](reviews/REV-105_TASK058_S1_REVIEW.md) Conditional(P2 2·P3 2) → `14abea1` → Pass, [REV-106](reviews/REV-106_TASK058_S1B_REVIEW.md) Conditional(P3 2) → `8fe0059` → Pass, [REV-107](reviews/REV-107_TASK058_S2_REVIEW.md) 최초 Pass.
 - **CI:** 브랜치 CI `50558415710`(`3fe0f16`, S1) **19/19**(09:17~10:24 KST), `50564859169`(`d03ac85`, S1b·S2 포함) **19/19**(10:26~11:32 KST). main 반영(`3f1009f..2e44940`, fast-forward, Human 「반영」 — 세션 관리자 전달) 뒤 main CI `50573046380`(`2e44940`) **19/19**(11:58~13:04 KST).
 - **남은 것:** 60 s 정밀 처리량 표는 TASK-053 S3. 1 MiB 같은 큰 기록은 8 MiB 상한 때문에 128칸이 아니라 `min(128, 8 MiB / record_bytes)`칸(README에 적음).
+
+<a id="ev-175"></a>
+### EV-175 — TASK-053 S3: 새 기본값 처리량 공개와 H6 확정
+
+- **대상:** 브랜치 `task-053-s3`. 2026-12-20 14:31:55~16:09:10 측정(TASK-058 기본값 — 창 128칸·구독 ≤ 8 MiB·ring = 창), README 「Network output throughput」, CHANGELOG 수치 정정. 원자료 `perf_runs/task053-s3-2026-12-20/`. 내용·조건은 [TASK-053](../04_implementation/tasks/TASK-053.md) 「S3 결과」.
+- **결과 요지:** 네트워크 전용 무손실 최고 64 B 53,125·256 B 50,000·4 KiB 29,292·64 KiB 3,050(RT 거절 한계)·1 MiB 575 건/s, h6 k=7.75(반복 k=8~10 절반 손실 — 하한). file-net 256 B 37,500·4 KiB 23,800·64 KiB 953 건/s. 창 64 대비 작은 기록 2.0~2.1배(h6 1.9배) — TASK-058의 「2.6배」(②′ 단일 실행)는 과장이라 정정. Probe 칸(128 B·150 건/s·파일만) 무손실.
+- **H6 확정 통과:** P = 50(k=48·50 각 3/3 무손실), 0.8P file-net 3/3 거절 0·파일 실패 0·L1 복사 100%, 1.5P 포화 3쌍(순서 교차) 감소 건/s 1.1~1.8%·B/s 0.8~1.2%·기울기 1.4~1.6%(한계 10%).
+- **NFR-009:** 크기별 표·조건 공개(수락 기준). 내부 목표 「4 KiB 이상 ≥ 300 MB/s」는 4 KiB·64 KiB 미달(1 MiB만 넘음).
+- **쓰기량:** `/dev/nvme1n1`(= `/data/db`) 212 GB(A 0·B 124·C 37·D 0.02·C-4096 보충 49). 루트 장치 미기록.
+- **남은 것:** 64 KiB RT 거절은 `Capacity`(완료 용량 아님)까지만 확인 — 어느 풀·슬롯 보유 시간 미측정. 작은 기록 상한 기전(ACK 순환·batch = 창)은 기능 논의 안건. 측정 방법 실수 1건(C 상한이 드라이버 동작과 맞지 않아 보충 측정).

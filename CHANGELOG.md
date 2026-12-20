@@ -22,8 +22,9 @@ version.
   4 KiB records about 3 MiB. A budget that no longer fits fails `start()` with
   `StartError::Budget`; set a smaller window with `NetworkOutput::window`
   (below), or give `remote_with` explicit `RemoteLimits` for the `remote()` tap. Small-record throughput is bounded by the
-  subscriber's receive window (measured on loopback with the h6 mix, network
-  only: 128 records carried 2.6× the records of 64).
+  subscriber's receive window (measured on loopback, network only, 60 s:
+  128 records carried 2.0–2.1× the records of 64 at 64 B–4 KiB and 1.9× for
+  the h6 mix; see "Network output throughput" in the README).
 
 ### Added
 

@@ -1,0 +1,15 @@
+plan: 1 cells x up to 14 runs x (60 s + 10 s)
+estimated total time (worst case): 16 min  (980 s)
+estimated bytes written to /data/db (worst case, file modes, 300 MB/s cap): 198 GB
+  file-net    65536 rate 305          lossless
+  file-net    65536 rate 610          lossless
+  file-net    65536 rate 1220         LOSSY: refused: generated 73200 but RT accepted 73031
+  file-net    65536 rate 915          lossless
+  file-net    65536 rate 1068         LOSSY: refused: generated 64050 but RT accepted 64019
+  file-net    65536 rate 991.2        LOSSY: refused: generated 59475 but RT accepted 59473
+  file-net    65536 rate 953.1        lossless
+
+mode       profile  highest lossless                             first lossy / why
+file-net     65536  953 rec/s (62.5 MB/s)                        991.2  refused: generated 59475 but RT accepted 59473
+
+log: .cowork/05_verification/perf_runs/task053-s3-2026-12-20/throughput-sweep-20261220T064426Z.jsonl

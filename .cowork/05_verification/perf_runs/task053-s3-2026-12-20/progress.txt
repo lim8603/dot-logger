@@ -1,0 +1,19 @@
+2026-12-20 14:31:55 KST S3 start, kernel 7.0.0-44-realtime, 16 cpus, /data/db = /dev/nvme1n1p1 (nvme1n1)
+2026-12-20 14:31:55 KST stage A-net start: load 0.50 0.45 0.35, /data/db /dev/nvme1n1p1 avail  445G
+2026-12-20 15:20:11 KST stage A-net end rc=0: nvme1n1 written 0 GB (0 sectors)
+2026-12-20 15:20:11 KST stage B-h6 start: load 2.09 1.47 1.35, /data/db /dev/nvme1n1p1 avail  445G
+2026-12-20 15:35:21 KST stage B-h6 end rc=0: nvme1n1 written 124 GB (243980616 sectors)
+2026-12-20 15:35:21 KST stage C caps (size:max-rate): 256:62500 4096:36615 65536:3812
+2026-12-20 15:35:21 KST stage C-256 start: load 4.23 3.50 2.63, /data/db /dev/nvme1n1p1 avail  445G
+2026-12-20 15:41:24 KST stage C-256 end rc=0: nvme1n1 written 5 GB (10722176 sectors)
+2026-12-20 15:41:24 KST stage C-4096 start: load 1.90 2.26 2.33, /data/db /dev/nvme1n1p1 avail  445G
+2026-12-20 15:44:26 KST stage C-4096 end rc=0: nvme1n1 written 8 GB (17016712 sectors)
+2026-12-20 15:44:26 KST stage C-65536 start: load 1.70 1.92 2.17, /data/db /dev/nvme1n1p1 avail  445G
+2026-12-20 15:51:31 KST stage C-65536 end rc=0: nvme1n1 written 24 GB (46915192 sectors)
+2026-12-20 15:51:31 KST stage D-probe start: load 0.60 0.93 1.59, /data/db /dev/nvme1n1p1 avail  445G
+2026-12-20 15:52:31 KST stage D-probe end rc=0: nvme1n1 written 0 GB (40832 sectors)
+2026-12-20 15:52:31 KST S3 done: nvme1n1 written 163 GB in total; /data/db left: docker lost+found 
+2026-12-20 15:54:02 KST stage C-4096b start: load 0.64 0.75 1.41, cap 40000
+2026-12-20 16:03:08 KST stage C-4096b end rc=0: nvme1n1 written 49 GB (97316000 sectors)
+2026-12-20 16:03:08 KST stage E-h6net start: load 2.21 2.01 1.73
+2026-12-20 16:09:10 KST stage E-h6net end; /data/db left: docker lost+found 

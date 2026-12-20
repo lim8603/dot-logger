@@ -108,8 +108,9 @@ fn fail(error: &str) -> ExitCode {
 /// The subscriber's receive window in records (`--ack-window`, else as many
 /// of the largest record as the server's subscription byte window holds, at
 /// most [`RECEIVE_RECORDS`]), checked against that window. The window is the one the server
-/// really uses: `--window-mib`, else the derived default (`limits(.., None)`),
-/// which is below 4 MiB for small schedules and up to the record size above it.
+/// really uses: `--window-mib`, else the derived default (`limits(.., None)`):
+/// the slots' bytes and at least 128 of the largest record, at most 8 MiB
+/// (never below one record).
 fn receive_window(
     cfg: &Config,
     schedule: &Schedule,

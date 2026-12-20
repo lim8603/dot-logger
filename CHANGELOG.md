@@ -15,9 +15,13 @@ version.
   `subscription_bytes` at least 128 records of the largest slot, capped at
   8 MiB (up from the slots' sum capped at 4 MiB), so a subscriber can keep 128
   records of 64 KiB in flight. Each of the four subscriptions, and the network
-  output's copy ring (which follows the window), reserve the larger window:
-  `plan().required_bytes` grows by up to about 20 MiB for a network output
-  with 64 KiB records, and by little for small records. Small-record throughput is bounded by the
+  output's copy ring (which follows the window), reserve the larger window, so
+  `plan().required_bytes` grows. With 64 KiB records and few slots the growth
+  is largest: about 40 MiB for a network output and 32 MiB for the `remote()`
+  tap with one 64 KiB slot, about 20 MiB and 16 MiB with 64 of them; with
+  4 KiB records about 3 MiB. A budget that no longer fits fails `start()` with
+  `StartError::Budget`; give `NetworkOutput::limits` or `remote_with` explicit
+  `RemoteLimits` to keep a smaller window. Small-record throughput is bounded by the
   subscriber's receive window (measured on loopback with the h6 mix, network
   only: 128 records carried 2.6× the records of 64).
 

@@ -338,9 +338,11 @@ mod imp {
 
     /// Deterministic limits from the writer quotas (API §18.11): four
     /// connections/subscriptions/commands, one record = the largest slot,
-    /// 32 KiB messages. A subscription holds every slot's records, and at
-    /// least [`DEFAULT_RECEIVE_RECORDS`] records of the largest slot, up to
-    /// [`DEFAULT_SUBSCRIPTION_BYTES`] (never below one record).
+    /// 32 KiB messages. A subscription admits
+    /// `subscription_records` = max(every slot, [`DEFAULT_RECEIVE_RECORDS`])
+    /// and `subscription_bytes` = min(max(every slot's bytes,
+    /// [`DEFAULT_RECEIVE_RECORDS`] x record), [`DEFAULT_SUBSCRIPTION_BYTES`]),
+    /// never below one record.
     pub(crate) fn default_limits(quotas: &[WriterQuota]) -> RemoteLimits {
         let record = quotas
             .iter()

@@ -2284,3 +2284,53 @@ fn the_shutdown_drain_takes_acks_until_the_end_and_refuses_them_after() {
         let _ = closing.join().unwrap().unwrap();
     }
 }
+
+/// TASK-058 derivation (API §18.11, REV-105 RV-426): every derived
+/// subscription admits at least 128 records and min(128 x the largest slot,
+/// 8 MiB), more when the slots hold more, never less than one record, and
+/// saturates instead of panicking before the budget check rejects a quota.
+#[cfg(feature = "remote")]
+#[test]
+fn default_limits_admit_128_records_up_to_8_mib() {
+    use super::budget::WriterQuota;
+    use super::remote::default_limits;
+    const MIB: usize = 1024 * 1024;
+    let window = |quotas: &[WriterQuota]| {
+        let l = default_limits(quotas);
+        (l.record_bytes, l.subscription_records, l.subscription_bytes)
+    };
+    // Small slots below both floors rise to 128 records of the largest slot.
+    assert_eq!(
+        window(&[WriterQuota::small(10, 1024)]),
+        (1024, 128, 128 * 1024)
+    );
+    // One 64 KiB raw slot: 128 x 64 KiB = 8 MiB.
+    assert_eq!(
+        window(&[WriterQuota::small(4, 256).with_raw(1, 64 * 1024)]),
+        (64 * 1024, 128, 8 * MIB)
+    );
+    // 1 MiB records: the byte cap holds 8 of them (128 records requested of
+    // 1 MiB would exceed 8 MiB and be refused).
+    assert_eq!(
+        window(&[WriterQuota::small(4, 256).with_raw(4, MIB)]),
+        (MIB, 128, 8 * MIB)
+    );
+    // A record above the cap still fits one.
+    assert_eq!(
+        window(&[WriterQuota::small(4, 256).with_raw(2, 12 * MIB)]),
+        (12 * MIB, 128, 12 * MIB)
+    );
+    // Many slots keep their count; their bytes are capped.
+    assert_eq!(
+        window(&[WriterQuota::small(16_384, 4096)]),
+        (4096, 16_384, 8 * MIB)
+    );
+    // Slots across writers add up (both floors already exceeded).
+    assert_eq!(
+        window(&[WriterQuota::small(1250, 256), WriterQuota::small(100, 256)]),
+        (256, 1350, 1350 * 256)
+    );
+    // Overflowing quotas saturate (the budget check rejects them later).
+    let huge = WriterQuota::small(usize::MAX, usize::MAX).with_raw(usize::MAX, usize::MAX);
+    assert_eq!(window(&[huge, huge]), (usize::MAX, usize::MAX, usize::MAX));
+}

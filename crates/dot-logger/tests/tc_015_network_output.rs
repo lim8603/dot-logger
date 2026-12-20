@@ -275,8 +275,6 @@ fn ring_and_copy_budget_must_fit_the_largest_record() {
         .unwrap();
 }
 
-/// Network-only budget: `drop_deadline` is still needed, `sync_every` is
-/// not.
 /// TASK-058: the derived default subscription window is at least 128 records
 /// and min(128 x the largest slot, 8 MiB), and at most 8 MiB (was: the slots'
 /// sum capped at 4 MiB). The plan charges exactly those limits:
@@ -327,6 +325,8 @@ fn the_default_window_charges_128_records_up_to_8_mib() {
     assert_eq!(required(64, None), required(64, Some(limits(128, 8 * MIB))));
 }
 
+/// Network-only budget: `drop_deadline` is still needed, `sync_every` is
+/// not.
 fn network_only_budget() -> Budget {
     Budget::new()
         .memory_bytes(64 * MIB)

@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-20 / Antigravity (독립 리뷰 전용 세션 `abfe6932`, `orca_session_id:abfe6932-9c4d-46bb-9999-dc759c530188`) |
 | 대상 | [요청서](REV-105_REQUEST.md), 브랜치 `task-058`의 `3f1009f..62c9311` (`fb93bb0`·`61827b3`·`62c9311`), [TASK-058](../../04_implementation/tasks/TASK-058.md) S1, 제품 [remote.rs](../../../crates/dot-logger/src/logger/remote.rs), 시험 [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs)·[tc_015_network_output.rs](../../../crates/dot-logger/tests/tc_015_network_output.rs), 하네스 [args.rs](../../../tests/throughput/src/args.rs)·[run.rs](../../../tests/throughput/src/run.rs), 문서(API §18.11·MS-013·TASK-053·CHANGELOG·README·client README) |
-| 종합 판정 | 최초 **Conditional** (P1 0건, P2 2건, P3 2건) |
-| 상태 | **Open** (2026-12-20) — RV-423~426 조치 및 재확인 대기 |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 2건, P3 2건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved** (2026-12-20) — RV-423~426 조치 확인(1차 재확인 Pass, `14abea1`·`87bc1199`), 브랜치 CI·최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -50,10 +50,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-423 | P2 | [CHANGELOG.md](../../../CHANGELOG.md#L19-L20), [TASK-058.md](../../04_implementation/tasks/TASK-058.md#L34), [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L630-L645), [#L777-L781](../../../crates/dot-logger-client/tests/facade_remote.rs#L777-L781) | ① `CHANGELOG.md:19-20`은 64 KiB 구성의 `plan().required_bytes` 증가를 `"up to about 20 MiB"`라 적었으나, 커밋 `61827b3`의 128칸 하한 때문에 소형 슬롯 + 64 KiB 구성(예: raw 1~16개)은 기존 `< 1 MiB` 창에서 `8 MiB`로 뛰어 `network_output`은 최대 **약 +40 MiB**(tap **약 +32 MiB**) 늘어 `Budget::memory_bytes`가 빡빡한 구성은 `StartError::Budget`이 발생할 수 있음 ② `TASK-058.md:34`는 `facade_remote.rs` tap 종료 시험(`idle_tap(16, 256 KiB, 16)`)을 「영향 없는 곳」으로 적었으나 실제로는 기본 파생이 `16칸·4 MiB` → `128칸·8 MiB`로 바뀜 | ① `CHANGELOG.md`에 기존 슬롯 ≥ 4 MiB 구성은 최대 약 20 MiB, 소형 슬롯 + 큰 기록 구성은 최대 약 40 MiB(`network_output`) / 32 MiB(`remote()` tap)까지 늘 수 있으며 예산이 부족하면 명시적 `RemoteLimits`로 줄일 수 있음을 안내한다 ② `TASK-058.md:34`에서 `facade_remote.rs`는 64 MiB 예산 안에서 통과하지만 파생 한도가 `16칸·4 MiB → 128칸·8 MiB`로 바뀐다고 정정한다 | 수용(`14abea1`) | 조치 — 재확인 대기 |
-| RV-424 | P2 | [README.md](../../../README.md#L314-L316), [crates/dot-logger-client/README.md](../../../crates/dot-logger-client/README.md#L65-L70), [hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs#L759-L766) | 두 README의 `"subscribe with a receive window of 128 records"` / `"so ask 128. A server with default limits admits at least 128 records of its largest record, up to 8 MiB"` 문구가 `record_bytes > 64 KiB`(예: 1 MiB → 8칸)일 때 128칸 요청이 서버에서 `bytes > 8 MiB`로 `InvalidInput` 거절되는 경계를 가리고, 앞("at least 128 records")과 뒤("up to 8 MiB")가 상충하게 읽힘 | 두 README 모두 **「최대 8 MiB 안에서 128칸 — 즉 `record_bytes ≤ 64 KiB`일 때 128칸, 더 큰 기록은 `min(128, 8 MiB / record_bytes)`(최소 1칸, 예: 1 MiB 기록은 8칸)」**으로 명확히 쓰고, 그 이상이 필요하면 서버에 명시적 `RemoteLimits`를 지정하라고 적는다 | 수용(`14abea1`) | 조치 — 재확인 대기 |
-| RV-425 | P3 | [tests/throughput/src/args.rs](../../../tests/throughput/src/args.rs#L82), [tests/throughput/src/run.rs](../../../tests/throughput/src/run.rs#L112), [tc_015_network_output.rs](../../../crates/dot-logger/tests/tc_015_network_output.rs#L278-L280) | ① `args.rs:82` `--window-mib` 도움말이 여전히 `default: derived, at most 4 MiB` ② `run.rs:112` `receive_window` 주석이 여전히 `below 4 MiB for small schedules` ③ `tc_015_network_output.rs:278-280`에서 `network_only_budget()`의 기존 doc 주석이 신규 시험 `the_default_window_charges_128_records_up_to_8_mib` 위에 잘못 붙음 | ①② `args.rs:82`·`run.rs:112`를 `8 MiB`로 갱신한다 ③ `tc_015_network_output.rs:278-280`의 `/// Network-only budget: ...` 주석을 원래 대상인 `fn network_only_budget()` 바로 위로 되돌린다 | 수용(`14abea1`) | 조치 — 재확인 대기 |
-| RV-426 | P3 | [remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L344-L375), [tc_015_network_output.rs](../../../crates/dot-logger/tests/tc_015_network_output.rs#L291-L328) | `dot-logger` 크레이트 안의 시험이 64 KiB(8 MiB 상한)와 `l1_remote`(슬롯 > 128)만 덮어, 새 파생식의 핵심 경계인 ① 소형 슬롯 `< 8 MiB` 하한 상승(예: `small(10, 1024)` → 128칸 · 128 KiB) ② `1 MiB` 기록 → 8 MiB 상한(8칸) ③ `record_bytes > 8 MiB`(예: 12 MiB → `.min(8 MiB).max(record)` = 12 MiB) ④ 대량 슬롯·포화 산술이 직접 단위 시험으로 고정되어 있지 않음 | `logger/remote.rs`(또는 `logger/tests.rs`)에 `default_limits` 단위 시험 1건을 추가해 위 4개 경계(`subscription_records`·`subscription_bytes` 값)를 직접 단정한다 | 수용(`14abea1`) | 조치 — 재확인 대기 |
+| RV-423 | P2 | [CHANGELOG.md](../../../CHANGELOG.md#L19-L20), [TASK-058.md](../../04_implementation/tasks/TASK-058.md#L34), [facade_remote.rs](../../../crates/dot-logger-client/tests/facade_remote.rs#L630-L645), [#L777-L781](../../../crates/dot-logger-client/tests/facade_remote.rs#L777-L781) | ① `CHANGELOG.md:19-20`은 64 KiB 구성의 `plan().required_bytes` 증가를 `"up to about 20 MiB"`라 적었으나, 커밋 `61827b3`의 128칸 하한 때문에 소형 슬롯 + 64 KiB 구성(예: raw 1~16개)은 기존 `< 1 MiB` 창에서 `8 MiB`로 뛰어 `network_output`은 최대 **약 +40 MiB**(tap **약 +32 MiB**) 늘어 `Budget::memory_bytes`가 빡빡한 구성은 `StartError::Budget`이 발생할 수 있음 ② `TASK-058.md:34`는 `facade_remote.rs` tap 종료 시험(`idle_tap(16, 256 KiB, 16)`)을 「영향 없는 곳」으로 적었으나 실제로는 기본 파생이 `16칸·4 MiB` → `128칸·8 MiB`로 바뀜 | ① `CHANGELOG.md`에 기존 슬롯 ≥ 4 MiB 구성은 최대 약 20 MiB, 소형 슬롯 + 큰 기록 구성은 최대 약 40 MiB(`network_output`) / 32 MiB(`remote()` tap)까지 늘 수 있으며 예산이 부족하면 명시적 `RemoteLimits`로 줄일 수 있음을 안내한다 ② `TASK-058.md:34`에서 `facade_remote.rs`는 64 MiB 예산 안에서 통과하지만 파생 한도가 `16칸·4 MiB → 128칸·8 MiB`로 바뀐다고 정정한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-424 | P2 | [README.md](../../../README.md#L314-L316), [crates/dot-logger-client/README.md](../../../crates/dot-logger-client/README.md#L65-L70), [hub.rs](../../../crates/dot-logger/src/adapters/remote/hub.rs#L759-L766) | 두 README의 `"subscribe with a receive window of 128 records"` / `"so ask 128. A server with default limits admits at least 128 records of its largest record, up to 8 MiB"` 문구가 `record_bytes > 64 KiB`(예: 1 MiB → 8칸)일 때 128칸 요청이 서버에서 `bytes > 8 MiB`로 `InvalidInput` 거절되는 경계를 가리고, 앞("at least 128 records")과 뒤("up to 8 MiB")가 상충하게 읽힘 | 두 README 모두 **「최대 8 MiB 안에서 128칸 — 즉 `record_bytes ≤ 64 KiB`일 때 128칸, 더 큰 기록은 `min(128, 8 MiB / record_bytes)`(최소 1칸, 예: 1 MiB 기록은 8칸)」**으로 명확히 쓰고, 그 이상이 필요하면 서버에 명시적 `RemoteLimits`를 지정하라고 적는다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-425 | P3 | [tests/throughput/src/args.rs](../../../tests/throughput/src/args.rs#L82), [tests/throughput/src/run.rs](../../../tests/throughput/src/run.rs#L112), [tc_015_network_output.rs](../../../crates/dot-logger/tests/tc_015_network_output.rs#L278-L280) | ① `args.rs:82` `--window-mib` 도움말이 여전히 `default: derived, at most 4 MiB` ② `run.rs:112` `receive_window` 주석이 여전히 `below 4 MiB for small schedules` ③ `tc_015_network_output.rs:278-280`에서 `network_only_budget()`의 기존 doc 주석이 신규 시험 `the_default_window_charges_128_records_up_to_8_mib` 위에 잘못 붙음 | ①② `args.rs:82`·`run.rs:112`를 `8 MiB`로 갱신한다 ③ `tc_015_network_output.rs:278-280`의 `/// Network-only budget: ...` 주석을 원래 대상인 `fn network_only_budget()` 바로 위로 되돌린다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-426 | P3 | [remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L344-L375), [tc_015_network_output.rs](../../../crates/dot-logger/tests/tc_015_network_output.rs#L291-L328) | `dot-logger` 크레이트 안의 시험이 64 KiB(8 MiB 상한)와 `l1_remote`(슬롯 > 128)만 덮어, 새 파생식의 핵심 경계인 ① 소형 슬롯 `< 8 MiB` 하한 상승(예: `small(10, 1024)` → 128칸 · 128 KiB) ② `1 MiB` 기록 → 8 MiB 상한(8칸) ③ `record_bytes > 8 MiB`(예: 12 MiB → `.min(8 MiB).max(record)` = 12 MiB) ④ 대량 슬롯·포화 산술이 직접 단위 시험으로 고정되어 있지 않음 | `logger/remote.rs`(또는 `logger/tests.rs`)에 `default_limits` 단위 시험 1건을 추가해 위 4개 경계(`subscription_records`·`subscription_bytes` 값)를 직접 단정한다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-423 — `CHANGELOG.md` 예약 증가 상한 과소 기재(+20 → 최대 +40 MiB) 및 `TASK-058.md` `facade_remote.rs` 오서술
 
@@ -121,3 +121,27 @@
   - 서브 에이전트(`Gemini Helium (High)`, 읽기 전용 `research`)로 저장소 전체 구 `4 MiB`/64칸 문구·예제·`l1_remote`·`facade_remote` 전수 조사 후 지휘자가 모든 지적을 코드·문서에서 직접 재확인.
 - **미실행 검증:**
   - `cargo test --workspace --all-features` 전체 실행(대상 시험 134건과 표면/레시피 게이트는 직접 실행), Rust 1.85.0(MSRV) 빌드·회귀, tmpfs 3 s 처리량 확인(TASK-058 S2 범위), `/data/db` 실행, Windows·macOS 컴파일/브랜치 CI.
+
+## 5. 1차 재확인 (2026-12-20, `7216f85..87bc1199`)
+
+- **판정:** **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건.
+- **검토 대상:** 조치 커밋 `14abea1`, 처리담당 답변 커밋 `87bc1199` (브랜치 `task-058`).
+
+| ID | 조치 확인 | 판정 |
+|---|---|---|
+| RV-423 | [CHANGELOG.md](../../../CHANGELOG.md#L18-L25) 64 KiB + raw 1개 `network_output` 약 40 MiB · `remote()` tap 약 32 MiB, raw 64개 약 20/16 MiB, 4 KiB 약 3 MiB, `StartError::Budget` 가능성 및 명시적 `RemoteLimits` 안내 확인; [TASK-058.md](../../04_implementation/tasks/TASK-058.md#L34-L37) 실측 증가 줄 추가 및 `facade_remote.rs` 서버 파생 변경(`16칸·4 MiB → 128칸·8 MiB`)·64 MiB 예산 내 통과 정정 확인. | Resolved |
+| RV-424 | [README.md](../../../README.md#L314-L317) 및 [crates/dot-logger-client/README.md](../../../crates/dot-logger-client/README.md#L67-L72) `record_bytes ≤ 64 KiB` 128칸, 더 큰 기록은 `min(128, 8 MiB / record_bytes)`(최소 1칸, 예: 1 MiB 8칸), 초과 요청 `InvalidInput` 거절 및 명시적 `RemoteLimits` 안내 확인. | Resolved |
+| RV-425 | [args.rs](../../../tests/throughput/src/args.rs#L82) `at most 8 MiB`, [run.rs](../../../tests/throughput/src/run.rs#L111-L113) 새 파생식 주석 갱신, [tc_015_network_output.rs](../../../crates/dot-logger/tests/tc_015_network_output.rs#L328-L330) `network_only_budget()` doc 주석 원복 확인. | Resolved |
+| RV-426 | [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs) `default_limits_admit_128_records_up_to_8_mib` 추가(소형 슬롯 `< 8 MiB` 하한 상승, 64 KiB raw 1개 8 MiB, 1 MiB 8 MiB, 12 MiB `record_bytes` 우선, 대량 슬롯 `16_384`, 복수 writer 합산, `usize::MAX` 포화) 및 `1 passed` 직접 실행 확인. | Resolved |
+| 후속 의견 2건 | [remote.rs](../../../crates/dot-logger/src/logger/remote.rs#L341-L345) `default_limits` rustdoc 두 하한 병기 및 [TASK-058.md](../../04_implementation/tasks/TASK-058.md#L35) `1 MiB` 재현 플래그(`--window-mib 4 --ack-window 4`) 반영 확인. | 확인(Pass) |
+
+- **1차 재확인 독립 실행(Linux Rust 1.96.0, `--locked`):**
+  - `git diff --check 3f1009f..task-058` → 경고 0 통과.
+  - `cargo +1.96.0 fmt --check` → 통과.
+  - `cargo +1.96.0 clippy --workspace --all-targets --all-features --locked -- -D warnings` → 경고 0 통과.
+  - `RUSTDOCFLAGS="-D warnings" cargo +1.96.0 doc --workspace --all-features --no-deps --locked` → 통과.
+  - `cargo +1.96.0 test -p dot-logger --all-features --locked --lib logger::tests::default_limits_admit_128_records_up_to_8_mib` → 1/1 Pass.
+  - `cargo +1.96.0 test -p dot-logger --all-features --locked --test tc_015_network_output` → 14/14 Pass.
+  - `cargo +1.96.0 test -p dot-logger-throughput --locked` → 24/24 Pass.
+- **미실행 검증:**
+  - `cargo test --workspace --all-features` 전체 실행, Rust 1.85.0(MSRV) 빌드·회귀, tmpfs 3 s 처리량 확인(TASK-058 S2 범위), `/data/db` 실행, Windows·macOS 컴파일/브랜치 CI.

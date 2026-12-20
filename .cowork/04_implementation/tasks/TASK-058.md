@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress(2026-12-20 착수, 브랜치 `task-058`) |
 | 마지막 갱신일 | 2026-12-20 |
-| 다음 액션 | S1 push·브랜치 CI → S1b 창 설정(설계·구현·리뷰) → S2 확인 측정 → TASK-053 S3 재측정 |
+| 다음 액션 | S1·S1b push됨(브랜치 CI) → S2 리뷰 → main 반영 판단 → TASK-053 S3 재측정 |
 | 의존 | TASK-053 S2 |
 | 예상 소요 | 0.5~1 인일 |
 
@@ -25,8 +25,8 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S1 | 기본값 변경 | 서버 기본 파생 상한 4 → 8 MiB(빌더 `default_limits`, legacy tap `remote()`도 같은 파생인지 확인), client 쪽 기본·예제·viewer가 64칸을 쓰는 곳을 128로(제품 기본이 없는 곳은 안내·예제), 메모리 예산 영향(`plan().required_bytes` 증가분)을 시험으로 고정. 실패 시험 먼저. rustdoc·API §18.11·보장표·CHANGELOG `[Unreleased]`·README 안내. 하네스 `tests/throughput`의 `WINDOW_BYTES` 등 4 MiB 가정 정리 | Done(REV-105 1차 재확인 Pass `7347408`, 브랜치 CI 대기) |
-| S1b | 창만 덮어쓰는 설정 | (2026-12-20 Human 「권고대로」 — 기본 128칸·8 MiB 유지, 창 두 값만 덮어쓰는 설정 추가) 파생 기본 한도의 나머지는 그대로 두고 구독 창(칸 수·바이트)만 바꾸는 코드 API와 옵션 파일 키. legacy tap 적용 여부·이름·공개 표면 검사는 설계에서 정한다. 실패 시험 먼저, 리뷰 | In Progress(구현·로컬 검증) |
-| S2 | 확인 측정 | tmpfs·짧은 실행으로 기본 구성(플래그 없이)이 창 128 결과(TASK-053 ②′)와 같은 수준인지 확인 — 시간·쓰기량 먼저 알림 | Planned |
+| S1b | 창만 덮어쓰는 설정 | (2026-12-20 Human 「권고대로」 — 기본 128칸·8 MiB 유지, 창 두 값만 덮어쓰는 설정 추가) 파생 기본 한도의 나머지는 그대로 두고 구독 창(칸 수·바이트)만 바꾸는 코드 API와 옵션 파일 키. legacy tap 적용 여부·이름·공개 표면 검사는 설계에서 정한다. 실패 시험 먼저, 리뷰 | Done(REV-106 1차 재확인 Pass `4564cce`, push됨, 브랜치 CI 대기) |
+| S2 | 확인 측정 | tmpfs·짧은 실행으로 기본 구성(플래그 없이)이 창 128 결과(TASK-053 ②′)와 같은 수준인지 확인 — 시간·쓰기량 먼저 알림 | 실행 Done(2026-12-20 09:35~09:36, 리뷰 대기) |
 
 ## S1 결과 (2026-12-20, 브랜치 `task-058`)
 
@@ -48,6 +48,19 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 - **시험(실패 먼저 — 메서드 없음으로 컴파일 실패, 이어 덮어쓰기를 끄면 셋 다 실패 확인):** `tc_015_network_output.rs` `a_window_replaces_only_the_subscription_window`(파생·명시 한도 위, 양쪽 호출 순서, `ring` 유지, 잘못된 값 2종), `tc_015_network.rs` `a_smaller_window_is_what_the_server_admits`(창 16 × 64 KiB: 17칸 `InvalidInput`, 16칸 구독), `tc_015_config_file.rs` `the_window_key_replaces_the_subscription_window`(같은 예약·0칸 `InvalidBudget`·키 누락·타입).
 - **공개 표면:** `tests/api-surface/logger.txt`에 `fn window` 한 줄(검토 뒤 `--bless`), facade 이름 53개 그대로(상한 60).
 - **문서:** API §25.2 S1 행·옵션 파일 키 표, CHANGELOG Added·Changed, README·client README.
+
+## S2 결과 (2026-12-20 09:35:32~09:36:13, tmpfs, SSD 쓰기 0)
+
+하네스 `dot-logger-throughput`(`task-058` `4564cce` release), 플래그 없이 기본값 — JSONL `conditions`: 수신 창 128칸, 서버 구독 16,452칸·8 MiB, 네트워크 복사 ring 8 MiB(「NetworkOutput default: one subscription window」). 10 s 창 단일 실행, h6 프로필, file-net은 `/dev/shm`(실행 뒤 비움·삭제). 원자료 `.cowork/05_verification/perf_runs/task058-s2-2026-12-20/`(JSON 4개, 로컬 경로 없음). 커널 `7.0.0-44-realtime`.
+
+| 실행 | 결과 | TASK-053 ②′(60 s, `--window-mib 8 --ack-window 128`) |
+|---|---|---|
+| net k=10.5 | 무손실(526,050건) | 무손실 |
+| net k=11 | 손실 — 40건 누락·구독자 Gap 26회(계수와 일치) | 손실 |
+| file-net k=7 | 무손실(350,700건) | 무손실 |
+| file-net k=7.5 | 무손실(375,750건) | 손실(k=7.25·7.5) |
+
+**판정:** 기본 구성이 ②′와 같은 수준이다(net 경계 10.5/11 동일, file-net 7 무손실). file-net 7.5의 차이는 10 s 창이 60 s보다 관대한 데서 오는 경계 ±1단계 잡음으로 본다 — 정밀한 표는 TASK-053 S3 재측정에서 60 s로 낸다.
 
 ## 범위 밖
 

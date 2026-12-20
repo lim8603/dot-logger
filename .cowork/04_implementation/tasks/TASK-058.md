@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress(2026-12-20 착수, 브랜치 `task-058`) |
 | 마지막 갱신일 | 2026-12-20 |
-| 다음 액션 | S1 구현·로컬 검증 → 칸 수 파생 판단(아래 「S1 결과」 발견, Human) → S1 리뷰 → S2 확인 측정 → TASK-053 S3 재측정 |
+| 다음 액션 | S1 push·브랜치 CI → S1b 창 설정(설계·구현·리뷰) → S2 확인 측정 → TASK-053 S3 재측정 |
 | 의존 | TASK-053 S2 |
 | 예상 소요 | 0.5~1 인일 |
 
@@ -24,10 +24,13 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
-| S1 | 기본값 변경 | 서버 기본 파생 상한 4 → 8 MiB(빌더 `default_limits`, legacy tap `remote()`도 같은 파생인지 확인), client 쪽 기본·예제·viewer가 64칸을 쓰는 곳을 128로(제품 기본이 없는 곳은 안내·예제), 메모리 예산 영향(`plan().required_bytes` 증가분)을 시험으로 고정. 실패 시험 먼저. rustdoc·API §18.11·보장표·CHANGELOG `[Unreleased]`·README 안내. 하네스 `tests/throughput`의 `WINDOW_BYTES` 등 4 MiB 가정 정리 | In Progress(구현·로컬 검증) |
+| S1 | 기본값 변경 | 서버 기본 파생 상한 4 → 8 MiB(빌더 `default_limits`, legacy tap `remote()`도 같은 파생인지 확인), client 쪽 기본·예제·viewer가 64칸을 쓰는 곳을 128로(제품 기본이 없는 곳은 안내·예제), 메모리 예산 영향(`plan().required_bytes` 증가분)을 시험으로 고정. 실패 시험 먼저. rustdoc·API §18.11·보장표·CHANGELOG `[Unreleased]`·README 안내. 하네스 `tests/throughput`의 `WINDOW_BYTES` 등 4 MiB 가정 정리 | Done(REV-105 1차 재확인 Pass `7347408`, 브랜치 CI 대기) |
+| S1b | 창만 덮어쓰는 설정 | (2026-12-20 Human 「권고대로」 — 기본 128칸·8 MiB 유지, 창 두 값만 덮어쓰는 설정 추가) 파생 기본 한도의 나머지는 그대로 두고 구독 창(칸 수·바이트)만 바꾸는 코드 API와 옵션 파일 키. legacy tap 적용 여부·이름·공개 표면 검사는 설계에서 정한다. 실패 시험 먼저, 리뷰 | Planned |
 | S2 | 확인 측정 | tmpfs·짧은 실행으로 기본 구성(플래그 없이)이 창 128 결과(TASK-053 ②′)와 같은 수준인지 확인 — 시간·쓰기량 먼저 알림 | Planned |
 
 ## S1 결과 (2026-12-20, 브랜치 `task-058`)
+
+**비용 정정 뒤 결정(2026-12-20 Human 「권고대로」):** REV-105 RV-423에서 슬롯이 적은 64 KiB 구성의 예약 증가가 최대 약 40 MiB로 드러남(처음 보고한 20 MiB는 슬롯이 많은 구성만) → 128칸 하한 유지, 대신 창만 덮어쓰는 설정(S1b)을 추가.
 
 - **제품:** `logger/remote.rs` `default_limits`의 바이트 상한을 상수 `DEFAULT_SUBSCRIPTION_BYTES` = 8 MiB로, 칸 수·바이트 하한 128칸(아래 결정)(둘 다 `pub(crate)`, 공개 표면 변화 없음). legacy tap `remote()`와 `network_output`이 같은 파생을 쓴다(`logger/mod.rs:1321`). 네트워크 복사 ring 기본은 창을 따른다(`logger/mod.rs:1368`).
 - **시험(실패 먼저 — 상수를 4 MiB로 되돌리면 둘 다 실패 확인):** `tc_015_network.rs` `the_default_window_accepts_128_records_of_64_kib`(기본 한도·slot 합 8 MiB 이상 구성에 client 128칸 × 64 KiB 구독 → 예전 `InvalidInput`, 지금 64 KiB raw 기록 1건 수신·무손실), `tc_015_network_output.rs` `the_default_window_charges_128_records_up_to_8_mib`(raw 128 구성의 `required_bytes` 증가 = 정확히 (구독 4 + ring 1) × 4 MiB = 20 MiB).

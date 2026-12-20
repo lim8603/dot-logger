@@ -51,7 +51,7 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 
 ## S2 결과 (2026-12-20 09:35:32~09:36:13, tmpfs, SSD 쓰기 0)
 
-하네스 `dot-logger-throughput`(`task-058` `4564cce` release), 플래그 없이 기본값 — JSONL `conditions`: 수신 창 128칸, 서버 구독 16,452칸·8 MiB, 네트워크 복사 ring 8 MiB(「NetworkOutput default: one subscription window」). 10 s 창 단일 실행, h6 프로필, file-net은 `/dev/shm`(실행 뒤 비움·삭제). 원자료 `.cowork/05_verification/perf_runs/task058-s2-2026-12-20/`(JSON 4개, 로컬 경로 없음). 커널 `7.0.0-44-realtime`.
+하네스 `dot-logger-throughput`(`task-058` `4564cce` release), 플래그 없이 기본값 — JSON `conditions`: 수신 창 128칸, 서버 구독 16,452칸·8 MiB, 네트워크 복사 ring 8 MiB(「NetworkOutput default: one subscription window」). 10 s 창 단일 실행, h6 프로필, file-net은 `/dev/shm`(실행 뒤 비움·삭제). 원자료 `.cowork/05_verification/perf_runs/task058-s2-2026-12-20/`(JSON 4개, 로컬 경로 없음). 커널 `7.0.0-44-realtime`.
 
 | 실행 | 결과 | TASK-053 ②′(60 s, `--window-mib 8 --ack-window 128`) |
 |---|---|---|
@@ -60,7 +60,7 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 | file-net k=7 | 무손실(350,700건) | 무손실 |
 | file-net k=7.5 | 무손실(375,750건) | 손실(k=7.25·7.5) |
 
-**판정:** 기본 구성이 ②′와 같은 수준이다(net 경계 10.5/11 동일, file-net 7 무손실). file-net 7.5의 차이는 10 s 창이 60 s보다 관대한 데서 오는 경계 ±1단계 잡음으로 본다 — 정밀한 표는 TASK-053 S3 재측정에서 60 s로 낸다.
+**판정:** 기본 구성이 ②′와 같은 수준이다(net 경계 10.5/11 동일, file-net 7 무손실). file-net 7.5의 차이는 10 s 창이 60 s보다 관대하고 파일이 `/data/db`(SSD) 대신 tmpfs에 쓰인 데서 오는 경계 ±1단계 차이로 본다(REV-107 후속 의견) — 정밀한 표는 TASK-053 S3 재측정에서 60 s로 낸다.
 
 ## 범위 밖
 

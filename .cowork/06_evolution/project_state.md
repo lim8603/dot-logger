@@ -116,7 +116,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | [REV-105](../05_verification/reviews/REV-105_TASK058_S1_REVIEW.md) | TASK-058 S1 기본 수신 창 128칸(파생 구독 창), `3f1009f..87bc1199` | **Closed** | 최초 Conditional(P1 0·P2 2·P3 2), 1차 재확인 **Pass**(2026-12-20, 신규·잔여 0건, 리뷰 세션 `abfe6932`). RV-423~426 조치 확인(`14abea1`·`87bc1199`), 브랜치 CI·최종 수락 대기, 브랜치 CI `50558415710`(`3fe0f16`) 19/19로 위임 수락 |
 | [REV-106](../05_verification/reviews/REV-106_TASK058_S1B_REVIEW.md) | TASK-058 S1b `NetworkOutput::window` 창 덮어쓰기, `3fe0f16..cad8d854` | **Closed** | 최초 Conditional(P1 0·P2 0·P3 2), 1차 재확인 **Pass**(2026-12-20, 신규·잔여 0건, 리뷰 세션 `abfe6932`). RV-427~428 조치 확인(`8fe0059`·`cad8d854`), 브랜치 CI·최종 수락 대기, 브랜치 CI `50564859169`(`d03ac85`) 19/19로 위임 수락, EV-174 |
 | [REV-107](../05_verification/reviews/REV-107_TASK058_S2_REVIEW.md) | TASK-058 S2 기본 구성 확인 측정 기록·원자료, `4564cce..00826fb` | **Closed** | 최초 **Pass**(2026-12-20, P1 0·P2 0·P3 0, 후속 의견 2건, 리뷰 세션 `abfe6932`). 원자료 4개·조건·계수·위생·`/dev/shm` 정리 확인, 최종 수락 대기, 브랜치 CI `50564859169`(`d03ac85`) 19/19로 위임 수락, EV-174 |
-| [REV-108](../05_verification/reviews/REV-108_TASK053_S3_REVIEW.md) | TASK-053 S3 새 기본값 처리량 공개·H6 확정, `2e44940..fd149e3b` | **Open** | 최초 Conditional(2026-12-20, P1 0·P2 2·P3 2, 리뷰 세션 `abfe6932`). RV-430~433 조치 대기 |
+| [REV-108](../05_verification/reviews/REV-108_TASK053_S3_REVIEW.md) | TASK-053 S3 새 기본값 처리량 공개·H6 확정, `2e44940..fd149e3b` | **Open** | 최초 Conditional(2026-12-20, P1 0·P2 2·P3 2, 리뷰 세션 `abfe6932`). RV-430~433 조치 대기 → 4건 수용·조치(`264499f`), 1차 재확인 대기 |
 
 이전 회차별 대상·판정·처리 이력은 [리뷰 문서](../05_verification/reviews/)와 [상태 아카이브](state_archive.md)의 #014·#024·#029 이관을 따른다.
 

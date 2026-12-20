@@ -344,6 +344,7 @@ impl std::fmt::Debug for NetworkOutput {
         // The server configuration holds credentials; leave it out.
         f.debug_struct("NetworkOutput")
             .field("limits", &self.limits)
+            .field("window", &self.window)
             .field("ring", &self.ring)
             .field("copy_bytes_per_turn", &self.copy_bytes_per_turn)
             .field("enabled", &self.enabled)

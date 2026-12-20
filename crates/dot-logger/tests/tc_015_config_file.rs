@@ -587,11 +587,26 @@ mod network {
                 .required_bytes,
             plan(load(&narrowed).unwrap()).unwrap().required_bytes
         );
+        // Without `limits`, over the derived defaults (128 records, 8 KiB
+        // here): a smaller window reserves less.
+        let derived = |extra: &str| {
+            let text = net(extra);
+            let start = text.find("limits = ").unwrap();
+            let end = start + text[start..].find('\n').unwrap() + 1;
+            plan(load(&format!("{}{}", &text[..start], &text[end..])).unwrap())
+                .unwrap()
+                .required_bytes
+        };
+        assert!(derived("window = { records = 32, bytes = 2048 }\n") < derived(""));
         assert!(matches!(
             plan(load(&net("window = { records = 0, bytes = 2048 }\n")).unwrap()),
             Err(dot_logger::logger::StartError::InvalidBudget)
         ));
         assert_eq!(kind(&net("window = { records = 32 }\n")), Kind::MissingKey);
+        assert_eq!(
+            kind(&net("window = { records = 32, bytes = 2048, extra = 1 }\n")),
+            Kind::UnknownKey
+        );
         assert_eq!(kind(&net("window = 32\n")), Kind::Type);
     }
 

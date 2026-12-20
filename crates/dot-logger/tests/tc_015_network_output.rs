@@ -380,6 +380,12 @@ fn a_window_replaces_only_the_subscription_window() {
         required(net().window(16, MIB).ring(128, 8 * MIB)).unwrap(),
         required(net().limits(limits(16, MIB)).ring(128, 8 * MIB)).unwrap()
     );
+    // `Debug` shows the window (REV-106 RV-427); the server is left out.
+    let shown = format!("{:?}", net().window(16, MIB));
+    assert!(
+        shown.contains(&format!("window: Some((16, {MIB}))")),
+        "{shown}"
+    );
     for (records, bytes) in [(0, MIB), (16, RECORD - 1)] {
         assert!(
             matches!(

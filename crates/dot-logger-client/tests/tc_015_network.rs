@@ -710,8 +710,10 @@ fn receive_128_records_of_64_kib(raw_slots: usize) {
 }
 
 /// TASK-058 S1b: the server admits subscriptions within the window
-/// `NetworkOutput::window` sets — 16 records of 64 KiB here — and refuses a
-/// larger one as `InvalidInput`, although the default would admit 128.
+/// `NetworkOutput::window` sets — 16 records and 8 x 64 KiB here — and
+/// refuses one over either value as `InvalidInput`, although the default
+/// would admit 128 records and 8 MiB: 17 small records exceed only the
+/// record count, 16 records of 64 KiB only the bytes.
 #[test]
 fn a_smaller_window_is_what_the_server_admits() {
     const RECORD: usize = 64 * 1024;
@@ -722,18 +724,29 @@ fn a_smaller_window_is_what_the_server_admits() {
                 .drop_deadline(Duration::from_secs(3))
                 .writer_quota(WriterQuota::small(4, 256).with_raw(128, RECORD)),
         )
-        .network_output("n", NetworkOutput::new(server()).window(16, 16 * RECORD))
+        .network_output("n", NetworkOutput::new(server()).window(16, 8 * RECORD))
         .channel::<[u8]>("net")
         .writer("w")
         .start()
         .unwrap();
     let budget = client_budget();
-    assert!(matches!(
-        Subscriber::connect_mode(&logger, &budget, RECORD, 17, EpochMarkers::Off),
-        Err(ClientError::Remote(RemoteError::InvalidInput))
-    ));
-    let subscriber = Subscriber::connect_mode(&logger, &budget, RECORD, 16, EpochMarkers::Off)
-        .unwrap_or_else(|e| panic!("16 x 64 KiB fits the window: {e:?}"));
+    for (record_bytes, records, what) in [(1024, 17, "records"), (RECORD, 16, "bytes")] {
+        assert!(
+            matches!(
+                Subscriber::connect_mode(
+                    &logger,
+                    &budget,
+                    record_bytes,
+                    records,
+                    EpochMarkers::Off
+                ),
+                Err(ClientError::Remote(RemoteError::InvalidInput))
+            ),
+            "{records} x {record_bytes} B must exceed the window's {what}"
+        );
+    }
+    let subscriber = Subscriber::connect_mode(&logger, &budget, RECORD, 8, EpochMarkers::Off)
+        .unwrap_or_else(|e| panic!("8 x 64 KiB fits the window: {e:?}"));
     until(&logger, "joined", |n| n.recent.len() == 1);
     drop(subscriber);
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();

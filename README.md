@@ -328,12 +328,12 @@ limit is noise: one record can turn it.
    `CompletionCapacity`) before any network loss; which pool runs out has
    not been measured yet.
 2. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
-3. k = 7.75 of 5,000 × 256 B + 10 × 64 KiB per second. Repeated runs at
-   k = 8–10 lost 1–88 records each in about half of them, so this cell is a
-   lower bound rather than a sharp limit.
+3. k = 7.75 of 5,000 × 256 B + 10 × 64 KiB per second. Repeated 60 s runs
+   at k = 8–10 lost 1–88 records in 4 of 6 (both at k = 10), so this cell is
+   a lower bound rather than a sharp limit.
 
 Small records are bounded by the receive window, not CPU (the busiest
-thread, the server's, used at most 0.2 cores at 64 B–256 B): the default of
+thread of the logger, its server's, used at most 0.20 cores at 64 B–256 B): the default of
 128 records carried 2.0–2.1 times the records of
 64 at 64 B–4 KiB and 1.9 times for the h6 mix. The file side is not slowed
 by the network output: at 0.8 of the file-only limit (200,400 rec/s,
@@ -461,8 +461,8 @@ No feature is enabled by default.
   had no gaps. A connection that stops silently is not detected by a
   subscriber (no keepalive yet).
 - **Not yet done:** a production integration, long runs and fault injection
-  with the network output added in 0.2, and a published lossless throughput
-  for it.
+  with the network output added in 0.2 (its lossless throughput is published
+  above).
 - **Dependencies** are audited with RustSec. One indirect dependency, `paste`,
   is reported as unmaintained.
 

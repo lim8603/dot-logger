@@ -12,8 +12,8 @@
 2026-12-20 15:51:31 KST stage C-65536 end rc=0: nvme1n1 written 24 GB (46915192 sectors)
 2026-12-20 15:51:31 KST stage D-probe start: load 0.60 0.93 1.59, /data/db /dev/nvme1n1p1 avail  445G
 2026-12-20 15:52:31 KST stage D-probe end rc=0: nvme1n1 written 0 GB (40832 sectors)
-2026-12-20 15:52:31 KST S3 done: nvme1n1 written 163 GB in total; /data/db left: docker lost+found 
+2026-12-20 15:52:31 KST S3 done: nvme1n1 written 163 GB in total; /data/db left: docker lost+found
 2026-12-20 15:54:02 KST stage C-4096b start: load 0.64 0.75 1.41, cap 40000
 2026-12-20 16:03:08 KST stage C-4096b end rc=0: nvme1n1 written 49 GB (97316000 sectors)
 2026-12-20 16:03:08 KST stage E-h6net start: load 2.21 2.01 1.73
-2026-12-20 16:09:10 KST stage E-h6net end; /data/db left: docker lost+found 
+2026-12-20 16:09:10 KST stage E-h6net end; /data/db left: docker lost+found

@@ -6,6 +6,6 @@ estimated bytes written to /data/db (worst case, file modes, 300 MB/s cap): 198 
   file-net     4096 rate 1.953e+04    lossless
 
 mode       profile  highest lossless                             first lossy / why
-file-net      4096  19528 rec/s (80.0 MB/s)                      -  
+file-net      4096  19528 rec/s (80.0 MB/s)                      -
 
 log: .cowork/05_verification/perf_runs/task053-s3-2026-12-20/throughput-sweep-20261220T064124Z.jsonl

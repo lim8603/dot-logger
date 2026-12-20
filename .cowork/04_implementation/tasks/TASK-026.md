@@ -28,11 +28,14 @@
 - [ ] 착수 판: TASK-053 결과(처리량 공개)를 담은 최신판 — 0.2 alpha 다음 판을 낼지는 TASK-053 끝날 때 판단(MS-010).
 - [ ] Probe에 줄 것: TASK-053 처리량 수치와 로봇 크기 정하기 안내(ring·`message_bytes`·구독 한도, `Health::network` 감시, **수신 창은 작은 기록 위주에 큰 기록이 섞이면 128 이상** — 창 64는 h6 k=1에서도 가끔 Gap, TASK-053 「S1 결과」), 0.1 → 0.2 깨지는 변경 요약(CHANGELOG `[0.2.0-alpha.1]` Changed).
 - [ ] Probe 반입 요청 4건(2026-12-08, project_state 기능 논의 안건) 착수 전 분류: 반입을 막는 것 / 붙이며 함께 / 나중.
-- [ ] Probe에 착수 예정·판 알림: TASK-259 §2의 경로(Probe Forge가 브리핑 때 이 저장소 `project_state.md` TASK-026 칸을 읽음)로 전달 — 2026-12-19 결정을 main에 push하면 보인다. 이 PC에는 메인 PC Orca 연결(저장된 environment)이 없어 Pulse 세션(`a9b992b8`)에 직접 보내지 못함. TASK-053 끝날 때 착수 신호는 같은 칸 + 가능하면 메시지.
+- [ ] Probe에 착수 예정·판 알림: TASK-259 §2의 경로(Probe Forge가 브리핑 때 이 저장소 `project_state.md` TASK-026 칸을 읽음)로 전달 — 2026-12-19 결정을 main에 push하면 보인다. 이 PC에서 메인 PC 세션으로는 직접 보내지 못한다(메인 PC가 다른 컴퓨터의 메시지를 받는 bot을 열어 두지 않음 — `orca bot list`, 2026-12-20). 메인 PC → 이 PC는 된다: 2026-12-20 Pulse 좌석 `orca_session_id:657b94f3-c966-4e43-b8cf-5e690c81eb14`(옛 `a9b992b8`은 비활성)이 이 세션에 연락해 왔고, 그 메시지에 회신하는 방식으로 주고받는다. TASK-053 끝날 때 착수 신호는 같은 칸 + 가능하면 메시지.
 
 ## 진입 조건
 
 - TASK-001의 Gate 3 및 해당 ADR·상세 계약 승인, 위 의존 작업 완료.
+- **Probe 구성(2026-12-20 Pulse 답, 근거 Probe TASK-259 S0 §2·§5·§6):** 첫 적용은 로봇 서버 한 프로세스에 로거 하나, **파일 출력(MCAP 링)만**, 네트워크 출력·원격 gRPC는 끔(구독자 0). 기록은 모두 작은 기록 — control/tick 128 B·50 건/s, safety/tick 64 B·100 건/s, robot/power 64 B·1 건/s, 사건 64~256 B 드묾, robot/log(tracing WARN 이상) 가변 — 로봇 한 대 약 150 건/s·약 20 KB/s. writer는 RT 스레드마다(Safety·Control, 나중에 DeviceIo·Bus) + 일반 스레드, RT는 `try_log`만. sync 250 ms 권고. 시뮬레이터는 가상 로봇마다 로거 하나(대수 미정). 큰 기록 계획 없음. 네트워크 출력 내용은 「화면 연동」 때 정함. 메모리 예산은 ADR-078 메모리 잠금에 `required_bytes`를 넣음 — 네트워크를 켤 때 `NetworkOutput::window`로 창을 정한다고 함.
+- **판(2026-12-20 Pulse 질문 → 답):** v0.1.1 고정이 아니라 착수 때 최신판(2026-12-19 Human). v0.2.0-alpha.1에는 TASK-057·058이 없다. TASK-053 끝날 때 새 태그 여부(Human)와 고정할 태그·커밋을 이 칸과 Pulse 메시지로 알린다 — 그 전까지 v0.1.1로 고정하지 말라고 권함.
+- **RT PC 사용:** Pulse 쪽 예약 창·재부팅 계획 없음(2026-12-20). 다음은 Probe TASK-259 S5(TASK-026 시작 뒤, 창을 미리 맞춤). dot-logger 측정 시작·끝에 Pulse에 한 줄씩 알리고, 쓰기량은 장치별 `/sys/block/<장치>/stat` 차이로 적는다(Probe 장비 관리 규칙).
 - 실장비가 필요한 판정은 TASK-022의 승인 프로필과 유효 환경을 사용한다. 대역 검증과 구분한다.
 
 ## 변경 대상과 첫 검증

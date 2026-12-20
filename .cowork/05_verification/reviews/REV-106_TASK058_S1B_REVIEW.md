@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-20 / Antigravity (독립 리뷰 전용 세션 `abfe6932`, `orca_session_id:abfe6932-9c4d-46bb-9999-dc759c530188`) |
 | 대상 | [요청서](REV-106_REQUEST.md), 브랜치 `task-058`의 `3fe0f16..1da9572` (`6b71a1f`·`1da9572`), [TASK-058](../../04_implementation/tasks/TASK-058.md) S1b, 제품 [output.rs](../../../crates/dot-logger/src/logger/output.rs)·[mod.rs](../../../crates/dot-logger/src/logger/mod.rs)·[config_file.rs](../../../crates/dot-logger/src/logger/config_file.rs), 시험 [tc_015_network_output.rs](../../../crates/dot-logger/tests/tc_015_network_output.rs)·[tc_015_config_file.rs](../../../crates/dot-logger/tests/tc_015_config_file.rs)·[tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs), 공개 표면 [logger.txt](../../../tests/api-surface/logger.txt), 문서(API §25.2·옵션 파일 키 표·CHANGELOG·README·client README) |
-| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 2건) |
-| 상태 | **Open** (2026-12-20) — RV-427~428 조치 및 재확인 대기 |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 2건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved** (2026-12-20) — RV-427~428 조치 확인(1차 재확인 Pass, `8fe0059`·`cad8d854`), 브랜치 CI·최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -45,8 +45,8 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-427 | P3 | [output.rs](../../../crates/dot-logger/src/logger/output.rs#L342-L352), [config.rs](../../../crates/dot-logger/src/logger/config.rs#L101-L125) | `fmt::Debug for NetworkOutput`이 비밀 없는 모든 설정 필드(`limits`, `ring`, `copy_bytes_per_turn`, `enabled`, `loss_file`)를 출력하면서 새 필드 `window`를 누락해 `NetworkOutput` 및 `LoggerConfig`의 `Debug` 출력에서 `window` 설정이 보이지 않음 | `output.rs:346`의 `limits`와 `ring` 사이에 `.field("window", &self.window)`를 추가한다 | 수용(`8fe0059`) | 조치 — 재확인 대기 |
-| RV-428 | P3 | [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L716-L739) | `a_smaller_window_is_what_the_server_admits`가 `.window(16, 16 * RECORD)`에 `17 × RECORD`만 거절 검증해 칸 수(`17 > 16`)와 바이트(`17 × RECORD > 16 × RECORD`)를 동시에 넘므로, 구현이 `subscription_bytes` 덮어쓰기를 빠뜨려도 시험이 그대로 통과함 | 칸 수 한도는 지키면서 바이트 한도만 초과하는 거절을 독립 검증한다(예: `.window(32, 16 * RECORD)`에서 `17 × RECORD`는 바이트 초과로 `InvalidInput`·`16 × RECORD`는 허용, 또는 작은 레코드로 `records > 16` 칸 수 거절을 별도 확인) | 수용(`8fe0059`) | 조치 — 재확인 대기 |
+| RV-427 | P3 | [output.rs](../../../crates/dot-logger/src/logger/output.rs#L342-L352), [config.rs](../../../crates/dot-logger/src/logger/config.rs#L101-L125) | `fmt::Debug for NetworkOutput`이 비밀 없는 모든 설정 필드(`limits`, `ring`, `copy_bytes_per_turn`, `enabled`, `loss_file`)를 출력하면서 새 필드 `window`를 누락해 `NetworkOutput` 및 `LoggerConfig`의 `Debug` 출력에서 `window` 설정이 보이지 않음 | `output.rs:346`의 `limits`와 `ring` 사이에 `.field("window", &self.window)`를 추가한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-428 | P3 | [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L716-L739) | `a_smaller_window_is_what_the_server_admits`가 `.window(16, 16 * RECORD)`에 `17 × RECORD`만 거절 검증해 칸 수(`17 > 16`)와 바이트(`17 × RECORD > 16 × RECORD`)를 동시에 넘므로, 구현이 `subscription_bytes` 덮어쓰기를 빠뜨려도 시험이 그대로 통과함 | 칸 수 한도는 지키면서 바이트 한도만 초과하는 거절을 독립 검증한다(예: `.window(32, 16 * RECORD)`에서 `17 × RECORD`는 바이트 초과로 `InvalidInput`·`16 × RECORD`는 허용, 또는 작은 레코드로 `records > 16` 칸 수 거절을 별도 확인) | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-427 — `fmt::Debug for NetworkOutput`의 `window` 필드 누락
 
@@ -89,6 +89,27 @@ f.debug_struct("NetworkOutput")
   - `RUSTDOCFLAGS="-D warnings" cargo +1.96.0 doc --workspace --all-features --no-deps --locked` → 통과.
   - `python3 scripts/check-integration-surface.py` → `facade named items: 53 (limit 60)`, `NFR-008 integration guard: Pass`.
   - `cargo +1.96.0 test -p dot-logger --all-features --locked --test tc_015_network_output --test tc_015_config_file --test tc_015_config` → 75/75 Pass (15 + 30 + 30).
+  - `cargo +1.96.0 test -p dot-logger-client --all-features --locked --test tc_015_network` → 16/16 Pass.
+- **미실행 검증:**
+  - `cargo test --workspace --all-features` 전체 실행, Rust 1.85.0(MSRV) 빌드·회귀, `/data/db` 실행, Windows·macOS 컴파일/브랜치 CI.
+
+## 5. 1차 재확인 (2026-12-20, `1614fbe..cad8d854`)
+
+- **판정:** **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건.
+- **검토 대상:** 조치 커밋 `8fe0059`, 처리담당 답변 커밋 `cad8d854` (브랜치 `task-058`).
+
+| ID | 조치 확인 | 판정 |
+|---|---|---|
+| RV-427 | [output.rs](../../../crates/dot-logger/src/logger/output.rs#L347) `fmt::Debug for NetworkOutput`에 `.field("window", &self.window)` 추가 및 [tc_015_network_output.rs](../../../crates/dot-logger/tests/tc_015_network_output.rs#L383-L388) `Debug` 출력 단언 추가 확인. | Resolved |
+| RV-428 | [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L727-L750) `.window(16, 8 * RECORD)`로 변경해 ① `(1024, 17)`(칸 수만 초과) ② `(RECORD, 16)`(바이트만 초과) 각각 `InvalidInput` 분리 검증 및 `(RECORD, 8)` 허용 확인. | Resolved |
+| 후속 의견 | [tc_015_config_file.rs](../../../crates/dot-logger/tests/tc_015_config_file.rs#L590-L610) `limits` 없는 파생 기본 위 `window` 예약 감소 및 알 수 없는 키 `Kind::UnknownKey` 검증 반영 확인. | 확인(Pass) |
+
+- **1차 재확인 독립 실행(Linux Rust 1.96.0, `--locked`):**
+  - `git diff --check 3fe0f16..task-058` → 경고 0 통과.
+  - `cargo +1.96.0 fmt --check` → 통과.
+  - `cargo +1.96.0 clippy --workspace --all-targets --all-features --locked -- -D warnings` → 경고 0 통과.
+  - `RUSTDOCFLAGS="-D warnings" cargo +1.96.0 doc --workspace --all-features --no-deps --locked` → 통과.
+  - `cargo +1.96.0 test -p dot-logger --all-features --locked --test tc_015_config --test tc_015_config_file --test tc_015_network_output` → 75/75 Pass (30 + 30 + 15).
   - `cargo +1.96.0 test -p dot-logger-client --all-features --locked --test tc_015_network` → 16/16 Pass.
 - **미실행 검증:**
   - `cargo test --workspace --all-features` 전체 실행, Rust 1.85.0(MSRV) 빌드·회귀, `/data/db` 실행, Windows·macOS 컴파일/브랜치 CI.

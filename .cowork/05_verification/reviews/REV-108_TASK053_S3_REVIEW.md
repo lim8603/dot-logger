@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-20 / Antigravity (독립 리뷰 전용 세션 `abfe6932`, `orca_session_id:abfe6932-9c4d-46bb-9999-dc759c530188`) |
 | 대상 | [요청서](REV-108_REQUEST.md), 브랜치 `task-053-s3`의 `2e44940..fd149e3b` (`897db396`·`d4d0f680`·`41ac9fa9`·`fd149e3b`), [README.md](../../../README.md) 「Network output throughput」, [CHANGELOG.md](../../../CHANGELOG.md) `[Unreleased]`, [TASK-053](../../04_implementation/tasks/TASK-053.md) 「S3 결과」, [TASK-058](../../04_implementation/tasks/TASK-058.md) S2 정정, [TASK-026](../../04_implementation/tasks/TASK-026.md), [EV-175](../verification_evidence.md#ev-175), 원자료 `.cowork/05_verification/perf_runs/task053-s3-2026-12-20/` (20개 파일) |
-| 종합 판정 | 최초 **Conditional** (P1 0건, P2 2건, P3 2건) |
-| 상태 | **Open** (2026-12-20) — RV-430~433 조치 대기 |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 2건, P3 2건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved** (2026-12-20) — RV-430~433 조치 확인(1차 재확인 Pass, `264499f`·`0e1770ad`), 브랜치 CI·최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -44,10 +44,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-430 | P2 | [README.md:309-348](../../../README.md#L309-L348), [#L463-L465](../../../README.md#L463-L465) | `README.md:309`에 `## Network output throughput`을 새로 공개했는데, 같은 파일 `463-465`줄 `Not yet done`에 `"and a published lossless throughput for it"`이 그대로 남아 문서 내부에서 정면 모순됨 | `README.md:463-465`에서 `"and a published lossless throughput for it"`을 제거해 상단 처리량 공개 절과 일치시킨다 | 수용(`264499f`) | 조치 — 재확인 대기 |
-| RV-431 | P2 | [README.md:331-333](../../../README.md#L331-L333), [TASK-053.md:83, 107](../../04_implementation/tasks/TASK-053.md#L83), [TASK-058.md:63](../../04_implementation/tasks/TASK-058.md#L63), [EV-175](../verification_evidence.md#ev-175) | `h6` `k = 8–10` 반복에서 실제 손실은 **Stage E 4/6 (66.7%), Stage A `k=8` 포함 5/7 (71.4%)**이고 `k = 10`은 **2/2 전부 손실**인데 4개 문서 모두 `"in about half of them"` / `"절반(쯤) 손실"`로 축소 서술함 | 4개 문서의 손실 빈도를 실제 수치(`5 of 7 runs` / `4 of 6 repeats`, 또는 `k = 8–9`는 3/5·`k = 10`은 2/2)로 정확히 수정한다 | 수용(`264499f`) | 조치 — 재확인 대기 |
-| RV-432 | P3 | [TASK-053.md:122](../../04_implementation/tasks/TASK-053.md#L122), [EV-175](../verification_evidence.md#ev-175), [device-writes.txt](../perf_runs/task053-s3-2026-12-20/device-writes.txt) | `/dev/nvme1n1` 쓰기량 기록이 bash 정수 버림 단계값(`124 + 5 + 8 + 24 + 0.02 + 49 = 210.02 GB`, `C 37`)과 합계(`212 GB`)가 2 GB 어긋나고, `device-writes.txt` 실제 합계(`415,991,528 × 512 / 1e9 = 212.99 GB ≈ 213.0 GB`)와도 차이남 | S2 기록처럼 소수 첫째 자리(`B 124.9, C-256 5.5, C-4096 8.7, C-65536 24.0 [C 38.2], D 0.02, C-4096b 49.8 — 합계 213.0 GB`)로 통일한다 | 수용(`264499f`) | 조치 — 재확인 대기 |
-| RV-433 | P3 | [progress.txt:15, 19](../perf_runs/task053-s3-2026-12-20/progress.txt#L15), [stage-C-4096.txt:9](../perf_runs/task053-s3-2026-12-20/stage-C-4096.txt#L9), [TASK-053.md:12](../../04_implementation/tasks/TASK-053.md#L12) | `git diff --check 2e44940..task-053-s3`가 trailing whitespace 3건으로 실패하고(REV-104 RV-422 동일 유형), `TASK-053.md:12` `마지막 갱신일`이 `2026-12-19`로 남아 있음 | trailing whitespace 3건을 정리해 `git diff --check`를 통과시키고, `TASK-053.md:12` 갱신일을 `2026-12-20`으로 맞춘다 | 수용(`264499f`) | 조치 — 재확인 대기 |
+| RV-430 | P2 | [README.md:309-348](../../../README.md#L309-L348), [#L463-L465](../../../README.md#L463-L465) | `README.md:309`에 `## Network output throughput`을 새로 공개했는데, 같은 파일 `463-465`줄 `Not yet done`에 `"and a published lossless throughput for it"`이 그대로 남아 문서 내부에서 정면 모순됨 | `README.md:463-465`에서 `"and a published lossless throughput for it"`을 제거해 상단 처리량 공개 절과 일치시킨다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-431 | P2 | [README.md:331-333](../../../README.md#L331-L333), [TASK-053.md:83, 107](../../04_implementation/tasks/TASK-053.md#L83), [TASK-058.md:63](../../04_implementation/tasks/TASK-058.md#L63), [EV-175](../verification_evidence.md#ev-175) | `h6` `k = 8–10` 반복에서 실제 손실은 **Stage E 4/6 (66.7%), Stage A `k=8` 포함 5/7 (71.4%)**이고 `k = 10`은 **2/2 전부 손실**인데 4개 문서 모두 `"in about half of them"` / `"절반(쯤) 손실"`로 축소 서술함 | 4개 문서의 손실 빈도를 실제 수치(`5 of 7 runs` / `4 of 6 repeats`, 또는 `k = 8–9`는 3/5·`k = 10`은 2/2)로 정확히 수정한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-432 | P3 | [TASK-053.md:122](../../04_implementation/tasks/TASK-053.md#L122), [EV-175](../verification_evidence.md#ev-175), [device-writes.txt](../perf_runs/task053-s3-2026-12-20/device-writes.txt) | `/dev/nvme1n1` 쓰기량 기록이 bash 정수 버림 단계값(`124 + 5 + 8 + 24 + 0.02 + 49 = 210.02 GB`, `C 37`)과 합계(`212 GB`)가 2 GB 어긋나고, `device-writes.txt` 실제 합계(`415,991,528 × 512 / 1e9 = 212.99 GB ≈ 213.0 GB`)와도 차이남 | S2 기록처럼 소수 첫째 자리(`B 124.9, C-256 5.5, C-4096 8.7, C-65536 24.0 [C 38.2], D 0.02, C-4096b 49.8 — 합계 213.0 GB`)로 통일한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-433 | P3 | [progress.txt:15, 19](../perf_runs/task053-s3-2026-12-20/progress.txt#L15), [stage-C-4096.txt:9](../perf_runs/task053-s3-2026-12-20/stage-C-4096.txt#L9), [TASK-053.md:12](../../04_implementation/tasks/TASK-053.md#L12) | `git diff --check 2e44940..task-053-s3`가 trailing whitespace 3건으로 실패하고(REV-104 RV-422 동일 유형), `TASK-053.md:12` `마지막 갱신일`이 `2026-12-19`로 남아 있음 | trailing whitespace 3건을 정리해 `git diff --check`를 통과시키고, `TASK-053.md:12` 갱신일을 `2026-12-20`으로 맞춘다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-430 — `README.md` 처리량 공개와 `Not yet done` 문구의 내부 모순
 
@@ -105,3 +105,23 @@
   - 하네스·드라이버 코드 정적 대조([load.rs:49, 76](../../../tests/throughput/src/load.rs#L49), [run.rs:258, 312, 622](../../../tests/throughput/src/run.rs#L622), [throughput-sweep.py:147-154](../../../scripts/throughput-sweep.py#L147-L154)), `LC_ALL=C lscpu`·`findmnt -no SOURCE,FSTYPE /data/db`·`ls -la /data/db` 확인.
 - **미실행 검증:**
   - `dot-logger-throughput` 하네스 재실행(tmpfs 3 s 포함), `/data/db` 쓰기 및 60 s 처리량 재측정, Rust 빌드·시험·CI(코드 변경 없음).
+
+## 5. 1차 재확인 (2026-12-20, `d6e61c3..0e1770ad`)
+
+- **판정:** **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건.
+- **검토 대상:** 조치 커밋 `264499f0`, 처리담당 답변 커밋 `0e1770ad` (브랜치 `task-053-s3`, 제품 코드·시험·스크립트·CI 변경 0).
+
+| ID | 조치 확인 | 판정 |
+|---|---|---|
+| RV-430 | [README.md:463-465](../../../README.md#L463-L465) `Not yet done`에서 미공개 문구를 제거하고 `(its lossless throughput is published above)`로 상단 절과 일치시킴. | Resolved |
+| RV-431 | [README.md:331-333](../../../README.md#L331-L333)(`4 of 6 (both at k = 10)`), [TASK-053.md:83](../../04_implementation/tasks/TASK-053.md#L83)(`6회 중 4회 손실(k=10은 2/2)`), [TASK-058.md:63](../../04_implementation/tasks/TASK-058.md#L63), [EV-175](../verification_evidence.md#ev-175) 4곳 모두 원자료 빈도와 정확히 일치시킴. | Resolved |
+| RV-432 | [TASK-053.md:107, 117, 123](../../04_implementation/tasks/TASK-053.md#L123) 및 [EV-175](../verification_evidence.md#ev-175)의 `/dev/nvme1n1` 쓰기량을 `device-writes.txt` 소수 첫째 자리(`B 124.9, C-256 5.5, C-4096 8.7, C-65536 24.0 [C 38.2], D 0.02, C-4096b 49.8 — 합계 213.0 GB`, 진행 기록 정수 버림 병기)로 통일. | Resolved |
+| RV-433 | [progress.txt:15, 19](../perf_runs/task053-s3-2026-12-20/progress.txt#L15)·[stage-C-4096.txt:9](../perf_runs/task053-s3-2026-12-20/stage-C-4096.txt#L9) 줄 끝 공백 제거(데이터 변화 0, `git diff --check 2e44940..task-053-s3` 경고 0 통과) 및 [TASK-053.md:12](../../04_implementation/tasks/TASK-053.md#L12) 갱신일 `2026-12-20` 반영. | Resolved |
+| 후속 의견 | 3건 모두 반영 확인([README.md:336](../../../README.md#L336) `thread of the logger`·`0.20 cores`, [TASK-053.md:101](../../04_implementation/tasks/TASK-053.md#L101) `256 B는 slot 합 4 MiB`, [TASK-053.md:107](../../04_implementation/tasks/TASK-053.md#L107) 0.8P 40% 수신과 파일 격리 경계 문장). | 확인(Pass) |
+
+- **1차 재확인 독립 실행:**
+  - `git log --oneline d6e61c3..task-053-s3` → `264499f0`, `0e1770ad` 2건 확인.
+  - `git diff --check 2e44940..task-053-s3` → 경고 0 통과.
+  - `git diff d6e61c3..264499f` 및 수정 대상 파일(`README.md`, `TASK-053.md`, `TASK-058.md`, `verification_evidence.md`, `progress.txt`, `stage-C-4096.txt`) 전수 직접 대조 완료.
+- **미실행 검증:**
+  - 하네스 재실행, `/data/db` 쓰기·60 s 재측정, Rust 빌드·시험·CI(코드 변경 없음).

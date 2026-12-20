@@ -112,7 +112,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | [REV-102](../05_verification/reviews/REV-102_TASK057_TAP_LOSS_REVIEW.md) | TASK-057 legacy tap 손실을 세고 드러내기, `origin/main..168a251` | **Closed** | 최초 Conditional(P2 3·P3 1), 1차 재확인 **Pass**(2026-12-19, 신규·잔여 0건). RV-407~410 조치 확인(`2025a9e`·`7352570`), 브랜치 CI `50452978161`(`666f17a`) 19/19 |
 | [REV-103](../05_verification/reviews/REV-103_TASK053_S0_S1_REVIEW.md) | TASK-053 S0 상태 그림·S1 측정 하네스, `5c84dc4..3315e44` | **Closed** | 최초 Conditional(P1 1·P2 4·P3 2), 1차 재확인 **Pass**(2026-12-19, 신규·잔여 0건). RV-411~417·후속 의견 4건 조치 확인(`429879d`·`c3c4892`·`2c92173`), 브랜치 CI `50479143935`(`17e8f9b`) 19/19로 위임 수락 |
 | [REV-104](../05_verification/reviews/REV-104_TASK053_S2_REVIEW.md) | TASK-053 S2 측정 실행·하네스 `--window-mib`·`RunDir` 정리, `0ac1672..901d49e` | **Closed** | 최초 Conditional(P1 0·P2 4·P3 1), 1차 재확인 **Pass**(2026-12-20, 신규·잔여 0건, 리뷰 세션 `abfe6932`). RV-418~422 조치 확인(`c06124e`·`901d49e`), 브랜치 CI `50546171058`(`b8820b5`) 19/19, EV-173 |
-| [REV-105](../05_verification/reviews/REV-105_TASK058_S1_REVIEW.md) | TASK-058 S1 기본 수신 창 128칸(파생 구독 창), `3f1009f..62c9311` | **Open** | 최초 **Conditional**(P1 0·P2 2·P3 2, RV-423~426, 2026-12-20, 리뷰 세션 `abfe6932`). 조치·재확인 대기 |
+| [REV-105](../05_verification/reviews/REV-105_TASK058_S1_REVIEW.md) | TASK-058 S1 기본 수신 창 128칸(파생 구독 창), `3f1009f..62c9311` | **Open** | 최초 **Conditional**(P1 0·P2 2·P3 2, RV-423~426, 2026-12-20, 리뷰 세션 `abfe6932`). 4건 모두 수용·조치(`14abea1`) → 1차 재확인 대기 |
 
 이전 회차별 대상·판정·처리 이력은 [리뷰 문서](../05_verification/reviews/)와 [상태 아카이브](state_archive.md)의 #014·#024·#029 이관을 따른다.
 

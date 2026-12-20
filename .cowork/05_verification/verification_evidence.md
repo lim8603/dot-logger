@@ -2971,5 +2971,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **비용(실측):** 옛 파생 대비 `required_bytes` — 64 KiB raw 1개 network_output +40.2 MiB·tap +32.2 MiB, raw 64개 +20.2·+16.2 MiB, 4 KiB +3.0·+2.5 MiB(CHANGELOG). `window`로 줄일 수 있다.
 - **확인 측정(S2):** 플래그 없이 기본값(128칸·8 MiB·ring 8 MiB), 10 s·tmpfs — h6 net k=10.5 무손실/11 손실(계수 일치), file-net k=7·7.5 무손실. TASK-053 ②′와 같은 수준. 원자료 `perf_runs/task058-s2-2026-12-20/`.
 - **리뷰:** [REV-105](reviews/REV-105_TASK058_S1_REVIEW.md) Conditional(P2 2·P3 2) → `14abea1` → Pass, [REV-106](reviews/REV-106_TASK058_S1B_REVIEW.md) Conditional(P3 2) → `8fe0059` → Pass, [REV-107](reviews/REV-107_TASK058_S2_REVIEW.md) 최초 Pass.
-- **CI:** 브랜치 CI `50558415710`(`3fe0f16`, S1) **19/19**(09:17~10:24 KST), `50564859169`(`d03ac85`, S1b·S2 포함) **19/19**(10:26~11:32 KST).
+- **CI:** 브랜치 CI `50558415710`(`3fe0f16`, S1) **19/19**(09:17~10:24 KST), `50564859169`(`d03ac85`, S1b·S2 포함) **19/19**(10:26~11:32 KST). main 반영(`3f1009f..2e44940`, fast-forward, Human 「반영」 — 세션 관리자 전달) 뒤 main CI `50573046380`(`2e44940`) **19/19**(11:58~13:04 KST).
 - **남은 것:** 60 s 정밀 처리량 표는 TASK-053 S3. 1 MiB 같은 큰 기록은 8 MiB 상한 때문에 128칸이 아니라 `min(128, 8 MiB / record_bytes)`칸(README에 적음).

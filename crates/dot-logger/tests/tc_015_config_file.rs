@@ -573,6 +573,28 @@ mod network {
         plan(load(&net("ring = { records = 64, bytes = 4096 }\ncopy_bytes_per_turn = \"1 MiB\"\nanonymous_loopback_read = false\n")).unwrap()).unwrap();
     }
 
+    /// TASK-058 S1b: `window = { records, bytes }` is `NetworkOutput::window`:
+    /// it replaces the subscription window of the limits in use.
+    #[test]
+    fn the_window_key_replaces_the_subscription_window() {
+        let narrowed = net("").replace(
+            "subscription_records = 64, subscription_bytes = 4096",
+            "subscription_records = 32, subscription_bytes = 2048",
+        );
+        assert_eq!(
+            plan(load(&net("window = { records = 32, bytes = 2048 }\n")).unwrap())
+                .unwrap()
+                .required_bytes,
+            plan(load(&narrowed).unwrap()).unwrap().required_bytes
+        );
+        assert!(matches!(
+            plan(load(&net("window = { records = 0, bytes = 2048 }\n")).unwrap()),
+            Err(dot_logger::logger::StartError::InvalidBudget)
+        ));
+        assert_eq!(kind(&net("window = { records = 32 }\n")), Kind::MissingKey);
+        assert_eq!(kind(&net("window = 32\n")), Kind::Type);
+    }
+
     /// TASK-052 S1 (API §25.4): `enabled` sets the initial transmit switch,
     /// like `NetworkOutput::enabled`; it must be a bool.
     #[test]

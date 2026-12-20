@@ -771,7 +771,7 @@ fn read_names(value: &Value<'_>) -> Result<Vec<String>> {
 
 const FILE_KEYS: [&str; 4] = ["name", "kind", "directory", "retention"];
 #[cfg(feature = "remote")]
-const NETWORK_KEYS: [&str; 12] = [
+const NETWORK_KEYS: [&str; 13] = [
     "name",
     "kind",
     "bind",
@@ -780,6 +780,7 @@ const NETWORK_KEYS: [&str; 12] = [
     "tls_key_path",
     "tokens",
     "limits",
+    "window",
     "ring",
     "copy_bytes_per_turn",
     "loss_file",
@@ -928,6 +929,8 @@ mod network {
         tls: Option<(Reference, Reference)>,
         tokens: Vec<(Reference, Permission)>,
         limits: Option<RemoteLimits>,
+        /// `NetworkOutput::window` (TASK-058 S1b).
+        window: Option<(usize, usize)>,
         ring: Option<(usize, usize)>,
         copy_bytes_per_turn: Option<usize>,
         loss_file: Option<(PathBuf, u64)>,
@@ -1012,6 +1015,17 @@ mod network {
                 })
                 .transpose()
                 .map(Option::unwrap_or_default);
+            let window = fields
+                .get("window")
+                .map(|value| {
+                    let window =
+                        Fields::read(table(value)?, at(value), &["records", "bytes"], false)?;
+                    window.done(both(
+                        window.need("records").and_then(count),
+                        window.need("bytes").and_then(size_usize),
+                    ))
+                })
+                .transpose();
             let ring = fields
                 .get("ring")
                 .map(|value| {
@@ -1043,7 +1057,13 @@ mod network {
                 address,
                 (
                     anonymous_loopback_read,
-                    (tls, (tokens, (limits, (ring, (copy_bytes_per_turn, (loss_file, enabled)))))),
+                    (
+                        tls,
+                        (
+                            tokens,
+                            (limits, (window, (ring, (copy_bytes_per_turn, (loss_file, enabled))))),
+                        ),
+                    ),
                 ),
             ) = all!(
                 address,
@@ -1051,6 +1071,7 @@ mod network {
                 tls,
                 tokens,
                 fields.get("limits").map(read_limits).transpose(),
+                window,
                 ring,
                 fields
                     .get("copy_bytes_per_turn")
@@ -1065,6 +1086,7 @@ mod network {
                 tls,
                 tokens,
                 limits,
+                window,
                 ring,
                 copy_bytes_per_turn,
                 loss_file,
@@ -1128,6 +1150,9 @@ mod network {
             let mut output = NetworkOutput::new(server).enabled(self.enabled);
             if let Some(limits) = self.limits {
                 output = output.limits(limits);
+            }
+            if let Some((records, bytes)) = self.window {
+                output = output.window(records, bytes);
             }
             if let Some((records, bytes)) = self.ring {
                 output = output.ring(records, bytes);

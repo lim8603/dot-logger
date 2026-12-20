@@ -25,7 +25,7 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S1 | 기본값 변경 | 서버 기본 파생 상한 4 → 8 MiB(빌더 `default_limits`, legacy tap `remote()`도 같은 파생인지 확인), client 쪽 기본·예제·viewer가 64칸을 쓰는 곳을 128로(제품 기본이 없는 곳은 안내·예제), 메모리 예산 영향(`plan().required_bytes` 증가분)을 시험으로 고정. 실패 시험 먼저. rustdoc·API §18.11·보장표·CHANGELOG `[Unreleased]`·README 안내. 하네스 `tests/throughput`의 `WINDOW_BYTES` 등 4 MiB 가정 정리 | Done(REV-105 1차 재확인 Pass `7347408`, 브랜치 CI 대기) |
-| S1b | 창만 덮어쓰는 설정 | (2026-12-20 Human 「권고대로」 — 기본 128칸·8 MiB 유지, 창 두 값만 덮어쓰는 설정 추가) 파생 기본 한도의 나머지는 그대로 두고 구독 창(칸 수·바이트)만 바꾸는 코드 API와 옵션 파일 키. legacy tap 적용 여부·이름·공개 표면 검사는 설계에서 정한다. 실패 시험 먼저, 리뷰 | Planned |
+| S1b | 창만 덮어쓰는 설정 | (2026-12-20 Human 「권고대로」 — 기본 128칸·8 MiB 유지, 창 두 값만 덮어쓰는 설정 추가) 파생 기본 한도의 나머지는 그대로 두고 구독 창(칸 수·바이트)만 바꾸는 코드 API와 옵션 파일 키. legacy tap 적용 여부·이름·공개 표면 검사는 설계에서 정한다. 실패 시험 먼저, 리뷰 | In Progress(구현·로컬 검증) |
 | S2 | 확인 측정 | tmpfs·짧은 실행으로 기본 구성(플래그 없이)이 창 128 결과(TASK-053 ②′)와 같은 수준인지 확인 — 시간·쓰기량 먼저 알림 | Planned |
 
 ## S1 결과 (2026-12-20, 브랜치 `task-058`)
@@ -40,6 +40,14 @@ TASK-053 S2(2026-12-19): 수신 창 64칸에서 h6 무손실 상한은 net k=4·
 - **예약 증가(실측, REV-105 RV-423):** 옛 파생 대비 `required_bytes` 증가 — 64 KiB 기록 raw 1개 network_output +40.2 MiB·tap +32.2 MiB, raw 16개 +35.4·+28.4, raw 64개 +20.2·+16.2, 4 KiB 기록 raw 1개 +3.0·+2.5 MiB(임시 시험으로 측정, 저장소에 남기지 않음). CHANGELOG에 적음.
 - **ADR:** 만들지 않음 — 0.2 alpha 기본값이고 `RemoteLimits`로 되돌릴 수 있어 승격 기준(장기·되돌리기 어려움)에 못 미침. 근거는 API §18.11·CHANGELOG.
 - **발견 → 결정(2026-12-20 Human 「권고대로 넓혀서 진행해」):** 기본 파생은 칸 수도 「모든 slot 수 합」이라, slot이 적은 구성(예: 64 KiB raw만 64개 → 68칸·4 MiB)은 바이트 상한만 올려서는 client 128칸 요청이 거절됐다. 파생을 `subscription_records` = max(slot 수 합, 128), `subscription_bytes` = min(max(slot 바이트 합, 128 × record_bytes), 8 MiB)로 넓혔다(`DEFAULT_RECEIVE_RECORDS` = 128). 시험: client 시험이 raw 128·64 두 구성을 돌고(64는 예전 `InvalidInput`), 예약 시험이 64 구성의 기본 파생 = 128칸·8 MiB 직접 지정과 같은 예약임을 확인 — 하한 상수를 1로 되돌리면 둘 다 실패. 하네스 64 KiB 기본도 128칸.
+
+## S1b 결과 (2026-12-20)
+
+- **API:** `NetworkOutput::window(records, bytes)` — 쓰고 있는 한도(파생 기본 또는 `limits`, 호출 순서 무관)의 `subscription_records`·`subscription_bytes`만 바꾼다(`logger/mod.rs` 한도 결정 직후, 예약 계산 전). 복사 ring 기본은 창을 따르고, `ring`을 주면 그 값. `records ≥ 1`·`bytes ≥ record_bytes`가 아니면 `StartError::InvalidBudget`(형제 메서드 `ring`과 같은 오류). 옵션 파일 network 출력 키 `window = { records, bytes }`.
+- **결정(AI, 묻지 않고 — 비용):** ① 이름·모양은 `ring(records, bytes)`를 따름. ② legacy tap(`remote()`)에는 넣지 않음 — tap은 network_output으로 옮겨 가는 경로이고 `remote_with`가 있음. 틀리면: tap 사용처가 9필드를 써야 함(메서드 하나 추가로 되돌림). ③ `limits`와 함께 주면 `window`가 이김(호출 순서 무관). 틀리면: 두 출처 충돌을 거절로 바꾸는 작은 변경.
+- **시험(실패 먼저 — 메서드 없음으로 컴파일 실패, 이어 덮어쓰기를 끄면 셋 다 실패 확인):** `tc_015_network_output.rs` `a_window_replaces_only_the_subscription_window`(파생·명시 한도 위, 양쪽 호출 순서, `ring` 유지, 잘못된 값 2종), `tc_015_network.rs` `a_smaller_window_is_what_the_server_admits`(창 16 × 64 KiB: 17칸 `InvalidInput`, 16칸 구독), `tc_015_config_file.rs` `the_window_key_replaces_the_subscription_window`(같은 예약·0칸 `InvalidBudget`·키 누락·타입).
+- **공개 표면:** `tests/api-surface/logger.txt`에 `fn window` 한 줄(검토 뒤 `--bless`), facade 이름 53개 그대로(상한 60).
+- **문서:** API §25.2 S1 행·옵션 파일 키 표, CHANGELOG Added·Changed, README·client README.
 
 ## 범위 밖
 

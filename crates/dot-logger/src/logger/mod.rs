@@ -1316,12 +1316,21 @@ impl LoggerBuilder {
         let remote = match listener {
             None => None,
             Some(limits) => {
-                let limits = match limits {
+                let mut limits = match limits {
                     Some(limits) => (*limits).clone(),
                     None => remote::default_limits(
                         &budget::resolve(&budget, &quotas).ok_or(StartError::InvalidBudget)?,
                     ),
                 };
+                // `NetworkOutput::window` replaces only the subscription
+                // window; the ring default below follows it (TASK-058 S1b).
+                if let Some((records, bytes)) = network.and_then(|n| n.window) {
+                    if records == 0 || bytes < limits.record_bytes {
+                        return Err(StartError::InvalidBudget);
+                    }
+                    limits.subscription_records = records;
+                    limits.subscription_bytes = bytes;
+                }
                 let mut reserve = limits.reservation().map_err(StartError::Remote)?;
                 // The network output's hub also keeps the accounting ledger
                 // and the switch markers' places (MS-013 §5.10).

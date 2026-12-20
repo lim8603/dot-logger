@@ -285,6 +285,7 @@ struct logger::NetworkOutput
   field .. (private)
   fn new(server: crate::adapters::remote::ServerConfig) -> Self
   fn limits(self, limits: crate::adapters::remote::RemoteLimits) -> Self
+  fn window(self, records: usize, bytes: usize) -> Self
   fn ring(self, records: usize, bytes: usize) -> Self
   fn copy_bytes_per_turn(self, bytes: usize) -> Self
   fn enabled(self, on: bool) -> Self

@@ -1481,7 +1481,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 단계 | 항목 | 계약 |
 |---|---|---|
 | S1 | `LoggerBuilder::network_output(self, name: &str, output: NetworkOutput) -> Self` | 네트워크 출력 1개 선언(H4). core에는 `RoutingConfig.observer`(ID 0)와 route별 `observe`로 내려간다(§25.1). 그 서버가 관리 요청(GetStatus, 레벨·샘플링 ApplyConfig)도 맡는다 |
-| S1 | `NetworkOutput` | 필드 비공개 builder. `new(server: ServerConfig)`, `limits(RemoteLimits)`(생략하면 지금 `remote()`의 결정적 규칙), `ring(records: usize, bytes: usize)`(생략하면 구독 하나의 창 = `subscription_records`·`subscription_bytes`), `copy_bytes_per_turn(bytes)`(생략하면 `bytes_per_turn`), `enabled(bool)`(시작 스위치, 기본 `true`. 실행 중 스위치는 단계 4), `loss_file(path, max_bytes)`(S5). ACK 옵션 없음(H1) |
+| S1 | `NetworkOutput` | 필드 비공개 builder. `new(server: ServerConfig)`, `limits(RemoteLimits)`(생략하면 지금 `remote()`의 결정적 규칙), `window(records: usize, bytes: usize)`(2026-12-20 TASK-058 S1b — 쓰고 있는 한도(파생 기본 또는 `limits`, 호출 순서 무관)의 `subscription_records`·`subscription_bytes`만 바꾼다. `records ≥ 1`·`bytes ≥ record_bytes`가 아니면 `InvalidBudget`. legacy tap에는 없음 — `remote_with`), `ring(records: usize, bytes: usize)`(생략하면 구독 하나의 창 = `subscription_records`·`subscription_bytes`), `copy_bytes_per_turn(bytes)`(생략하면 `bytes_per_turn`), `enabled(bool)`(시작 스위치, 기본 `true`. 실행 중 스위치는 단계 4), `loss_file(path, max_bytes)`(S5). ACK 옵션 없음(H1) |
 | S1 | `LoggerBuilder::file_output_named(self, name: &str, directory, retention) -> Self` | 이름 있는 파일 출력. `file_output`(이름 없음)과 섞어 쓸 수 있고, 둘 다 파일 index(선언 순서)를 받는다 |
 | S1 | `ChannelOptions::outputs_named(self, names: &[&str]) -> Self` | 모든 종류 출력을 이름으로 고른다. 같은 채널에 `outputs(&[usize])`와 함께 쓰면, 또는 비거나·중복·모르는 이름이면 `StartError::InvalidOutputs` |
 | S1 | `Missing::FileOutput` → `Missing::Output` | 어떤 종류의 출력도 없음(§5.1 경우표 ①) |
@@ -1699,6 +1699,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | | `tls_cert_path`·`tls_key_path` | 경로 | 둘 다 주거나 둘 다 생략. 하나만이면 `MissingKey` | `ServerConfig.tls` |
 | | `tokens` | `[{ env = 문자열 } 또는 { path = 경로 }, permission = "read"\|"manage"]`, 각 항목에 `env`·`path` 정확히 하나 | 선택, 최대 16개(넘으면 `InvalidValue`) | `ServerConfig.tokens` |
 | | `limits` | `RemoteLimits` 9개 필드(`connections`·`subscriptions`·`commands`·`message_bytes`·`record_bytes`·`subscription_records`·`subscription_bytes`·`max_age`·`request_timeout`) | 표를 주면 9개 모두 필수, 생략하면 지금 규칙으로 유도 | `NetworkOutput::limits` |
+| | `window` | `{ records = 정수, bytes = 크기 }` 둘 다 필수 | 선택(TASK-058 S1b) | `NetworkOutput::window(records, bytes)` |
 | | `ring` | `{ records = 정수, bytes = 크기 }` 둘 다 필수 | 선택 | `ring(records, bytes)` |
 | | `copy_bytes_per_turn` | 크기 | 선택 | 같은 이름 |
 | | `loss_file` | `{ path = 경로, max_bytes = 크기 }` 둘 다 필수 | 선택 | `loss_file(path, max_bytes)` |

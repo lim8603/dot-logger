@@ -250,6 +250,7 @@ impl Outputs {
 pub struct NetworkOutput {
     pub(crate) server: crate::adapters::remote::ServerConfig,
     pub(crate) limits: Option<crate::adapters::remote::RemoteLimits>,
+    pub(crate) window: Option<(usize, usize)>,
     pub(crate) ring: Option<(usize, usize)>,
     pub(crate) copy_bytes_per_turn: Option<usize>,
     pub(crate) enabled: bool,
@@ -265,6 +266,7 @@ impl NetworkOutput {
         Self {
             server,
             limits: None,
+            window: None,
             ring: None,
             copy_bytes_per_turn: None,
             enabled: true,
@@ -276,6 +278,19 @@ impl NetworkOutput {
     /// the writer quotas (API §18.11).
     pub fn limits(mut self, limits: crate::adapters::remote::RemoteLimits) -> Self {
         self.limits = Some(limits);
+        self
+    }
+    /// Subscription window: each subscription may hold at most `records`
+    /// records and `bytes` payload bytes not yet acknowledged
+    /// (`subscription_records`, `subscription_bytes`). Replaces only these
+    /// two values of the limits in use — the derived defaults or
+    /// [`limits`](Self::limits), in either call order — and the copy ring
+    /// follows unless [`ring`](Self::ring) is set. Use it to trade throughput
+    /// for memory: the derived default admits 128 records of up to 64 KiB
+    /// (8 MiB) per subscription. `records` ≥ 1 and `bytes` ≥ the record
+    /// limit (`record_bytes`), or [`StartError::InvalidBudget`].
+    pub fn window(mut self, records: usize, bytes: usize) -> Self {
+        self.window = Some((records, bytes));
         self
     }
     /// Size of the copy ring between the dispatcher and the network thread:

@@ -68,8 +68,8 @@ and the TLS name from `DOT_LOGGER_TLS_DOMAIN`.
   default limits admits 128 records when `record_bytes` is at most 64 KiB,
   and `min(128, 8 MiB / record_bytes)` (at least one) for larger records, e.g.
   8 of 1 MiB; more when its writer slots hold more. Ask that many; a larger
-  request is refused as `InvalidInput`. For a larger window, give the server
-  explicit `RemoteLimits`.
+  request is refused as `InvalidInput`. The server sets another window with
+  `NetworkOutput::window` (or explicit `RemoteLimits`).
 - `flush(&cancel)` sends the queue and waits for every acknowledgement RPC.
   `Ok` means the server confirmed every record handed off so far.
 - `acknowledged()` is the number of handed-off records the server has

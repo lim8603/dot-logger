@@ -20,12 +20,18 @@ version.
   is largest: about 40 MiB for a network output and 32 MiB for the `remote()`
   tap with one 64 KiB slot, about 20 MiB and 16 MiB with 64 of them; with
   4 KiB records about 3 MiB. A budget that no longer fits fails `start()` with
-  `StartError::Budget`; give `NetworkOutput::limits` or `remote_with` explicit
-  `RemoteLimits` to keep a smaller window. Small-record throughput is bounded by the
+  `StartError::Budget`; set a smaller window with `NetworkOutput::window`
+  (below), or give `remote_with` explicit `RemoteLimits` for the `remote()` tap. Small-record throughput is bounded by the
   subscriber's receive window (measured on loopback with the h6 mix, network
   only: 128 records carried 2.6× the records of 64).
 
 ### Added
+
+- `NetworkOutput::window(records, bytes)` and the options-file key
+  `window = { records, bytes }` of a network output: replace only the
+  subscription window (`subscription_records`, `subscription_bytes`) of the
+  derived or explicit limits, to trade throughput for memory without writing
+  every `RemoteLimits` field. The copy ring follows unless `ring` is set.
 
 - `FacadeReport::tap` and `Health::tap` (feature `remote`): a logger with the
   `remote()` tap now counts every copy the tap loses, summed over its

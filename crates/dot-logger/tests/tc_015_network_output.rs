@@ -325,6 +325,72 @@ fn the_default_window_charges_128_records_up_to_8_mib() {
     assert_eq!(required(64, None), required(64, Some(limits(128, 8 * MIB))));
 }
 
+/// TASK-058 S1b: `NetworkOutput::window(records, bytes)` replaces only the
+/// subscription window (`subscription_records`, `subscription_bytes`) of the
+/// limits in use — the derived defaults or explicit `limits`, whatever the
+/// call order — and the copy ring follows it unless `ring` is set. `records`
+/// ≥ 1 and `bytes` ≥ the record limit, or `StartError::InvalidBudget`.
+#[test]
+fn a_window_replaces_only_the_subscription_window() {
+    const RECORD: usize = 64 * 1024;
+    let required = |network: NetworkOutput| {
+        Logger::builder()
+            .budget(
+                Budget::new()
+                    .memory_bytes(512 * MIB)
+                    .drop_deadline(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(4, 256).with_raw(1, RECORD)),
+            )
+            .network_output("n", network)
+            .channel::<Pose>("pose")
+            .writer("w")
+            .plan()
+            .map(|p| p.required_bytes)
+    };
+    // The derived limits of this quota, with another window.
+    let limits = |records: usize, bytes: usize| RemoteLimits {
+        connections: 4,
+        subscriptions: 4,
+        commands: 4,
+        message_bytes: 32 * 1024,
+        record_bytes: RECORD,
+        subscription_records: records,
+        subscription_bytes: bytes,
+        max_age: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(5),
+    };
+    let net = || NetworkOutput::new(server());
+    let small = required(net().window(16, MIB)).unwrap();
+    assert_eq!(small, required(net().limits(limits(16, MIB))).unwrap());
+    assert!(
+        small < required(net()).unwrap(),
+        "a smaller window costs less"
+    );
+    // Over explicit limits, in either order.
+    assert_eq!(
+        small,
+        required(net().limits(limits(128, 8 * MIB)).window(16, MIB)).unwrap()
+    );
+    assert_eq!(
+        small,
+        required(net().window(16, MIB).limits(limits(128, 8 * MIB))).unwrap()
+    );
+    // An explicit ring is kept.
+    assert_eq!(
+        required(net().window(16, MIB).ring(128, 8 * MIB)).unwrap(),
+        required(net().limits(limits(16, MIB)).ring(128, 8 * MIB)).unwrap()
+    );
+    for (records, bytes) in [(0, MIB), (16, RECORD - 1)] {
+        assert!(
+            matches!(
+                required(net().window(records, bytes)),
+                Err(StartError::InvalidBudget)
+            ),
+            "window({records}, {bytes})"
+        );
+    }
+}
+
 /// Network-only budget: `drop_deadline` is still needed, `sync_every` is
 /// not.
 fn network_only_budget() -> Budget {

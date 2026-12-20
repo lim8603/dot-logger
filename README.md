@@ -314,7 +314,8 @@ address from `logger.remote_addr()`. Remote hosts need HTTPS and a token.
 Without explicit `RemoteLimits`, each subscription may hold 128
 unacknowledged records of up to 64 KiB (8 MiB); larger records get as many as
 fit 8 MiB (8 of 1 MiB, at least one). For throughput, subscribe with that
-receive window (see the [client README](crates/dot-logger-client/README.md)).
+receive window (see the [client README](crates/dot-logger-client/README.md)); to
+spend less memory, set a smaller one with `NetworkOutput::window(records, bytes)`.
 
 The viewer turns that server into a Foxglove WebSocket and an operations
 dashboard. With the demo host:

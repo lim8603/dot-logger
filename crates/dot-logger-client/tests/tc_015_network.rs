@@ -709,6 +709,36 @@ fn receive_128_records_of_64_kib(raw_slots: usize) {
     assert!(report.is_lossless(), "{raw_slots} raw slots: {report:?}");
 }
 
+/// TASK-058 S1b: the server admits subscriptions within the window
+/// `NetworkOutput::window` sets — 16 records of 64 KiB here — and refuses a
+/// larger one as `InvalidInput`, although the default would admit 128.
+#[test]
+fn a_smaller_window_is_what_the_server_admits() {
+    const RECORD: usize = 64 * 1024;
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(256 * MIB)
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(4, 256).with_raw(128, RECORD)),
+        )
+        .network_output("n", NetworkOutput::new(server()).window(16, 16 * RECORD))
+        .channel::<[u8]>("net")
+        .writer("w")
+        .start()
+        .unwrap();
+    let budget = client_budget();
+    assert!(matches!(
+        Subscriber::connect_mode(&logger, &budget, RECORD, 17, EpochMarkers::Off),
+        Err(ClientError::Remote(RemoteError::InvalidInput))
+    ));
+    let subscriber = Subscriber::connect_mode(&logger, &budget, RECORD, 16, EpochMarkers::Off)
+        .unwrap_or_else(|e| panic!("16 x 64 KiB fits the window: {e:?}"));
+    until(&logger, "joined", |n| n.recent.len() == 1);
+    drop(subscriber);
+    let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
 fn network_only() -> Logger {
     Logger::builder()
         .budget(

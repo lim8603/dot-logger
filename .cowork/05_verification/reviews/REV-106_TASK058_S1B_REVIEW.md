@@ -45,8 +45,8 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-427 | P3 | [output.rs](../../../crates/dot-logger/src/logger/output.rs#L342-L352), [config.rs](../../../crates/dot-logger/src/logger/config.rs#L101-L125) | `fmt::Debug for NetworkOutput`이 비밀 없는 모든 설정 필드(`limits`, `ring`, `copy_bytes_per_turn`, `enabled`, `loss_file`)를 출력하면서 새 필드 `window`를 누락해 `NetworkOutput` 및 `LoggerConfig`의 `Debug` 출력에서 `window` 설정이 보이지 않음 | `output.rs:346`의 `limits`와 `ring` 사이에 `.field("window", &self.window)`를 추가한다 | — | Open |
-| RV-428 | P3 | [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L716-L739) | `a_smaller_window_is_what_the_server_admits`가 `.window(16, 16 * RECORD)`에 `17 × RECORD`만 거절 검증해 칸 수(`17 > 16`)와 바이트(`17 × RECORD > 16 × RECORD`)를 동시에 넘므로, 구현이 `subscription_bytes` 덮어쓰기를 빠뜨려도 시험이 그대로 통과함 | 칸 수 한도는 지키면서 바이트 한도만 초과하는 거절을 독립 검증한다(예: `.window(32, 16 * RECORD)`에서 `17 × RECORD`는 바이트 초과로 `InvalidInput`·`16 × RECORD`는 허용, 또는 작은 레코드로 `records > 16` 칸 수 거절을 별도 확인) | — | Open |
+| RV-427 | P3 | [output.rs](../../../crates/dot-logger/src/logger/output.rs#L342-L352), [config.rs](../../../crates/dot-logger/src/logger/config.rs#L101-L125) | `fmt::Debug for NetworkOutput`이 비밀 없는 모든 설정 필드(`limits`, `ring`, `copy_bytes_per_turn`, `enabled`, `loss_file`)를 출력하면서 새 필드 `window`를 누락해 `NetworkOutput` 및 `LoggerConfig`의 `Debug` 출력에서 `window` 설정이 보이지 않음 | `output.rs:346`의 `limits`와 `ring` 사이에 `.field("window", &self.window)`를 추가한다 | 수용(`8fe0059`) | 조치 — 재확인 대기 |
+| RV-428 | P3 | [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs#L716-L739) | `a_smaller_window_is_what_the_server_admits`가 `.window(16, 16 * RECORD)`에 `17 × RECORD`만 거절 검증해 칸 수(`17 > 16`)와 바이트(`17 × RECORD > 16 × RECORD`)를 동시에 넘므로, 구현이 `subscription_bytes` 덮어쓰기를 빠뜨려도 시험이 그대로 통과함 | 칸 수 한도는 지키면서 바이트 한도만 초과하는 거절을 독립 검증한다(예: `.window(32, 16 * RECORD)`에서 `17 × RECORD`는 바이트 초과로 `InvalidInput`·`16 × RECORD`는 허용, 또는 작은 레코드로 `records > 16` 칸 수 거절을 별도 확인) | 수용(`8fe0059`) | 조치 — 재확인 대기 |
 
 ### RV-427 — `fmt::Debug for NetworkOutput`의 `window` 필드 누락
 
@@ -62,7 +62,7 @@ f.debug_struct("NetworkOutput")
 ```
 `LoggerConfig`의 `Debug`([config.rs:101-125](../../../crates/dot-logger/src/logger/config.rs#L101-L125))도 이 구현에 위임하므로, `window`를 설정한 `NetworkOutput`·`LoggerConfig`를 진단 출력할 때 `window`가 아예 표시되지 않는다. `.field("window", &self.window)`를 `limits`와 `ring` 사이에 추가한다.
 
-**[처리담당]** (미기입)
+**[처리담당]** 수용(`8fe0059`). `NetworkOutput`의 `Debug`에 `window`를 넣었다(`LoggerConfig` `Debug`도 이를 통해 보인다). `a_window_replaces_only_the_subscription_window`에 `Debug` 출력 단언을 넣었고, 수정 전 그 단언이 실패하는 것을 확인했다(`NetworkOutput { limits: None, ring: None, .. }`).
 
 ### RV-428 — `tc_015_network.rs` `a_smaller_window_is_what_the_server_admits`의 바이트 한도 독립 검증 누락
 
@@ -70,13 +70,15 @@ f.debug_struct("NetworkOutput")
 
 칸 수와 바이트 한도를 분리해 검증한다 — 예컨대 `.window(16, 16 * RECORD)`에서 `records` 거절(`17 × 256 B`, 바이트는 `4,352 B ≤ 1 MiB`이지만 `17 > 16`)과 별도 바이트 거절(예: `.window(32, 16 * RECORD)`에서 `17 × RECORD`는 `17 ≤ 32`이지만 `17 × 64 KiB > 16 × 64 KiB`로 `InvalidInput`, `16 × RECORD`는 허용)을 함께 두면 두 필드 덮어쓰기가 모두 독립적으로 고정된다.
 
-**[처리담당]** (미기입)
+**[처리담당]** 수용(`8fe0059`). 시험을 `window(16, 8 × 64 KiB)`로 바꿔 ① 17칸 × 1 KiB(칸 수만 넘음) ② 16칸 × 64 KiB(바이트만 넘음)를 따로 거절 단언하고 8칸 × 64 KiB 구독을 확인한다. 돌연변이: `subscription_bytes` 덮어쓰기 줄을 빼면 ②가, `subscription_records` 줄을 빼면 ①이 실패(각각 확인).
 
 ### 후속 의견 (Pass를 막지 않음)
 
 - **AI 설계 결정 3건(요청서 §1):** 형제 메서드 `ring(records, bytes)`와 맞춘 모양, legacy tap 미적용(`remote_with` 존재 및 `network_output`과 배타), `limits`와 병용 시 호출 순서 무관 `window` 우선 및 `StartError::InvalidBudget` 통일 — 모두 일관되고 합리적이다.
 - **옵션 파일 시험([tc_015_config_file.rs](../../../crates/dot-logger/tests/tc_015_config_file.rs)):** `limits` 없이 기본 파생 위 `window` 단독 지정과 `window = { records = 32, bytes = 2048, extra = 1 }` (`Kind::UnknownKey`) 1줄씩 보태면 TOML 경로 커버리지가 더 촘촘해진다.
 - **실행 시험 확장(요청서 §2.4):** `window` + 명시적 `ring` 조합 및 `EpochMarkers::Required` 구독 실행은 현재 예약(`tc_015_network_output.rs`)·정적 코드 경로(`logger/mod.rs:1336-1377`)로 확인되었으며, 필요 시 실행 시험을 보강할 수 있다.
+
+**[처리담당] 후속 의견:** 옵션 파일 시험에 `limits` 없이 파생 기본 위 `window`(더 작은 예약)와 모르는 키(`UnknownKey`)를 넣었다. `window` + `ring`·marker 구독 실행 시험은 이번에 넣지 않았다 — 예약 시험과 코드 경로(덮어쓰기가 ring 기본·marker 예약보다 앞)로 덮인다고 본다. 검사(개발 세션): fmt, Clippy 3종, `cargo doc --workspace --all-features --no-deps`(`-D warnings`), 공개 표면 Pass, 워크스페이스 두 Rust 각 1074 Pass·5 ignored.
 
 ### 독립 실행 및 검증 경계
 

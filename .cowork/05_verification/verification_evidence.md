@@ -2991,3 +2991,10 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **선행 삭제(2026-12-21 21:5x KST, Human 「응 지우고, 하나로 정리하자」):** `gh release delete v0.2.0-alpha.1 --cleanup-tag` → 원격 태그 목록에 alpha 0, 릴리즈 목록 `v0.1.1`·`v0.1.0`만. 삭제 전 dot-probe 저장소 3개 원격 기본 브랜치에 dot-logger 태그 의존 없음, 릴리즈 첨부 0.
 - **검사(21:59~22:04 KST, 두 Rust 각각):** fmt, Clippy 워크스페이스 `--all-targets --all-features --locked -D warnings` 0, Clippy `-p dot-logger --all-targets --locked`(기본 feature) 0, 워크스페이스 `--all-features --locked` 시험 **1074 Pass**·0 실패·5 ignored(1.96.0·1.85.0 같음, EV-174와 같은 수), 외부 소비자(TC-001) Pass, rustdoc(1.96.0) Pass.
 - **미확인:** Windows·macOS·feature 행렬·Miri·OS 간 교환(main CI 전), 태그 소비자 빌드(S4).
+
+### EV-177 — TASK-060 S0: 처리량 상한 원인 계측
+
+- **대상:** 브랜치 `feature/task-060-s0-cause`(`8dabf91e..99cc81fa`). `profiling` feature 안 계측(슬롯 단계 보유, 거절 풀 분류, 파일 묶음, client ACK 순환), 하네스 플래그(`--idle-wait-us`·`--batch-wait-ms`·`--raw-slots`·`--raw-queue`·`--client-threads`).
+- **검사(1.96.0):** fmt, Clippy 워크스페이스 all-features·`-p dot-logger` 기본 0, 워크스페이스 all-features 시험 1084 Pass·0 실패·5 ignored(새 시험 10).
+- **실험:** 20 s × 44회(net, tmpfs file-net), SSD 쓰기 0, 원자료 `perf_runs/task060-s0-2026-12-21/`. 결과는 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S0 결과」.
+- **미확인:** 1.85.0, 60 s 한계 이분 탐색, SSD file-net 슬롯 보유, 4 KiB 잔여 Gap 원인, 다른 OS(CI 전).

@@ -66,6 +66,12 @@ pub struct Config {
     pub slope_tolerance: f64,
     pub slope_sigma: f64,
     pub markers: bool,
+    /// `Budget::idle_wait` in microseconds (None: the product default, 1 ms).
+    pub idle_wait_us: Option<u64>,
+    /// `Budget::batching` wait of a file target in milliseconds (None: default).
+    pub batch_wait_ms: Option<u64>,
+    /// Raw slots of the 64 KiB writer.
+    pub raw_slots: usize,
 }
 
 pub const USAGE: &str = "\
@@ -84,6 +90,9 @@ usage: dot-logger-throughput --mode file|file-net|net|tap [flags]
   --worker-cpus a,b,c         Budget::worker_cpus (Optional)
   --slope-tolerance <r/s>     queue slope allowed above 0 (default 0)
   --slope-sigma <n>           a queue grows when slope > tolerance + n x stderr; 0 = strict rule (default 3)
+  --idle-wait-us <n>          Budget::idle_wait in microseconds (default: product default, 1000)
+  --batch-wait-ms <n>         Budget::batching wait of the file target in ms (default: product default, 10)
+  --raw-slots <n>             raw slots of the raw writer (default 64)
   --markers on|off            ask for End event and epoch markers where offered (default on)
 prints one JSON line; exit 0 when the run completed (lossless or not), 2 when it could not run";
 
@@ -106,6 +115,9 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
         slope_tolerance: 0.0,
         slope_sigma: 3.0,
         markers: true,
+        idle_wait_us: None,
+        batch_wait_ms: None,
+        raw_slots: 64,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -163,6 +175,9 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
                     other => return Err(format!("--markers is on or off, not {other:?}")),
                 }
             }
+            "--idle-wait-us" => cfg.idle_wait_us = Some(integer(&value("--idle-wait-us")?)?),
+            "--batch-wait-ms" => cfg.batch_wait_ms = Some(integer(&value("--batch-wait-ms")?)?),
+            "--raw-slots" => cfg.raw_slots = integer(&value("--raw-slots")?)? as usize,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown flag {other:?}\n{USAGE}")),
         }
@@ -170,6 +185,9 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
     cfg.mode = mode.ok_or_else(|| format!("--mode is required\n{USAGE}"))?;
     if cfg.seconds == 0 || cfg.k <= 0.0 || cfg.rate <= 0.0 || cfg.ring_mib < 16 {
         return Err("--seconds, --k, --rate must be > 0 and --ring-mib >= 16".into());
+    }
+    if cfg.raw_slots == 0 || cfg.batch_wait_ms.is_some() && !cfg.mode.has_file() {
+        return Err("--raw-slots must be > 0 and --batch-wait-ms needs a file output".into());
     }
     if cfg.ack_window == Some(0) || cfg.slope_sigma < 0.0 || cfg.slope_tolerance < 0.0 {
         return Err("--ack-window must be > 0 and --slope-sigma, --slope-tolerance >= 0".into());
@@ -216,6 +234,27 @@ mod tests {
         assert!(p(&["--mode", "net"]).is_ok());
         let cfg = p(&["--mode", "file", "--dir", "/dev/shm"]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.subscribers, 0);
+    }
+
+    #[test]
+    fn budget_knobs_parse_and_keep_their_defaults() {
+        let cfg = p(&["--mode", "net"]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            (cfg.idle_wait_us, cfg.batch_wait_ms, cfg.raw_slots),
+            (None, None, 64)
+        );
+        let cfg = p(&[
+            "--mode",
+            "net",
+            "--idle-wait-us",
+            "100",
+            "--raw-slots",
+            "256",
+        ])
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((cfg.idle_wait_us, cfg.raw_slots), (Some(100), 256));
+        assert!(p(&["--mode", "net", "--batch-wait-ms", "1"]).is_err());
+        assert!(p(&["--mode", "net", "--raw-slots", "0"]).is_err());
     }
 
     #[test]

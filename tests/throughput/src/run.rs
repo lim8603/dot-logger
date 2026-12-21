@@ -21,8 +21,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const MEMORY: usize = 512 << 20;
+/// Raw slots of the raw writer: 64, or `--raw-slots` (one run per process).
+static RAW_SLOTS: AtomicUsize = AtomicUsize::new(64);
 const SMALL_SLOTS: usize = 16_384;
-const RAW_SLOTS: usize = 64;
 const SYNC_EVERY: Duration = Duration::from_millis(100);
 const START_DELAY: Duration = Duration::from_millis(300);
 /// Largest subscription window the default limits allow (8 MiB since
@@ -34,7 +35,7 @@ const RECEIVE_RECORDS: usize = 128;
 /// The writer quota of one class (the builder and `limits` share it).
 fn quota(class: &Class) -> WriterQuota {
     if class.raw {
-        WriterQuota::small(4, 256).with_raw(RAW_SLOTS, class.bytes)
+        WriterQuota::small(4, 256).with_raw(RAW_SLOTS.load(Ordering::Relaxed), class.bytes)
     } else {
         WriterQuota::small(SMALL_SLOTS, class.bytes)
     }
@@ -87,6 +88,7 @@ pub fn main(args: &[String]) -> ExitCode {
         Ok(cfg) => cfg,
         Err(error) => return fail(&error),
     };
+    RAW_SLOTS.store(cfg.raw_slots, Ordering::Relaxed);
     match measure(&cfg) {
         Ok(result) => {
             println!("{result}");
@@ -165,6 +167,12 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         .drop_deadline(Duration::from_secs(3));
     if cfg.mode.has_file() {
         budget = budget.sync_every(SYNC_EVERY).io_threads(1);
+    }
+    if let Some(us) = cfg.idle_wait_us {
+        budget = budget.idle_wait(Duration::from_micros(us));
+    }
+    if let Some(ms) = cfg.batch_wait_ms {
+        budget = budget.batching(256, Duration::from_millis(ms));
     }
     if !cfg.worker_cpus.is_empty() {
         budget = budget.worker_cpus(&cfg.worker_cpus, Requirement::Optional);
@@ -542,7 +550,9 @@ fn measure(cfg: &Config) -> Result<Value, String> {
             "memory_mib": MEMORY >> 20,
             "required_bytes": required_bytes,
             "small_slots": SMALL_SLOTS,
-            "raw_slots": RAW_SLOTS,
+            "raw_slots": cfg.raw_slots,
+            "idle_wait_us": cfg.idle_wait_us,
+            "batch_wait_ms": cfg.batch_wait_ms,
             "sync_every_ms": cfg.mode.has_file().then(|| SYNC_EVERY.as_millis() as u64),
             "io_threads": cfg.mode.has_file().then_some(1),
             "ring_mib": cfg.mode.has_file().then_some(cfg.ring_mib),
@@ -781,16 +791,7 @@ fn profiling_json() -> Value {
     let oc = timing(Section::ObserveCopy);
     let sections: Vec<Value> = Section::ALL
         .iter()
-        .map(|s| {
-            let t = timing(*s);
-            json!({
-                "section": format!("{s:?}"),
-                "count": t.count,
-                "total_ns": t.total_ns,
-                "max_ns": t.max_ns,
-                "mean_ns": t.total_ns.checked_div(t.count),
-            })
-        })
+        .map(|s| crate::client::section_json(*s))
         .collect();
     let counters: serde_json::Map<String, Value> = Counter::ALL
         .iter()

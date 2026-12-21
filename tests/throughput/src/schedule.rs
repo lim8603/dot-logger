@@ -138,6 +138,9 @@ mod tests {
             slope_tolerance: 0.0,
             slope_sigma: 3.0,
             markers: true,
+            idle_wait_us: None,
+            batch_wait_ms: None,
+            raw_slots: 64,
         }
     }
 

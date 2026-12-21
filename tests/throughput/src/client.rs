@@ -301,10 +301,6 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
         };
         Ok::<_, String>((end, flush, markers))
     })?;
-    let section = |s: Section| {
-        let t = dot_logger::profiling::timing(s);
-        serde_json::json!({"count": t.count, "total_ns": t.total_ns, "max_ns": t.max_ns})
-    };
     let result = serde_json::json!({
         "result": true,
         "id": id,
@@ -328,8 +324,11 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
         "last_rx_unix_ns": tally.last_rx_unix_ns,
         "end_unix_ns": unix_ns(),
         "profiling": {
-            "ClientFrame": section(Section::ClientFrame),
-            "ClientHandoff": section(Section::ClientHandoff),
+            "sections": Section::ALL
+                .iter()
+                .filter(|s| format!("{s:?}").starts_with("Client"))
+                .map(|s| section_json(*s))
+                .collect::<Vec<_>>(),
             "client_frames": dot_logger::profiling::count(Counter::ClientFrames),
             "client_ack_requests": dot_logger::profiling::count(Counter::ClientAckRequests),
             "client_acks": dot_logger::profiling::count(Counter::ClientAcks),
@@ -337,6 +336,22 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
     });
     println!("{result}");
     Ok(())
+}
+
+/// One profiling section as JSON: count, total, mean, quantile upper bounds
+/// (power-of-two buckets, so at most 2x above the true value) and the maximum.
+pub fn section_json(s: Section) -> serde_json::Value {
+    let t = dot_logger::profiling::timing(s);
+    serde_json::json!({
+        "section": format!("{s:?}"),
+        "count": t.count,
+        "total_ns": t.total_ns,
+        "mean_ns": t.total_ns.checked_div(t.count),
+        "p50_ns": t.quantile_ns(0.5),
+        "p90_ns": t.quantile_ns(0.9),
+        "p99_ns": t.quantile_ns(0.99),
+        "max_ns": t.max_ns,
+    })
 }
 
 /// The parent's handle on one subscriber process.

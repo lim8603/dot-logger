@@ -8,7 +8,7 @@ Lichtblick and the `mcap` tools read directly. Every queue, pool, file and
 reservation has a declared limit, and every record that does not make it is
 counted rather than silently lost.
 
-> **Status:** pre-release (0.2 alpha). The API may still change. Linux is the
+> **Status:** pre-release (0.2). The API may still change. Linux is the
 > measured platform, and CI passes on Linux, Windows and macOS; see
 > [Verification](#verification). Licensed under MIT or
 > Apache-2.0; see [License](#license).
@@ -53,7 +53,7 @@ use it as a git dependency pinned to a release tag (see
 
 ```toml
 [dependencies]
-dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0-alpha.1" }
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0" }
 ```
 
 dot-logger's dependencies are version ranges, so Cargo picks their newest
@@ -430,7 +430,7 @@ No feature is enabled by default.
 
 ## Verification
 
-- **Tests.** The workspace has about 1,030 unit and integration tests, run with
+- **Tests.** The workspace has about 1,070 unit and integration tests, run with
   Rust 1.96.0 and the 1.85 MSRV. The library's unit tests and its pool,
   routing, completion, control, retention, storage-fault, query and replay
   tests also run under Miri.

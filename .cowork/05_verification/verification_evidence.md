@@ -2984,3 +2984,10 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **쓰기량:** `/dev/nvme1n1`(= `/data/db`) 213.0 GB(A 0·B 124.9·C 38.2·D 0.02·C-4096 보충 49.8, 소수 첫째 자리). 루트 장치 미기록.
 - **리뷰·CI:** [REV-108](reviews/REV-108_TASK053_S3_REVIEW.md) Conditional(P2 2·P3 2) → `264499f`·`0e1770a` → 1차 재확인 Pass(`7974062`), 브랜치 CI `50596034853`(`7974062`) 19/19(16:22~17:36 KST).
 - **남은 것:** 64 KiB RT 거절은 `Capacity`(완료 용량 아님)까지만 확인 — 어느 풀·슬롯 보유 시간 미측정. 작은 기록 상한 기전(ACK 순환·batch = 창)은 기능 논의 안건. 측정 방법 실수 1건(C 상한이 드라이버 동작과 맞지 않아 보충 측정).
+
+### EV-176 — TASK-059 S1: v0.2.0 버전·공개 문서(0.2.0-alpha.1 철회·통합)
+
+- **대상:** 브랜치 `task-059`(2026-12-21, main `4da4a23b` 위). `workspace.package.version`·`mcap` 의존 `version`·vendor 별칭 crate 0.2.0-alpha.1 → 0.2.0, `Cargo.lock`(`cargo update --workspace --offline` — 워크스페이스 crate 9개만, 외부 의존 불변), `CHANGELOG.md` `[Unreleased]`+`[0.2.0-alpha.1]` → `[0.2.0]`, README 상태·설치 태그·시험 수, 릴리즈 노트 배포 형태·v0.2.0 절. 저장소(`.cowork` 제외)에 `0.2.0-alpha` 0건(`git grep`), `dot-logger/0.` 문자열은 MCAP 시험 fixture 바이너리 1개뿐(옛 판 기록 데이터).
+- **선행 삭제(2026-12-21 21:5x KST, Human 「응 지우고, 하나로 정리하자」):** `gh release delete v0.2.0-alpha.1 --cleanup-tag` → 원격 태그 목록에 alpha 0, 릴리즈 목록 `v0.1.1`·`v0.1.0`만. 삭제 전 dot-probe 저장소 3개 원격 기본 브랜치에 dot-logger 태그 의존 없음, 릴리즈 첨부 0.
+- **검사(21:59~22:04 KST, 두 Rust 각각):** fmt, Clippy 워크스페이스 `--all-targets --all-features --locked -D warnings` 0, Clippy `-p dot-logger --all-targets --locked`(기본 feature) 0, 워크스페이스 `--all-features --locked` 시험 **1074 Pass**·0 실패·5 ignored(1.96.0·1.85.0 같음, EV-174와 같은 수), 외부 소비자(TC-001) Pass, rustdoc(1.96.0) Pass.
+- **미확인:** Windows·macOS·feature 행렬·Miri·OS 간 교환(main CI 전), 태그 소비자 빌드(S4).

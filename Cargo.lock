@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "dot-logger"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "crc32fast",
@@ -310,14 +310,14 @@ dependencies = [
 
 [[package]]
 name = "dot-logger-api-consumer"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "dot-logger",
 ]
 
 [[package]]
 name = "dot-logger-cli"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "dot-logger",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "dot-logger-client"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "dot-logger",
  "dot-logger-mcap",
@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "dot-logger-mcap"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "bimap",
  "binrw",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "dot-logger-network-heap"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "dot-logger",
  "dot-logger-client",
@@ -371,14 +371,14 @@ dependencies = [
 
 [[package]]
 name = "dot-logger-rt-allocation"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "dot-logger",
 ]
 
 [[package]]
 name = "dot-logger-throughput"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "dot-logger",
  "dot-logger-client",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "dot-logger-viewer"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "clap",

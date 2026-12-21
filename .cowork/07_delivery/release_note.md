@@ -51,7 +51,7 @@
 
 | 항목 | 내용 |
 | --- | --- |
-| 관련 Milestone / Intent | INT-001 / MS-010 1b(TASK-055 → TASK-059). 포함 작업: MS-013 TASK-048~053(REV-084~097·102~104·108), TASK-056~058(REV-099~102·105~107) |
+| 관련 Milestone / Intent | INT-001 / MS-010 1b(TASK-055 → TASK-059). 포함 작업: MS-013 TASK-048~053(REV-084~097·103·104·108), TASK-056~058(REV-099~102·105~107) |
 | 배포 대상 | GitHub pre-release와 주석 태그 `v0.2.0`, git 의존성 `tag = "v0.2.0"`. crates.io 미게시 |
 | 버전 | 워크스페이스 공개 crate와 vendor 별칭 crate `dot-logger-mcap` 모두 0.2.0. MCAP 헤더 `library`는 `dot-logger/0.2.0` |
 | 외부 공개본 | `CHANGELOG.md` `[0.2.0]` 절(영어) |
@@ -66,9 +66,9 @@
 | R17 | 네트워크 전용 로거(파일 IO 0, `Durability::None`), 출력별 종료 보고·`is_lossless()`, `loss_file` | 파일 없이 연구·전송용으로 쓴다 | TASK-050 / FR-021·022 |
 | R18 | 공유 설정 타입·옵션 파일(TOML, feature), `explain()` 출처 | 같은 바이너리를 파일로 구성 | TASK-051 / EV-154~158 |
 | R19 | 실행 중 전송 스위치(`set_output_enabled`·`output_state`·`switch_status`), 원격 표시·heartbeat·End frame, client `EpochMarkers`·`RemoteEvent::Epoch`·`End` | 켜고 끈 경계를 구독자가 생산자별로 안다 | TASK-052 / EV-159~165 / FR-023 |
+| R20 | feature `profiling`(네트워크 경로 비용 계측, SemVer 대상 아님) | 측정 재현 | TASK-050 K14 / EV-148 |
 | R21 | 기본 수신 창 128칸(구독 바이트 최대 8 MiB)·`NetworkOutput::window`·옵션 키 `window` | 작은 기록 처리량 약 2배, 구독당 예약 증가(64 KiB 기록 최대 약 40 MiB) | TASK-058 / EV-174 |
 | R22 | `FacadeReport::tap`·`Health::tap`(`TapReport`: gap·cut·unacked) | `remote()` tap 손실을 세고 드러낸다 | TASK-057 / EV-171 |
-| R20 | feature `profiling`(네트워크 경로 비용 계측, SemVer 대상 아님) | 측정 재현 | TASK-050 K14 / EV-148 |
 
 #### 개선 사항 (Improvements)
 
@@ -89,14 +89,15 @@
 
 - client: `RemoteEvent`·`ClientError` `#[non_exhaustive]`.
 - core routing: `Route.observe`·`RoutingConfig.observer` 필드, `config::Resource::External`. (`QueryBudget`의 `Clone`·`Debug`와 0.2 새 타입 `ObserverCounts`의 `#[non_exhaustive]`는 깨지지 않는 추가라 Breaking이 아니다 — REV-098 RV-393)
-- facade: `is_success()` 의미 강화(파일 게시 기한), `budget()` 병합, 시작 오류 순서(이름 먼저), `Missing::Output`·`StartError::Conflict`·`Undeclared`, `Health` 새 필드·`Degradation::OutputLosing`·`PlanWarning::Unused`, 보고·오류 타입 15개 `#[non_exhaustive]`. 목록은 `CHANGELOG.md` 세 Changed 절.
+- facade: `is_success()` 의미 강화(파일 게시 기한), `budget()` 병합, 시작 오류 순서(이름 먼저), `Missing::Output`·`StartError::Conflict`·`Undeclared`, `Health` 새 필드(`durability`·`network`·`tap`)·`Degradation::OutputLosing`·`PlanWarning::Unused`, 보고·오류 타입 15개 `#[non_exhaustive]`. 목록은 `CHANGELOG.md` 세 Changed 절.
 - 원격 예약 증가: `RemoteLimits::reservation()` 구독당 송신 몫 `2 × message_bytes` → `5 × message_bytes + 20`. 0.1부터 있던 `remote()` tap·고급 경로 `RemoteHub`에도 적용되어 기본 한도(구독 4 × 32 KiB)에서 +393,296 B — 0.1.1 예약에 딱 맞춘 예산은 `StartError::Budget`이 될 수 있다(REV-095 RV-378, REV-098 RV-394).
+- 기본 수신 창 128칸(TASK-058): `remote()`·`network_output`의 파생 한도(명시 `RemoteLimits` 없음)가 구독 128칸·최대 8 MiB(0.1.1은 slot 합·최대 4 MiB)로 커져 `plan().required_bytes`가 는다 — 64 KiB 기록·slot 1개에서 네트워크 출력 약 +40 MiB·`remote()` 약 +32 MiB, 4 KiB 기록 약 +3 MiB. 딱 맞춘 예산은 `StartError::Budget` — `NetworkOutput::window` 또는 명시 `RemoteLimits`로 줄인다.
 
 #### 알려진 이슈 (Known Issues)
 
 | ID | 내용 | 심각도 | 우회 방법 |
 | --- | --- | --- | --- |
-| K12 | 작은 기록의 네트워크 출력 처리량은 CPU가 아니라 수신 창 ÷ ACK 순환(약 2.4 ms, host 1 ms 대기·client ACK 회수)에 묶인다. 64 KiB는 RT raw 풀 `Capacity` 거절이 먼저(어느 풀인지 미측정) | 중간 | README 표로 크기 산정, 창을 키우거나(`NetworkOutput::window`) 개선은 기능 논의 안건 |
+| K12 | 작은 기록의 네트워크 출력 처리량은 CPU가 아니라 수신 창 ÷ ACK 순환(약 2.4 ms, host 1 ms 대기·client ACK 회수 — 추정)에 묶인다. 64 KiB는 RT 수집 `Capacity` 거절이 먼저(완료 용량 아님, 어느 풀인지 미측정) | 중간 | README 표로 크기 산정, 창을 키우거나(`NetworkOutput::window`) 개선은 기능 논의 안건 |
 | K13 | DB 출력은 기본 `Logger` 출력과 조합 불가(FR-019b, TASK-054) | 낮음 | 고급 경로 `adapters::influxdb` |
 | K14 | 24h·4시간 혼합·장애 주입은 0.1.1 근거(파일 경로)이고 네트워크 출력으로는 다시 하지 않음 | 중간 | 운영 전 자체 확인. 1.0.0 직전 재검증(T8) |
 | K9' | 어떤 구독도 조용한 단절을 감지하지 못한다(keepalive 없음, 0.1.1과 같음). 표시 구독이 받는 서버 유휴 heartbeat는 서버 유휴 lease 유지용이고 단절 감지에 쓰지 않는다 | 중간 | 명령 기한 |

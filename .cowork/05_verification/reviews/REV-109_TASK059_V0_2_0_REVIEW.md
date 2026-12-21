@@ -63,13 +63,13 @@ files, without counting them, and cannot be combined with a network output.
 ```
 반면 0.2.0에 포함된 TASK-057의 rustdoc([crates/dot-logger/src/logger/mod.rs:40-46](../../../crates/dot-logger/src/logger/mod.rs#L40-L46))과 [CHANGELOG.md:214-222](../../../CHANGELOG.md#L214-L222)·[#L290-L294](../../../CHANGELOG.md#L290-L294)는 `FacadeReport::tap`과 `Health::tap`으로 `gap`·`cut`·`unacked`를 모두 세고 드러낸다고 명시한다. 릴리즈 대표 문서인 `README.md`가 같은 릴리즈의 `CHANGELOG.md`·실제 동작과 정면 충돌하므로 `logger/mod.rs:40-46` 수준에 맞춰 갱신한다.
 
-**[처리담당]** —
+**[처리담당]** 수용. README 「Outputs and what each guarantees」 본문을 「tap은 잃은 복사를 세지만 종료가 기다리지 않는다」로, `Files + remote() tap` 행을 `logger/mod.rs:40-46` rustdoc 표와 같은 문장으로 맞춤. 같은 증상 전수: 비-`.cowork`에서 「without counting」·「only the subscriber, as gaps」는 README 두 곳뿐(`git grep`), 나머지 「not counted」는 다른 뜻.
 
 ### RV-435 — `release_note.md` `K12`의 `"RT raw 풀 Capacity 거절 ... (어느 풀인지 미측정)"` 내부 모순
 
 **[리뷰어]** [release_note.md:102](../../07_delivery/release_note.md#L102) `K12`는 `"64 KiB는 RT raw 풀 Capacity 거절이 먼저(어느 풀인지 미측정)"`라고 적고 있다. [EV-175](../verification_evidence.md#ev-175)·[TASK-053.md:118](../../04_implementation/tasks/TASK-053.md#L118)·[README.md:327-329](../../../README.md#L327-L329)가 밝히듯 확인된 사실은 `CaptureError::Capacity`(완료 용량 `CompletionCapacity` 아님)뿐이며 어느 풀(`try_acquire` raw 풀 vs `try_record_raw` 큐)이 먼저 차는지는 미측정이다. 같은 문장에서 `"RT raw 풀"`로 단정한 뒤 괄호로 `"어느 풀인지 미측정"`이라 적으면 자체 모순이므로 `"RT 수집 Capacity 거절이 먼저(완료 용량 아님, 어느 풀인지 미측정)"`으로 정정한다.
 
-**[처리담당]** —
+**[처리담당]** 수용. K12를 「RT 수집 `Capacity` 거절이 먼저(완료 용량 아님, 어느 풀인지 미측정)」로, ACK 순환 기전에 「추정」 표시. project_state 현재 줄·세션 로그의 같은 표현도 정정.
 
 ### RV-436 — `CHANGELOG.md` `[0.2.0]` 병합 후 누락·참조 3건
 
@@ -78,7 +78,7 @@ files, without counting them, and cannot be combined with a network output.
 2. [CHANGELOG.md:290-294](../../../CHANGELOG.md#L290-L294) `Fixed` 첫 불릿: `"They are now counted and reported as above; the tap's behavior itself is unchanged."`는 원래 `[Unreleased]`에서 `Added`의 `FacadeReport::tap` 불릿 바로 아래 있었으나, `[0.2.0]` 병합 뒤 사이에 `Changed` 3개 절(68줄, 바로 위 문단은 `remote()` 기본 창 128칸 예약 증가)이 끼어 `"as above"`의 지시 대상이 모호해졌다. 바로 위 `Changed` 불릿([#L281](../../../CHANGELOG.md#L281))이 `(see Added)`로 고쳐진 것처럼 `"see FacadeReport::tap and Health::tap in Added"`로 명시한다.
 3. [CHANGELOG.md:536-537](../../../CHANGELOG.md#L536-L537): `## [0.2.0] — 2026-12-21 (preview)`에 대응하는 하단 링크 정의 `[0.2.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.2.0`이 빠져 렌더링 시 `[0.2.0]`만 링크가 깨진다.
 
-**[처리담당]** —
+**[처리담당]** 수용. ① `Health` 새 필드에 `tap` 추가 ② Fixed 첫 불릿을 「see `FacadeReport::tap` and `Health::tap` under Added」로 ③ `[0.2.0]` 링크 정의 추가. 후속 의견대로 Known issues 「acknowledgement round trip」→「acknowledgement cycle」.
 
 ### RV-437 — `release_note.md` `Breaking Changes`·`MS-010.md` 메타데이터 누락 및 삭제된 404 링크 잔존
 
@@ -87,7 +87,7 @@ files, without counting them, and cannot be combined with a network output.
 2. [MS-010.md:3-4, 34-38](../../04_implementation/milestones/MS-010.md#L3-L38)의 `갱신: 2026-12-18`과 `상태 메모`가 2026-12-21 `1b` 대체 내용을 반영하지 않았고, `## 관련 Task`에 새로 등록된 [TASK-059.md](../../04_implementation/tasks/TASK-059.md)가 빠졌다.
 3. 이미 삭제된 GitHub pre-release URL(`https://github.com/lim8603/dot-logger/releases/tag/v0.2.0-alpha.1`)이 [MS-010.md:23](../../04_implementation/milestones/MS-010.md#L23)·[TASK-055.md:27](../../04_implementation/tasks/TASK-055.md#L27)·[task_registry.md:72](../../04_implementation/task_registry.md#L72)에 살아 있는 마크다운 링크로 남아 404를 가리킨다. 일반 텍스트(또는 취소선)로 표기하는 편이 정확하다.
 
-**[처리담당]** —
+**[처리담당]** 수용. ① Breaking Changes에 기본 창 128칸 예약 증가 줄 추가, facade `Health` 새 필드에 `durability`·`network`·`tap` 명시, 범위 표 REV 번호를 TASK-048~053(REV-084~097·103·104·108)로 고쳐 REV-102 중복 제거 ② MS-010 갱신일 2026-12-21·상태 메모·관련 Task(TASK-059) 보완 ③ 삭제된 pre-release 링크 6곳(MS-010·TASK-055·task_registry·EV-168·project_state 2곳)을 「(2026-12-21 삭제)」 텍스트로. 후속 의견대로 R20을 R19 아래로.
 
 ### RV-438 — git-flow 규칙의 `.cowork/` 단독 푸시 정책 및 `main → develop` 역머지 대상 보완
 
@@ -95,9 +95,11 @@ files, without counting them, and cannot be combined with a network output.
 1. [coding_convention.md:89](../../04_implementation/coding_convention.md#L89)는 `.cowork/` 문서만 변경 시 `"진행 중 feature 브랜치에 싣거나 develop에 바로 커밋한다"`라고 적었으나, [.github/workflows/ci.yml:8-9](../../../.github/workflows/ci.yml#L8-L9)는 `develop` push에 `paths-ignore` 없이 19개 job 전체를 실행한다. `coding_convention.md:107`("다음 단계 푸시에 함께 싣는다")과 어긋나지 않도록, `develop`에 바로 커밋한 `.cowork/` 변경은 로컬에 두었다가 다음 단계 푸시에 합류함(단독 푸시로 19/19 CI 및 macOS 러너 부족 취소를 유발하지 않음)을 `89`줄에 명시한다.
 2. [TASK-059.md:31](../../04_implementation/tasks/TASK-059.md#L31) S4가 `release/0.2.0 → develop 역머지(--no-ff)`로 적혀 있고 [coding_convention.md:88](../../04_implementation/coding_convention.md#L88)도 역머지 출발 브랜치를 명시하지 않았다. `release/0.2.0`을 `main`에 `--no-ff` 머지해 태그 `v0.2.0`을 단 뒤 `release/0.2.0`만 `develop`에 역머지하면, 태그가 붙은 `main` 머지 커밋이 `develop`의 조상에 들어오지 않아 `develop`에서 `git describe --tags`가 여전히 `v0.1.1`을 가리키고 다음 릴리즈 머지 시 공통 조상 어긋남 위험이 남는다. 역머지 대상을 `main → develop`(`--no-ff`)으로 명시하고, 역머지 푸시 후 `develop` CI 확인과 `release/*` 브랜치 정리(삭제 여부)를 절차에 함께 적는다.
 
-**[처리담당]** —
+**[처리담당]** 수용. ① coding_convention: develop에 바로 커밋한 `.cowork` 문서는 로컬에 두었다가 다음 머지 push에 싣고 단독 push하지 않음 ② release·hotfix 마무리를 main 머지 → main CI → 태그 → `main` → `develop` 역머지(`--no-ff`) → develop push·CI → 브랜치 삭제로 명시, TASK-059 S4도 같게.
 
 ### 후속 의견 (Pass를 막지 않음)
+
+**[처리담당]** 2·3번 반영(RV-436·437에 기재). 1번(공개 CHANGELOG 철회 고지)은 Human 확인 중.
 
 - **공개 이력 정직성(요청서 §1.5 — Human 확인 권장):** 삭제된 `v0.2.0-alpha.1`은 2026-12-19~21 이틀간 공개 GitHub 저장소에 태그와 pre-release로 노출됐다. 내부 저장소(`dot-probe` 3개) 미참조·첨부 0은 확인됐으나, 공개 저장소 특성상 외부 사용자가 `tag = "v0.2.0-alpha.1"`을 참조했을 가능성은 완전히 배제할 수 없다. 다만 Human 결정("지우고 하나로 정리하자") 및 요청서 §1.1의 비-`.cowork` `0.2.0-alpha` 0건 기준과 상충하는 정책 선택이므로 결함으로 단정하지 않는다. `CHANGELOG.md` `[0.2.0]` 서두에 1줄 철회 고지(예: `v0.2.0-alpha.1`을 철회하고 `v0.2.0`으로 통합함)를 넣을지 현재처럼 비워 둘지 Human 확인을 권고한다.
 - **`CHANGELOG.md` Known issues `"acknowledgement round trip"` 표현 참고([#L326-L329](../../../CHANGELOG.md#L326-L329)):** `TASK-053` S2 분석(REV-104 RV-420)에 따르면 서버 ACK 처리 자체는 3~13 µs이며 실제 병목은 host 1 ms `idle_wait` 주기와 client ACK 회수/배치 주기다. 영어 요약으로 틀린 것은 아니나 필요 시 `"acknowledgement cadence"` 또는 `"acknowledgement cycle"`로 다듬으면 내부 분석과 더 정확히 일치한다.

@@ -81,9 +81,9 @@ hotfix/<X.Y.Z>                                   예: hotfix/0.2.1
 |------|------|
 | 머지 방식 | `git merge --no-ff`(브랜치 단위가 이력에 남게). rebase · amend · force push 금지. 1인 프로젝트라 PR 없이 로컬 머지하고, 아래 「push와 CI」의 독립 리뷰가 PR 리뷰를 대신한다 |
 | feature → develop | 단계(S) 독립 리뷰 Pass(지적 모두 처리) 뒤. OS 민감 변경은 feature 브랜치 CI 먼저 |
-| release → main | 독립 리뷰 Pass + release 브랜치 CI(dispatch) 19/19 + 버전 이름·태그·공개는 Human 확인. main 머지 → main CI 19/19 → 태그 `vX.Y.Z`·GitHub pre-release → `develop` 역머지 |
+| release → main | 독립 리뷰 Pass + release 브랜치 CI(dispatch) 19/19 + 버전 이름·태그·공개는 Human 확인. main 머지 → main CI 19/19 → main merge 커밋에 태그 `vX.Y.Z`·GitHub pre-release → **`main` → `develop` 역머지**(`--no-ff`, 태그 커밋이 develop의 조상이 되게) → develop push·develop CI 확인 → `release/*`·`hotfix/*` 로컬 브랜치 삭제(원격에 올렸으면 함께 삭제) |
 | hotfix → main | release와 같고, 버전은 patch |
-| `.cowork/` 문서만 | 리뷰 대상이 아니다. 진행 중 feature 브랜치에 싣거나 `develop`에 바로 커밋한다(main에는 직접 커밋하지 않는다) |
+| `.cowork/` 문서만 | 리뷰 대상이 아니다. 진행 중 feature 브랜치에 싣거나 `develop`에 바로 커밋한다(main에는 직접 커밋하지 않는다). develop에 바로 커밋한 것은 로컬에 두었다가 다음 머지 push에 함께 싣는다 — develop push는 CI 19개 job을 모두 돌리므로 문서만으로 단독 push하지 않는다 |
 
 **커밋 분리 원칙**
 

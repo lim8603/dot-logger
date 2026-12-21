@@ -7,7 +7,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-12-21 |
-| 다음 액션 | S0 리뷰(REV-110) → S1 |
+| 다음 액션 | S0 브랜치 CI 확인 → develop 머지 → S1(원인 1·3) |
 | 의존 | TASK-053(측정·하네스) · TASK-058 |
 | 브랜치 | `feature/task-060-s0-…`부터 단계마다(develop에서) |
 
@@ -39,6 +39,14 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 - **client 4 KiB — 부분:** 위 조치로 Gap 21 → 2 이벤트, 42 k/s에서 25~27 남음. 후보: 서버 gRPC 스레드 하나가 송신·ACK 처리를 함께 함(CPU 38% → 61%, 부하·패치에 따라) — 한계 요인인지 미측정.
 - **표본:** 위 판정은 20 s 실행 1~3회로 얻은 것이다. 「한계가 움직인다」는 같은 속도의 무손실/손실과 거절·Gap 수로 본 것이고 60 s 한계는 재지 않았다.
 - **S1 후보:** raw 작성자 기록 한도를 raw 슬롯 수와 맞춤, host 대기 방식(`idle_wait`), raw 기록의 파일 묶음 보유 제한. **S2 후보:** 시한 갈래에 RPC 완료 추가, 묶음 단위 축소, 4 KiB는 서버 스레드 측정 뒤.
+
+## S1 설계 (2026-12-21, Fable 분석 — 코드 정적 확인만)
+
+순서 원인 1 → 원인 3 → 원인 2(1·3 뒤 재측정, Human 결정).
+
+- **원인 1 — raw 기록이 small 한도·입력 링을 공유(결함 수정):** 입력 링 용량 `producer.small.slots`(`capture/mod.rs:196-204`), `normal_limit = small − important`(`:225-228`)로 `record_raw_inner`가 거절(`:1045-1056`). 라우팅·완료표는 이미 `small + raw`(`budget.rs:104-106·771·843·854`). **안:** 입력 링 `small + raw`, raw는 `normal_limit` 검사 제외(대여 슬롯 수로 이미 묶임), small Normal 계수는 small만(`release_normal` `:1347`), `input_entry_bytes`(`:259`)가 링 용량 기준. 작성자당 `raw × size_of::<QueuedRecord>()` 증가 → 골든 갱신·CHANGELOG breaking(선례 TASK-058). 제품에도 해당: 명시 `with_raw`·옵션 `raw_slots`(`config_file.rs:714-732`), `Preset::sensor`(`preset.rs:119-124·148-157`)는 absorb 1 s가 약 0.6 s. 실패 먼저 시험: `small(4)+raw 64` 소비 턴 없이 raw 64건 Accepted(지금 5번째 `Capacity`), raw 대기 중 small Normal·Important 예약 유지, sensor 프리셋 각 수만큼, 계획 input 바이트 = 실제.
+- **원인 3 — 파일 묶음이 raw 슬롯을 `batch_wait`까지 보유(결함 수정):** 묶음 상한 `min(batch_records, Σ(small+raw)/2)`(`budget.rs:726-735`)가 raw 풀 기준 절반 규칙을 깸(sensor 프리셋은 raw 풀 전체). **안:** 대상별로 묶음이 쥔 raw 기록 수를 세어 `raw_slots / 2`에 이르면 즉시 씀(`Delivery` `routing/mod.rs:155`에 raw 여부), 기본값·내구성 창 불변(sync 장벽 별개 `host.rs:1237`). 실패 먼저 시험: `batch_wait` 수 초, raw 8 슬롯에 32건 → 수정 전 막힘, 수정 후 1 s 안에 모두 Accepted. `RawRefusedCompletion` 1건(`batch_wait` 1 ms)은 재현 시험만. SSD 67 ms는 묶음 수정으로 안 줄어듦 → `raw_slots` 산정 지침 문서화.
+- **원인 2 — host `idle_wait` 1 ms(Human 결정):** `host.rs:795-797`·`budget.rs:181`, IO 스레드 같은 값(`host.rs:1332-1338`). 1·3 뒤에는 손실이 아니라 지연 문제로 남을 것(추정). 후보: 적응형 대기(sleep 기반) 또는 기본 100~200 µs — 유휴 CPU 재고 결정.
 
 ## 완료 기준
 

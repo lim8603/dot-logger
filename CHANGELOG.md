@@ -5,77 +5,26 @@ All notable changes to this project are documented here. The project follows
 bumps the minor version (0.1 → 0.2) and every workspace crate shares one
 version.
 
-## [Unreleased]
+## [0.2.0] — 2026-12-21 (preview)
 
-### Changed
-
-- The default limits derived for `remote()` and `network_output` (no explicit
-  `RemoteLimits`) admit a subscription window of at least 128 records,
-  whatever the writer slots: `subscription_records` is at least 128 and
-  `subscription_bytes` at least 128 records of the largest slot, capped at
-  8 MiB (up from the slots' sum capped at 4 MiB), so a subscriber can keep 128
-  records of 64 KiB in flight. Each of the four subscriptions, and the network
-  output's copy ring (which follows the window), reserve the larger window, so
-  `plan().required_bytes` grows. With 64 KiB records and few slots the growth
-  is largest: about 40 MiB for a network output and 32 MiB for the `remote()`
-  tap with one 64 KiB slot, about 20 MiB and 16 MiB with 64 of them; with
-  4 KiB records about 3 MiB. A budget that no longer fits fails `start()` with
-  `StartError::Budget`; set a smaller window with `NetworkOutput::window`
-  (below), or give `remote_with` explicit `RemoteLimits` for the `remote()` tap. Small-record throughput is bounded by the
-  subscriber's receive window (measured on loopback, network only, 60 s:
-  128 records carried 2.0–2.1× the records of 64 at 64 B–4 KiB and 1.9× for
-  the h6 mix; see "Network output throughput" in the README).
-
-### Added
-
-- `NetworkOutput::window(records, bytes)` and the options-file key
-  `window = { records, bytes }` of a network output: replace only the
-  subscription window (`subscription_records`, `subscription_bytes`) of the
-  derived or explicit limits, to trade throughput for memory without writing
-  every `RemoteLimits` field. The copy ring follows unless `ring` is set.
-
-- `FacadeReport::tap` and `Health::tap` (feature `remote`): a logger with the
-  `remote()` tap now counts every copy the tap loses, summed over its
-  subscriptions, in records and payload bytes. `TapReport` gives the copies
-  offered and acknowledged, the ones dropped because a subscription window was
-  full (`gap`), the ones still queued or half sent when the subscription ended
-  (shutdown, disconnect or lease expiry: `cut`), and the ones sent whose acknowledgement never came
-  (`unacked`). Every read is one consistent state. Shutdown still does not
-  wait for the tap to drain.
-
-### Fixed
-
-- The `remote()` tap lost copies without a trace: a subscriber that read
-  slowly saw only a gap, and copies still queued when shutdown closed the tap
-  were missing from the subscriber and from every report (a plain subscription
-  ends with no end marker). They are now counted and reported as above; the
-  tap's behavior itself is unchanged.
-
-## [0.2.0-alpha.1] — 2026-12-18 (alpha)
-
-The first 0.2 alpha. A logger can now pick its outputs: files, one network
-output, or both, including a network-only logger with no file at all, with
-every copy sent to subscribers counted until it is acknowledged or reported
-lost. The network output can be switched off and on while running, and
-subscribers that ask see exactly where each switch took effect. Settings can
-come from code, from an option file, or both. Still a GitHub pre-release;
-the crates are not on crates.io yet.
+A logger can now pick its outputs: files, one network output, or both,
+including a network-only logger with no file at all, with every copy sent to
+subscribers counted until it is acknowledged or reported lost. The network
+output can be switched off and on while running, and subscribers that ask see
+exactly where each switch took effect. Settings can come from code, from an
+option file, or both. The network output's lossless throughput is measured
+and published ("Network output throughput" in the README). Still a GitHub
+pre-release; the crates are not on crates.io yet.
 
 ```toml
 [dependencies]
-dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0-alpha.1" }
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0" }
 ```
 
-Leave out a `version` requirement next to the tag, or write
-`version = "0.2.0-alpha.1"`: a requirement such as `"0.2"` does not match a
-pre-release.
-
 This release breaks code written for 0.1 (see the three Changed sections
-below). Not in this alpha: database outputs are still only on the advanced
+below). Not in this release: database outputs are still only on the advanced
 path (`adapters::influxdb`) and cannot be combined with the default
-`Logger`'s outputs, and the network output's lossless throughput has not
-been measured and published yet. The throughput is to be published before
-0.2.0; whether database combinations come in 0.2.0 is decided after their
+`Logger`'s outputs; whether they come in 0.2 or later is decided after their
 design review.
 
 ### Added
@@ -261,6 +210,21 @@ design review.
 - `query::QueryBudget` implements `Clone` (clones share one ledger) and
   `Debug`.
 
+- `NetworkOutput::window(records, bytes)` and the options-file key
+  `window = { records, bytes }` of a network output: replace only the
+  subscription window (`subscription_records`, `subscription_bytes`) of the
+  derived or explicit limits, to trade throughput for memory without writing
+  every `RemoteLimits` field. The copy ring follows unless `ring` is set.
+
+- `FacadeReport::tap` and `Health::tap` (feature `remote`): a logger with the
+  `remote()` tap now counts every copy the tap loses, summed over its
+  subscriptions, in records and payload bytes. `TapReport` gives the copies
+  offered and acknowledged, the ones dropped because a subscription window was
+  full (`gap`), the ones still queued or half sent when the subscription ended
+  (shutdown, disconnect or lease expiry: `cut`), and the ones sent whose
+  acknowledgement never came (`unacked`). Every read is one consistent
+  state. Shutdown still does not wait for the tap to drain.
+
 ### Changed (breaking for client users)
 
 - `#[non_exhaustive]` on `dot_logger_client::RemoteEvent` (new `Epoch` and
@@ -308,7 +272,8 @@ design review.
   memory budget sized exactly to 0.1.1 can now be too small (for the
   default `Logger`, `StartError::Budget`); add that much to the external
   partition.
-- `Health` has new fields `durability` and (feature `remote`) `network`,
+- `Health` has new fields `durability` and (feature `remote`) `network` and
+  `tap`,
   and `Degradation` a new `OutputLosing` variant.
 - `PlanWarning` has a new `Unused` variant.
 - `#[non_exhaustive]` on the facade report and error types `Health`,
@@ -319,7 +284,32 @@ design review.
   cannot be built with a literal outside the crate. Later additions to them
   are then not breaking. `Shutdown`, `Logged` and `Level` stay exhaustive.
 
+- The default limits derived for `remote()` and `network_output` (no explicit
+  `RemoteLimits`) admit a subscription window of at least 128 records,
+  whatever the writer slots: `subscription_records` is at least 128 and
+  `subscription_bytes` at least 128 records of the largest slot, capped at
+  8 MiB (up from the slots' sum capped at 4 MiB), so a subscriber can keep 128
+  records of 64 KiB in flight. Each of the four subscriptions, and the network
+  output's copy ring (which follows the window), reserve the larger window, so
+  `plan().required_bytes` grows. With 64 KiB records and few slots the growth
+  is largest: about 40 MiB for a network output and 32 MiB for the `remote()`
+  tap with one 64 KiB slot, about 20 MiB and 16 MiB with 64 of them; with
+  4 KiB records about 3 MiB. A budget that no longer fits fails `start()` with
+  `StartError::Budget`; set a smaller window with `NetworkOutput::window`
+  (see Added), or give `remote_with` explicit `RemoteLimits` for the
+  `remote()` tap. Small-record throughput is bounded by the subscriber's
+  receive window (measured on loopback, network only, 60 s:
+  128 records carried 2.0–2.1× the records of 64 at 64 B–4 KiB and 1.9× for
+  the h6 mix; see "Network output throughput" in the README).
+
 ### Fixed
+
+- The `remote()` tap lost copies without a trace: a subscriber that read
+  slowly saw only a gap, and copies still queued when shutdown closed the tap
+  were missing from the subscriber and from every report (a plain subscription
+  ends with no end marker). They are now counted and reported (see
+  `FacadeReport::tap` and `Health::tap` under Added); the tap's behavior
+  itself is unchanged.
 
 - Remote subscribers of the default `Logger` (`remote()`) missed records
   when a full continuous retention failed part of a write batch: records
@@ -335,7 +325,7 @@ design review.
 
 ### Verified
 
-- About 1,030 tests pass with Rust 1.96.0 and the 1.85 MSRV on Ubuntu
+- About 1,070 tests pass with Rust 1.96.0 and the 1.85 MSRV on Ubuntu
   24.04, Windows Server 2025 and macOS 15, and logs written on each of the
   three systems are read back on all three.
 - Wire compatibility with 0.1.1 both ways: a 0.1.1 client on this release's
@@ -344,14 +334,21 @@ design review.
   preferred and refuses it when markers are required. The remote protocol
   major is still 1 and the file format is still `dot-logger/standard/2`.
 - The 24-hour soak, the 4-hour mixed run and the fault injection listed
-  under 0.1.1 were not repeated for this alpha; they covered the file path,
+  under 0.1.1 were not repeated for this release; they covered the file path,
   not the network output added here.
+- The network output's lossless throughput, per record size from 64 B to
+  1 MiB, was measured on loopback on Linux (realtime kernel) and is
+  published in the README with its conditions. Under a network output at
+  0.8 of the file-only limit, the file output lost nothing and its
+  saturated throughput fell by at most 1.8%.
 
 ### Known issues
 
 - No production integration yet.
-- The network output's lossless throughput is not published yet; size its
-  ring and limits with headroom and watch `Health::network`.
+- Network-output throughput of small records is bounded by the subscriber's
+  receive window and acknowledgement cycle, not by CPU (see
+  "Network output throughput" in the README); in that measurement 64 KiB
+  records hit the real-time capture limit first.
 - Database outputs cannot be combined with the default `Logger`'s file and
   network outputs; use the advanced path for InfluxDB.
 - No subscription detects a connection that stops silently (no keepalive,
@@ -538,5 +535,6 @@ file profile and version 1 manifests.
   warning, no vulnerability). `cargo audit` does not check the vendored MCAP
   crate (`vendor/mcap-0.26.0`); check MCAP advisories by hand.
 
+[0.2.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.2.0
 [0.1.1]: https://github.com/lim8603/dot-logger/releases/tag/v0.1.1
 [0.1.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.1.0

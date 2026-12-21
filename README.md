@@ -8,7 +8,7 @@ Lichtblick and the `mcap` tools read directly. Every queue, pool, file and
 reservation has a declared limit, and every record that does not make it is
 counted rather than silently lost.
 
-> **Status:** pre-release (0.2 alpha). The API may still change. Linux is the
+> **Status:** pre-release (0.2). The API may still change. Linux is the
 > measured platform, and CI passes on Linux, Windows and macOS; see
 > [Verification](#verification). Licensed under MIT or
 > Apache-2.0; see [License](#license).
@@ -53,7 +53,7 @@ use it as a git dependency pinned to a release tag (see
 
 ```toml
 [dependencies]
-dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0-alpha.1" }
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0" }
 ```
 
 dot-logger's dependencies are version ranges, so Cargo picks their newest
@@ -279,12 +279,13 @@ A logger writes to file outputs, to one network output
 (`LoggerBuilder::network_output`, feature `remote`), or to both. A network
 output streams copies to gRPC subscribers and counts every copy it could not
 deliver. The older `LoggerBuilder::remote` tap also serves copies next to
-files, without counting them, and cannot be combined with a network output.
+files and cannot be combined with a network output; it counts the copies it
+loses but does not hold shutdown for them.
 
 | Outputs | Durability | By the shutdown deadline | Who knows about losses | `Health::durability` |
 |---|---|---|---|---|
 | Files only | Synchronized every `sync_every` | Records written and synchronized | The logger: shutdown report and the `.logger/loss` topic in the files | `File { sync_every }` |
-| Files + `remote()` tap | Files as above | Files only | Files: the logger. Tap copies: only the subscriber, as gaps | `File { .. }` |
+| Files + `remote()` tap | Files as above | Files only; shutdown does not wait for the tap | Files: the logger. Tap copies: the logger counts the copies dropped on a full window (`gap`), never sent at shutdown (`cut`) and sent without an acknowledgement (`unacked`) in `FacadeReport::tap` and live in `Health::tap` (feature `remote`); the subscriber sees the gaps, a plain subscription is not told of the rest | `File { .. }` |
 | Files + network output | Files as above; copies are not stored | Files written and synchronized. Copies: sent and acknowledged where possible; what is still queued or unacknowledged at the deadline is counted as lost | Files: the logger. Network: `Health::network` and the subscriber's gaps | `File { .. }` |
 | Network output only | None: records live in memory only | Copies sent and acknowledged where possible; at the deadline the rest is counted as lost | `Health::network`, an optional `NetworkOutput::loss_file`, and the subscriber's gaps | `None` |
 
@@ -430,7 +431,7 @@ No feature is enabled by default.
 
 ## Verification
 
-- **Tests.** The workspace has about 1,030 unit and integration tests, run with
+- **Tests.** The workspace has about 1,070 unit and integration tests, run with
   Rust 1.96.0 and the 1.85 MSRV. The library's unit tests and its pool,
   routing, completion, control, retention, storage-fault, query and replay
   tests also run under Miri.

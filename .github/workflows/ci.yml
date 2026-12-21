@@ -1,11 +1,12 @@
 name: Rust contracts
 
 on:
-  # Every failed run mails the owner: only main runs on push. Other branches
-  # run through a pull request or a manual dispatch (gh workflow run ci.yml
-  # --ref <branch>), so a platform check happens before main sees it.
+  # Every failed run mails the owner: only the git-flow long-lived branches
+  # (main, develop) run on push. feature/, release/ and hotfix/ branches run
+  # through a pull request or a manual dispatch (gh workflow run ci.yml
+  # --ref <branch>), so a platform check happens before they are merged.
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 

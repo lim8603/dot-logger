@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-12-21 |
-| 다음 액션 | S2 REV-109 처리 → S3 release 브랜치 CI·main 머지 → S4 태그·역머지·Probe 신호 |
+| 다음 액션 | TASK-060 뒤 develop에서 `release/0.2.0`을 다시 따서 S3·S4 |
 | 의존 | TASK-053·055·057·058 |
 | 예상 소요 | 0.5 인일 |
 
@@ -27,7 +27,7 @@ TASK-053이 끝나 Probe 착수판(TASK-026)을 정할 차례에, AI가 `v0.2.0-
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S1 | 버전·공개 문서 | `workspace.package.version`·`mcap` 의존 `version`·vendor 별칭 crate 0.2.0-alpha.1 → 0.2.0, `Cargo.lock`(`cargo update --workspace` — 워크스페이스 crate 9개만), `CHANGELOG.md` `[Unreleased]`와 `[0.2.0-alpha.1]`을 `[0.2.0]` 하나로(사전 릴리즈 `version` 안내 삭제, Verified에 처리량·H6, Known issues 처리량 항목 교체), README 상태·설치 태그·시험 수, 릴리즈 노트 v0.2.0 절·배포 형태 규칙. 로컬 fmt·Clippy(워크스페이스 all-features, `-p dot-logger` 기본)·두 Rust 전체 시험·외부 소비자·rustdoc | Done(로컬, 2026-12-21 — [EV-176](../../05_verification/verification_evidence.md#ev-176)) |
-| S2 | 독립 리뷰 | [REV-109](../../05_verification/reviews/REV-109_REQUEST.md) Pass, 지적 모두 처리 | In Progress(요청 2026-12-21) |
+| S2 | 독립 리뷰 | [REV-109](../../05_verification/reviews/REV-109_REQUEST.md) Pass, 지적 모두 처리 | Done(REV-109 1차 재확인 Pass, develop에 머지) |
 | S3 | 릴리즈 커밋 CI·main 머지 | git-flow(2026-12-21 Human): 브랜치 `release/0.2.0`(옛 이름 `task-059` — REV-109 기준 `733387eb`) CI dispatch 19/19 → main에 `--no-ff` 머지 → main CI 19/19 | Planned |
 | S4 | 태그·pre-release·역머지 | 주석 태그 `v0.2.0`(main merge 커밋), GitHub pre-release(본문 = CHANGELOG `[0.2.0]`), 태그 소비자 빌드, `main` → `develop` 역머지(`--no-ff`)·develop push·develop CI, `release/0.2.0`·`task-059` 로컬 브랜치 삭제(원격에 올린 `release/0.2.0`도 삭제), Probe 착수판 신호(Pulse `08f64e78`) | Planned |
 

@@ -9,8 +9,8 @@
 | 항목 | 내용 |
 | --- | --- |
 | 프로젝트 | dot-logger |
-| 버전 | 0.2.0 (준비 중 — 태그 전, 철회한 0.2.0-alpha.1을 대신함). 이전 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
-| 릴리즈 일자 | 0.2.0: 태그 전([TASK-059](../04_implementation/tasks/TASK-059.md), main CI 초록 뒤 태그·pre-release — 2026-12-21 Human 「지우고, 하나로 정리하자」). 0.2.0-alpha.1: 2026-12-18 공개 → 2026-12-21 Human 결정으로 태그·pre-release 삭제([TASK-055](../04_implementation/tasks/TASK-055.md)). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
+| 버전 | 0.2.0 (준비 중 — 태그 전). 이전 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
+| 릴리즈 일자 | 0.2.0: 태그 전([TASK-059](../04_implementation/tasks/TASK-059.md), TASK-060 처리량 개선 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
 | 상태 | **초안.** 2026-11-22 TASK-036·T3 결과로 배포 대상·알려진 이슈를 갱신했다. 외부 공개본은 저장소의 `CHANGELOG.md`(영어, FR 번호 없음) |
 
 ---
@@ -30,7 +30,7 @@
 - **버전 규칙:** SemVer. 1.0 전까지 워크스페이스의 공개 crate(`dot-logger`·`-client`·`-cli`·`-viewer`, 그리고 vendor 별칭 crate)는 같은 버전(`workspace.package.version`)을 쓴다. 0.x에서 호환이 깨지는 변경은 minor(0.1 → 0.2), 그 밖은 patch.
 - **형식·프로토콜 버전은 crate 버전과 따로 둔다:** 파일 `dot-logger/standard/2`·manifest v2·손실 보고 v2, 원격 gRPC `PROTOCOL_MAJOR`, viewer WebSocket v1·대시보드 v1. 형식이 바뀌면 형식 버전과 crate minor를 함께 올리고, 각 릴리즈에 호환표를 적는다.
 - **MSRV:** 현재 1.85. 올리면 minor로 취급한다.
-- **배포 형태:** 1.0 전 릴리즈는 GitHub의 미리보기(pre-release)와 주석 태그(`v0.1.0`·`v0.1.1`·`v0.2.0`)로 내고, 사용자는 git `tag = "v0.2.0"`처럼 의존한다. 버전 문자열은 위 규칙(MAJOR.MINOR.PATCH)대로 붙이고 사전 릴리즈 꼬리표(`-alpha.N` 등)는 쓰지 않는다 — 버전 이름은 Human이 정한다(2026-12-21 Human: AI가 TASK-055에서 붙인 `-alpha.N`을 철회, `v0.2.0-alpha.1` 태그·pre-release 삭제). crates.io 게시는 TASK-026 뒤. 1.0은 Gate 5 Pass 뒤.
+- **배포 형태:** 1.0 전 릴리즈는 GitHub의 미리보기(pre-release)와 주석 태그(`v0.1.0`·`v0.1.1`·`v0.2.0`)로 내고, 사용자는 git `tag = "v0.2.0"`처럼 의존한다. 버전 문자열은 위 규칙(MAJOR.MINOR.PATCH)대로 붙이고 사전 릴리즈 꼬리표(`-alpha.N` 등)는 쓰지 않는다. 버전 이름은 Human이 정한다(2026-12-21). crates.io 게시는 TASK-026 뒤. 1.0은 Gate 5 Pass 뒤.
 - **저장소 안 변경 기록:** 공개용 `CHANGELOG.md`(영어)를 두고, 이 문서는 한국어 작업 문서로 유지한다.
 
 ---
@@ -39,7 +39,7 @@
 
 ### v0.2.0 — 2026-12-21 (미리보기)
 
-- **공개:** 태그 전([TASK-059](../04_implementation/tasks/TASK-059.md)). 2026-12-18에 같은 내용(처리량 공개·TASK-057·058 제외)을 `v0.2.0-alpha.1`로 냈다가([EV-168](../05_verification/verification_evidence.md#ev-168)) 2026-12-21 Human 결정으로 태그·pre-release를 지우고 이 판 하나로 합쳤다. 받아 쓰는 곳 없음 확인(dot-probe 저장소 3개, 릴리즈 첨부 0).
+- **공개:** 태그 전([TASK-059](../04_implementation/tasks/TASK-059.md)).
 
 #### 핵심 요약
 

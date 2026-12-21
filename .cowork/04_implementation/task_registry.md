@@ -69,11 +69,12 @@
 | TASK-052 | MS-013 단계 4: 전송 스위치·표시·heartbeat·End frame | MS-013 | INT-001 | US-003·004 | AI | Done | 2026-12-18 | 완료(2026-12-18): S1~S5·S2-T, REV-092~097 Closed, main CI `50286103763`(`75ebea7`) 19/19(2026-12-18 21:45 KST)([EV-159](../05_verification/verification_evidence.md#ev-159)~[165](../05_verification/verification_evidence.md#ev-165)). FR-023. 다음: 0.2.0-alpha 여부 Human 결정 | TASK-050·TASK-051 | [상세](tasks/TASK-052.md) | 4.5~5.5 |
 | TASK-053 | MS-013 단계 5: 무손실 최대 처리량 측정·공개, H6 확정 | MS-013 | INT-001 | US-001·004 | AI | Planned | 2026-11-28 | S1 — TASK-052 뒤. NFR-009, 실행 1~2 h 사전 알림 | TASK-052 | [상세](tasks/TASK-053.md) | 3~4+실행 |
 | TASK-054 | MS-013 단계 6: DB 출력 설계 게이트 | MS-013 | INT-001 | US-002·003 | AI | Planned | 2026-11-28 | S1 — TASK-050 뒤(기본 TASK-053 뒤). FR-019b 범위 Human 결정, 구현 Task는 게이트 뒤 | TASK-050·TASK-044 결정 | [상세](tasks/TASK-054.md) | 1~2(설계) |
-| TASK-055 | v0.2.0-alpha.1 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | Done | 2026-12-19 | **2026-12-21 태그·pre-release 삭제 → TASK-059 `v0.2.0`.** 이전: 태그 `v0.2.0-alpha.1`(`8589b3c`)·pre-release(2026-12-21 삭제)·태그 소비자 Pass(EV-168) | TASK-052 | [상세](tasks/TASK-055.md) | 0.5 |
+| TASK-055 | v0.2.0-alpha.1 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | Done | 2026-12-19 | 태그는 TASK-059 `v0.2.0`으로 대체 | TASK-052 | [상세](tasks/TASK-055.md) | 0.5 |
 | TASK-056 | 시험의 실제 시간 가정 정리 | MS-013 | INT-001 | — | AI | Done | 2026-12-19 | S0~S3 Done(REV-099~101 Closed, EV-167·169·170) | TASK-052 | [상세](tasks/TASK-056.md) | 2~3 |
 | TASK-057 | legacy tap 손실을 세고 드러내기 | MS-013 | INT-001 | US-001·003 | AI | Done | 2026-12-19 | `TapReport`(FacadeReport·Health), REV-102 Closed, EV-171 | TASK-052 | [상세](tasks/TASK-057.md) | 0.5~1 |
 | TASK-058 | 기본 수신 창 128칸(구독 바이트 창 8 MiB)·`NetworkOutput::window` | MS-013 | INT-001 | US-001·004 | AI | Done | 2026-12-20 | 완료: REV-105~107 Closed, 브랜치 CI 19/19, EV-174 | TASK-053 | [상세](tasks/TASK-058.md) | 0.5~1 |
-| TASK-059 | v0.2.0 릴리즈(0.2.0-alpha.1 철회·통합) | MS-010 | INT-001 | US-001·003·004 | AI | In Progress | 2026-12-21 | S1 로컬 검증 → REV-109 → main CI → 태그·Probe 신호 | TASK-053·055·057·058 | [상세](tasks/TASK-059.md) | 0.5 |
+| TASK-059 | v0.2.0 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | In Progress | 2026-12-21 | S1·S2 Done(REV-109 Pass, develop 머지) — TASK-060 뒤 release 브랜치를 다시 따서 S3·S4 | TASK-053·055·057·058 | [상세](tasks/TASK-059.md) | 0.5 |
+| TASK-060 | 네트워크 출력 처리량 개선: 로거 RT 거절·client ACK 순환 | MS-013 | INT-001 | US-001·004 | AI | In Progress | 2026-12-21 | S0 원인 확정 | TASK-053·058 | [상세](tasks/TASK-060.md) | 2~4 |
 
 2026-10-30 Human 「승인, TASK-008 진행하자.」: TASK-007 최신 구현 승인·REV-008 Closed, native 이월 상태로 TASK-008 착수.
 

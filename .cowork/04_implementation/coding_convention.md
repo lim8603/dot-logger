@@ -55,35 +55,35 @@
 ```
 **Types:** `feat` `fix` `refactor` `docs` `test` `chore` `perf` `ci`
 
-**Branch Naming**
+**Branch Naming** — git-flow(2026-12-21 Human 「브랜치 정책도 gitflow 따라가자」)
 ```
-<type>/<short-description>
-예: feat/motion-planner-refactor, fix/velocity-overflow
+feature/task-<NNN>[-s<N>]-<short-description>   예: feature/task-026-s1-probe-intake
+release/<X.Y.Z>                                  예: release/0.2.0
+hotfix/<X.Y.Z>                                   예: hotfix/0.2.1
 ```
+2026-12-21 전에 만든 `task-*`·`spike/*` 브랜치는 옛 이름 그대로 둔다(정리는 Human 확인 뒤).
 
-### Git Workflow (팀 프로젝트)
-
-> 아래는 기본 템플릿이다. 프로젝트 초기에 AI가 팀 규모와 프로젝트 성격을 분석하여 적절한 전략을 제안하고, Human 승인 후 확정한다.
+### Git Workflow — git-flow (2026-12-21 Human 결정)
 
 **브랜치 전략**
 
-| 브랜치 | 역할 | 머지 대상 |
+| 브랜치 | 역할 | 분기 · 머지 |
 |---------|------|----------|
-| `main` | 안정 릴리즈 | ← `develop` (Quality Gate 통과 후) |
-| `develop` | 통합 개발 | ← `feature/*`, `fix/*`, `docs/*` |
-| `feature/<설명>` | 기능 개발 | → `develop` |
-| `fix/<설명>` | 버그 수정 | → `develop` |
-| `docs/<설명>` | 문서 변경 (`.cowork/` 포함) | → `develop` |
-
-> 1인 프로젝트나 소규모 팀에서는 `main` + `feature/*` 단순 구조로 충분하다.
+| `main` | 릴리즈만. main의 merge 커밋마다 주석 태그 `vX.Y.Z` | ← `release/*`, `hotfix/*` |
+| `develop` | 통합 개발. 다음 릴리즈 후보 | ← `feature/*`, `release/*`·`hotfix/*` 역머지 |
+| `feature/task-NNN…` | Task 또는 단계(S) 작업 | `develop`에서 분기 → `develop` |
+| `release/X.Y.Z` | 릴리즈 준비 — 버전 문자열·CHANGELOG·릴리즈 문서·리뷰 지적만. 새 기능 금지 | `develop`에서 분기 → `main`(+ 태그) → `develop` |
+| `hotfix/X.Y.Z` | 배포된 판의 긴급 수정 | `main`에서 분기 → `main`(+ 태그) → `develop` |
 
 **머지 규칙**
 
 | 대상 | 규칙 |
 |------|------|
-| feature → develop | PR 필수, 최소 1인 리뷰 (팀 2인 이상 시) |
-| develop → main | Quality Gate 통과 + Master 승인 |
-| 긴급 수정 (hotfix) | main에서 분기 → main + develop 동시 머지 |
+| 머지 방식 | `git merge --no-ff`(브랜치 단위가 이력에 남게). rebase · amend · force push 금지. 1인 프로젝트라 PR 없이 로컬 머지하고, 아래 「push와 CI」의 독립 리뷰가 PR 리뷰를 대신한다 |
+| feature → develop | 단계(S) 독립 리뷰 Pass(지적 모두 처리) 뒤. OS 민감 변경은 feature 브랜치 CI 먼저 |
+| release → main | 독립 리뷰 Pass + release 브랜치 CI(dispatch) 19/19 + 버전 이름·태그·공개는 Human 확인. main 머지 → main CI 19/19 → 태그 `vX.Y.Z`·GitHub pre-release → `develop` 역머지 |
+| hotfix → main | release와 같고, 버전은 patch |
+| `.cowork/` 문서만 | 리뷰 대상이 아니다. 진행 중 feature 브랜치에 싣거나 `develop`에 바로 커밋한다(main에는 직접 커밋하지 않는다) |
 
 **커밋 분리 원칙**
 
@@ -104,9 +104,9 @@
 | 단계(S) 끝 리뷰 뒤 푸시 | 커밋은 작게 나누되 로컬에 둔다. 단계(S)가 끝나면 독립 리뷰를 요청한다(`REV-NNN_REQUEST.md`, Codex 등 다른 리뷰어). 지적을 **모두** 처리하고 재확인 Pass를 받은 뒤 그 단계를 한 번에 푸시한다. 「작업 단위별 커밋/푸시 위임」의 작업 단위는 커밋 하나가 아니라 리뷰를 통과한 단계다. 문서만 바뀌는 `.cowork/` 정리는 리뷰 대상이 아니며, 다음 단계 푸시에 함께 싣는다. |
 | 리뷰 세션 재사용 (2026-12-04 Human) | 리뷰마다 새 세션을 띄우지 않는다. 리뷰가 끝나고 대기 중인 리뷰 세션에 `orca orchestration send`로 요청서 경로·기준 커밋·범위를 보낸다. 세션은 `orca agent list --json`에서 이름에 「마감」이 붙지 않은 「<프로젝트> · 리뷰 …」 세션으로 찾고(2026-12-18 Human), 현재 세션 ID는 [project_state](../06_evolution/project_state.md) 「현재 결정과 제약」에 둔다. 리뷰가 끝나도 「마감」을 보내거나 이름에 붙이지 않는다. 리뷰 세션이 모두 「마감」이면 마지막 리뷰 세션을 복제해 쓰고(2026-12-18 Human), project_state의 ID를 바꾼다. |
 | 빨간 CI 위에 푸시 금지 | CI가 실패한 채이거나 원인을 아는 실패가 남아 있으면, 고칠 때까지 커밋을 로컬에 모았다가 수정과 함께 한 번에 푸시한다. 실패가 예상되는 run을 만들지 않는다. |
-| 다른 OS는 브랜치에서 먼저 | 시간 문턱·할당 경로·파일 경로처럼 OS마다 결과가 달라질 수 있는 시험은 main에 올리기 전에 작업 브랜치에서 `gh workflow run ci.yml --ref <branch>`로 한 번 확인한다. main이 아닌 브랜치는 push만으로는 CI가 돌지 않는다. |
+| 다른 OS는 브랜치에서 먼저 | 시간 문턱·할당 경로·파일 경로처럼 OS마다 결과가 달라질 수 있는 시험은 develop에 머지하기 전에 feature 브랜치에서 `gh workflow run ci.yml --ref <branch>`로 한 번 확인한다. release·hotfix 브랜치는 main 머지 전에 반드시 한 번 돌린다. main·develop이 아닌 브랜치는 push만으로는 CI가 돌지 않는다. |
 | 러너 부족 취소 | 「not acquired by Runner」 같은 GitHub 러너 부족 취소는 실패한 작업만 다시 돌린다(`gh run rerun <id> --failed`). 같은 코드를 다시 푸시하지 않는다. |
-| `ci.yml` | push 트리거는 `main`만 받는다. `concurrency`가 같은 ref의 이전 run을 취소한다. |
+| `ci.yml` | push 트리거는 `main`·`develop`만 받는다(2026-12-21 git-flow). `concurrency`가 같은 ref의 이전 run을 취소한다. |
 
 ### .cowork 파일 충돌 방지 및 해결
 

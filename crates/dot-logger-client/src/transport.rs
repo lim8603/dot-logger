@@ -546,6 +546,8 @@ impl RemoteClient {
             confirmed: Arc::new(AtomicU64::new(0)),
             #[cfg(test)]
             ack_script: None,
+            #[cfg(feature = "profiling")]
+            prof: ack_profile::Stamps::default(),
         })
     }
 }
@@ -712,6 +714,80 @@ const ACK_BATCH: usize = 64;
 const ACK_DELAY: Duration = Duration::from_millis(5);
 const ACK_IN_FLIGHT: usize = 4;
 type AckRpc = tokio::task::JoinHandle<Result<(), ClientError>>;
+
+/// Per-stage times of the ACK cycle (feature `profiling`): an ACK RPC's
+/// stamps are kept by its task id from send until it is reaped.
+#[cfg(feature = "profiling")]
+mod ack_profile {
+    use dot_logger::profiling::{Section, now_ns, record};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// Stamps the subscription itself keeps (0 = none).
+    #[derive(Default)]
+    pub(super) struct Stamps {
+        /// The last record's frame was received.
+        pub(super) frame_ns: u64,
+        /// The oldest ACK still queued was queued.
+        pub(super) queued_ns: u64,
+    }
+
+    struct Sent {
+        queued_ns: u64,
+        sent_ns: u64,
+        done_ns: Arc<AtomicU64>,
+    }
+
+    static SENT: Mutex<Option<HashMap<tokio::task::Id, Sent>>> = Mutex::new(None);
+
+    /// An ACK RPC left: counts its queue wait and returns the cell its task
+    /// sets when it finishes.
+    pub(super) fn sent(id: tokio::task::Id, queued_ns: u64, done_ns: &Arc<AtomicU64>) {
+        let sent_ns = now_ns();
+        record(Section::ClientAckQueue, sent_ns.saturating_sub(queued_ns));
+        let mut map = SENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.get_or_insert_with(HashMap::new).insert(
+            id,
+            Sent {
+                queued_ns,
+                sent_ns,
+                done_ns: done_ns.clone(),
+            },
+        );
+    }
+
+    /// The client took the RPC's result: counts the RPC, its reap lag and the
+    /// whole cycle.
+    pub(super) fn reaped(id: tokio::task::Id) {
+        let now = now_ns();
+        let entry = SENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+            .and_then(|map| map.remove(&id));
+        let Some(sent) = entry else { return };
+        let done = sent.done_ns.load(Ordering::Acquire);
+        // A task not finished yet (awaited right now) is done at this moment.
+        let done = if done == 0 { now } else { done };
+        record(Section::ClientAckRpc, done.saturating_sub(sent.sent_ns));
+        record(Section::ClientAckReapLag, now.saturating_sub(done));
+        record(Section::ClientAckCycle, now.saturating_sub(sent.queued_ns));
+    }
+
+    /// The RPC was aborted: forget its stamps.
+    pub(super) fn forget(id: tokio::task::Id) {
+        if let Some(map) = SENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            map.remove(&id);
+        }
+    }
+}
 type AckResult = Result<Result<(), ClientError>, tokio::task::JoinError>;
 // Test-only ACK RPC stand-in: each RPC sends its record count and a reply slot.
 #[cfg(test)]
@@ -756,6 +832,9 @@ pub struct RemoteSubscription {
     // and a reply slot, so the test fixes the reply's timing and outcome.
     #[cfg(test)]
     ack_script: Option<AckScript>,
+    // Stamps of the ACK cycle measurement (feature `profiling`).
+    #[cfg(feature = "profiling")]
+    prof: ack_profile::Stamps,
 }
 impl Drop for RemoteSubscription {
     fn drop(&mut self) {
@@ -830,6 +909,8 @@ impl RemoteSubscription {
             let Some(mut rpc) = self.in_flight.remove(index) else {
                 break;
             };
+            #[cfg(feature = "profiling")]
+            ack_profile::reaped(rpc.id());
             // A finished JoinHandle is ready; a no-op waker is never stored.
             let mut cx = Context::from_waker(Waker::noop());
             let Poll::Ready(result) = std::future::Future::poll(Pin::new(&mut rpc), &mut cx) else {
@@ -845,7 +926,11 @@ impl RemoteSubscription {
         let Some(rpc) = self.in_flight.front_mut() else {
             return Ok(());
         };
+        #[cfg(feature = "profiling")]
+        let id = rpc.id();
         let result = rpc.await;
+        #[cfg(feature = "profiling")]
+        ack_profile::reaped(id);
         self.in_flight.pop_front();
         self.settle(result)
     }
@@ -895,7 +980,11 @@ impl RemoteSubscription {
         let mut grpc = self.grpc.clone();
         let request = auth(request, &self.token, self.timeout);
         let timeout = self.timeout;
-        let rpc = tokio::spawn(async move {
+        #[cfg(feature = "profiling")]
+        let done_ns = Arc::new(AtomicU64::new(0));
+        #[cfg(feature = "profiling")]
+        let task_done = done_ns.clone();
+        let task = async move {
             tokio::time::timeout(timeout, async move {
                 grpc.ready()
                     .await
@@ -918,7 +1007,16 @@ impl RemoteSubscription {
             })
             .await
             .map_err(|_| ClientError::Remote(RemoteError::TimedOut))?
-        });
+        };
+        #[cfg(feature = "profiling")]
+        let task = async move {
+            let result = task.await;
+            task_done.store(dot_logger::profiling::now_ns(), Ordering::Release);
+            result
+        };
+        let rpc = tokio::spawn(task);
+        #[cfg(feature = "profiling")]
+        ack_profile::sent(rpc.id(), self.prof.queued_ns, &done_ns);
         self.in_flight.push_back(rpc);
         Ok(())
     }
@@ -931,6 +1029,8 @@ impl RemoteSubscription {
         let acknowledged = self.confirmed.load(Ordering::Relaxed);
         let ack_unknown = self.handed.saturating_sub(acknowledged);
         for rpc in self.in_flight.drain(..) {
+            #[cfg(feature = "profiling")]
+            ack_profile::forget(rpc.id());
             rpc.abort();
         }
         self.acks.clear();
@@ -1147,6 +1247,8 @@ impl RemoteSubscription {
             // RPC is outstanding, wait for it too so its failure surfaces now,
             // not after the next frame or the local timeout (REV-071 RV-177).
             let mut settled = None;
+            #[cfg(feature = "profiling")]
+            let front = self.in_flight.front().map(|rpc| rpc.id());
             let message = match (deadline, self.in_flight.front_mut()) {
                 (Some(deadline), _) => tokio::select! {
                     biased;
@@ -1164,6 +1266,10 @@ impl RemoteSubscription {
                 (None, None) => Some(stream.message().await),
             };
             if let Some(result) = settled {
+                #[cfg(feature = "profiling")]
+                if let Some(id) = front {
+                    ack_profile::reaped(id);
+                }
                 self.in_flight.pop_front();
                 self.settle(result)?;
                 continue;
@@ -1212,6 +1318,10 @@ impl RemoteSubscription {
                         codec::chunk(frame).map_err(ClientError::Remote)?,
                         Instant::now(),
                     )? {
+                        #[cfg(feature = "profiling")]
+                        {
+                            self.prof.frame_ns = dot_logger::profiling::now_ns();
+                        }
                         return Ok(Some(RemoteEvent::Record(record)));
                     }
                 }
@@ -1292,6 +1402,21 @@ impl RemoteSubscription {
             return Err(self.unknown());
         }
         self.acks.push(codec::ack_item(ack));
+        #[cfg(feature = "profiling")]
+        {
+            use dot_logger::profiling::{Section, now_ns, record};
+            let now = now_ns();
+            if self.oldest.is_none() {
+                self.prof.queued_ns = now;
+            }
+            if self.prof.frame_ns != 0 {
+                record(
+                    Section::ClientFrameToAck,
+                    now.saturating_sub(self.prof.frame_ns),
+                );
+                self.prof.frame_ns = 0;
+            }
+        }
         self.oldest.get_or_insert_with(tokio::time::Instant::now);
         #[cfg(feature = "profiling")]
         drop(handoff);
@@ -1349,6 +1474,8 @@ mod tests {
             handed: 0,
             confirmed: Arc::new(AtomicU64::new(0)),
             ack_script: None,
+            #[cfg(feature = "profiling")]
+            prof: ack_profile::Stamps::default(),
         }
     }
     fn finished(result: Result<(), ClientError>) -> AckRpc {

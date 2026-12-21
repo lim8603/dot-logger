@@ -211,6 +211,8 @@ fn script(markers: bool) -> Script {
             handed: 0,
             confirmed: Arc::new(AtomicU64::new(0)),
             ack_script: Some(rpcs),
+            #[cfg(feature = "profiling")]
+            prof: Default::default(),
         },
         frames,
         acks,

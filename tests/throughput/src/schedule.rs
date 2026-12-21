@@ -141,6 +141,8 @@ mod tests {
             idle_wait_us: None,
             batch_wait_ms: None,
             raw_slots: 64,
+            raw_queue: 4,
+            client_threads: 1,
         }
     }
 

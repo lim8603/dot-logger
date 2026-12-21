@@ -206,10 +206,19 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
             cancel.cancel();
         });
     }
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("runtime: {e}"))?;
+    let threads: usize = arg(args, "--threads")?
+        .parse()
+        .map_err(|_| "bad --threads")?;
+    let rt = if threads <= 1 {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        builder.worker_threads(threads);
+        builder
+    }
+    .enable_all()
+    .build()
+    .map_err(|e| format!("runtime: {e}"))?;
     let mut tally = Tally::default();
     let (end, flush, markers) = rt.block_on(async {
         let mut config = RemoteConfig::new(format!("http://{address}"));
@@ -368,6 +377,7 @@ impl Child {
         record_bytes: usize,
         id: usize,
         markers: bool,
+        threads: usize,
     ) -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
         let mut process = Command::new(exe)
@@ -383,6 +393,8 @@ impl Child {
                 &id.to_string(),
                 "--markers",
                 if markers { "1" } else { "0" },
+                "--threads",
+                &threads.to_string(),
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

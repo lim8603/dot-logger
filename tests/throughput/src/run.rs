@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 const MEMORY: usize = 512 << 20;
 /// Raw slots of the raw writer: 64, or `--raw-slots` (one run per process).
 static RAW_SLOTS: AtomicUsize = AtomicUsize::new(64);
+/// Record queue depth of the raw writer: 4, or `--raw-queue`.
+static RAW_QUEUE: AtomicUsize = AtomicUsize::new(4);
 const SMALL_SLOTS: usize = 16_384;
 const SYNC_EVERY: Duration = Duration::from_millis(100);
 const START_DELAY: Duration = Duration::from_millis(300);
@@ -35,7 +37,8 @@ const RECEIVE_RECORDS: usize = 128;
 /// The writer quota of one class (the builder and `limits` share it).
 fn quota(class: &Class) -> WriterQuota {
     if class.raw {
-        WriterQuota::small(4, 256).with_raw(RAW_SLOTS.load(Ordering::Relaxed), class.bytes)
+        WriterQuota::small(RAW_QUEUE.load(Ordering::Relaxed), 256)
+            .with_raw(RAW_SLOTS.load(Ordering::Relaxed), class.bytes)
     } else {
         WriterQuota::small(SMALL_SLOTS, class.bytes)
     }
@@ -89,6 +92,7 @@ pub fn main(args: &[String]) -> ExitCode {
         Err(error) => return fail(&error),
     };
     RAW_SLOTS.store(cfg.raw_slots, Ordering::Relaxed);
+    RAW_QUEUE.store(cfg.raw_queue, Ordering::Relaxed);
     match measure(&cfg) {
         Ok(result) => {
             println!("{result}");
@@ -255,7 +259,14 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         // The legacy tap has no End event or markers: a plain subscription.
         let markers = cfg.markers && cfg.mode.has_network_output();
         for id in 0..cfg.subscribers {
-            children.push(Child::spawn(&address, ack_window, max_bytes, id, markers)?);
+            children.push(Child::spawn(
+                &address,
+                ack_window,
+                max_bytes,
+                id,
+                markers,
+                cfg.client_threads,
+            )?);
         }
         for child in &mut children {
             child.wait_ready(Duration::from_secs(30))?;
@@ -551,6 +562,8 @@ fn measure(cfg: &Config) -> Result<Value, String> {
             "required_bytes": required_bytes,
             "small_slots": SMALL_SLOTS,
             "raw_slots": cfg.raw_slots,
+            "raw_queue": cfg.raw_queue,
+            "client_threads": cfg.client_threads,
             "idle_wait_us": cfg.idle_wait_us,
             "batch_wait_ms": cfg.batch_wait_ms,
             "sync_every_ms": cfg.mode.has_file().then(|| SYNC_EVERY.as_millis() as u64),

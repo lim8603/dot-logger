@@ -272,7 +272,8 @@ design review.
   memory budget sized exactly to 0.1.1 can now be too small (for the
   default `Logger`, `StartError::Budget`); add that much to the external
   partition.
-- `Health` has new fields `durability` and (feature `remote`) `network`,
+- `Health` has new fields `durability` and (feature `remote`) `network` and
+  `tap`,
   and `Degradation` a new `OutputLosing` variant.
 - `PlanWarning` has a new `Unused` variant.
 - `#[non_exhaustive]` on the facade report and error types `Health`,
@@ -306,8 +307,9 @@ design review.
 - The `remote()` tap lost copies without a trace: a subscriber that read
   slowly saw only a gap, and copies still queued when shutdown closed the tap
   were missing from the subscriber and from every report (a plain subscription
-  ends with no end marker). They are now counted and reported as above; the
-  tap's behavior itself is unchanged.
+  ends with no end marker). They are now counted and reported (see
+  `FacadeReport::tap` and `Health::tap` under Added); the tap's behavior
+  itself is unchanged.
 
 - Remote subscribers of the default `Logger` (`remote()`) missed records
   when a full continuous retention failed part of a write batch: records
@@ -344,7 +346,7 @@ design review.
 
 - No production integration yet.
 - Network-output throughput of small records is bounded by the subscriber's
-  receive window and acknowledgement round trip, not by CPU (see
+  receive window and acknowledgement cycle, not by CPU (see
   "Network output throughput" in the README); in that measurement 64 KiB
   records hit the real-time capture limit first.
 - Database outputs cannot be combined with the default `Logger`'s file and
@@ -533,5 +535,6 @@ file profile and version 1 manifests.
   warning, no vulnerability). `cargo audit` does not check the vendored MCAP
   crate (`vendor/mcap-0.26.0`); check MCAP advisories by hand.
 
+[0.2.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.2.0
 [0.1.1]: https://github.com/lim8603/dot-logger/releases/tag/v0.1.1
 [0.1.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.1.0

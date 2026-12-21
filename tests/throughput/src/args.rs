@@ -164,8 +164,8 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
             "--seed" => cfg.seed = integer(&value("--seed")?)?,
             "--dir" => cfg.dir = Some(PathBuf::from(value("--dir")?)),
             "--ring-mib" => cfg.ring_mib = integer(&value("--ring-mib")?)?,
-            "--subscribers" => cfg.subscribers = integer(&value("--subscribers")?)? as usize,
-            "--ack-window" => cfg.ack_window = Some(integer(&value("--ack-window")?)? as usize),
+            "--subscribers" => cfg.subscribers = count(&value("--subscribers")?)?,
+            "--ack-window" => cfg.ack_window = Some(count(&value("--ack-window")?)?),
             "--window-mib" => cfg.window_mib = Some(integer(&value("--window-mib")?)?),
             "--shutdown-s" => cfg.shutdown_s = integer(&value("--shutdown-s")?)?,
             "--worker-cpus" => {
@@ -185,11 +185,9 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
             }
             "--idle-wait-us" => cfg.idle_wait_us = Some(integer(&value("--idle-wait-us")?)?),
             "--batch-wait-ms" => cfg.batch_wait_ms = Some(integer(&value("--batch-wait-ms")?)?),
-            "--raw-slots" => cfg.raw_slots = integer(&value("--raw-slots")?)? as usize,
-            "--client-threads" => {
-                cfg.client_threads = integer(&value("--client-threads")?)? as usize
-            }
-            "--raw-queue" => cfg.raw_queue = integer(&value("--raw-queue")?)? as usize,
+            "--raw-slots" => cfg.raw_slots = count(&value("--raw-slots")?)?,
+            "--client-threads" => cfg.client_threads = count(&value("--client-threads")?)?,
+            "--raw-queue" => cfg.raw_queue = count(&value("--raw-queue")?)?,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown flag {other:?}\n{USAGE}")),
         }
@@ -232,6 +230,11 @@ fn number(text: &str) -> Result<f64, String> {
         .ok()
         .filter(|v| v.is_finite())
         .ok_or_else(|| format!("bad number {text:?}"))
+}
+
+/// A count that must fit this machine's `usize`.
+fn count(text: &str) -> Result<usize, String> {
+    usize::try_from(integer(text)?).map_err(|_| format!("{text:?} is too large"))
 }
 
 fn integer(text: &str) -> Result<u64, String> {

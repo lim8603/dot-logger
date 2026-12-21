@@ -245,12 +245,14 @@ impl Timing {
         for (i, n) in self.buckets.iter().enumerate() {
             cumulative += n;
             if cumulative >= want {
-                let upper = if i + 1 >= 64 {
+                // The last bucket holds every run beyond its nominal bound,
+                // so only the longest run limits it.
+                let upper = if i + 1 >= BUCKETS {
                     u64::MAX
                 } else {
                     (1u64 << (i + 1)) - 1
                 };
-                return upper.min(self.max_ns.max(1));
+                return upper.min(self.max_ns);
             }
         }
         self.max_ns
@@ -383,13 +385,26 @@ pub fn record(section: Section, ns: u64) {
     }
 }
 
+#[cfg(feature = "profiling")]
+static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
 /// Nanoseconds on one process-wide monotonic clock, for stamps that travel
-/// between threads (for workspace crates; not a stable interface).
+/// between threads (for workspace crates; not a stable interface). Never 0:
+/// stamps use 0 for "not set".
 #[doc(hidden)]
 #[cfg(feature = "profiling")]
 pub fn now_ns() -> u64 {
-    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    u64::try_from(EPOCH.get_or_init(Instant::now).elapsed().as_nanos()).unwrap_or(u64::MAX)
+    u64::try_from(EPOCH.get_or_init(Instant::now).elapsed().as_nanos())
+        .unwrap_or(u64::MAX)
+        .max(1)
+}
+
+/// Start the clock of [`now_ns`] now, from a non-RT thread, so no real-time
+/// thread ever takes part in its one-time initialisation.
+#[doc(hidden)]
+#[cfg(feature = "profiling")]
+pub(crate) fn warm() {
+    let _ = now_ns();
 }
 
 #[cfg(all(test, feature = "profiling"))]
@@ -455,7 +470,22 @@ mod tests {
     }
 
     #[test]
+    fn the_last_bucket_keeps_runs_beyond_its_nominal_bound() {
+        let mut t = Timing::default();
+        t.buckets[BUCKETS - 1] = 3;
+        t.max_ns = 5_000_000_000;
+        assert_eq!(bucket(t.max_ns), BUCKETS - 1);
+        assert_eq!(t.quantile_ns(0.5), 5_000_000_000);
+        assert_eq!(t.quantile_ns(1.0), 5_000_000_000);
+        // Zero-length runs only: nothing above zero to report.
+        let mut zero = Timing::default();
+        zero.buckets[0] = 2;
+        assert_eq!(zero.quantile_ns(1.0), 0);
+    }
+
+    #[test]
     fn the_stamp_clock_never_runs_backwards() {
+        assert!(now_ns() >= 1, "0 is reserved for an unset stamp");
         let a = now_ns();
         std::thread::sleep(std::time::Duration::from_millis(1));
         assert!(now_ns() >= a + 1_000_000);

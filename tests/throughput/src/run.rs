@@ -21,10 +21,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const MEMORY: usize = 512 << 20;
-/// Raw slots of the raw writer: 64, or `--raw-slots` (one run per process).
-static RAW_SLOTS: AtomicUsize = AtomicUsize::new(64);
-/// Record queue depth of the raw writer: 4, or `--raw-queue`.
-static RAW_QUEUE: AtomicUsize = AtomicUsize::new(4);
 const SMALL_SLOTS: usize = 16_384;
 const SYNC_EVERY: Duration = Duration::from_millis(100);
 const START_DELAY: Duration = Duration::from_millis(300);
@@ -35,10 +31,9 @@ const WINDOW_BYTES: usize = 8 << 20;
 const RECEIVE_RECORDS: usize = 128;
 
 /// The writer quota of one class (the builder and `limits` share it).
-fn quota(class: &Class) -> WriterQuota {
+fn quota(class: &Class, schedule: &Schedule) -> WriterQuota {
     if class.raw {
-        WriterQuota::small(RAW_QUEUE.load(Ordering::Relaxed), 256)
-            .with_raw(RAW_SLOTS.load(Ordering::Relaxed), class.bytes)
+        WriterQuota::small(schedule.raw_queue, 256).with_raw(schedule.raw_slots, class.bytes)
     } else {
         WriterQuota::small(SMALL_SLOTS, class.bytes)
     }
@@ -50,7 +45,11 @@ fn quota(class: &Class) -> WriterQuota {
 /// only the subscription byte window replaced (`--window-mib`). The derivation
 /// is crate-private, so this copies it; the JSON records the values used.
 fn limits(schedule: &Schedule, subscription_bytes: Option<usize>) -> RemoteLimits {
-    let quotas: Vec<WriterQuota> = schedule.classes.iter().map(quota).collect();
+    let quotas: Vec<WriterQuota> = schedule
+        .classes
+        .iter()
+        .map(|class| quota(class, schedule))
+        .collect();
     let record = quotas
         .iter()
         .map(|q| q.small_slot_bytes.max(q.raw_slot_bytes))
@@ -91,8 +90,6 @@ pub fn main(args: &[String]) -> ExitCode {
         Ok(cfg) => cfg,
         Err(error) => return fail(&error),
     };
-    RAW_SLOTS.store(cfg.raw_slots, Ordering::Relaxed);
-    RAW_QUEUE.store(cfg.raw_queue, Ordering::Relaxed);
     match measure(&cfg) {
         Ok(result) => {
             println!("{result}");
@@ -214,11 +211,11 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         builder = if class.raw {
             builder
                 .channel_with::<Raw>(&topic, options)
-                .writer_with(class.name, quota(class))
+                .writer_with(class.name, quota(class, &schedule))
         } else {
             builder
                 .channel_with::<Small>(&topic, options)
-                .writer_with(class.name, quota(class))
+                .writer_with(class.name, quota(class, &schedule))
         };
     }
     let plan = builder.plan().map_err(|e| format!("plan: {e:?}"))?;
@@ -866,11 +863,11 @@ mod tests {
             builder = if class.raw {
                 builder
                     .channel_with::<Raw>(&topic, ChannelOptions::new())
-                    .writer_with(class.name, quota(class))
+                    .writer_with(class.name, quota(class, schedule))
             } else {
                 builder
                     .channel_with::<Small>(&topic, ChannelOptions::new())
-                    .writer_with(class.name, quota(class))
+                    .writer_with(class.name, quota(class, schedule))
             };
         }
         builder

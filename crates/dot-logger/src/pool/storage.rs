@@ -62,14 +62,6 @@ impl ReturnNotice {
     }
 }
 
-/// Bytes `Slot` carries only for `profiling` stamps. The memory plan leaves
-/// them out, so turning the measurement feature on does not change what a
-/// plan charges (the golden plans hold with it).
-#[cfg(feature = "profiling")]
-pub(super) const PROFILING_BYTES: usize = size_of::<AtomicU64>();
-#[cfg(not(feature = "profiling"))]
-pub(super) const PROFILING_BYTES: usize = 0;
-
 pub(super) struct Slot {
     payload: UnsafeCell<Box<[u8]>>,
     control: AtomicU64,
@@ -287,14 +279,6 @@ impl Drop for Shared<'_> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-
-    #[test]
-    fn the_plan_charges_the_same_slot_size_with_and_without_profiling() {
-        assert_eq!(
-            size_of::<Slot>() - PROFILING_BYTES,
-            size_of::<UnsafeCell<Box<[u8]>>>() + size_of::<AtomicU64>()
-        );
-    }
 
     #[test]
     fn out_of_range_generation_cannot_alias_a_current_queued_slot() {

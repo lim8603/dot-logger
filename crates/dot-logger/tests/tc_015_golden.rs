@@ -246,6 +246,23 @@ const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Plans that differ with feature `profiling`: every raw slot carries an
+/// 8-byte stamp, which the plan charges like the rest of the slot (one more
+/// `Slot` word in control, taken from the 10 % output share). Non-Apple lines
+/// only; Apple's with the feature on are not recorded, so those two are not
+/// compared there.
+#[cfg(feature = "profiling")]
+const PROFILING_GOLDEN: &[(&str, &str)] = &[
+    (
+        "explicit_three_outputs",
+        "total=67108864 input=22976 raw=131072 output=62699363 external=0 control=33469 worker=4221984 required=40694369 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
+    ),
+    (
+        "partial_budget_io_threads",
+        "total=25718616 input=104992 raw=1024000 output=18177360 external=0 control=98480 worker=6313784 required=23380560 sync_every=1s drop_deadline=3s batch=32 quota=Some((250, 256, 250, 4096, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+    ),
+];
+
 /// The exact `Plan` of each representative configuration is unchanged, and
 /// `start()` reserves exactly what `plan()` reported.
 #[test]
@@ -261,6 +278,12 @@ fn golden_plan_of_representative_configurations() {
             apple
         } else {
             other
+        };
+        #[cfg(feature = "profiling")]
+        let expected = match PROFILING_GOLDEN.iter().find(|(n, _)| *n == name) {
+            Some(_) if cfg!(target_vendor = "apple") => continue,
+            Some((_, profiled)) => profiled,
+            None => expected,
         };
         let actual = flatten(&builder.plan().unwrap());
         if actual != *expected {

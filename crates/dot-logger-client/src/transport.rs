@@ -743,8 +743,12 @@ mod ack_profile {
 
     /// An ACK RPC left: counts its queue wait and returns the cell its task
     /// sets when it finishes.
-    pub(super) fn sent(id: tokio::task::Id, queued_ns: u64, done_ns: &Arc<AtomicU64>) {
-        let sent_ns = now_ns();
+    pub(super) fn sent(
+        id: tokio::task::Id,
+        queued_ns: u64,
+        sent_ns: u64,
+        done_ns: &Arc<AtomicU64>,
+    ) {
         record(Section::ClientAckQueue, sent_ns.saturating_sub(queued_ns));
         let mut map = SENT
             .lock()
@@ -775,6 +779,15 @@ mod ack_profile {
         record(Section::ClientAckRpc, done.saturating_sub(sent.sent_ns));
         record(Section::ClientAckReapLag, now.saturating_sub(done));
         record(Section::ClientAckCycle, now.saturating_sub(sent.queued_ns));
+    }
+
+    /// Whether stamps of `id` are still kept.
+    #[cfg(test)]
+    pub(super) fn tracked(id: tokio::task::Id) -> bool {
+        SENT.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|map| map.contains_key(&id))
     }
 
     /// The RPC was aborted: forget its stamps.
@@ -813,7 +826,7 @@ mod ack_profile {
             let queued = now_ns();
             nap();
             let done = Arc::new(AtomicU64::new(0));
-            sent(id, queued, &done);
+            sent(id, queued, now_ns(), &done);
             nap();
             done.store(now_ns(), Ordering::Release);
             nap();
@@ -840,7 +853,7 @@ mod ack_profile {
                 .unwrap();
             let id = runtime.block_on(async { tokio::spawn(async {}).id() });
             let before = timing(Section::ClientAckReapLag);
-            sent(id, now_ns(), &Arc::new(AtomicU64::new(0)));
+            sent(id, now_ns(), now_ns(), &Arc::new(AtomicU64::new(0)));
             reaped(id);
             assert!(timing(Section::ClientAckReapLag).count > before.count);
         }
@@ -909,6 +922,12 @@ impl RemoteSubscription {
         }
         self.acks.clear();
         self.oldest = None;
+        // Every close path (drop, plain end, failure) passes here; an RPC
+        // not reaped by now never will be, so its stamps must not stay.
+        #[cfg(feature = "profiling")]
+        for rpc in &self.in_flight {
+            ack_profile::forget(rpc.id());
+        }
         let _ = self.receiver.end_connection(&self.id);
     }
     // Any failed ACK RPC makes its records' outcome unknown and ends the stream.
@@ -1072,9 +1091,13 @@ impl RemoteSubscription {
             task_done.store(dot_logger::profiling::now_ns(), Ordering::Release);
             result
         };
+        // Stamped before the spawn: the task can finish on another worker
+        // before this thread resumes, and its end must never precede it.
+        #[cfg(feature = "profiling")]
+        let sent_ns = dot_logger::profiling::now_ns();
         let rpc = tokio::spawn(task);
         #[cfg(feature = "profiling")]
-        ack_profile::sent(rpc.id(), self.prof.queued_ns, &done_ns);
+        ack_profile::sent(rpc.id(), self.prof.queued_ns, sent_ns, &done_ns);
         self.in_flight.push_back(rpc);
         Ok(())
     }
@@ -1579,6 +1602,46 @@ mod tests {
                 confirmed.next(&cancel).await.map(|_| ()),
                 Err(ClientError::Disconnected)
             );
+        });
+    }
+    // The ACK stamps of an RPC still in flight are dropped when the stream
+    // closes, whichever way it closes; the process-wide map must not grow.
+    #[cfg(feature = "profiling")]
+    #[test]
+    fn closing_a_subscription_forgets_the_stamps_of_its_ack_rpcs() {
+        runtime().block_on(async {
+            let mut plain = detached();
+            let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), ClientError>>();
+            let rpc = tokio::spawn(async move { rx.await.unwrap_or(Ok(())) });
+            let id = rpc.id();
+            ack_profile::sent(
+                id,
+                dot_logger::profiling::now_ns(),
+                dot_logger::profiling::now_ns(),
+                &Arc::new(AtomicU64::new(0)),
+            );
+            plain.in_flight.push_back(rpc);
+            assert!(ack_profile::tracked(id));
+            plain.close();
+            assert!(!ack_profile::tracked(id), "close forgets the stamps");
+            drop(tx);
+
+            // The error path closes through `unknown`, dropping the same way.
+            let mut failed = detached();
+            let rpc = tokio::spawn(std::future::pending::<Result<(), ClientError>>());
+            let id = rpc.id();
+            ack_profile::sent(id, 1, 2, &Arc::new(AtomicU64::new(0)));
+            failed.in_flight.push_back(rpc);
+            let _ = failed.unknown();
+            assert!(!ack_profile::tracked(id), "unknown forgets the stamps");
+
+            let mut dropped = detached();
+            let rpc = tokio::spawn(std::future::pending::<Result<(), ClientError>>());
+            let id = rpc.id();
+            ack_profile::sent(id, 1, 2, &Arc::new(AtomicU64::new(0)));
+            dropped.in_flight.push_back(rpc);
+            drop(dropped);
+            assert!(!ack_profile::tracked(id), "drop forgets the stamps");
         });
     }
     // A record ready for handoff on `sub`'s own receiver connection.

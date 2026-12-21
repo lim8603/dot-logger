@@ -1452,6 +1452,20 @@ pub(crate) fn tail_reason(write: FailureReason, flush: Option<&RetentionError>) 
 }
 
 fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
+    #[cfg(feature = "profiling")]
+    let _write = {
+        use crate::profiling::{Counter, Section, add, record, span};
+        add(Counter::FileBatches, 1);
+        add(Counter::FileBatchRecords, target.batch.len() as u64);
+        if let Some(since) = target.held_since {
+            let held = Instant::now().saturating_duration_since(since);
+            record(
+                Section::BatchHold,
+                u64::try_from(held.as_nanos()).unwrap_or(u64::MAX),
+            );
+        }
+        span(Section::BatchWrite)
+    };
     let refs: Vec<&Delivery<'_>> = target.batch.iter().collect();
     match target.log.write_batch(&refs, now) {
         Ok(()) => {

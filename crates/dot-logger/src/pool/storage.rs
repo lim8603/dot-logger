@@ -65,6 +65,11 @@ impl ReturnNotice {
 pub(super) struct Slot {
     payload: UnsafeCell<Box<[u8]>>,
     control: AtomicU64,
+    /// Time of the last state change, for the per-stage hold times of
+    /// `profiling`. State changes of one slot are ordered by `control`, so a
+    /// relaxed word is enough.
+    #[cfg(feature = "profiling")]
+    stamp: AtomicU64,
 }
 
 // SAFETY: Safe callers can access payload only through the uncloneable guards
@@ -81,7 +86,17 @@ impl Slot {
         Self {
             payload: UnsafeCell::new(payload),
             control: AtomicU64::new(word(0, SlotState::Free)),
+            #[cfg(feature = "profiling")]
+            stamp: AtomicU64::new(0),
         }
+    }
+
+    /// Close the stage that ends now and start the next one.
+    #[cfg(feature = "profiling")]
+    fn leave(&self, stage: crate::profiling::Section) {
+        let now = crate::profiling::now_ns();
+        let since = self.stamp.swap(now, Ordering::Relaxed);
+        crate::profiling::record(stage, now.saturating_sub(since));
     }
 
     pub(super) fn state(&self) -> SlotState {
@@ -116,6 +131,10 @@ impl Slot {
                 Ordering::Relaxed,
             )
             .ok()?;
+        // The free time before a loan is not a hold time: only restart.
+        #[cfg(feature = "profiling")]
+        self.stamp
+            .store(crate::profiling::now_ns(), Ordering::Relaxed);
         Some(Exclusive {
             slot: self,
             notice,
@@ -143,6 +162,8 @@ impl Slot {
                 Ordering::Relaxed,
             )
             .ok()?;
+        #[cfg(feature = "profiling")]
+        self.leave(crate::profiling::Section::RawQueued);
         Some(Shared {
             slot: self,
             notice,
@@ -155,6 +176,10 @@ impl Slot {
         if state(current) != SlotState::ReturnPending {
             return false;
         }
+        // Before the free state is visible: a producer can loan the slot
+        // right after, and its acquire restarts the stamp.
+        #[cfg(feature = "profiling")]
+        self.leave(crate::profiling::Section::RawReturnPending);
         self.control
             .compare_exchange(
                 current,
@@ -194,6 +219,8 @@ impl Exclusive<'_> {
 
     pub(super) fn publish(mut self) -> SlotIdentity {
         self.armed = false;
+        #[cfg(feature = "profiling")]
+        self.slot.leave(crate::profiling::Section::RawLoaned);
         self.slot.control.store(
             word(self.identity.generation, SlotState::Queued),
             Ordering::Release,
@@ -205,6 +232,8 @@ impl Exclusive<'_> {
 impl Drop for Exclusive<'_> {
     fn drop(&mut self) {
         if self.armed {
+            #[cfg(feature = "profiling")]
+            self.slot.leave(crate::profiling::Section::RawLoaned);
             self.slot.control.store(
                 word(self.identity.generation, SlotState::ReturnPending),
                 Ordering::Release,
@@ -236,6 +265,8 @@ impl Shared<'_> {
 
 impl Drop for Shared<'_> {
     fn drop(&mut self) {
+        #[cfg(feature = "profiling")]
+        self.slot.leave(crate::profiling::Section::RawInUse);
         self.slot.control.store(
             word(self.identity.generation, SlotState::ReturnPending),
             Ordering::Release,

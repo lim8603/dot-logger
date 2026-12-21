@@ -240,6 +240,12 @@ struct Transfer {
     sent: bool,
     expires: Instant,
     status: Arc<AtomicU8>,
+    /// `profiling::now_ns` when queued and when its last chunk was handed
+    /// over (0 until then).
+    #[cfg(feature = "profiling")]
+    queued_ns: u64,
+    #[cfg(feature = "profiling")]
+    sent_ns: u64,
 }
 pub(crate) struct Subscription {
     pub id: u64,
@@ -493,6 +499,14 @@ impl Subscription {
             profiling::add(Counter::FramesSent, 1);
             if t.sent {
                 profiling::add(Counter::RecordsSent, 1);
+                #[cfg(feature = "profiling")]
+                {
+                    t.sent_ns = profiling::now_ns();
+                    profiling::record(
+                        Section::ServerSendWait,
+                        t.sent_ns.saturating_sub(t.queued_ns),
+                    );
+                }
                 // `queued`/`partial` → `sent`: the last chunk is handed over.
                 ledger.step(self.slot, Step::Sent, t.chunk.data.len());
                 ledger.publish(&self.shared.published);
@@ -628,6 +642,12 @@ impl Subscription {
             return Err(RemoteError::InvalidInput);
         }
         let t = s.records.remove(i).ok_or(RemoteError::Gone)?;
+        #[cfg(feature = "profiling")]
+        {
+            let now = profiling::now_ns();
+            profiling::record(Section::ServerAckWait, now.saturating_sub(t.sent_ns));
+            profiling::record(Section::ServerWindowHold, now.saturating_sub(t.queued_ns));
+        }
         s.used -= t.chunk.data.len();
         let won = t
             .status
@@ -911,6 +931,10 @@ impl RemoteHub {
                 sent: false,
                 expires,
                 status,
+                #[cfg(feature = "profiling")]
+                queued_ns: profiling::now_ns(),
+                #[cfg(feature = "profiling")]
+                sent_ns: 0,
             });
             s.used += payload.len();
         }

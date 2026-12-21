@@ -2994,7 +2994,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 
 ### EV-177 — TASK-060 S0: 처리량 상한 원인 계측
 
-- **대상:** 브랜치 `feature/task-060-s0-cause`(`8dabf91e..99cc81fa`). `profiling` feature 안 계측(슬롯 단계 보유, 거절 풀 분류, 파일 묶음, client ACK 순환), 하네스 플래그(`--idle-wait-us`·`--batch-wait-ms`·`--raw-slots`·`--raw-queue`·`--client-threads`).
-- **검사(1.96.0):** fmt, Clippy 워크스페이스 all-features·`-p dot-logger` 기본 0, 워크스페이스 all-features 시험 1084 Pass·0 실패·5 ignored(새 시험 10).
-- **실험:** 20 s × 44회(net, tmpfs file-net), SSD 쓰기 0, 원자료 `perf_runs/task060-s0-2026-12-21/`. 결과는 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S0 결과」.
-- **미확인:** 1.85.0, 60 s 한계 이분 탐색, SSD file-net 슬롯 보유, 4 KiB 잔여 Gap 원인, 다른 OS(CI 전).
+- **대상:** 브랜치 `feature/task-060-s0-cause`(`8dabf91e..e0bdfda8`). `profiling` feature 안 계측(슬롯 단계 보유, 거절 풀 분류, 파일 묶음, client ACK 순환), 하네스 플래그(`--idle-wait-us`·`--batch-wait-ms`·`--raw-slots`·`--raw-queue`·`--client-threads`).
+- **검사(1.96.0):** fmt, Clippy 워크스페이스 all-features·`-p dot-logger` 기본 0, 워크스페이스 all-features 시험 1087 Pass·0 실패·5 ignored. **1.85.0** 같은 시험 1087 Pass·0 실패·5 ignored.
+- **실험:** 20 s × 기록 44회(net, tmpfs file-net), SSD 쓰기 0, 원자료 `perf_runs/task060-s0-2026-12-21/`. 결과는 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S0 결과」.
+- **미확인:** 60 s 한계 이분 탐색, SSD file-net 슬롯 보유, 4 KiB 잔여 Gap 원인, 다른 OS(CI 전).

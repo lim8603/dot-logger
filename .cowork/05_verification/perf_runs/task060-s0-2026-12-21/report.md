@@ -29,9 +29,9 @@
 | 2 의 거듭제곱 히스토그램 + 분위수(`Timing::buckets`, `quantile_ns`) | `crates/dot-logger/src/profiling.rs` | 모든 섹션에 p50/p90/p99(2배 이내 상한) |
 | 하네스 플래그 `--idle-wait-us`, `--batch-wait-ms`, `--raw-slots`, `--raw-queue`, `--client-threads`; JSON에 섹션 분위수·새 카운터 | `tests/throughput/src/{args,run,client,schedule}.rs` | 한 번에 하나씩 바꾸는 실험용 |
 
-계획(메모리 plan) 영향: 슬롯 도장 8 B/슬롯은 `RawPool::metadata_bytes`에서 뺐다(`PROFILING_BYTES`). 이 계측이 켜진 상태에서도 골든 계획(`tc_015_golden`)이 같다. 이것이 켜진 상태에서 실제 힙은 슬롯당 8 B 더 쓴다(측정 기능 한정).
+계획(메모리 plan) 영향: 슬롯 도장 8 B/슬롯은 `RawPool::metadata_bytes`가 실제 `size_of::<Slot>()`로 계상한다. `profiling`을 켜면 raw 슬롯이 있는 골든 계획 2건(`explicit_three_outputs`, `partial_budget_io_threads`)의 control·output이 달라지므로 `tc_015_golden`이 그 두 건의 기대값을 `profiling` 전용 표(`PROFILING_GOLDEN`)로 따로 둔다(Apple 줄은 기록이 없어 그 두 건을 건너뜀). `now_ns()`는 `RawPool::new`에서 미리 시작하고 0을 돌려주지 않는다(0 = 도장 없음).
 
-## 2. 실험 (모두 `net` 20 s 또는 tmpfs `/dev/shm/t060-s0` file-net 20 s, 44회, 약 15분. 삭제 확인함. 원자료 `perf_runs/task060-s0-2026-12-21/runs.jsonl`)
+## 2. 실험 (모두 `net` 20 s 또는 tmpfs `/dev/shm/t060-s0` file-net 20 s, 기록 44회(실행은 45회: 첫 64 B 기준 실행은 같은 파일 이름에 덮어써져 원자료가 없고 표에 넣지 않았다), 약 15분. 삭제 확인함. 원자료 `perf_runs/task060-s0-2026-12-21/runs.jsonl` 44줄)
 
 하네스: `/data/build/target/release/dot-logger-throughput --mode net --profile size:<B> --rate <r> --seconds 20 [플래그]`. 비교는 같은 속도에서 한 번에 하나만 바꿨다. 기준 한계(TASK-053, 60 s 실행)는 64 B 53,125 · 4 KiB 29,292 · 64 KiB 3,050 건/s(net) · 953(file-net).
 
@@ -55,6 +55,7 @@ file-net(tmpfs, `--dir /dev/shm/t060-s0 --ring-mib 256`):
 |---|---|---|---|---|---|---|
 | 기준(대기열 4) | 2,000 | 무손실 | 0 | — | 7.3 ms | |
 | 기준 | 4,000 | 손실 | 5,073 | Quota 4,969 + Pool 104 | 6.8 ms | |
+| 기준 + `--batch-wait-ms 1` | 2,000 | 손실(1건) | 1 | `RawRefusedCompletion` 1(완료표 한도, `completion_capacity`) | 1.46 ms | 묶음을 1 ms로 줄이면 첫 거절 원인이 완료표 한도로 바뀐다(1건만, 재현 안 해 봄) |
 | `--raw-queue 64` | 4,000 | 손실 | 2,500 | **Pool 2,500**, 그 순간 64 슬롯 중 InUse 평균 50, ReturnPending 13 | 8.5 ms | 파일 묶음 보유 `BatchHold` 평균 9.05 ms(상한 10 ms=`batch_wait`) |
 | 위 + `--batch-wait-ms 1` | 4,000 | **무손실** | 0 | — | 1.8 ms | |
 | 위 + `--raw-slots 16` | 4,000 | 손실 | 55,869 | Pool 55,869 | 10.2 ms | 슬롯 수와 한계가 함께 움직임 |
@@ -90,7 +91,7 @@ file-net 슬롯 보유(tmpfs): Queued 0.53 + **InUse 7~8.5 ms**(파일 묶음 �
 | P2(배치 16) ×2 | 3 / 66 · 2 / 45 | 650 µs | 1.24 ms |
 | 4 KiB @ 42,000 P1 / P1+idle100 / P1+`--client-threads 2` / 그 + idle100 | 62 / 726 · 27 / 125 · 64 / 794 · 25 / 244 | — | — |
 
-4 KiB 순환 기준 2.1 ms vs 64 B 1.06 ms의 차이: 구간 분해로 설명됨 — 4 KiB는 `ClientAckRpc`가 평균 0.48 ms(64 B는 0.16 ms), `ClientAckQueue` 1.03 ms(배치 64가 차는 시간 + 5 ms 기한 영향이 적음), 회수 지연 0.6 ms. 즉 RPC 자체가 3배 길고(같은 단일 서버 스레드가 4 KiB 프레임 송신과 ACK 처리를 함께 수행, `dot-logger-remo` 스레드 CPU 12.2 s/20 s ≈ 61%) 배치 채우기가 길다.
+4 KiB 순환 기준 2.1 ms vs 64 B 1.06 ms의 차이: 구간 분해로 설명됨 — 4 KiB는 `ClientAckRpc`가 평균 0.48 ms(64 B는 0.16 ms), `ClientAckQueue` 1.03 ms(배치 64가 차는 시간 + 5 ms 기한 영향이 적음), 회수 지연 0.6 ms. 즉 RPC 자체가 3배 길고(서버 gRPC 스레드 `dot-logger-remo` 하나가 4 KiB 프레임 송신과 ACK 처리를 함께 수행: 기준 36 k/s 실행의 CPU는 7.6 s/20 s ≈ 38%, 42 k/s + P1은 9.5 s ≈ 47%, 42 k/s + P1 + idle 100 µs는 12.2 s ≈ 61%) 배치 채우기가 길다.
 
 ## 3. 판정
 
@@ -99,7 +100,7 @@ file-net 슬롯 보유(tmpfs): Queued 0.53 + **InUse 7~8.5 ms**(파일 묶음 �
 
 **B (client) — 64 B 확정, 4 KiB 부분.**
 - 64 B: ① 끝난 RPC 회수 누락(P1이 Gap 약 1,000건 → 0, 80 k/s까지 이동), ② host `idle_wait`(100 µs로 0건, 80 k/s 무손실), ③ 배치 크기(16이 약 1,100 → 1건) 세 후보 모두 효과 확정. `reap` 호출 자체는 매 프레임 `next_inner` 위에서 하지만, 기한 갈래에서 RPC 완료를 기다리지 않아 프레임이 끊기는 순간 정체한다는 점이 가설의 정확한 형태다. 다중 스레드 런타임은 효과 없음(855 건) → 런타임 공유는 원인 아님.
-- 4 KiB: 기준 Gap은 P1 + idle_wait로 21 → 2 이벤트까지 줄지만 42 k/s에서 62 → 25~27 이벤트가 남는다(다중 스레드 client도 효과 없음). 남은 꼬리(창 보유 최대 3.6~6 ms)의 원인은 **미확정**, 새 후보: 서버 gRPC 스레드(`dot-logger-remo`) 한 개가 프레임 송신과 ACK 처리를 모두 수행(CPU 61%). 측정하지 않았다.
+- 4 KiB: 기준 Gap은 P1 + idle_wait로 21 → 2 이벤트까지 줄지만 42 k/s에서 62 → 25~27 이벤트가 남는다(다중 스레드 client도 효과 없음). 남은 꼬리(창 보유 최대 3.6~6 ms)의 원인은 **미확정**, 새 후보: 서버 gRPC 스레드(`dot-logger-remo`) 한 개가 프레임 송신과 ACK 처리를 모두 수행(CPU 38% → 61%, 부하·패치에 따라). 한계 요인인지는 측정하지 않았다.
 
 ## 4. 임시 패치(커밋 안 함, 되돌림)
 
@@ -123,8 +124,9 @@ S2 client:
 - `cargo +1.96.0 fmt --all -- --check`: 통과
 - `cargo +1.96.0 clippy --workspace --all-targets --all-features --locked -- -D warnings`: 통과
 - `cargo +1.96.0 clippy -p dot-logger --all-targets --locked -- -D warnings`: 통과(추가로 `-p dot-logger-client` 기본/`remote`도 통과)
-- `cargo +1.96.0 test --workspace --all-features --locked`: **1084 통과, 0 실패, 5 무시**(기대 ~1074 + 새 시험 10: profiling 3, 슬롯 단계 2, 거절 분류 1, client ACK 도장 2, 슬롯 크기 1, 하네스 인자 1)
-- 도중 발견·수정: 계측으로 `Slot` 이 커져 골든 계획 시험이 실패 → 도장 크기를 계획 계산에서 제외. K14 시험은 새 섹션 하한을 0으로 조정.
+- `cargo +1.96.0 test --workspace --all-features --locked`: **1087 통과, 0 실패, 5 무시**
+- `cargo +1.85.0 test --workspace --all-features --locked`: **1087 통과, 0 실패, 5 무시**
+- 계측으로 `Slot`이 커져 골든 계획 시험이 달라진 것은 계획이 실제 크기를 계상하고 `profiling` 전용 기대값 표를 두는 것으로 처리했다. K14 시험은 새 섹션의 하한을 0으로 두되, 파일 경로(`tc_015_profiling`)와 raw 거절(`tc_002_pool`) 시험이 그 계측 지점을 1 이상으로 검증한다. 완료표 거절(`RawRefusedCompletion`)은 이 층에서 만들 수 없어 시험이 없다.
 
 ## 7. 확인하지 못한 것(미확인)
 

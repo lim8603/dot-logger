@@ -69,7 +69,7 @@ ack_profile::sent(rpc.id(), self.prof.queued_ns, &done_ns);
 ```
 `tokio::spawn(task)` 직후 멀티스레드 런타임(`--client-threads 2` 등)에서 `task`가 다른 워커 스레드에서 `ack_profile::sent()`보다 먼저 끝나 `task_done.store(now_ns(), Release)`를 완료하면 `done < sent_ns`가 되어 `ClientAckRpc = done.saturating_sub(sent.sent_ns)`가 `0`으로 절단된다. `sent_ns = now_ns()`는 `tokio::spawn(task)` **직전**에 찍어 `sent()`로 넘겨야 한다.
 
-**[처리담당]** —
+**[처리담당]** ① `close()`가 `in_flight`의 모든 RPC 도장을 `forget`하도록 고쳐 Drop·평문 종료·오류 종료 모두 전역 맵에 남지 않는다. ② `sent_ns`를 `tokio::spawn` 직전에 찍어 `sent()`에 넘긴다(완료가 송신보다 앞설 수 없음). 시험 `closing_a_subscription_forgets_the_stamps_of_its_ack_rpcs`(close·unknown·drop 3경로)는 수정 전 `close forgets the stamps` 단언으로 실패했고 수정 뒤 통과한다. 커밋 `e0bdfda8`.
 
 ### RV-440 — `RawPool::metadata_bytes` 의도적 언더카운트 및 RT 경로 `OnceLock` 미예열
 
@@ -77,7 +77,7 @@ ack_profile::sent(rpc.id(), self.prof.queued_ns, &done_ns);
 1. [crates/dot-logger/src/pool/mod.rs:244-248](../../../crates/dot-logger/src/pool/mod.rs#L244-L248)에서 `Slot`에 `stamp: AtomicU64`(+8 B)를 추가한 뒤 `metadata_bytes`에서 `- storage::PROFILING_BYTES`로 빼 버렸다. 이로 인해 `profiling`을 켜면 `RawPool` 실제 힙 할당(`Box<[Slot]>`)이 `Plan.required_bytes`보다 슬롯당 8 B 커져 "예약 ≥ 실제 힙" 원칙과 어긋난다(`tc_015_golden`의 `--all-features` 실패를 피하기 위해 핵심 예산 함수를 축소한 형태). `metadata_bytes`는 실제 `size_of::<Slot>()`을 반환하고 `tc_015_golden`에서 `profiling` 활성 시 기대값을 보정(또는 `#[cfg(not(feature = "profiling"))]`으로 정확 바이트 비교 가드)하거나, 스탬프를 `Slot` 밖 계측 전용 저장소로 분리하고 예외 원칙을 명시해야 한다.
 2. [crates/dot-logger/src/profiling.rs:389-393](../../../crates/dot-logger/src/profiling.rs#L389-L393)의 `now_ns()`는 `static EPOCH: OnceLock<Instant>`을 지연 초기화한다. `RawPool::new()`·`Logger::start()`에서 미리 1회 예열하지 않으면, RT 스레드의 최초 `try_acquire()`가 호스트/네트워크 스레드와 동시에 `now_ns()`에 진입할 때 `OnceLock` 내부 동기화로 블로킹될 수 있다. 또한 `EPOCH` 초기화 직후 같은 clock tick에서 `elapsed().as_nanos() == 0`을 반환하면 `transport.rs`의 `0 = none` 센티넬(`done == 0`, `frame_ns != 0`)과 충돌한다. `now_ns()`를 시작 경로에서 예열하고 반환값을 `>= 1`로 보장한다.
 
-**[처리담당]** —
+**[처리담당]** ① 단순한 쪽을 택했다: `PROFILING_BYTES` 차감을 없애 `metadata_bytes`가 실제 `size_of::<Slot>()`을 계상하게 하고, `tc_015_golden`에 `profiling` 전용 기대값 표(`PROFILING_GOLDEN`, raw 슬롯이 있는 2건)를 두었다. 도장을 `Slot` 밖 별도 할당으로 빼면 그 할당도 계획에 넣어야 해서 구조만 늘어난다. Apple 줄은 기록이 없어 그 2건은 Apple+profiling에서 건너뛴다(CI 확인 대상). ② `now_ns()`는 `RawPool::new`에서 `warm()`으로 미리 시작하고 항상 1 이상을 돌려준다(0은 「도장 없음」 전용). 시험 `the_stamp_clock_never_runs_backwards`에 1 이상 단언 추가. 커밋 `e0bdfda8`.
 
 ### RV-441 — S0 원자료(`runs.jsonl`) vs 보고서(`report.md`·`TASK-060.md`·`EV-177`) 불일치 3건 및 판정 경계 보완
 
@@ -86,13 +86,13 @@ ack_profile::sent(rpc.id(), self.prof.queued_ns, &done_ns);
 2. **CPU 61% 출처 혼용:** [report.md:83](../../../.cowork/05_verification/perf_runs/task060-s0-2026-12-21/report.md#L83)은 4 KiB 기준(`b4k-36k-base`, 2.1 ms 순환)을 설명하면서 `dot-logger-remo 스레드 CPU 12.2 s/20 s ≈ 61%`를 적었으나, 원자료 대조 결과 `b4k-36k-base`/`base2`의 `dot-logger-remo` CPU는 **7.58~7.67 s / 20 s (38%)**이고, **12.24 s (61.2%)**는 **`b4k-42k-p1-idle100`** 실행의 수치다. 기준(38%)과 42 k/s + P1 + idle100(61%)을 구분해 적는다.
 3. **누락된 실패 행 및 판정 정직성:** `runs.jsonl` 4번 줄 `a64k-fnet-q4-bw1-2000`(`--batch-wait-ms 1`, 2,000/s)에서 `lossless: false`, **`RawRefusedCompletion: 1`**(`completion_capacity: 1`)이 발생했으나 `report.md` file-net 표에서 빠졌다. 또한 `TASK-060.md:35`의 **「로거 net 64 KiB — 확정」**은 하네스가 `WriterQuota::small(4, 256).with_raw(64, ...)`로 `small` 대기열을 4칸 둔 선택이 직접 트리거다(`report.md` §7에는 "하네스 선택"을 명시했으나 `TASK-060.md` 요약은 이를 흐림). `TASK-060.md` 요약에 ① 하네스 선택(4칸) vs 제품 구조 함정(`with_raw`가 `small_slots`를 `normal_limit`으로 공유), ② 20 s 단기·1~3회 소표본 한계를 분명히 구분해 적는다.
 
-**[처리담당]** —
+**[처리담당]** 원자료를 되찾았다: 915/978 실행은 같은 이름 파일에 남아 있어 `runs.jsonl`에 `b64-base-0`으로 추가했다(기록 44줄이 되어 「44회」가 맞다. 실행은 45회이고 가장 먼저 한 64 B 기준 실행 1회는 같은 파일 이름으로 덮어써져 원자료가 없으며 표에 넣지 않았고 그 사실을 보고서에 적었다). 4 KiB CPU는 기준 36 k/s 38%, 42 k/s+P1 47%, 42 k/s+P1+idle100 61%로 구분해 report.md·TASK-060에 적었다. `a64k-fnet-q4-bw1-2000`(`RawRefusedCompletion` 1)은 file-net 표에 추가했다. TASK-060 「S0 결과」에 대기열 4가 하네스 선택이고 제품 구조는 `with_raw`가 `small` 슬롯 수를 공유한다는 점, 20 s·조건당 1~3회·이분 탐색 없음을 분리해 적었다. EV-177도 맞췄다. 문서 커밋은 별도(이 문서와 함께).
 
 ### RV-442 — `Timing::quantile_ns` 마지막 버킷(`i = 31`) 상한 절단 버그
 
 **[리뷰어]** [crates/dot-logger/src/profiling.rs:230-250](../../../crates/dot-logger/src/profiling.rs#L230-L250)에서 `BUCKETS`는 `32`이고 `bucket(ns)`는 `2^31 ns` 이상 모든 지연을 마지막 버킷 `i = 31`에 넣는다. 그런데 `quantile_ns`는 `let upper = if i + 1 >= 64 { u64::MAX } else { (1u64 << (i + 1)) - 1 };`으로 분기해 `i = 31`에서 `upper = 4_294_967_295` ns(약 4.29초)가 된다. 따라서 5초 타임아웃(`max_ns = 5_000_000_000`)처럼 4.29초를 넘는 샘플은 `quantile_ns(1.0)`조차 실제 `max_ns`보다 작은 4.29초로 잘려 "Upper bound ... capped at the longest run" 계약을 어긴다. 조건을 `if i + 1 >= BUCKETS { u64::MAX }`로 고치고 `max_ns == 0`이면 `0`을 반환하게 정리한다.
 
-**[처리담당]** —
+**[처리담당]** `i + 1 >= BUCKETS`일 때 상한을 `u64::MAX`로 두고 `max_ns`로만 자르며, `max_ns`가 0이면 0을 돌려준다. 시험 `the_last_bucket_keeps_runs_beyond_its_nominal_bound`(5 s)는 수정 전 `4294967295 != 5000000000`으로 실패했고 수정 뒤 통과한다. 커밋 `e0bdfda8`.
 
 ### RV-443 — K14 미검증 계측 지점 8개 보완 시험 및 하네스 전역 상태·캐스트 정리
 
@@ -100,7 +100,7 @@ ack_profile::sent(rpc.id(), self.prof.queued_ns, &done_ns);
 1. [crates/dot-logger-client/tests/tc_015_network.rs:620-666](../../../crates/dot-logger-client/tests/tc_015_network.rs#L620-L666)에서 소형·네트워크 전용 실행이므로 raw/파일/거절 11개 항목의 하한을 0으로 둔 것은 그 시험 구성상 타당하다. 그러나 결과적으로 `TargetQueue`, `BatchHold`, `BatchWrite`, `FileBatches`, `FileBatchRecords`, `RawRefusedQuota`, `RawRefusedQueue`, `RawRefusedCompletion` 8개 계측 지점은 워크스페이스 전체 시험 어디에서도 `>= 1` 검증이 되지 않는다. 파일+raw 경로 및 `RawRefused*` 거절 경로를 검증하는 단위/통합 시험을 추가해 계측 회귀를 막는다.
 2. [tests/throughput/src/run.rs:24-27](../../../tests/throughput/src/run.rs#L24-L27)의 `RAW_SLOTS`·`RAW_QUEUE`는 전역 `AtomicUsize`로 선언되어 `quota(class)`가 암묵적 전역 상태에 의존한다. `quota(class, cfg)`로 명시 인자를 전달해 전역 상태를 제거하고, [args.rs:188-192](../../../tests/throughput/src/args.rs#L188-L192)의 `as usize`를 `usize::try_from`으로 바꿔 32비트 절단을 막는다.
 
-**[처리담당]** —
+**[처리담당]** ① 시험 추가: `tc_015_profiling`(파일 출력 50건 → `FileBatches`·`FileBatchRecords`=50·`TargetQueue`=50·`BatchHold`·`BatchWrite` 배치당 1건), `tc_002_pool::raw_refusals_are_counted_by_the_limit_or_the_full_queue`(`RawRefusedQuota`, 중요 기록으로 `RawRefusedQueue`). `RawRefusedCompletion`은 완료표 창이 안 풀려야 나는데 이 층에서 만들 수 없고 실험에서 1건 본 것이 전부라 시험을 두지 않는다(근거: 해당 계수는 한 줄 `add`이고 같은 모양의 두 형제가 시험됨). ② `RAW_SLOTS`/`RAW_QUEUE` 전역을 없애 `Schedule`의 필드로 `quota(class, schedule)`에 명시 전달하고, `args.rs`의 `as usize`는 `usize::try_from` 기반 `count()`로 바꿨다. 커밋 `e0bdfda8`.
 
 ### 후속 의견 (Pass를 막지 않음)
 

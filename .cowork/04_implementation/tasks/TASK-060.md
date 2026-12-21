@@ -31,12 +31,13 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 | S2 | client 수정 | ACK 회수·묶음 단위(·host 주기는 S0 결과에 따라), 4 KiB 이상 Gap 한계 상승 — 시험·독립 리뷰 | Planned |
 | S3 | 재측정·공개 | S3 표·H6 재측정(약 1.5 h, `/data/db` 약 100 GB — 시작 전 Human 확인), README 갱신, NFR-009 내부 목표 대조 | Planned |
 
-## S0 결과 (2026-12-21, 서브 에이전트 Sonnet — 20 s 실행 44회, net 또는 tmpfs file-net, 보고서 `perf_runs/task060-s0-2026-12-21/report.md`)
+## S0 결과 (2026-12-21, 서브 에이전트 Sonnet — 20 s 실행 기록 44회(조건당 1~3회 반복, 이분 탐색 없음), net 또는 tmpfs file-net, 보고서 `perf_runs/task060-s0-2026-12-21/report.md`)
 
-- **로거 net 64 KiB — 확정, 가설 수정:** 거절은 raw 슬롯 풀이 아니라 작성자별 Normal 기록 한도(`normal_limit` = `small` 슬롯 수, 하네스 4)다(`RawRefusedQuota` = 거절 수, `AcquireRefusedPool` 0). 슬롯 보유는 약 0.55 ms(그중 host 턴 대기 `Queued` 534 µs)로 「21 ms」 역산은 틀렸다. 한도 4 ÷ 약 1.05 ms ≈ 3.8 k/s. `--raw-queue 16·64`·`idle_wait` 100 µs로 7 k/s 이상 무손실.
+- **로거 net 64 KiB — 확정, 가설 수정:** 거절은 raw 슬롯 풀이 아니라 작성자별 Normal 기록 한도(`normal_limit` = `small` 슬롯 수)다. 한도 4는 하네스의 선택(`WriterQuota::small(4, 256).with_raw(64, …)`)이고, 제품 쪽 구조는 `with_raw`가 raw 슬롯 수와 무관하게 `small` 슬롯 수를 대기열·한도로 공유한다는 점이다(`RawRefusedQuota` = 거절 수, `AcquireRefusedPool` 0). 슬롯 보유는 약 0.55 ms(그중 host 턴 대기 `Queued` 534 µs)로 「21 ms」 역산은 틀렸다. 한도 4 ÷ 약 1.05 ms ≈ 3.8 k/s. `--raw-queue 16·64`·`idle_wait` 100 µs로 7 k/s 이상 무손실.
 - **로거 file-net 64 KiB — 확정(tmpfs):** raw 슬롯 풀 소진, 슬롯을 파일 묶음 대기(`batch_wait` 10 ms)가 쥔다. `batch_wait` 1 ms로 4 k/s 무손실, 슬롯 16이면 한계 하락. SSD 67 ms는 미측정.
 - **client 64 B — 확정:** 대기 시한이 잡힌 `select!`가 끝난 ACK RPC를 기다리지 않아 창이 차면 5 ms까지 멈춘다. 끝난 RPC 회수(임시 패치)로 Gap 약 1,000 → 0(80 k/s까지), `idle_wait` 100 µs로 0, 묶음 16으로 1.
-- **client 4 KiB — 부분:** 위 조치로 Gap 21 → 2 이벤트, 42 k/s에서 25~27 남음. 후보: 서버 gRPC 스레드 하나가 송신·ACK 처리를 함께 함(CPU 61%) — 미측정.
+- **client 4 KiB — 부분:** 위 조치로 Gap 21 → 2 이벤트, 42 k/s에서 25~27 남음. 후보: 서버 gRPC 스레드 하나가 송신·ACK 처리를 함께 함(CPU 38% → 61%, 부하·패치에 따라) — 한계 요인인지 미측정.
+- **표본:** 위 판정은 20 s 실행 1~3회로 얻은 것이다. 「한계가 움직인다」는 같은 속도의 무손실/손실과 거절·Gap 수로 본 것이고 60 s 한계는 재지 않았다.
 - **S1 후보:** raw 작성자 기록 한도를 raw 슬롯 수와 맞춤, host 대기 방식(`idle_wait`), raw 기록의 파일 묶음 보유 제한. **S2 후보:** 시한 갈래에 RPC 완료 추가, 묶음 단위 축소, 4 KiB는 서버 스레드 측정 뒤.
 
 ## 완료 기준

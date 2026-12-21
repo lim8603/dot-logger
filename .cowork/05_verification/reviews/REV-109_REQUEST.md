@@ -32,3 +32,10 @@
 git diff 4da4a23b..task-059 --stat
 git grep -n '0\.2\.0-alpha' -- ':!.cowork'
 ```
+
+## 4. 추가 범위 (2026-12-21, 요청 뒤 — git-flow 전환)
+
+Human 「브랜치 정책도 gitflow 따라가자」로 브랜치 `task-059`는 `release/0.2.0`으로 이어간다(`task-059`는 `733387eb`에 남겨 둔다 — §1의 기준은 그대로). 추가 커밋 `77d658a4`(`ci.yml` push 트리거 `main`·`develop`)·`4388818f`(coding_convention 「Git Workflow」 git-flow, TASK-059 S3·S4, project_state 결정)도 본다: `git diff 733387eb..release/0.2.0`.
+
+- push 트리거 변경이 다른 job·`concurrency`·dispatch 경로를 깨지 않는가, 실패 메일 규칙(초록이 아니면 실패)과 맞는가.
+- coding_convention의 git-flow 규칙이 기존 「push와 CI」 규칙(단계 끝 리뷰 뒤 푸시, 빨간 CI 위 푸시 금지)과 모순되지 않는가, release → main → 태그 → develop 역머지 순서에 빠진 단계가 없는가.

@@ -62,6 +62,14 @@ impl ReturnNotice {
     }
 }
 
+/// Bytes `Slot` carries only for `profiling` stamps. The memory plan leaves
+/// them out, so turning the measurement feature on does not change what a
+/// plan charges (the golden plans hold with it).
+#[cfg(feature = "profiling")]
+pub(super) const PROFILING_BYTES: usize = size_of::<AtomicU64>();
+#[cfg(not(feature = "profiling"))]
+pub(super) const PROFILING_BYTES: usize = 0;
+
 pub(super) struct Slot {
     payload: UnsafeCell<Box<[u8]>>,
     control: AtomicU64,
@@ -281,6 +289,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_plan_charges_the_same_slot_size_with_and_without_profiling() {
+        assert_eq!(
+            size_of::<Slot>() - PROFILING_BYTES,
+            size_of::<UnsafeCell<Box<[u8]>>>() + size_of::<AtomicU64>()
+        );
+    }
+
+    #[test]
     fn out_of_range_generation_cannot_alias_a_current_queued_slot() {
         let slot = Slot::new(1);
         let notice = ReturnNotice::new();
@@ -348,5 +364,55 @@ mod tests {
         assert!(!notice.take());
         assert!(slot.reclaim());
         assert!(!slot.reclaim());
+    }
+
+    /// Each stage of one loan lands in its own section, with at least the
+    /// time spent there. Sections are process-wide and other tests add to
+    /// them, so the checks are lower bounds on differences.
+    #[cfg(feature = "profiling")]
+    #[test]
+    fn a_slot_records_the_time_of_each_stage_it_leaves() {
+        use crate::profiling::{Section, timing};
+        use std::time::Duration;
+        const STAGES: [Section; 4] = [
+            Section::RawLoaned,
+            Section::RawQueued,
+            Section::RawInUse,
+            Section::RawReturnPending,
+        ];
+        let nap = || std::thread::sleep(Duration::from_millis(3));
+        let before = STAGES.map(timing);
+        let slot = Slot::new(1);
+        let notice = ReturnNotice::new();
+        let loan = slot.acquire(0, &notice).unwrap();
+        nap();
+        let identity = loan.publish();
+        nap();
+        let read = slot.read(identity, &notice).unwrap();
+        nap();
+        drop(read);
+        nap();
+        assert!(slot.reclaim());
+        for (stage, before) in STAGES.into_iter().zip(before) {
+            let after = timing(stage);
+            assert!(after.count > before.count, "{stage:?} counted");
+            assert!(
+                after.total_ns >= before.total_ns + 3_000_000,
+                "{stage:?} holds the time of its stage"
+            );
+        }
+    }
+
+    /// A loan returned without publishing ends its `Loaned` stage too.
+    #[cfg(feature = "profiling")]
+    #[test]
+    fn an_unused_loan_closes_its_loaned_stage() {
+        use crate::profiling::{Section, timing};
+        let before = timing(Section::RawLoaned).count;
+        let slot = Slot::new(1);
+        let notice = ReturnNotice::new();
+        drop(slot.acquire(0, &notice).unwrap());
+        assert!(timing(Section::RawLoaned).count > before);
+        assert!(slot.reclaim());
     }
 }

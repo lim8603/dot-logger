@@ -787,6 +787,64 @@ mod ack_profile {
             map.remove(&id);
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        #![allow(clippy::unwrap_used)]
+        use super::*;
+        use dot_logger::profiling::timing;
+
+        /// Sections are process-wide and other tests add to them, so the
+        /// checks are lower bounds on differences.
+        #[test]
+        fn a_reaped_rpc_splits_into_queue_rpc_lag_and_cycle() {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let id = runtime.block_on(async { tokio::spawn(async {}).id() });
+            let sections = [
+                Section::ClientAckQueue,
+                Section::ClientAckRpc,
+                Section::ClientAckReapLag,
+                Section::ClientAckCycle,
+            ];
+            let before = sections.map(timing);
+            let nap = || std::thread::sleep(std::time::Duration::from_millis(3));
+            let queued = now_ns();
+            nap();
+            let done = Arc::new(AtomicU64::new(0));
+            sent(id, queued, &done);
+            nap();
+            done.store(now_ns(), Ordering::Release);
+            nap();
+            reaped(id);
+            let after = sections.map(timing);
+            for ((section, b), a) in sections.iter().zip(before).zip(after) {
+                assert!(a.count > b.count, "{section:?} counted");
+                assert!(
+                    a.total_ns >= b.total_ns + 3_000_000,
+                    "{section:?} holds a nap"
+                );
+            }
+            // The whole cycle holds the three naps; a second reap finds nothing.
+            assert!(after[3].total_ns >= before[3].total_ns + 9_000_000);
+            let counted = timing(Section::ClientAckCycle).count;
+            reaped(id);
+            assert!(timing(Section::ClientAckCycle).count - counted <= 1);
+        }
+
+        #[test]
+        fn a_task_not_finished_at_reap_counts_as_done_now() {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let id = runtime.block_on(async { tokio::spawn(async {}).id() });
+            let before = timing(Section::ClientAckReapLag);
+            sent(id, now_ns(), &Arc::new(AtomicU64::new(0)));
+            reaped(id);
+            assert!(timing(Section::ClientAckReapLag).count > before.count);
+        }
+    }
 }
 type AckResult = Result<Result<(), ClientError>, tokio::task::JoinError>;
 // Test-only ACK RPC stand-in: each RPC sends its record count and a reply slot.

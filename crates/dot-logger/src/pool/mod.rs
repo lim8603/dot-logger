@@ -242,7 +242,9 @@ impl RawPool {
     }
 
     pub(crate) fn metadata_bytes(quota: &PoolQuota) -> Option<usize> {
-        quota.slots.checked_mul(size_of::<storage::Slot>())
+        quota
+            .slots
+            .checked_mul(size_of::<storage::Slot>() - storage::PROFILING_BYTES)
     }
 
     pub(crate) fn new(quota: &PoolQuota) -> Self {

@@ -227,7 +227,7 @@ pub struct Timing {
     pub total_ns: u64,
     /// Longest single run, nanoseconds.
     pub max_ns: u64,
-    /// Runs per log2 bucket, see [`BUCKETS`](crate::profiling::BUCKETS).
+    /// Runs per log2 bucket, see [`BUCKETS`].
     pub buckets: [u64; BUCKETS],
 }
 

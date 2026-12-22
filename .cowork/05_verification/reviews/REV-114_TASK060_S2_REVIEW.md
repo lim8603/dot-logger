@@ -50,16 +50,16 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-450 | P3 | [crates/dot-logger/src/adapters/remote/server.rs:34-36](../../../crates/dot-logger/src/adapters/remote/server.rs#L34-L36), [#L153-L156](../../../crates/dot-logger/src/adapters/remote/server.rs#L153-L156) | 공개 `RemoteServer`는 호출자가 Tokio 런타임을 직접 공급하는 API인데, 기본 `Logger`에 적용한 `event_interval(1)`이 커스텀 단일 스레드 런타임에는 적용되지 않는다는 안내가 문서 주석에 없음(요청서 §1.2) | `RemoteServer` 또는 `RemoteServer::serve` 문서 주석에 단일 스레드 Tokio 런타임 사용 시 송신 중 ACK 읽기가 밀리지 않도록 `event_interval(1)` 설정을 권장하는 안내를 덧붙인다 | — | Open |
-| RV-451 | P3 | [crates/dot-logger/src/adapters/remote/server.rs:809-844](../../../crates/dot-logger/src/adapters/remote/server.rs#L809-L844) | `a_busy_serving_thread_still_reads_what_arrived`의 `busy` 태스크 `poll_fn`에 최대 턴 탈출 상한이 없어, 읽기 태스크가 오류·EOF로 조기 종료하면 `assert!(turns < 10)`에 도달하지 못하고 CI 타임아웃까지 무한 대기함 | `poll_fn` 종료 조건에 상한(예: `turns >= 100`)을 추가해 실패 시에도 즉시 `assert!(turns < 10)`으로 종료하게 한다 | — | Open |
-| RV-452 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:10](../../04_implementation/tasks/TASK-060.md#L10), [#L119-L120](../../04_implementation/tasks/TASK-060.md#L119-L120) | ① `:120` `창 128건 ... 2,940~4,463건`의 상한 오기(`runs.jsonl` 4회 최댓값은 `m73-s2c` **4,433건**, `4,463`은 원자료에 없음), ② `:120` `창 256건 ... 3회 중 2회 0, 1회 233건`이 같은 조건의 앞선 2회(`i73w256a` 이후 304건·`i73w256b` 0)를 빼고 `n1~n3`만 집계(전체 5회 중 3회 0, 2회 304·233건), ③ `:119` `4 KiB 42,000건/s 62 → 54(4회 중 2회는 0)`에 `i42b`의 첫 1초 68건과 `h42-s2c`의 10 s 54건 분포가 생략돼 `c2983bef`로 첫 1초 Gap이 완전 소멸된 것처럼 읽힐 수 있음, ④ `:10` `다음 액션`에 `REV-113`이 낡게 남아 있음 | `4,463` → `4,433` 정정, `w=256` 5회 전체(또는 `n1~n3` 범위) 명시, `42,000건/s` 4회 전체(`54[10 s] · 0 · 68[첫 1초] · 0`)를 적어 8프레임 양보가 콜드 스타트 자체를 없애지 않음을 밝히고, `다음 액션`을 `REV-114`로 갱신한다 | — | Open |
-| RV-453 | P3 | [CHANGELOG.md:335-343](../../../CHANGELOG.md#L335-L343) | ① 첫 하위 불릿이 `The default Logger's network thread`로 적었으나 `event_interval(1)`이 적용된 스레드는 복사 링 스레드(`dot-logger-network`)가 아니라 원격 서빙 스레드(`dot-logger-remote`)임, ② 세 번째 하위 불릿의 `takes about a quarter less CPU`도 프로세스 전체가 아니라 서빙 스레드 기준(`v42-s2` 9.44~9.61 s → `v42-t-vec` 7.14 s ≈ -25%, `s2c` 최종 7.62~7.85 s ≈ -19%)임 | `network thread` → `remote serving thread`(또는 `serving thread`), `less CPU` → `less serving-thread CPU`로 대상을 정확히 맞춘다 | — | Open |
+| RV-450 | P3 | [crates/dot-logger/src/adapters/remote/server.rs:34-36](../../../crates/dot-logger/src/adapters/remote/server.rs#L34-L36), [#L153-L156](../../../crates/dot-logger/src/adapters/remote/server.rs#L153-L156) | 공개 `RemoteServer`는 호출자가 Tokio 런타임을 직접 공급하는 API인데, 기본 `Logger`에 적용한 `event_interval(1)`이 커스텀 단일 스레드 런타임에는 적용되지 않는다는 안내가 문서 주석에 없음(요청서 §1.2) | `RemoteServer` 또는 `RemoteServer::serve` 문서 주석에 단일 스레드 Tokio 런타임 사용 시 송신 중 ACK 읽기가 밀리지 않도록 `event_interval(1)` 설정을 권장하는 안내를 덧붙인다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-451 | P3 | [crates/dot-logger/src/adapters/remote/server.rs:809-844](../../../crates/dot-logger/src/adapters/remote/server.rs#L809-L844) | `a_busy_serving_thread_still_reads_what_arrived`의 `busy` 태스크 `poll_fn`에 최대 턴 탈출 상한이 없어, 읽기 태스크가 오류·EOF로 조기 종료하면 `assert!(turns < 10)`에 도달하지 못하고 CI 타임아웃까지 무한 대기함 | `poll_fn` 종료 조건에 상한(예: `turns >= 100`)을 추가해 실패 시에도 즉시 `assert!(turns < 10)`으로 종료하게 한다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-452 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:10](../../04_implementation/tasks/TASK-060.md#L10), [#L119-L120](../../04_implementation/tasks/TASK-060.md#L119-L120) | ① `:120` `창 128건 ... 2,940~4,463건`의 상한 오기(`runs.jsonl` 4회 최댓값은 `m73-s2c` **4,433건**, `4,463`은 원자료에 없음), ② `:120` `창 256건 ... 3회 중 2회 0, 1회 233건`이 같은 조건의 앞선 2회(`i73w256a` 이후 304건·`i73w256b` 0)를 빼고 `n1~n3`만 집계(전체 5회 중 3회 0, 2회 304·233건), ③ `:119` `4 KiB 42,000건/s 62 → 54(4회 중 2회는 0)`에 `i42b`의 첫 1초 68건과 `h42-s2c`의 10 s 54건 분포가 생략돼 `c2983bef`로 첫 1초 Gap이 완전 소멸된 것처럼 읽힐 수 있음, ④ `:10` `다음 액션`에 `REV-113`이 낡게 남아 있음 | `4,463` → `4,433` 정정, `w=256` 5회 전체(또는 `n1~n3` 범위) 명시, `42,000건/s` 4회 전체(`54[10 s] · 0 · 68[첫 1초] · 0`)를 적어 8프레임 양보가 콜드 스타트 자체를 없애지 않음을 밝히고, `다음 액션`을 `REV-114`로 갱신한다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-453 | P3 | [CHANGELOG.md:335-343](../../../CHANGELOG.md#L335-L343) | ① 첫 하위 불릿이 `The default Logger's network thread`로 적었으나 `event_interval(1)`이 적용된 스레드는 복사 링 스레드(`dot-logger-network`)가 아니라 원격 서빙 스레드(`dot-logger-remote`)임, ② 세 번째 하위 불릿의 `takes about a quarter less CPU`도 프로세스 전체가 아니라 서빙 스레드 기준(`v42-s2` 9.44~9.61 s → `v42-t-vec` 7.14 s ≈ -25%, `s2c` 최종 7.62~7.85 s ≈ -19%)임 | `network thread` → `remote serving thread`(또는 `serving thread`), `less CPU` → `less serving-thread CPU`로 대상을 정확히 맞춘다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
 
 ### RV-450 — 공개 `RemoteServer` 문서에 단일 스레드 커스텀 런타임 `event_interval(1)` 안내 누락
 
 **[리뷰어]** `serving_runtime()`([server.rs:212](../../../crates/dot-logger/src/adapters/remote/server.rs#L212))은 `pub(crate)`이므로 기본 `Logger` 파사드에만 적용된다. 공개 `RemoteServer`([server.rs:34-36](../../../crates/dot-logger/src/adapters/remote/server.rs#L34-L36), [#L153-L156](../../../crates/dot-logger/src/adapters/remote/server.rs#L153-L156))를 직접 쓰는 호출자가 `tokio::runtime::Builder::new_current_thread()` 기본값(`event_interval = 61`)으로 `serve`를 실행하면 동일한 ~3 ms ACK 읽기 지연이 그대로 재현된다. `RemoteServer` 또는 `RemoteServer::serve` 문서 주석에 단일 스레드 런타임에서 `event_interval(1)` 설정을 권장하는 안내를 추가한다.
 
-**[처리담당]** —
+**[처리담당]** 수용(`99ae1556`). `RemoteServer::serve` 문서에 단일 스레드 runtime은 `event_interval(1)`로 만들라는 안내와 이유를 적었다. 후속 의견 1(`finished` 선검사)도 함께 반영했다.
 
 ### RV-451 — `a_busy_serving_thread_still_reads_what_arrived`의 `poll_fn` 상한 부재
 
@@ -77,7 +77,7 @@ let busy = tokio::spawn(poll_fn(move |cx| {
 ```
 읽기 태스크(`served.read_u8()`)가 예기치 않게 종료하거나 루프백 읽기가 막히면 `poll_fn`이 `Poll::Ready`를 반환하지 못해 시험 전체가 CI 타임아웃까지 멈춘다. `if read.load(Ordering::Relaxed) > round || turns >= 100`처럼 상한 탈출을 두면 기본 `event_interval(61)` 회귀(61턴)와 실제 고장(100턴) 모두 `assert!(turns < 10)`으로 즉시 실패한다. (참고: 매 턴 `sleep(1 ms)`를 끼우므로 주석 `Counts turns of the busy task, not time.`도 1 ms 대기를 통한 루프백 전달 가정이 있음을 함께 의식해 두는 편이 정확하다.)
 
-**[처리담당]** —
+**[처리담당]** 수용(`99ae1556`). 100턴 상한을 넣었다. `event_interval`을 빼면 여전히 `read after 61 turns`로 실패한다.
 
 ### RV-452 — `TASK-060.md` 원자료(`runs.jsonl`) 대조 오기·표본 생략 및 낡은 헤더
 
@@ -87,7 +87,7 @@ let busy = tokio::spawn(poll_fn(move |cx| {
 3. [TASK-060.md:119](../../04_implementation/tasks/TASK-060.md#L119): `4 KiB 42,000건/s 62 → 54(4회 중 2회는 0)` → `c2983bef` 4회(`h42-s2c` 54[10 s] · `i42a` 0 · `i42b` **68[첫 1초]** · `i42c` 0) 중 `i42b`의 첫 1초 68건과 `h42-s2c`의 10 s 54건이 가려져 8프레임 양보로 첫 1초 Gap이 완전 해소된 것처럼 오독될 수 있다. 4회 분포를 그대로 적어 8프레임 양보가 서버 비양보 증폭을 끊더라도 호스트 콜드 스타트 자체가 남아 1/4회 첫 1초 Gap이 재발할 수 있음을 정직하게 남긴다.
 4. [TASK-060.md:10](../../04_implementation/tasks/TASK-060.md#L10): `다음 액션`의 `S2 조사 마무리 ... → 전체 회귀·REV-113`을 `REV-114` 기준으로 갱신한다(`REV-113`은 `feature/task-060-seal-test-race`에 사용됨).
 
-**[처리담당]** —
+**[처리담당]** 수용. `4,463`은 오기가 아니라 원자료에 넣지 않은 실행 `k73-s2c`의 값이어서, 숫자를 바꾸지 않고 원자료에 그 실행을 추가하고 「5회 2,940~4,463건」으로 적었다. 창 256건은 5회 전체, 42,000건/s는 4회 분포를 그대로 적고 시작 직후 Gap이 완전히 없어지지 않음을 밝혔다. 다음 액션도 고쳤다.
 
 ### RV-453 — `CHANGELOG.md`의 스레드·CPU 절감 주체 표기 정밀화
 
@@ -97,7 +97,7 @@ let busy = tokio::spawn(poll_fn(move |cx| {
 
 두 문장의 대상을 `remote serving thread`·`serving-thread CPU`로 분명히 적는다.
 
-**[처리담당]** —
+**[처리담당]** 수용(`99ae1556`). `remote serving thread`, `serving thread's CPU time`으로 고쳤다.
 
 ### 후속 의견 (Pass를 막지 않음)
 

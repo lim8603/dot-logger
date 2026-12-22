@@ -41,8 +41,8 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-448 | P3 | [crates/dot-logger/src/logger/budget.rs:233-237](../../../crates/dot-logger/src/logger/budget.rs#L233-L237), [CHANGELOG.md:312-316](../../../CHANGELOG.md#L312-L316) | ① `budget.rs` rustdoc이 `a record can wait this long`이라 적어 OS 타이머 해상도(Windows 1~15.6 ms 틱, macOS timer coalescing)로 `thread::sleep(500 µs)`가 요청보다 길게 잘 수 있음을 밝히지 않음(`logger/mod.rs:1877` 선례), ② `CHANGELOG.md`의 유휴 CPU `3.4 % vs 2.0 %`에도 Linux(15 s 1회) 측정 조건 및 OS 타이머 해상도 의존성이 빠져 있음 | ① `budget.rs` `idle_wait` rustdoc에 OS 수면 해상도 한계(`std::thread::sleep`이 Windows·macOS에서 요청값보다 길게 잘 수 있음) 한 문장 추가, ② `CHANGELOG.md` 유휴 CPU 문장에 Linux 측정 조건 및 OS 타이머 해상도 안내를 짧게 덧붙인다 | | Open |
-| RV-449 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:72-78](../../04_implementation/tasks/TASK-060.md#L72-L78) | 같은 불릿 안에서 74줄은 `"이 부하에서의 값이고 유휴 CPU는 재지 않았다"`고 적고 바로 다음 75줄에 유휴 CPU 4종 표를 두었으며, 72줄의 `"기본값 65·48건(2회)"`와 표의 `1,000 µs(기본) \| 65 · 48 · 55`(3회)가 서로 어긋남 | 72·74줄의 구 서술을 새 표와 일치하게 정리하고(3회 측정·유휴 미측정 문구 제거), 표의 `1,000 µs(기본)`도 `(변경 전)` 등으로 맞춘다 | | Open |
+| RV-448 | P3 | [crates/dot-logger/src/logger/budget.rs:233-237](../../../crates/dot-logger/src/logger/budget.rs#L233-L237), [CHANGELOG.md:312-316](../../../CHANGELOG.md#L312-L316) | ① `budget.rs` rustdoc이 `a record can wait this long`이라 적어 OS 타이머 해상도(Windows 1~15.6 ms 틱, macOS timer coalescing)로 `thread::sleep(500 µs)`가 요청보다 길게 잘 수 있음을 밝히지 않음(`logger/mod.rs:1877` 선례), ② `CHANGELOG.md`의 유휴 CPU `3.4 % vs 2.0 %`에도 Linux(15 s 1회) 측정 조건 및 OS 타이머 해상도 의존성이 빠져 있음 | ① `budget.rs` `idle_wait` rustdoc에 OS 수면 해상도 한계(`std::thread::sleep`이 Windows·macOS에서 요청값보다 길게 잘 수 있음) 한 문장 추가, ② `CHANGELOG.md` 유휴 CPU 문장에 Linux 측정 조건 및 OS 타이머 해상도 안내를 짧게 덧붙인다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-449 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:72-78](../../04_implementation/tasks/TASK-060.md#L72-L78) | 같은 불릿 안에서 74줄은 `"이 부하에서의 값이고 유휴 CPU는 재지 않았다"`고 적고 바로 다음 75줄에 유휴 CPU 4종 표를 두었으며, 72줄의 `"기본값 65·48건(2회)"`와 표의 `1,000 µs(기본) \| 65 · 48 · 55`(3회)가 서로 어긋남 | 72·74줄의 구 서술을 새 표와 일치하게 정리하고(3회 측정·유휴 미측정 문구 제거), 표의 `1,000 µs(기본)`도 `(변경 전)` 등으로 맞춘다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
 
 ### RV-448 — `budget.rs` rustdoc·`CHANGELOG.md`의 OS 타이머 해상도 및 실측 환경 안내 보완
 
@@ -50,7 +50,7 @@
 1. [crates/dot-logger/src/logger/budget.rs:233-237](../../../crates/dot-logger/src/logger/budget.rs#L233-L237)의 `Budget::idle_wait` rustdoc은 `a record can wait this long in its slot before the worker sees it`이라고 설명하지만, 실제 대기는 `std::thread::sleep`([host.rs:799, 1369](../../../crates/dot-logger/src/logger/host.rs#L799))이다. Windows(기본 15.6 ms, 최소 1 ms 틱, EV-128)와 macOS(timer coalescing)에서는 500 µs 요청이 실제 더 긴 수면으로 올림되므로, 유휴 CPU도 Linux처럼 오르지 않는 대신 슬롯 회수 단축 효과 역시 OS 해상도에 묶인다. [logger/mod.rs:1877](../../../crates/dot-logger/src/logger/mod.rs#L1877)(`A thread sleep can last longer than asked`)처럼 OS 타이머 해상도에 따른 실제 수면 상한을 한 문장 명시한다.
 2. [CHANGELOG.md:314-316](../../../CHANGELOG.md#L314-L316)의 `An idle logger with one file output uses about 3.4 % of a core instead of 2.0 %`도 Linux RT 측정치(15 s 1회)이며 Windows·macOS에서는 OS 타이머 해상도에 따라 수면 길이와 유휴 CPU가 달라짐을 짧게 밝혀 과장/오해를 막는다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용(`0cc95ce8`). rustdoc과 CHANGELOG에 실제 수면이 시스템 타이머 해상도에 따라 길어질 수 있음과 Linux 측정·표본 수를 적었다. 구체적인 틱 값(15.6 ms 등)은 이 저장소에서 재지 않았고 Rust std·OS 버전에 따라 달라 적지 않았다.
 
 ### RV-449 — `TASK-060.md` 원인 2 불릿 내 구 서술과 비교 표의 내부 모순 정리
 
@@ -58,7 +58,7 @@
 - 74줄: `"이 부하에서의 값이고 유휴 CPU는 재지 않았다."` — 바로 아래 75~81줄에 `idle-1000/500/200/100` 유휴 CPU 측정 표가 추가되어 정면 모순된다.
 - 72줄: `"거절은 기본값 65·48건(2회)"` — 아래 표에서는 `65 · 48 · 55`(3회)이며, 83줄에서 기본값을 500 µs로 결정했으므로 표의 `1,000 µs(기본)`도 `(변경 전)` 등으로 통일한다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 구 서술(2회·유휴 미측정)을 지우고 표를 기준으로 맞췄다. 표의 1,000 µs는 「변경 전 기본」, 500 µs는 「새 기본」으로 적었다. 후속 의견(증거 기록)은 회귀가 끝나면 EV-179로 남긴다.
 
 ### 후속 의견 (Pass를 막지 않음)
 

@@ -679,7 +679,13 @@ mod sockets {
             let sent = frame(&mut marked).await;
             assert_eq!(sent.kind, KIND_CHUNK, "sent, never acknowledged");
             let _ = frame(&mut plain).await;
-            assert!(served.hub.try_seal(Volume::default()));
+            // The server's streams take the ledger too, and a busy ledger
+            // refuses the seal: the caller tries again, as the host does.
+            let begun = std::time::Instant::now();
+            while !served.hub.try_seal(Volume::default()) {
+                assert!(begun.elapsed() < Duration::from_secs(10), "never sealed");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
             let end = frame(&mut marked).await;
             assert_eq!(end.kind, KIND_END);
             assert_eq!(

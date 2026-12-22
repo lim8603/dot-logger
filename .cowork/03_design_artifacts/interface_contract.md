@@ -844,7 +844,7 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 - host thread(이름 `dot-logger-host`, management): dispatcher turn, raw reclaim, `Budget.sync_every` 주기의 `request_sync`/`next_sync`, completion feedback 적용, telemetry 표본(S3).
 - IO thread `Budget.io_threads`개(기본 1): file target을 round-robin으로 배정한다. `write_batch` 크기와 최대 보유 지연은 `Budget`에서 온다. 회전·보존·`SyncWork`는 기존 `SegmentLog` 계약을 따른다.
 - CPU affinity는 `Budget.cpu_ids`에 지정한 경우에만 적용한다. 적용 실패는 기존 `Requirement` 규칙(Optional은 결과에 보존, Required는 `start()` 거절)을 따른다.
-- 대기: idle backoff로 재운다(상한 `Budget.idle_wait`). RT writer는 worker를 깨우지 않는다(무대기).
+- 대기: idle backoff로 재운다(상한 `Budget.idle_wait`, 기본 500 µs — 2026-12-22 Human, TASK-060 원인 2). RT writer는 worker를 깨우지 않는다(무대기).
 
 ### 18.5 종료·Drop·상태 조회(일반 경로)
 

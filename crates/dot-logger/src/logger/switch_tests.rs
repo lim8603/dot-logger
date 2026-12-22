@@ -949,7 +949,11 @@ fn stalled_callers_do_not_delay_the_next_caller() {
         })
         .collect();
     let begun = Instant::now();
-    while stalled.iter().any(|c| state(c) == PENDING) {
+    // Committed is a step on the way to Applied, not the end.
+    while stalled
+        .iter()
+        .any(|c| matches!(state(c), PENDING | COMMITTED))
+    {
         assert!(begun.elapsed() < LONG, "the host waited for the callers");
         thread::sleep(Duration::from_millis(1));
     }

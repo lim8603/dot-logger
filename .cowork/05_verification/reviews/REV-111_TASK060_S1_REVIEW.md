@@ -56,10 +56,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-444 | P3 | [crates/dot-logger/src/logger/host.rs:1150-1156](../../../crates/dot-logger/src/logger/host.rs#L1150-L1156) | 원래 `struct IoTarget` 위에 있던 문서 주석 2줄(`One file target served by an IO thread...`)과 `struct IoTarget` 사이에 `RawHold`·`raw_holds`가 삽입되어, `IoTarget`의 문서 주석이 `RawHold`에 잘못 붙어 있음 | `/// One file target served by an IO thread...` 2줄을 `struct IoTarget<'s, 'o>` 바로 위로 옮겨 주석 대상을 바로잡는다 | | Open |
-| RV-445 | P3 | [CHANGELOG.md:314-319](../../../CHANGELOG.md#L314-L319) | `Fixed` 첫 불릿이 `Raw originals (Producer::try_acquire, try_record_raw) were refused with Capacity although raw slots were free`로 적혀 있으나, small 한도 때문에 거절되던 함수는 `Producer::try_record_raw`뿐이며 `try_acquire`는 raw 풀만 검사함(`try_acquire` 거절은 바로 아래 두 번째 불릿) | 첫 불릿의 함수 표기를 `Producer::try_record_raw`로 한정해 두 불릿의 거절 경로 대응을 정확히 맞춘다 | | Open |
-| RV-446 | P3 | [crates/dot-logger/tests/tc_013_facade.rs:2263-2326](../../../crates/dot-logger/tests/tc_013_facade.rs#L2263-L2326), [crates/dot-logger/tests/tc_002_pool.rs:246-304](../../../crates/dot-logger/tests/tc_002_pool.rs#L246-L304) | ① `write_batches_never_hold_a_whole_raw_pool`의 `(3, 1)`이 동일 8슬롯·순차 루프(`32 % 4 == 0`이라 매 작성자 끝마다 배치 0건)이고 `(1, 3)`은 `limit = 1`만 실행하므로, 비대칭 다중 작성자 교차 입력(예: 8슬롯·64슬롯)과 `limit >= 2` 다중 출력/`io_threads(2)` 경계가 미검증, ② `tc_002_pool`의 혼합 시험은 Normal 소비 경로만 지나가 `Important` 선입 소비 시 `normal_consumed`가 증가하지 않음을 직접 단언하지 않음 | ① 비대칭 슬롯 작성자 교차 입력과 `outputs = 2, io_threads = 2, raw_slots = 8`(`limit = 2`) 케이스를 추가하고, ② `tc_002_pool`에서 `Important` small 기록을 먼저 넣어 소비한 뒤에도 `Normal`은 여전히 `normal_limit`으로 막히고 `Important`만 1건 더 들어감을 단언한다 | | Open |
-| RV-447 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:69-70](../../04_implementation/tasks/TASK-060.md#L69-L70) | `file-net 4,000` 남은 거절의 "원인 2로 확정" 기술에 Human 결정에 필요한 원자료 사실이 누락됨: `x-idle100-after`의 `dot-logger-host` CPU 2.2배 증가(810 → 1,780 ms), `x-idle100-after`·`x-slots96-after` 각 1회(20 s) 표본 한계, 거절 시점 슬롯 분포(`InUse 32.8 + ReturnPending 29.0 + Queued 2.2`, `x-repeat-after`의 `RawInUse` max 16.59 ms) | `TASK-060.md` 「S1 구현」에 `--idle-wait-us 100`의 `dot-logger-host` CPU 비용(810 → 1,780 ms, 2.2배), 1회 실행 표본 한계, 거절 시점 `InUse`/`ReturnPending` 분포를 함께 적어 원인 2 Human 결정 근거를 균형 있게 보완한다 | | Open |
+| RV-444 | P3 | [crates/dot-logger/src/logger/host.rs:1150-1156](../../../crates/dot-logger/src/logger/host.rs#L1150-L1156) | 원래 `struct IoTarget` 위에 있던 문서 주석 2줄(`One file target served by an IO thread...`)과 `struct IoTarget` 사이에 `RawHold`·`raw_holds`가 삽입되어, `IoTarget`의 문서 주석이 `RawHold`에 잘못 붙어 있음 | `/// One file target served by an IO thread...` 2줄을 `struct IoTarget<'s, 'o>` 바로 위로 옮겨 주석 대상을 바로잡는다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-445 | P3 | [CHANGELOG.md:314-319](../../../CHANGELOG.md#L314-L319) | `Fixed` 첫 불릿이 `Raw originals (Producer::try_acquire, try_record_raw) were refused with Capacity although raw slots were free`로 적혀 있으나, small 한도 때문에 거절되던 함수는 `Producer::try_record_raw`뿐이며 `try_acquire`는 raw 풀만 검사함(`try_acquire` 거절은 바로 아래 두 번째 불릿) | 첫 불릿의 함수 표기를 `Producer::try_record_raw`로 한정해 두 불릿의 거절 경로 대응을 정확히 맞춘다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-446 | P3 | [crates/dot-logger/tests/tc_013_facade.rs:2263-2326](../../../crates/dot-logger/tests/tc_013_facade.rs#L2263-L2326), [crates/dot-logger/tests/tc_002_pool.rs:246-304](../../../crates/dot-logger/tests/tc_002_pool.rs#L246-L304) | ① `write_batches_never_hold_a_whole_raw_pool`의 `(3, 1)`이 동일 8슬롯·순차 루프(`32 % 4 == 0`이라 매 작성자 끝마다 배치 0건)이고 `(1, 3)`은 `limit = 1`만 실행하므로, 비대칭 다중 작성자 교차 입력(예: 8슬롯·64슬롯)과 `limit >= 2` 다중 출력/`io_threads(2)` 경계가 미검증, ② `tc_002_pool`의 혼합 시험은 Normal 소비 경로만 지나가 `Important` 선입 소비 시 `normal_consumed`가 증가하지 않음을 직접 단언하지 않음 | ① 비대칭 슬롯 작성자 교차 입력과 `outputs = 2, io_threads = 2, raw_slots = 8`(`limit = 2`) 케이스를 추가하고, ② `tc_002_pool`에서 `Important` small 기록을 먼저 넣어 소비한 뒤에도 `Normal`은 여전히 `normal_limit`으로 막히고 `Important`만 1건 더 들어감을 단언한다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-447 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:69-70](../../04_implementation/tasks/TASK-060.md#L69-L70) | `file-net 4,000` 남은 거절의 "원인 2로 확정" 기술에 Human 결정에 필요한 원자료 사실이 누락됨: `x-idle100-after`의 `dot-logger-host` CPU 2.2배 증가(810 → 1,780 ms), `x-idle100-after`·`x-slots96-after` 각 1회(20 s) 표본 한계, 거절 시점 슬롯 분포(`InUse 32.8 + ReturnPending 29.0 + Queued 2.2`, `x-repeat-after`의 `RawInUse` max 16.59 ms) | `TASK-060.md` 「S1 구현」에 `--idle-wait-us 100`의 `dot-logger-host` CPU 비용(810 → 1,780 ms, 2.2배), 1회 실행 표본 한계, 거절 시점 `InUse`/`ReturnPending` 분포를 함께 적어 원인 2 Human 결정 근거를 균형 있게 보완한다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
 
 ### RV-444 — `host.rs` `IoTarget` 문서 주석이 `RawHold`에 잘못 부착됨
 
@@ -73,7 +73,7 @@ pub(crate) struct RawHold {
 ```
 `RawHold`와 `raw_holds()`를 삽입하면서 원래 `struct IoTarget<'s, 'o>`([#L1176](../../../crates/dot-logger/src/logger/host.rs#L1176))의 문서 주석 2줄이 그대로 `RawHold` 위에 남았다. 앞의 2줄을 `struct IoTarget<'s, 'o>` 위로 되돌린다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 주석 2줄을 `struct IoTarget` 위로 옮겼다(`1e1d851d`).
 
 ### RV-445 — `CHANGELOG.md` `Fixed` 첫 불릿의 `Producer::try_acquire` 표기 부정확
 
@@ -86,7 +86,7 @@ pub(crate) struct RawHold {
 ```
 `Producer::try_acquire`는 `RawPool::acquire`만 검사하므로 small slots 때문에 거절된 적이 없다. raw 슬롯이 비어 있는데도 small slots 때문에 `Capacity`로 거절되던 것은 `Producer::try_record_raw`뿐이며, `try_acquire`가 거절되던 것은 바로 아래 두 번째 불릿(파일 묶음이 raw 슬롯을 쥔 경우)이다. 첫 불릿을 `Raw originals (\`Producer::try_record_raw\`)`로 고쳐 두 불릿의 원인과 함수 대응을 정확히 맞춘다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 첫 불릿을 `Producer::try_record_raw`로 한정했다. 후속 의견 2의 40 B 내역(입력 32 + 작업자 8)도 함께 적었다(`1e1d851d`).
 
 ### RV-446 — 다중 작성자 교차·`limit >= 2` 다중 출력/`io_threads` 및 `Important` 선입 소비 경계 시험 보강
 
@@ -94,7 +94,8 @@ pub(crate) struct RawHold {
 1. [crates/dot-logger/tests/tc_013_facade.rs:2263-2326](../../../crates/dot-logger/tests/tc_013_facade.rs#L2263-L2326)의 `write_batches_never_hold_a_whole_raw_pool`은 `(1, 1)`, `(3, 1)`, `(1, 3)`으로 전체 `Σraw_slots / 2` 버그와 `outputs` 미분할 버그를 실제로 잡는다. 다만 `(3, 1)`은 `for w in 0..writers` 순차 루프이고 모든 작성자가 같은 `RAW_SLOTS = 8`을 쓰며 `4 * 8 = 32`가 `limit = 4`의 배수라 한 작성자 종료 시점에 배치가 비어 있다. 또한 `(1, 3)`은 `limit = (8 / 2 / 3).max(1) = 1`만 실행된다. 비대칭 슬롯 작성자(예: 8슬롯·64슬롯)의 교차 입력과 `outputs = 2, io_threads = 2, raw_slots = 8`(`limit = 2`) 조합을 함께 검증하면 요청서 §1.3의 다중 작성자·다중 출력·다중 IO 스레드 경계가 빈틈없이 닫힌다.
 2. [crates/dot-logger/tests/tc_002_pool.rs:246-304](../../../crates/dot-logger/tests/tc_002_pool.rs#L246-L304)의 `a_full_small_quota_and_queued_raw_originals_do_not_refuse_each_other`는 Normal 6건을 먼저 넣고 앞의 Normal 1건을 소비한 뒤 Important 1건을 추가하므로 `normal_consumed`와 `small_consumed`가 동시에 증가하는 경로만 거친다. `Important`를 먼저 넣어 소비했을 때 `small_consumed`만 증가하고 `normal_consumed`는 변하지 않아 `Normal`은 여전히 `Capacity`로 거절되고 `Important`만 1건 더 들어감을 함께 단언하면 `Consumed { normal, small }` 분리가 양방향으로 검증된다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용(`1e1d851d`). ① `write_batches_never_hold_a_whole_raw_pool`을 작성자 교차 입력, 구성 5개(`[8]`·`[8,8,8]`·`[8,64]` × 출력 1, `[8]` × 출력 2 · IO 스레드 2, `[8]` × 출력 3), 작성자당 35건(4의 배수 아님)으로 바꿨다. ② `a_consumed_important_record_frees_no_normal_slot` 추가. 한도를 전체 raw 합으로 바꾼 돌연변이와 Normal 구분을 없앤 돌연변이를 각각 검출한다.
+**새로 찾은 결함:** 35건으로 바꾸자 마지막 3건이 남은 채 종료가 `Incomplete`로 끝났다. 종료가 `batch_wait`를 기다리는 문제로 S1 이전(`36b91239`)에도 재현된다. 종료가 시작되면 묶음을 바로 쓰게 고치고 `shutdown_does_not_wait_for_the_batch_hold`를 추가했다(수정을 빼면 실패). 재확인 범위에 넣어 주기 바란다.
 
 ### RV-447 — `TASK-060.md` 원인 2 판정의 CPU 비용·표본 한계·슬롯 분포 보완
 
@@ -105,7 +106,7 @@ pub(crate) struct RawHold {
 
 원인 2 결정 근거의 균형과 정직성을 위해 위 CPU 비용, 1회 표본 한계, 슬롯 분포를 함께 기록한다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. `--idle-wait-us 100`과 `--raw-slots 96`을 2회씩 더 재고(각 3회) TASK-060에 host CPU(810 → 1,780~1,820 ms), 표본 수, 슬롯 분포, `RawInUse` 최대 16.6 ms를 적었다. 슬롯 96은 3회 중 1회에서 1건 거절이 나와 「슬롯만 늘려도 0」이라는 서술을 고쳤다.
 
 ### 후속 의견 (Pass를 막지 않음)
 

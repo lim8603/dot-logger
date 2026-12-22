@@ -3004,7 +3004,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **대상:** 브랜치 `feature/task-060-s1-raw-queue-batch`(`95798bef..3b437a05`의 코드, S0 브랜치 위).
 - **실패 먼저(1.96.0):** `tc_002_pool` `every_raw_slot_can_be_queued_whatever_the_small_quota`(`round 0, raw record 3: Capacity`)·`a_full_small_quota_and_queued_raw_originals_do_not_refuse_each_other`, `tc_013_facade` `write_batches_never_hold_a_whole_raw_pool`(`1 writers, 1 outputs: writer 0 has no raw slot for record 8`, 20 s 기한) → 고친 뒤 Pass.
 - **바꾼 기존 시험:** raw가 small 한도로 거절된다는 전제를 쓰던 5개 — `tc_002_pool` 2개(1개 대체, `profiling` 거절 분류 1개 삭제), `tc_009_telemetry` 1개, `rt-allocation` 2개. 골든 `Plan` 전체 갱신(작성자당 입력 32 B + 작업자 8 B, raw 슬롯당 160 B, raw가 있으면 작성자 × 파일 출력당 16 B). Apple 줄은 계산값이다.
-- **검사(18:33~18:58 KST, 1.96.0·1.85.0 각각 CI `contracts` 작업과 같은 단계):** fmt(1.96), feature 조합 28개 행렬·프로토콜·소비자, 외부 소비자, client·CLI·viewer, network-heap, 하네스 시험, Clippy(워크스페이스 all-features·`-p dot-logger` 기본), rustdoc 2종 — 모두 exit 0, 실패 0.
+- **검사(18:33~18:58 KST, 1.96.0·1.85.0 각각 CI `contracts` 작업과 같은 단계):** fmt(1.96), feature 조합 23개 행렬·프로토콜·소비자, 외부 소비자, client·CLI·viewer, network-heap, 하네스 시험, Clippy(워크스페이스 all-features·`-p dot-logger` 기본), rustdoc 2종 — 모두 exit 0, 실패 0.
 - **Miri(nightly-2026-10-26, CI와 같은 `MIRIFLAGS`·시험 묶음):** exit 0.
 - **효과:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S1 구현」 표, 원자료·스크립트 `perf_runs/task060-s1-2026-12-22/`(20 s × 16회, SSD 쓰기 0).
 - **미확인:** Windows·macOS(브랜치 CI 전), Apple 골든 값, 60 s 한계, SSD file-net.

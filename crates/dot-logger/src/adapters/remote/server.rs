@@ -548,24 +548,45 @@ impl tonic::server::ServerStreamingService<wire::SubscribeRequest> for Subscribe
                     markers,
                 )
                 .map_err(status)?;
-            Ok(Response::new(SubscriptionStream {
+            Ok(Response::new(SubscriptionStream::new(
                 sub,
-                _drain: s._drain.clone(),
-                started: false,
-                finished: false,
-                timer: Box::pin(tokio::time::sleep(age)),
+                s._drain.clone(),
                 age,
-            }))
+            )))
         })
     }
 }
-struct SubscriptionStream {
+/// Frames a stream gives in one go before it lets the connection run.
+///
+/// The stream and its HTTP/2 connection are tasks of one thread. A stream that
+/// kept going while it had records left the connection neither writing nor
+/// reading ACKs until about 400 KiB were queued. More frames per go bring that
+/// back; fewer cost a task switch each. Measured best of 4, 8, 16 and 32 with
+/// 4 KiB records.
+const BURST_FRAMES: usize = 8;
+pub(super) struct SubscriptionStream {
     sub: Arc<Subscription>,
     _drain: mpsc::Sender<()>,
     started: bool,
     finished: bool,
+    /// Frames given since the stream last returned `Pending`.
+    burst: usize,
     timer: Pin<Box<tokio::time::Sleep>>,
     age: Duration,
+}
+impl SubscriptionStream {
+    /// Must run inside the runtime that polls it.
+    pub(super) fn new(sub: Arc<Subscription>, drain: mpsc::Sender<()>, age: Duration) -> Self {
+        Self {
+            sub,
+            _drain: drain,
+            started: false,
+            finished: false,
+            burst: 0,
+            timer: Box::pin(tokio::time::sleep(age)),
+            age,
+        }
+    }
 }
 impl Drop for SubscriptionStream {
     fn drop(&mut self) {
@@ -575,6 +596,18 @@ impl Drop for SubscriptionStream {
 impl Stream for SubscriptionStream {
     type Item = Result<wire::Frame, Status>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.burst >= BURST_FRAMES {
+            self.burst = 0;
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        let frame = self.poll_frame(cx);
+        self.burst = if frame.is_ready() { self.burst + 1 } else { 0 };
+        frame
+    }
+}
+impl SubscriptionStream {
+    fn poll_frame(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<wire::Frame, Status>>> {
         if self.finished {
             return Poll::Ready(None);
         }

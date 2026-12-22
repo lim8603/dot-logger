@@ -336,6 +336,9 @@ design review.
   because the receive window stayed full while ACKs waited unseen:
   - The default `Logger`'s network thread, while busy sending, left arrived
     ACKs unread for about 3 ms. It now looks for them after every task.
+  - A subscription with records waiting kept that thread until about 400 KiB
+    were queued, so nothing was written and no ACK read meanwhile. It now lets
+    the connection run every 8 frames.
   - The server spent two socket writes on each record; it now uses one, which
     takes about a quarter less CPU at 42,000 records/s of 4 KiB.
   - `RemoteSubscription::next` left a finished ACK request unnoticed for up to

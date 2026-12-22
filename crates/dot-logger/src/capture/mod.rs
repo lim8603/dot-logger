@@ -967,11 +967,13 @@ impl<'owner> Producer<'owner> {
         if self.closing.load(Ordering::SeqCst) {
             return Err(CaptureError::Closing);
         }
-        self.raw.ok_or(CaptureError::Unsupported)?.acquire(
-            length,
-            importance,
-            &mut self.write.raw_cursor,
-        )
+        let pool = self.raw.ok_or(CaptureError::Unsupported)?;
+        let result = pool.acquire(length, importance, &mut self.write.raw_cursor);
+        #[cfg(feature = "profiling")]
+        if let Err(error) = &result {
+            count_acquire_refusal(pool, *error);
+        }
+        result
     }
 
     /// Submit an original without copying payload bytes. Failure or intentional
@@ -1047,6 +1049,7 @@ impl<'owner> Producer<'owner> {
                 .wrapping_sub(self.consumed.load(Ordering::Acquire))
                 >= self.normal_limit
         {
+            crate::profiling::add(crate::profiling::Counter::RawRefusedQuota, 1);
             return Err(RawRecordError {
                 reason: CaptureError::Capacity,
                 loan,
@@ -1059,6 +1062,7 @@ impl<'owner> Producer<'owner> {
             });
         };
         let Ok(records) = self.write.records.write_chunk_uninit(1) else {
+            crate::profiling::add(crate::profiling::Counter::RawRefusedQueue, 1);
             return Err(RawRecordError {
                 reason: CaptureError::Capacity,
                 loan,
@@ -1080,6 +1084,7 @@ impl<'owner> Producer<'owner> {
         {
             Ok(tracking) => tracking,
             Err(_) => {
+                crate::profiling::add(crate::profiling::Counter::RawRefusedCompletion, 1);
                 return Err(RawRecordError {
                     reason: CaptureError::CompletionCapacity,
                     loan,
@@ -1119,6 +1124,25 @@ impl<'owner> Producer<'owner> {
     pub fn into_general(self) -> GeneralProducer<'owner> {
         GeneralProducer { producer: self }
     }
+}
+
+/// Count one refused `try_acquire` and, for a full pool, where the slots are.
+#[cfg(feature = "profiling")]
+fn count_acquire_refusal(pool: &RawPool, error: CaptureError) {
+    use crate::profiling::{Counter, add};
+    if error != CaptureError::Capacity {
+        add(Counter::AcquireRefusedOther, 1);
+        return;
+    }
+    let slots = pool.snapshot();
+    add(Counter::AcquireRefusedPool, 1);
+    add(Counter::AcquireRefusedLoaned, slots.loaned as u64);
+    add(Counter::AcquireRefusedQueued, slots.queued as u64);
+    add(Counter::AcquireRefusedInUse, slots.in_use as u64);
+    add(
+        Counter::AcquireRefusedReturnPending,
+        slots.return_pending as u64,
+    );
 }
 
 /// General-path producer; its waiting API never appears on the RT handle.

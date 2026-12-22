@@ -32,6 +32,9 @@ pub struct Schedule {
     seed: u64,
     /// Global records per second (all classes).
     pub rate: f64,
+    /// Raw slots and record queue depth of the raw writer's quota.
+    pub raw_slots: usize,
+    pub raw_queue: usize,
 }
 
 impl Schedule {
@@ -56,6 +59,8 @@ impl Schedule {
                 ],
                 seed: cfg.seed,
                 rate: BLOCK as f64 * cfg.k,
+                raw_slots: cfg.raw_slots,
+                raw_queue: cfg.raw_queue,
             },
             Profile::Size(bytes) => Self {
                 classes: vec![Class {
@@ -67,6 +72,8 @@ impl Schedule {
                 }],
                 seed: cfg.seed,
                 rate: cfg.rate,
+                raw_slots: cfg.raw_slots,
+                raw_queue: cfg.raw_queue,
             },
         }
     }
@@ -138,6 +145,11 @@ mod tests {
             slope_tolerance: 0.0,
             slope_sigma: 3.0,
             markers: true,
+            idle_wait_us: None,
+            batch_wait_ms: None,
+            raw_slots: 64,
+            raw_queue: 4,
+            client_threads: 1,
         }
     }
 

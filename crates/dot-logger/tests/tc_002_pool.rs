@@ -624,3 +624,57 @@ fn immutable_original_can_be_borrowed_by_multiple_scoped_background_readers() {
         assert_eq!(consumer.reclaim_raw(4).reclaimed, 1);
     });
 }
+
+/// Feature `profiling`: a refused `try_record_raw` is counted by what
+/// refused it: the Normal record limit, or a full record queue (reachable
+/// by an Important record only, which the limit does not cover). The
+/// completion-table refusal needs an unreleased completion window and is
+/// not reachable from this layer; the experiments saw it once. Counters are
+/// process-wide, so the checks are lower bounds on differences.
+#[cfg(feature = "profiling")]
+#[test]
+fn raw_refusals_are_counted_by_the_limit_or_the_full_queue() {
+    use dot_logger::profiling::{Counter, count};
+    let mut config = config();
+    config.producers = vec![ProducerQuota {
+        small: PoolQuota {
+            slots: 2,
+            slot_bytes: 16,
+            important_slots: 1,
+        },
+        raw: Some(PoolQuota {
+            slots: 8,
+            slot_bytes: 64,
+            important_slots: 2,
+        }),
+    }];
+    let mut owner = owner_from(config);
+    owner.scope(|mut scope| {
+        let (mut producer, _consumer) = scope.next().unwrap();
+        let quota = count(Counter::RawRefusedQuota);
+        let queue = count(Counter::RawRefusedQueue);
+        // One Normal record fills the Normal limit (2 slots - 1 important).
+        let first = producer.try_acquire(3, Importance::Normal).unwrap();
+        producer
+            .try_record_raw(meta(Importance::Normal), first)
+            .unwrap();
+        let second = producer.try_acquire(3, Importance::Normal).unwrap();
+        let refused = producer
+            .try_record_raw(meta(Importance::Normal), second)
+            .unwrap_err();
+        assert_eq!(refused.reason, CaptureError::Capacity);
+        assert!(count(Counter::RawRefusedQuota) > quota);
+        assert_eq!(count(Counter::RawRefusedQueue), queue, "not the queue yet");
+        // An Important record fills the 2-slot queue; the next finds it full.
+        let important = producer.try_acquire(3, Importance::Important).unwrap();
+        producer
+            .try_record_raw(meta(Importance::Important), important)
+            .unwrap();
+        let last = producer.try_acquire(3, Importance::Important).unwrap();
+        let refused = producer
+            .try_record_raw(meta(Importance::Important), last)
+            .unwrap_err();
+        assert_eq!(refused.reason, CaptureError::Capacity);
+        assert!(count(Counter::RawRefusedQueue) > queue);
+    });
+}

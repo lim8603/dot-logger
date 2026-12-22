@@ -153,3 +153,41 @@ fn pre_submit_failures_after_closing_do_not_change_loss_watermarks() {
         before
     );
 }
+
+/// A full pool is counted with where its slots are; any other refusal only
+/// as "other". Counters are process-wide, so the checks are lower bounds on
+/// differences.
+#[cfg(feature = "profiling")]
+#[test]
+fn acquire_refusals_are_counted_by_cause_with_the_slot_states() {
+    use crate::profiling::{Counter, count};
+    let quota = crate::config::PoolQuota {
+        slots: 2,
+        slot_bytes: 8,
+        important_slots: 0,
+    };
+    let pool = RawPool::new(&quota);
+    let mut cursor = 0;
+    let first = pool.acquire(1, Importance::Normal, &mut cursor).unwrap();
+    let second = pool.acquire(1, Importance::Normal, &mut cursor).unwrap();
+    let counters = [
+        Counter::AcquireRefusedPool,
+        Counter::AcquireRefusedOther,
+        Counter::AcquireRefusedLoaned,
+    ];
+    let before = counters.map(count);
+    let full = pool
+        .acquire(1, Importance::Normal, &mut cursor)
+        .unwrap_err();
+    assert_eq!(full, CaptureError::Capacity);
+    count_acquire_refusal(&pool, full);
+    count_acquire_refusal(&pool, CaptureError::TooLarge);
+    let after = counters.map(count);
+    assert!(after[0] > before[0], "the full pool is counted");
+    assert!(after[1] > before[1], "another cause is counted apart");
+    assert!(
+        after[2] >= before[2] + 2,
+        "both loans are counted in their state"
+    );
+    drop((first, second));
+}

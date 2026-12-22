@@ -1280,6 +1280,8 @@ impl Dispatcher<'_, '_> {
                     report.backpressured = true;
                     break 'visit;
                 }
+                #[cfg(feature = "profiling")]
+                let hold = crate::profiling::span(crate::profiling::Section::DispatchHold);
                 let shared = match take_shared(
                     input,
                     head,
@@ -1341,6 +1343,8 @@ impl Dispatcher<'_, '_> {
                         );
                     }
                 }
+                #[cfg(feature = "profiling")]
+                drop(hold);
             }
         }
         self.finish(events, report)
@@ -1368,6 +1372,12 @@ impl<'owner> TargetConsumer<'_, 'owner> {
         }
         let delivery = self.read.pop().ok()?;
         self.ledger.queued.fetch_sub(1, Ordering::Release);
+        #[cfg(feature = "profiling")]
+        crate::profiling::record(
+            crate::profiling::Section::TargetQueue,
+            u64::try_from(now.saturating_duration_since(delivery.started).as_nanos())
+                .unwrap_or(u64::MAX),
+        );
         let reason = if self.ledger.cancelled.load(Ordering::Acquire) {
             Some(DropReason::Cancelled)
         } else if now.saturating_duration_since(delivery.started) >= self.config.max_age {

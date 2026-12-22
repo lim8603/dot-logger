@@ -620,8 +620,24 @@ fn profiling_measures_every_point_of_the_network_path() {
         let runs = after.count - before.count;
         let ns = after.total_ns - before.total_ns;
         // Every record passes each section at least once, except the ACK
-        // request, which settles a batch.
-        let floor = if *section == Section::ServerAck { 1 } else { n };
+        // request and the per-RPC client stages, which settle a batch, and
+        // the stages of raw slots and file batches, which this small-record,
+        // network-only run never enters.
+        let floor = match section {
+            Section::ServerAck
+            | Section::ClientAckQueue
+            | Section::ClientAckRpc
+            | Section::ClientAckReapLag
+            | Section::ClientAckCycle => 1,
+            Section::RawLoaned
+            | Section::RawQueued
+            | Section::RawInUse
+            | Section::RawReturnPending
+            | Section::TargetQueue
+            | Section::BatchHold
+            | Section::BatchWrite => 0,
+            _ => n,
+        };
         assert!(runs >= floor, "{section:?}: {runs} runs");
         println!(
             "K14 {section:?}: {runs} runs, {:.0} ns/record, max {} ns",
@@ -632,7 +648,19 @@ fn profiling_measures_every_point_of_the_network_path() {
     for (counter, before) in Counter::ALL.iter().zip(counters) {
         let delta = count(*counter) - before;
         let floor = match counter {
-            Counter::NetworkParks | Counter::HubLockContended => 0,
+            Counter::NetworkParks
+            | Counter::HubLockContended
+            | Counter::AcquireRefusedPool
+            | Counter::AcquireRefusedOther
+            | Counter::AcquireRefusedLoaned
+            | Counter::AcquireRefusedQueued
+            | Counter::AcquireRefusedInUse
+            | Counter::AcquireRefusedReturnPending
+            | Counter::RawRefusedQuota
+            | Counter::RawRefusedQueue
+            | Counter::RawRefusedCompletion
+            | Counter::FileBatches
+            | Counter::FileBatchRecords => 0,
             Counter::NetworkWakes | Counter::AckRequests | Counter::ClientAckRequests => 1,
             _ => n,
         };

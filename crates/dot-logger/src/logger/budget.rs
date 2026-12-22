@@ -234,7 +234,8 @@ impl Budget {
     /// thread). Default 500 µs. RT writers never wake workers, so a record can
     /// wait this long in its slot before the worker sees it, and as long again
     /// before a raw slot is free: a shorter wait needs fewer slots for the same
-    /// rate, a longer one costs less CPU while idle.
+    /// rate, a longer one costs less CPU while idle. A thread sleep can last
+    /// longer than asked; how much depends on the system's timer resolution.
     pub fn idle_wait(mut self, wait: Duration) -> Self {
         self.idle_wait = wait;
         self.given |= 1 << IDLE_WAIT;

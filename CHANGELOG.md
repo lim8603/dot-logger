@@ -313,7 +313,9 @@ design review.
   and return raw slots sooner. With 64 raw slots of 64 KiB on a file and a
   network output, 4,000 records/s no longer hit `Capacity` (20 s runs on
   tmpfs). An idle logger with one file output uses about 3.4 % of a core
-  instead of 2.0 %; set `idle_wait` to 1 ms for the old behavior.
+  instead of 2.0 % (one 15 s run each). Both were measured on Linux; on
+  Windows and macOS the real sleep, and so both effects, depend on the
+  system's timer resolution. Set `idle_wait` to 1 ms for the old behavior.
 
 ### Fixed
 

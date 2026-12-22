@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-22 / Antigravity (독립 리뷰 전용 세션 `0a3f4ad9`, `orca_session_id:0a3f4ad9-4eb0-451b-aa1b-a028a8f92eaa`) |
 | 대상 | [요청서](REV-111_REQUEST.md), 브랜치 `feature/task-060-s1-raw-queue-batch`의 코드 `36b91239..3b437a05` (`95798bef`·`e256859e`·`3b437a05`) 및 문서 `36b91239..1bd4e0e6` (`b7f07cf6`·`1bd4e0e6`), 코어 [capture/mod.rs](../../../crates/dot-logger/src/capture/mod.rs)·[capture/tests.rs](../../../crates/dot-logger/src/capture/tests.rs)·[profiling.rs](../../../crates/dot-logger/src/profiling.rs)·[routing/mod.rs](../../../crates/dot-logger/src/routing/mod.rs), 파사드 [logger/budget.rs](../../../crates/dot-logger/src/logger/budget.rs)·[logger/host.rs](../../../crates/dot-logger/src/logger/host.rs), 시험 [tc_002_pool.rs](../../../crates/dot-logger/tests/tc_002_pool.rs)·[tc_009_telemetry.rs](../../../crates/dot-logger/tests/tc_009_telemetry.rs)·[tc_013_facade.rs](../../../crates/dot-logger/tests/tc_013_facade.rs)·[tc_015_golden.rs](../../../crates/dot-logger/tests/tc_015_golden.rs)·[tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs)·[rt-allocation/src/tests.rs](../../../tests/rt-allocation/src/tests.rs)·[throughput/src/args.rs](../../../tests/throughput/src/args.rs), 문서 [CHANGELOG.md](../../../CHANGELOG.md)·[interface_contract.md](../../03_design_artifacts/interface_contract.md)·[TASK-060.md](../../04_implementation/tasks/TASK-060.md)·[EV-178](../verification_evidence.md#ev-178)·[runs.jsonl](../perf_runs/task060-s1-2026-12-22/runs.jsonl) |
-| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 4건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
-| 상태 | **Resolved** (2026-12-22) — RV-444~447 조치 및 종료 묶음 대기 수정 확인(1차 재확인 Pass, `1e1d851d`·`4dc17a02`), 브랜치 CI·최종 수락 대기 |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 4건). 1차·2차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5·§6) |
+| 상태 | **Resolved** (2026-12-22) — RV-444~447 조치·종료 묶음 대기 수정·기존 시험 경합 수정 확인(2차 재확인 Pass, `1e1d851d`·`4dc17a02`·`1b423cef`), 브랜치 CI·최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -151,3 +151,12 @@ pub(crate) struct RawHold {
 
 - **통과:** `git diff --check 74cb949a..4dc17a02`(0건), `cargo +1.96.0 fmt --check`, `cargo +1.96.0 clippy --workspace --all-targets --all-features -- -D warnings`(경고 0), `RUSTDOCFLAGS="-D warnings" cargo +1.96.0 doc --no-deps --workspace --all-features`(경고 0), `cargo +1.96.0 test` `tc_002_pool`(19/19)·`tc_013_facade`(45/45)·`tc_015_golden`(기본 4/4, `--features profiling` 4/4)·`logger::tests`(26/26)·`dot-logger-rt-allocation --features dot-logger/profiling`(19/19), `cargo +1.85.0 test` `tc_002_pool`(19/19)·`tc_013_facade`(45/45)·`tc_015_golden`(4/4), `runs.jsonl` 20줄 전수 대조·위생·`/dev/shm/t060-s1` 정리 확인.
 - **미실행/미확인:** 워크스페이스 전체 시험 재실행·feature 23개 행렬·Miri(개발 세션 전체 회귀 및 브랜치 CI에 위임), Windows·macOS CI 및 Apple 실측 골든, 20 s 실험 재현 실행.
+
+## 6. 2차 재확인 (2026-12-22)
+
+대상 `804aafca..1b423cef`(커밋 `1b423cef`, 시험 파일 1곳 [switch_tests.rs:949-960](../../../crates/dot-logger/src/logger/switch_tests.rs#L949-L960)). **Pass — 신규·잔여 P1 0건, P2 0건, P3 0건.**
+
+- **원인 및 수정 확인:** `stalled_callers_do_not_delay_the_next_caller`가 `state(c) == PENDING`만 벗어나면 곧바로 `state(c) == APPLIED`를 단언하던 기존 시험 경합을 `matches!(state(c), PENDING | COMMITTED)`로 보정했다. `COMMITTED`는 `APPLIED`로 가는 중간 상태이므로 대기 조건에 포함하는 것이 정확하며, S1 제품 코드 변경과는 무관하다.
+- **같은 증상 전수 확인:** `switch_tests.rs` 내 `PENDING`/`COMMITTED`/`APPLIED` 대기 루프 전수 검색 결과, 다른 대기 루프([#L1237](../../../crates/dot-logger/src/logger/switch_tests.rs#L1237))는 이미 `state(&cell) == PENDING || state(&cell) == COMMITTED`를 사용 중으로 추가 누락 없음.
+- **독립 실행 확인:** `git diff --check 804aafca..1b423cef`(0건), `cargo +1.96.0 fmt --check`, `cargo +1.96.0 clippy -p dot-logger --all-targets --all-features -- -D warnings`(경고 0), `logger::switch::tests::stalled_callers_do_not_delay_the_next_caller` `1.96.0`(1/1 Pass)·`1.85.0`(1/1 Pass).
+- **미실행/미확인:** host `APPLIED` 전이 앞 인위적 5 ms 지연 주입 재현(제품 코드 수정 금지 원칙상 미실행, 개발 세션 확인 보고에 위임) 및 전체 회귀·브랜치 CI.

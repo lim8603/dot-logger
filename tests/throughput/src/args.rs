@@ -66,7 +66,7 @@ pub struct Config {
     pub slope_tolerance: f64,
     pub slope_sigma: f64,
     pub markers: bool,
-    /// `Budget::idle_wait` in microseconds (None: the product default, 1 ms).
+    /// `Budget::idle_wait` in microseconds (None: the product default).
     pub idle_wait_us: Option<u64>,
     /// `Budget::batching` wait of a file target in milliseconds (None: default).
     pub batch_wait_ms: Option<u64>,
@@ -94,7 +94,7 @@ usage: dot-logger-throughput --mode file|file-net|net|tap [flags]
   --worker-cpus a,b,c         Budget::worker_cpus (Optional)
   --slope-tolerance <r/s>     queue slope allowed above 0 (default 0)
   --slope-sigma <n>           a queue grows when slope > tolerance + n x stderr; 0 = strict rule (default 3)
-  --idle-wait-us <n>          Budget::idle_wait in microseconds (default: product default, 1000)
+  --idle-wait-us <n>          Budget::idle_wait in microseconds (default: product default, 500)
   --batch-wait-ms <n>         Budget::batching wait of the file target in ms (default: product default, 10)
   --raw-slots <n>             raw slots of the raw writer (default 64)
   --client-threads <n>        subscriber runtime: 1 = current-thread (default), n > 1 = n workers

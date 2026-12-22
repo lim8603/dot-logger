@@ -28,7 +28,7 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 |---|---|---|---|
 | S0 | 원인 확정 | 로거: 64 KiB 거절이 어느 풀(`try_acquire` 슬롯 / `try_record_raw` 큐)인지, 슬롯 보유 시간 구간별(수집 → host → 파일 → 네트워크 복사 → 반납) — `profiling` feature 안 계측. client: ACK 순환 구간별(수신 → ACK 송신 → RPC 완료 → 회수), host `idle_wait` 몫. 후보를 하나씩 바꾼 짧은 net 실행(SSD 쓰기 0)으로 원인 판정. 독립 리뷰 | 계측·실험 Done(`8dabf91e..99cc81fa`, [EV-177](../../05_verification/verification_evidence.md#ev-177)) → REV-110 |
 | S1 | 로거 수정 | S0 원인 제거, 64 KiB RT 거절 한계 상승 — 시험(실패 먼저)·독립 리뷰 | 구현·검증 Done(`3b437a05`·`1e1d851d`, [EV-178](../../05_verification/verification_evidence.md#ev-178)) → REV-111 |
-| S1b | 원인 2 — `idle_wait` 기본값 | 500 µs(Human 결정), 근거 표·시험·독립 리뷰 | 구현 Done(`38a8006c`) → REV-112 |
+| S1b | 원인 2 — `idle_wait` 기본값 | 500 µs(Human 결정), 근거 표·시험·독립 리뷰 | 구현·검증 Done(`38a8006c`, [EV-179](../../05_verification/verification_evidence.md#ev-179), REV-112 Pass) → 브랜치 CI |
 | S2 | client 수정 | ACK 회수·묶음 단위(·host 주기는 S0 결과에 따라), 4 KiB 이상 Gap 한계 상승 — 시험·독립 리뷰 | Planned |
 | S3 | 재측정·공개 | S3 표·H6 재측정(약 1.5 h, `/data/db` 약 100 GB — 시작 전 Human 확인), README 갱신, NFR-009 내부 목표 대조 | Planned |
 

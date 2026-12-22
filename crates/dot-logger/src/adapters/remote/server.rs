@@ -203,6 +203,18 @@ impl RemoteServer {
         served
     }
 }
+/// The single-thread runtime the default `Logger` serves on.
+///
+/// It looks for arrived bytes after every task it runs. By default a runtime
+/// that never idles looks only every 61 tasks; while the server was sending a
+/// steady stream that left ACKs unread for about 3 ms, and the subscriber's
+/// window filled up meanwhile.
+pub(crate) fn serving_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .event_interval(1)
+        .build()
+}
 struct LimitedIo {
     stream: TcpStream,
     _permit: OwnedSemaphorePermit,
@@ -229,6 +241,16 @@ impl AsyncWrite for LimitedIo {
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
+    }
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.stream).poll_flush(cx)
@@ -718,6 +740,74 @@ mod admission_tests {
                 assert_eq!(incoming.permits.available_permits(), 1);
                 drop((first_client, surplus, next_client));
             });
+    }
+
+    /// One record leaves as frame head and payload. Unless the socket says it
+    /// takes both in one write, HTTP/2 spends a system call on each.
+    #[test]
+    #[cfg(not(miri))]
+    fn an_accepted_connection_writes_several_buffers_at_once() {
+        serving_runtime().unwrap().block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let mut incoming = Incoming::new(listener, 1);
+            let _client = TcpStream::connect(address).await.unwrap();
+            let mut io = poll_fn(|cx| Pin::new(&mut incoming).poll_next(cx))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(io.is_write_vectored());
+            let parts = [
+                std::io::IoSlice::new(b"head"),
+                std::io::IoSlice::new(b"payload"),
+            ];
+            let written = poll_fn(|cx| Pin::new(&mut io).poll_write_vectored(cx, &parts))
+                .await
+                .unwrap();
+            assert_eq!(written, 11);
+        });
+    }
+
+    /// Bytes that arrived are read although another task never lets the
+    /// thread go idle: a server busy sending still sees the ACKs that open its
+    /// window. Counts turns of the busy task, not time.
+    #[test]
+    #[cfg(not(miri))]
+    fn a_busy_serving_thread_still_reads_what_arrived() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const ROUNDS: usize = 10;
+        serving_runtime().unwrap().block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let mut client = TcpStream::connect(address).await.unwrap();
+            let (mut served, _) = listener.accept().await.unwrap();
+            let read = Arc::new(AtomicUsize::new(0));
+            let seen = read.clone();
+            tokio::spawn(async move {
+                while served.read_u8().await.is_ok() {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            for round in 0..ROUNDS {
+                client.write_all(b"a").await.unwrap();
+                let read = read.clone();
+                // A spawned task that is always ready again, so the runtime
+                // never parks. Each turn lasts long enough for the loopback to
+                // deliver.
+                let mut turns = 0;
+                let busy = tokio::spawn(poll_fn(move |cx| {
+                    if read.load(Ordering::Relaxed) > round {
+                        return Poll::Ready(turns);
+                    }
+                    turns += 1;
+                    std::thread::sleep(Duration::from_millis(1));
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                }));
+                let turns = busy.await.unwrap();
+                assert!(turns < 10, "round {round}: read after {turns} turns");
+            }
+        });
     }
 
     #[test]

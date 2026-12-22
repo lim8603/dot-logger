@@ -332,6 +332,14 @@ design review.
 - `shutdown` waited for the batch wait (`Budget::batching`) before writing the
   last held batch, and ended `Incomplete` when that wait was longer than its
   deadline. A held batch is now written as soon as shutdown begins.
+- Subscribers lost records to Gaps at rates their link and CPU could carry,
+  because the receive window stayed full while ACKs waited unseen:
+  - The default `Logger`'s network thread, while busy sending, left arrived
+    ACKs unread for about 3 ms. It now looks for them after every task.
+  - The server spent two socket writes on each record; it now uses one, which
+    takes about a quarter less CPU at 42,000 records/s of 4 KiB.
+  - `RemoteSubscription::next` left a finished ACK request unnoticed for up to
+    5 ms when no frame arrived, and with it the ACKs queued behind it.
 
 - The `remote()` tap lost copies without a trace: a subscriber that read
   slowly saw only a gap, and copies still queued when shutdown closed the tap

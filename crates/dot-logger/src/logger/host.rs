@@ -488,6 +488,8 @@ fn run(
                 marks,
                 batch: Vec::with_capacity(config.tuning.batch_records),
                 held_since: None,
+                raw: raw_holds(&config.plan.config().producers, config.flags.outputs.len()),
+                raw_full: false,
             })
             .collect();
         let count = targets.len();
@@ -690,6 +692,7 @@ fn run(
                             deadline,
                             &mut dispatcher,
                         )?;
+                        config.flags.closing.store(true, Ordering::Release);
                         shutdown = Some(ShutdownState {
                             reply,
                             token: None,
@@ -1145,6 +1148,30 @@ fn facade_report(
     report
 }
 
+/// Raw originals of one writer inside one output's batch.
+#[derive(Clone, Copy)]
+pub(crate) struct RawHold {
+    held: usize,
+    /// The batch is written once it holds this many.
+    limit: usize,
+}
+
+/// One [`RawHold`] per writer, or none when no writer has a raw pool. A held
+/// batch keeps the raw slots of its records, so the batches of all `outputs`
+/// together keep at most half of any writer's pool while they wait.
+fn raw_holds(producers: &[crate::config::ProducerQuota], outputs: usize) -> Box<[RawHold]> {
+    if producers.iter().all(|p| p.raw.is_none()) {
+        return Box::default();
+    }
+    producers
+        .iter()
+        .map(|p| RawHold {
+            held: 0,
+            limit: (p.raw.as_ref().map_or(0, |raw| raw.slots) / 2 / outputs.max(1)).max(1),
+        })
+        .collect()
+}
+
 /// One file target served by an IO thread. The consumer and log are borrowed
 /// from the host, so a panicking IO thread returns them for draining.
 struct IoTarget<'s, 'o> {
@@ -1157,6 +1184,9 @@ struct IoTarget<'s, 'o> {
     marks: Option<Marks>,
     batch: Vec<Delivery<'o>>,
     held_since: Option<Instant>,
+    raw: Box<[RawHold]>,
+    /// A writer reached its [`RawHold::limit`] in this batch.
+    raw_full: bool,
 }
 
 /// Serve the targets until the host finishes. Returns the time right after
@@ -1215,11 +1245,11 @@ fn io_loop(
             busy = true;
         }
         for target in targets.iter_mut() {
-            while target.batch.len() < tuning.batch_records {
+            while target.batch.len() < tuning.batch_records && !target.raw_full {
                 match target.consumer.try_next(now) {
                     Some(Ok(delivery)) => {
                         target.held_since.get_or_insert(now);
-                        target.batch.push(delivery);
+                        target.hold(delivery);
                         busy = true;
                     }
                     // Dispatcher-side drop/expiry, already reported there.
@@ -1230,10 +1260,12 @@ fn io_loop(
             let target_id = target.log_target();
             let due = !target.batch.is_empty()
                 && (target.batch.len() >= tuning.batch_records
+                    || target.raw_full
                     || target
                         .held_since
                         .is_some_and(|t| now.saturating_duration_since(t) >= tuning.batch_wait)
                     || syncs.iter().any(|(w, _)| w.target_id() == target_id)
+                    || flags.closing.load(Ordering::Acquire)
                     || flags.stop.load(Ordering::Acquire));
             if due {
                 write_batch(target, ns(origin, now), flags);
@@ -1340,7 +1372,19 @@ fn io_loop(
     }
 }
 
-impl IoTarget<'_, '_> {
+impl<'o> IoTarget<'_, 'o> {
+    /// Add one delivery to the batch and count the raw slot it keeps.
+    fn hold(&mut self, delivery: Delivery<'o>) {
+        if delivery.is_raw() {
+            let producer = delivery.record().receipt.producer_id as usize;
+            if let Some(raw) = self.raw.get_mut(producer) {
+                raw.held += 1;
+                self.raw_full |= raw.held >= raw.limit;
+            }
+        }
+        self.batch.push(delivery);
+    }
+
     fn log_target(&self) -> u32 {
         self.id
     }
@@ -1485,6 +1529,8 @@ fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
     drop(refs);
     target.batch.clear();
     target.held_since = None;
+    target.raw.iter_mut().for_each(|raw| raw.held = 0);
+    target.raw_full = false;
 }
 
 /// Finish a partially failed batch without ever appending its prefix again.
@@ -1649,6 +1695,8 @@ mod tests {
                     marks: Some(Marks::new(d.events[0].unwrap(), receive)),
                     batch: Vec::new(),
                     held_since: None,
+                    raw: Box::default(),
+                    raw_full: false,
                 };
                 // Leave the third delivery queued for io_loop's first turn.
                 for _ in 0..2 {

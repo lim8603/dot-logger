@@ -2998,3 +2998,16 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사(1.96.0):** fmt, Clippy 워크스페이스 all-features·`-p dot-logger` 기본 0, 워크스페이스 all-features 시험 1087 Pass·0 실패·5 ignored. **1.85.0** 같은 시험 1087 Pass·0 실패·5 ignored.
 - **실험:** 20 s × 기록 44회(net, tmpfs file-net), SSD 쓰기 0, 원자료 `perf_runs/task060-s0-2026-12-21/`. 결과는 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S0 결과」.
 - **미확인:** 60 s 한계 이분 탐색, SSD file-net 슬롯 보유, 4 KiB 잔여 Gap 원인, 다른 OS(CI 전).
+
+### EV-178 — TASK-060 S1: raw 접수 한도 분리와 파일 묶음의 raw 보유 제한
+
+- **대상:** 브랜치 `feature/task-060-s1-raw-queue-batch`(`95798bef..3b437a05`의 코드, S0 브랜치 위).
+- **실패 먼저(1.96.0):** `tc_002_pool` `every_raw_slot_can_be_queued_whatever_the_small_quota`(`round 0, raw record 3: Capacity`)·`a_full_small_quota_and_queued_raw_originals_do_not_refuse_each_other`, `tc_013_facade` `write_batches_never_hold_a_whole_raw_pool`(`1 writers, 1 outputs: writer 0 has no raw slot for record 8`, 20 s 기한) → 고친 뒤 Pass.
+- **바꾼 기존 시험:** raw가 small 한도로 거절된다는 전제를 쓰던 5개 — `tc_002_pool` 2개(1개 대체, `profiling` 거절 분류 1개 삭제), `tc_009_telemetry` 1개, `rt-allocation` 2개. 골든 `Plan` 전체 갱신(작성자당 입력 32 B + 작업자 8 B, raw 슬롯당 160 B, raw가 있으면 작성자 × 파일 출력당 16 B). Apple 줄은 계산값이다.
+- **검사(18:33~18:58 KST, 1.96.0·1.85.0 각각 CI `contracts` 작업과 같은 단계):** fmt(1.96), feature 조합 23개 행렬·프로토콜·소비자, 외부 소비자, client·CLI·viewer, network-heap, 하네스 시험, Clippy(워크스페이스 all-features·`-p dot-logger` 기본), rustdoc 2종 — 모두 exit 0, 실패 0.
+- **Miri(nightly-2026-10-26, CI와 같은 `MIRIFLAGS`·시험 묶음):** exit 0.
+- **효과:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S1 구현」 표, 원자료·스크립트 `perf_runs/task060-s1-2026-12-22/`(20 s × 20회, SSD 쓰기 0).
+- **REV-111 조치(`1e1d851d`):** 시험 보강 — `write_batches_never_hold_a_whole_raw_pool` 5개 구성(교차 입력·8/64슬롯·출력 2 × IO 스레드 2), `a_consumed_important_record_frees_no_normal_slot`, `shutdown_does_not_wait_for_the_batch_hold`. 돌연변이 3종(전체 raw 합 한도·Normal 구분 없는 반납·종료 표시 무시) 모두 검출.
+- **조치 뒤 재검사(`1e1d851d`, 19:17~19:40 KST):** 위와 같은 단계. 1.85.0 모두 exit 0. 1.96.0은 기능 조합 20번째(`remote,profiling`)에서 기존 시험 `stalled_callers_do_not_delay_the_next_caller` 1건 실패, 나머지 단계 exit 0. 원인은 시험의 대기 조건이 `COMMITTED`를 끝으로 본 경합(S1과 무관) — `APPLIED` 직전에 5 ms 지연을 넣으면 옛 시험은 실패, 고친 시험(`1b423cef`)은 통과. 고친 뒤 1.96.0 기능 조합 23개 exit 0(3분할), 1.85.0은 스위치 시험만 다시 Pass.
+- **리뷰:** [REV-111](reviews/REV-111_TASK060_S1_REVIEW.md) Pass(1차 `804aafca`, 2차 `ca29cd17`).
+- **미확인:** Windows·macOS(브랜치 CI 전), Apple 골든 값, 60 s 한계, SSD file-net.

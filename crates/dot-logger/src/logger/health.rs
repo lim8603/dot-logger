@@ -154,6 +154,8 @@ impl OutputStatus {
 pub(crate) struct Shared {
     pub(crate) worker_failed: AtomicBool,
     pub(crate) io_failed: AtomicBool,
+    /// Shutdown began: IO threads stop holding batches for more records.
+    pub(crate) closing: AtomicBool,
     pub(crate) stop: AtomicBool,
     pub(crate) finish: AtomicBool,
     pub(crate) outputs: Box<[OutputStatus]>,
@@ -279,6 +281,7 @@ impl Shared {
             io_failed: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             finish: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
             outputs: (0..outputs).map(|_| OutputStatus::new()).collect(),
             affinity: AtomicU8::new(AFFINITY_NONE),
             telemetry: telemetry.then(|| crate::sync::warm_mutex(None)),

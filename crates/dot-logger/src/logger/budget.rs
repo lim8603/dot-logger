@@ -29,6 +29,7 @@ use crate::storage::{log_required, smallest_rotated_segment};
 use crate::telemetry::Bank;
 
 use super::event::EventSpec;
+use super::host::RawHold;
 use super::output::Selection;
 use super::writer::Owned;
 use super::{Missing, StartError};
@@ -72,7 +73,8 @@ impl WriterQuota {
         }
     }
 
-    /// Add a zero-copy original pool.
+    /// Add a zero-copy original pool. Its slots alone bound the raw records a
+    /// burst can queue; they take nothing from the small slots.
     pub const fn with_raw(mut self, slots: usize, slot_bytes: usize) -> Self {
         self.raw_slots = slots;
         self.raw_slot_bytes = slot_bytes;
@@ -218,7 +220,9 @@ impl Budget {
     }
     /// Largest write batch and longest hold before flushing it. The batch is
     /// capped at half of a target's record budget (all writers' slots); see
-    /// `Plan::batch_records`.
+    /// `Plan::batch_records`. It is also flushed early once it holds a
+    /// writer's share of raw originals: half of that writer's raw slots,
+    /// divided by the number of file outputs (at least one).
     pub fn batching(mut self, records: usize, wait: Duration) -> Self {
         self.batch_records = records;
         self.batch_wait = wait;
@@ -496,7 +500,8 @@ pub(crate) const HOST_EVENTS: usize = 256;
 /// Heap the facade itself preallocates beside the core (ADR-012, REV-051
 /// RV-124): per writer the encode scratch (one small slot) and the 1-slot
 /// return mailbox; per output the IO write batch and, for `events` event
-/// slots in total, the mark map of its IO thread; on the host the dispatch
+/// slots in total, the mark map of its IO thread and, when any writer has a
+/// raw pool, the raw count of each writer; on the host the dispatch
 /// event buffer and three per-producer sync range arrays; and the facade's
 /// own locks (writer table, telemetry history, tracing sink), which Apple
 /// allocates on first lock (REV-072 RV-199). Thread stacks, channel queues
@@ -515,6 +520,13 @@ pub(crate) fn facade_bytes(
     let batches = outputs
         .checked_mul(batch_records)?
         .checked_mul(size_of::<Delivery<'static>>())?;
+    let raw_holds = if quotas.iter().any(|q| q.raw_slots > 0) {
+        outputs
+            .checked_mul(quotas.len())?
+            .checked_mul(size_of::<RawHold>())?
+    } else {
+        0
+    };
     let host = HOST_EVENTS
         .checked_mul(size_of::<Option<DispatchEvent>>())?
         .checked_add(
@@ -525,6 +537,7 @@ pub(crate) fn facade_bytes(
         )?;
     writers
         .checked_add(batches)?
+        .checked_add(raw_holds)?
         .checked_add(host)?
         .checked_add(super::event::held_bytes(events)?)?
         .checked_add(FACADE_LOCKS.checked_mul(crate::sync::MUTEX_BYTES)?)
@@ -711,7 +724,7 @@ pub(crate) fn derive(
     let mut input = 0usize;
     for p in &producers {
         input = input
-            .checked_add(CaptureOwner::input_entry_bytes(&p.small).ok_or_else(overflow)?)
+            .checked_add(CaptureOwner::input_entry_bytes(p).ok_or_else(overflow)?)
             .ok_or_else(overflow)?;
         if let Some(r) = &p.raw {
             raw = raw

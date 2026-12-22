@@ -136,9 +136,8 @@ pub enum Counter {
     AcquireRefusedInUse,
     /// Slots in state `ReturnPending`, summed over every pool refusal.
     AcquireRefusedReturnPending,
-    /// `try_record_raw` refused: the Normal record quota was reached.
-    RawRefusedQuota,
-    /// `try_record_raw` refused: the record queue had no room.
+    /// `try_record_raw` refused: the record queue had no room. It has room for
+    /// every raw slot, so anything but zero is a defect.
     RawRefusedQueue,
     /// `try_record_raw` refused: the completion table had no room.
     RawRefusedCompletion,
@@ -181,7 +180,7 @@ impl Section {
 
 impl Counter {
     /// Every counter, in declaration order.
-    pub const ALL: [Counter; 21] = [
+    pub const ALL: [Counter; 20] = [
         Counter::NetworkWakes,
         Counter::NetworkParks,
         Counter::HubLockContended,
@@ -198,7 +197,6 @@ impl Counter {
         Counter::AcquireRefusedQueued,
         Counter::AcquireRefusedInUse,
         Counter::AcquireRefusedReturnPending,
-        Counter::RawRefusedQuota,
         Counter::RawRefusedQueue,
         Counter::RawRefusedCompletion,
         Counter::FileBatches,

@@ -243,58 +243,140 @@ fn filtered_raw_returns_same_mutable_loan_and_advances_no_sequence() {
 }
 
 #[test]
-fn ingress_saturation_preserves_loan_then_important_raw_uses_input_reservation() {
+fn a_full_small_quota_and_queued_raw_originals_do_not_refuse_each_other() {
     let mut owner = owner();
     owner.scope(|mut scope| {
         let (mut producer, mut consumer) = scope.next().unwrap();
+        let raw = |producer: &mut dot_logger::capture::Producer<'_>, importance| {
+            let loan = producer.try_acquire(64, importance).unwrap();
+            assert!(matches!(
+                producer.try_record_raw(meta(importance), loan),
+                Ok(RawRecordOutcome::Accepted(_))
+            ));
+        };
+        let full = |producer: &mut dot_logger::capture::Producer<'_>, importance| {
+            assert_eq!(
+                producer.try_record_small(meta(importance), b"x"),
+                Err(CaptureError::Capacity)
+            );
+        };
+        // Half of the raw pool first, then every small slot: 6 Normal and the
+        // 2 reserved Important ones. Raw entries never lend their queue room
+        // to a third Important record.
+        raw(&mut producer, Importance::Normal);
+        raw(&mut producer, Importance::Normal);
         for _ in 0..6 {
             producer
                 .try_record_small(meta(Importance::Normal), b"s")
                 .unwrap();
         }
-        let loan = producer.try_acquire(64, Importance::Normal).unwrap();
-        let identity = loan.identity();
-        let error = producer
-            .try_record_raw(meta(Importance::Normal), loan)
-            .unwrap_err();
-        assert_eq!(error.reason, CaptureError::Capacity);
-        assert_eq!(error.loan.identity(), identity);
-        let important = producer.try_acquire(64, Importance::Important).unwrap();
-        producer
-            .try_record_raw(meta(Importance::Important), important)
-            .unwrap();
-        producer
-            .try_record_small(meta(Importance::Important), b"last")
-            .unwrap();
-        assert_eq!(
+        full(&mut producer, Importance::Normal);
+        for _ in 0..2 {
             producer
-                .try_record_raw(meta(Importance::Normal), error.loan)
-                .unwrap_err()
-                .reason,
-            CaptureError::Capacity
-        );
-        for _ in 0..6 {
-            consumer.try_read(&mut [0; 16]).unwrap().unwrap();
+                .try_record_small(meta(Importance::Important), b"i")
+                .unwrap();
         }
+        full(&mut producer, Importance::Important);
+        // The rest of the raw pool still fits.
+        raw(&mut producer, Importance::Normal);
+        raw(&mut producer, Importance::Important);
+        // Consuming raw records returns no small slot.
+        for sequence in 1..=2 {
+            let record = consumer.try_take_raw().unwrap().unwrap();
+            assert_eq!(record.record().receipt.accepted_seq, sequence);
+        }
+        full(&mut producer, Importance::Normal);
+        full(&mut producer, Importance::Important);
+        // One small record returns exactly one.
+        consumer.try_read(&mut [0; 16]).unwrap().unwrap();
+        producer
+            .try_record_small(meta(Importance::Important), b"i")
+            .unwrap();
+        full(&mut producer, Importance::Normal);
+        full(&mut producer, Importance::Important);
+        let mut sequence = 3;
+        while let Some(record) = consumer.try_read(&mut [0; 64]).unwrap() {
+            sequence += 1;
+            assert_eq!(record.receipt.accepted_seq, sequence);
+        }
+        assert_eq!(sequence, 13);
+    });
+}
+
+/// An Important record returns its small slot but no Normal one.
+#[test]
+fn a_consumed_important_record_frees_no_normal_slot() {
+    let mut owner = owner();
+    owner.scope(|mut scope| {
+        let (mut producer, mut consumer) = scope.next().unwrap();
+        for _ in 0..2 {
+            producer
+                .try_record_small(meta(Importance::Important), b"i")
+                .unwrap();
+        }
+        for _ in 0..6 {
+            producer
+                .try_record_small(meta(Importance::Normal), b"s")
+                .unwrap();
+        }
+        let head = consumer.try_read(&mut [0; 16]).unwrap().unwrap();
+        assert_eq!(head.metadata.importance, Some(Importance::Important));
         assert_eq!(
-            consumer
-                .try_take_raw()
-                .unwrap()
-                .unwrap()
-                .record()
-                .receipt
-                .accepted_seq,
-            7
+            producer.try_record_small(meta(Importance::Normal), b"s"),
+            Err(CaptureError::Capacity)
         );
+        producer
+            .try_record_small(meta(Importance::Important), b"i")
+            .unwrap();
         assert_eq!(
-            consumer
-                .try_read(&mut [0; 16])
-                .unwrap()
-                .unwrap()
-                .receipt
-                .accepted_seq,
-            8
+            producer.try_record_small(meta(Importance::Important), b"i"),
+            Err(CaptureError::Capacity)
         );
+    });
+}
+
+/// The raw pool alone bounds raw records: a writer with few small slots
+/// queues every original it can borrow before the consumer runs once.
+#[test]
+fn every_raw_slot_can_be_queued_whatever_the_small_quota() {
+    let mut config = config();
+    config.producers = vec![ProducerQuota {
+        small: PoolQuota {
+            slots: 4,
+            slot_bytes: 16,
+            important_slots: 1,
+        },
+        raw: Some(PoolQuota {
+            slots: 64,
+            slot_bytes: 64,
+            important_slots: 0,
+        }),
+    }];
+    let mut owner = owner_from(config);
+    owner.scope(|mut scope| {
+        let (mut producer, mut consumer) = scope.next().unwrap();
+        for round in 0..3_u64 {
+            for i in 0..64 {
+                let loan = producer.try_acquire(64, Importance::Normal).unwrap();
+                let outcome = producer
+                    .try_record_raw(meta(Importance::Normal), loan)
+                    .unwrap_or_else(|e| panic!("round {round}, raw record {i}: {:?}", e.reason));
+                assert!(matches!(outcome, RawRecordOutcome::Accepted(_)));
+            }
+            assert!(matches!(
+                producer.try_acquire(64, Importance::Normal),
+                Err(CaptureError::Capacity)
+            ));
+            // Both read paths return the queue room with the slot.
+            for i in 0..64 {
+                if i % 2 == 0 {
+                    drop(consumer.try_take_raw().unwrap().unwrap());
+                } else {
+                    consumer.try_read(&mut [0; 64]).unwrap().unwrap();
+                }
+            }
+            assert_eq!(consumer.reclaim_raw(64).reclaimed, 64);
+        }
     });
 }
 
@@ -622,59 +704,5 @@ fn immutable_original_can_be_borrowed_by_multiple_scoped_background_readers() {
         assert_eq!(original.payload(), &[51; 64]);
         drop(original);
         assert_eq!(consumer.reclaim_raw(4).reclaimed, 1);
-    });
-}
-
-/// Feature `profiling`: a refused `try_record_raw` is counted by what
-/// refused it: the Normal record limit, or a full record queue (reachable
-/// by an Important record only, which the limit does not cover). The
-/// completion-table refusal needs an unreleased completion window and is
-/// not reachable from this layer; the experiments saw it once. Counters are
-/// process-wide, so the checks are lower bounds on differences.
-#[cfg(feature = "profiling")]
-#[test]
-fn raw_refusals_are_counted_by_the_limit_or_the_full_queue() {
-    use dot_logger::profiling::{Counter, count};
-    let mut config = config();
-    config.producers = vec![ProducerQuota {
-        small: PoolQuota {
-            slots: 2,
-            slot_bytes: 16,
-            important_slots: 1,
-        },
-        raw: Some(PoolQuota {
-            slots: 8,
-            slot_bytes: 64,
-            important_slots: 2,
-        }),
-    }];
-    let mut owner = owner_from(config);
-    owner.scope(|mut scope| {
-        let (mut producer, _consumer) = scope.next().unwrap();
-        let quota = count(Counter::RawRefusedQuota);
-        let queue = count(Counter::RawRefusedQueue);
-        // One Normal record fills the Normal limit (2 slots - 1 important).
-        let first = producer.try_acquire(3, Importance::Normal).unwrap();
-        producer
-            .try_record_raw(meta(Importance::Normal), first)
-            .unwrap();
-        let second = producer.try_acquire(3, Importance::Normal).unwrap();
-        let refused = producer
-            .try_record_raw(meta(Importance::Normal), second)
-            .unwrap_err();
-        assert_eq!(refused.reason, CaptureError::Capacity);
-        assert!(count(Counter::RawRefusedQuota) > quota);
-        assert_eq!(count(Counter::RawRefusedQueue), queue, "not the queue yet");
-        // An Important record fills the 2-slot queue; the next finds it full.
-        let important = producer.try_acquire(3, Importance::Important).unwrap();
-        producer
-            .try_record_raw(meta(Importance::Important), important)
-            .unwrap();
-        let last = producer.try_acquire(3, Importance::Important).unwrap();
-        let refused = producer
-            .try_record_raw(meta(Importance::Important), last)
-            .unwrap_err();
-        assert_eq!(refused.reason, CaptureError::Capacity);
-        assert!(count(Counter::RawRefusedQueue) > queue);
     });
 }

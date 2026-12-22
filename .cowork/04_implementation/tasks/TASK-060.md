@@ -6,8 +6,8 @@
 | 요구사항 | NFR-009(내부 목표 「루프백 4 KiB 이상 ≥ 300 MB/s」) · NFR-001 · FR-020~022 |
 | 담당 | AI |
 | 상태 | In Progress |
-| 마지막 갱신일 | 2026-12-21 |
-| 다음 액션 | S0 브랜치 CI 확인 → develop 머지 → S1(원인 1·3) |
+| 마지막 갱신일 | 2026-12-22 |
+| 다음 액션 | S0 브랜치 CI 초록 확인 → develop 머지 · REV-111 처리 → S1 브랜치 CI → 원인 2 결정(Human) |
 | 의존 | TASK-053(측정·하네스) · TASK-058 |
 | 브랜치 | `feature/task-060-s0-…`부터 단계마다(develop에서) |
 
@@ -27,7 +27,7 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 | 단계 | 목표 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S0 | 원인 확정 | 로거: 64 KiB 거절이 어느 풀(`try_acquire` 슬롯 / `try_record_raw` 큐)인지, 슬롯 보유 시간 구간별(수집 → host → 파일 → 네트워크 복사 → 반납) — `profiling` feature 안 계측. client: ACK 순환 구간별(수신 → ACK 송신 → RPC 완료 → 회수), host `idle_wait` 몫. 후보를 하나씩 바꾼 짧은 net 실행(SSD 쓰기 0)으로 원인 판정. 독립 리뷰 | 계측·실험 Done(`8dabf91e..99cc81fa`, [EV-177](../../05_verification/verification_evidence.md#ev-177)) → REV-110 |
-| S1 | 로거 수정 | S0 원인 제거, 64 KiB RT 거절 한계 상승 — 시험(실패 먼저)·독립 리뷰 | Planned |
+| S1 | 로거 수정 | S0 원인 제거, 64 KiB RT 거절 한계 상승 — 시험(실패 먼저)·독립 리뷰 | 구현·검증 Done(`3b437a05`·`1e1d851d`, [EV-178](../../05_verification/verification_evidence.md#ev-178)) → REV-111 |
 | S2 | client 수정 | ACK 회수·묶음 단위(·host 주기는 S0 결과에 따라), 4 KiB 이상 Gap 한계 상승 — 시험·독립 리뷰 | Planned |
 | S3 | 재측정·공개 | S3 표·H6 재측정(약 1.5 h, `/data/db` 약 100 GB — 시작 전 Human 확인), README 갱신, NFR-009 내부 목표 대조 | Planned |
 
@@ -47,6 +47,43 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 - **원인 1 — raw 기록이 small 한도·입력 링을 공유(결함 수정):** 입력 링 용량 `producer.small.slots`(`capture/mod.rs:196-204`), `normal_limit = small − important`(`:225-228`)로 `record_raw_inner`가 거절(`:1045-1056`). 라우팅·완료표는 이미 `small + raw`(`budget.rs:104-106·771·843·854`). **안:** 입력 링 `small + raw`, raw는 `normal_limit` 검사 제외(대여 슬롯 수로 이미 묶임), small Normal 계수는 small만(`release_normal` `:1347`), `input_entry_bytes`(`:259`)가 링 용량 기준. 작성자당 `raw × size_of::<QueuedRecord>()` 증가 → 골든 갱신·CHANGELOG breaking(선례 TASK-058). 제품에도 해당: 명시 `with_raw`·옵션 `raw_slots`(`config_file.rs:714-732`), `Preset::sensor`(`preset.rs:119-124·148-157`)는 absorb 1 s가 약 0.6 s. 실패 먼저 시험: `small(4)+raw 64` 소비 턴 없이 raw 64건 Accepted(지금 5번째 `Capacity`), raw 대기 중 small Normal·Important 예약 유지, sensor 프리셋 각 수만큼, 계획 input 바이트 = 실제.
 - **원인 3 — 파일 묶음이 raw 슬롯을 `batch_wait`까지 보유(결함 수정):** 묶음 상한 `min(batch_records, Σ(small+raw)/2)`(`budget.rs:726-735`)가 raw 풀 기준 절반 규칙을 깸(sensor 프리셋은 raw 풀 전체). **안:** 대상별로 묶음이 쥔 raw 기록 수를 세어 `raw_slots / 2`에 이르면 즉시 씀(`Delivery` `routing/mod.rs:155`에 raw 여부), 기본값·내구성 창 불변(sync 장벽 별개 `host.rs:1237`). 실패 먼저 시험: `batch_wait` 수 초, raw 8 슬롯에 32건 → 수정 전 막힘, 수정 후 1 s 안에 모두 Accepted. `RawRefusedCompletion` 1건(`batch_wait` 1 ms)은 재현 시험만. SSD 67 ms는 묶음 수정으로 안 줄어듦 → `raw_slots` 산정 지침 문서화.
 - **원인 2 — host `idle_wait` 1 ms(Human 결정):** `host.rs:795-797`·`budget.rs:181`, IO 스레드 같은 값(`host.rs:1332-1338`). 1·3 뒤에는 손실이 아니라 지연 문제로 남을 것(추정). 후보: 적응형 대기(sleep 기반) 또는 기본 100~200 µs — 유휴 CPU 재고 결정.
+
+## S1 구현 (2026-12-22, 원인 1·3)
+
+설계대로 하고, 코드와 맞춰 보며 세 곳을 보강했다.
+
+- **small 합계를 따로 센다:** 링 칸 수가 small 기록(중요 + 일반) 합계의 상한 노릇도 하고 있었다. 링만 `small + raw`로 키우면 중요 기록이 raw 자리를 차지하므로, `small_accepted`·`consumed.small` 계수로 small slots를 넘지 못하게 했다(RT 경로에 원자 읽기 1회 추가).
+- **`try_read` 반납 순서:** raw 슬롯을 링 칸보다 먼저 돌려주던 것을 뒤로 옮겼다. 앞서면 돌아온 슬롯이 링이 꽉 찬 순간에 다시 들어올 수 있다.
+- **묶음 한도는 작성자별·출력 수로 나눔:** 전체 raw 합의 절반이면 작성자나 출력이 여럿일 때 한 작성자의 풀이 다 잡힌다. 작성자마다 `max(1, ⌊raw slots ÷ 2 ÷ 파일 출력 수⌋)`건이면 쓴다.
+
+메모리: 작성자당 40 B, raw 슬롯당 160 B, raw가 있으면 작성자 × 파일 출력당 16 B 증가(골든 `Plan` 갱신, Apple 줄은 같은 증가분으로 계산 — CI가 확인). 계수 `RawRefusedQuota`는 그 한도가 없어져 지웠다. 계약 [API §18.8](../../03_design_artifacts/interface_contract.md) 「raw 접수와 묶음」.
+
+**효과(20 s 실행, 같은 날 전·후 번갈아, 네트워크 전용 또는 tmpfs file-net, 각 1회, [원자료](../../05_verification/perf_runs/task060-s1-2026-12-22/runs.jsonl)):**
+
+| 조건 | 고치기 전 RT 거절 | 고친 뒤 |
+|---|---|---|
+| 64 KiB net 4,000 / 7,000 건/s | 5,366 / 63,259 | **0 / 0**(무손실) |
+| 64 KiB file-net 2,000 건/s | 0 | 0 |
+| 64 KiB file-net 4,000 건/s | 5,257 | **65**(반복 48) |
+| 원인 3만 분리: 고치기 전 + `--raw-queue 64`, file-net 4,000 | 2,638 | — |
+| 64 B net 50,000 · 4 KiB net 25,000 건/s | 0 · 0 | 0 · 0 |
+
+- **file-net 4,000의 남은 거절 — 원인 2(host `idle_wait`)가 지배:** 고친 바이너리에서 한 가지씩 바꾼 20 s 실행이다. 거절은 기본값 65·48건(2회), `--idle-wait-us 100` 0·0·0건(3회), `--raw-slots 96` 0·1·0건(3회).
+  - 구조: 슬롯 64개 = 16 ms분. 최대 보유가 `RawInUse` 16.0~16.6 ms(묶음 보유 + 쓰기 1회 최대 7.0 ms)로 이미 예산을 채우고, host 턴 2회(`RawQueued`·`RawReturnPending` 각 최대 1.2 ms)가 얹혀 넘친다. 거절 순간 평균 분포(65건 실행)는 `InUse` 32.8 · `ReturnPending` 29.0 · `Queued` 2.2개.
+  - 비용: 100 µs로 줄이면 `dot-logger-host` 스레드 CPU가 20 s에 810 → 1,780~1,820 ms(코어의 약 4% → 9%)로 는다. 이 부하에서의 값이고 유휴 CPU는 재지 않았다.
+  - 값별 비교(고친 바이너리, 코어 1개 대비 %). 유휴는 1건/s로 15 s 1회, 부하는 file-net 64 KiB 4,000건/s로 20 s:
+
+    | `idle_wait` | 유휴 CPU host + IO 스레드 | 부하 RT 거절(실행별) | 부하 host CPU |
+    |---|---|---|---|
+    | 1,000 µs(기본) | 2.0% | 65 · 48 · 55 | 4.0~4.3% |
+    | 500 µs | 3.4% | 0 · 0 · 0 | 5.0~5.1% |
+    | 200 µs | 6.9% | 0(1회) | 7.4% |
+    | 100 µs | 10.9% | 0 · 0 · 0 | 8.9~9.1% |
+
+  - 권고(Human 결정 대기): 기본값 500 µs. 이 부하의 거절이 없어지는 가장 큰 값이고 유휴 비용 증가가 코어의 1.4%다. `Budget::idle_wait`로 지금도 바꿀 수 있다.
+- 원인 2 결정에 쓸 근거다. 60 s 한계와 SSD file-net은 S3에서 잰다.
+
+**종료가 묶음 대기를 기다리던 결함(시험 보강 중 발견, S1 이전부터 있던 것):** 종료를 시작해도 파일 묶음은 `batch_wait`가 끝나야 써져, `batch_wait`가 종료 기한보다 길면 기록 1건으로도 `Incomplete`가 됐다(`36b91239`에서 `batching(256, 4 s)`·기한 2 s로 재현. 기본값 10 ms에서는 최대 10 ms 지연). 종료가 시작되면 바로 쓴다(`Shared::closing`). 주기 sync는 여전히 묶음이 써진 뒤에 나가므로 손실 창은 `sync_every` + `batch_wait`다(기본값에서 +10 ms).
 
 ## 완료 기준
 

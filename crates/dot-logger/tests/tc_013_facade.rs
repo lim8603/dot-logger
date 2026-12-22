@@ -2256,3 +2256,71 @@ fn large_native_loss_checkpoints_fit_facade_storage_limits() {
     }
     assert_eq!(payloads, [vec![51, 0, 0, 0, 249, 255, 255, 255]]);
 }
+
+/// Write batches never keep a writer's raw pool until `batch_wait`: each
+/// writer goes on borrowing originals although the hold is far longer than
+/// this test waits, however many writers or outputs share the batches.
+#[test]
+fn write_batches_never_hold_a_whole_raw_pool() {
+    use dot_logger::capture::{CaptureError, Importance};
+    use dot_logger::pool::RawRecordOutcome;
+    use std::time::Instant;
+    const RAW_SLOTS: usize = 8;
+    for (writers, outputs) in [(1, 1), (3, 1), (1, 3)] {
+        let temp = Temp::new();
+        // Only the raw rule can end a hold: no periodic sync, and a batch
+        // limit (half of all slots) above the raw pool.
+        let mut builder = Logger::builder().budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_secs(600))
+                .drop_deadline(Duration::from_secs(3))
+                .batching(256, Duration::from_secs(600))
+                .writer_quota(WriterQuota::small(64, 64).with_raw(RAW_SLOTS, 4096)),
+        );
+        for output in 0..outputs {
+            builder = builder
+                .file_output(&temp.0, Retention::ring(64 * MIB as u64))
+                .channel_with::<[u8]>(
+                    &format!("camera{output}"),
+                    ChannelOptions::new().outputs(&[output]),
+                );
+        }
+        for writer in 0..writers {
+            builder = builder.writer(&format!("w{writer}"));
+        }
+        let logger = builder.start().unwrap();
+        let channels: Vec<_> = (0..outputs)
+            .map(|o| logger.channel::<[u8]>(&format!("camera{o}")).unwrap())
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        for w in 0..writers {
+            let mut writer = logger.take_writer(&format!("w{w}")).unwrap();
+            for i in 0..4 * RAW_SLOTS {
+                let metadata = channels[i % outputs].metadata(writer.now_ns(), 0);
+                let mut producer = writer.producer();
+                let mut loan = loop {
+                    match producer.try_acquire(4096, Importance::Normal) {
+                        Ok(loan) => break loan,
+                        Err(CaptureError::Capacity) => assert!(
+                            Instant::now() < deadline,
+                            "{writers} writers, {outputs} outputs: writer {w} has no raw slot \
+                             for record {i}"
+                        ),
+                        Err(e) => panic!("{e:?}"),
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                };
+                loan.payload_mut().fill(i as u8);
+                assert!(matches!(
+                    producer.try_record_raw(metadata, loan),
+                    Ok(RawRecordOutcome::Accepted(_))
+                ));
+            }
+        }
+        let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+            panic!("shutdown must close");
+        };
+        assert!(report.is_success(), "{report:?}");
+    }
+}

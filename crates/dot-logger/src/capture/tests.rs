@@ -26,6 +26,7 @@ fn entry() -> (Entry, Endpoint) {
             bytes: byte_write,
             sequence: 0,
             normal_accepted: 0,
+            small_accepted: 0,
             raw_cursor: 0,
             sampling: vec![0].into_boxed_slice(),
         },
@@ -33,13 +34,18 @@ fn entry() -> (Entry, Endpoint) {
             records: record_read,
             bytes: byte_read,
             normal_consumed: 0,
+            small_consumed: 0,
             reclaim_cursor: 0,
             last_sequence: 0,
         },
     };
     let entry = Entry {
-        consumed: AtomicUsize::new(0),
+        consumed: Consumed {
+            normal: AtomicUsize::new(0),
+            small: AtomicUsize::new(0),
+        },
         slot_bytes: 1,
+        small_slots: 1,
         normal_limit: 1,
         raw: None,
     };
@@ -104,8 +110,12 @@ fn sequence_exhaustion_rejects_without_reusing_identity_or_publishing_bytes() {
 fn normal_quota_remains_correct_across_wrapping_occupancy_counters() {
     let mut entry = entry();
     entry.1.write.normal_accepted = usize::MAX - 1;
+    entry.1.write.small_accepted = usize::MAX - 1;
     entry.1.read.normal_consumed = usize::MAX - 1;
-    entry.0.consumed.store(usize::MAX - 1, Ordering::Release);
+    entry.1.read.small_consumed = usize::MAX - 1;
+    for consumed in [&entry.0.consumed.normal, &entry.0.consumed.small] {
+        consumed.store(usize::MAX - 1, Ordering::Release);
+    }
     let mut owner = owner(entry);
     owner.scope(|mut scope| {
         let (mut producer, mut consumer) = scope.next().unwrap();

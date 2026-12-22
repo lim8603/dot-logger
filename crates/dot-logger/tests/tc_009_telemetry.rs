@@ -359,16 +359,17 @@ fn capacity_attempts_preserve_pressure_and_raw_retries_stay_explicit() {
         for _ in 0..8 {
             accepted(p.try_record_small(meta(), &[1]).unwrap());
         }
-        let mut loan = p.try_acquire(1, Importance::Normal).unwrap();
+        let loan = p.try_acquire(1, Importance::Normal).unwrap();
         let other = p.try_acquire(1, Importance::Normal).unwrap();
         assert_eq!(
             p.try_acquire(1, Importance::Normal).err(),
             Some(CaptureError::Capacity)
         );
         for _ in 0..3 {
-            let error = p.try_record_raw(meta(), loan).unwrap_err();
-            assert_eq!(error.reason, CaptureError::Capacity);
-            loan = error.loan;
+            assert_eq!(
+                p.try_record_small(meta(), &[1]),
+                Err(CaptureError::Capacity)
+            );
         }
         let mut wrong = meta();
         wrong.schema_id += 1;

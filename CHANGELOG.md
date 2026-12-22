@@ -301,8 +301,26 @@ design review.
   receive window (measured on loopback, network only, 60 s:
   128 records carried 2.0–2.1× the records of 64 at 64 B–4 KiB and 1.9× for
   the h6 mix; see "Network output throughput" in the README).
+- The ingress queue of a writer has room for its raw slots beside its small
+  ones (see Fixed). `plan().required_bytes` grows by 40 bytes per writer, 160
+  bytes per raw slot and, for a logger with raw slots, 16 bytes per writer and
+  file output; the preset memory grows with it. The core's
+  `CaptureOwner::input_reserved_bytes()` grows by the input part of that, so a
+  `MemoryBudget::input_bytes` sized exactly to 0.1 can now be too small.
+  Values are for 64-bit targets.
 
 ### Fixed
+
+- Raw originals (`Producer::try_acquire`, `try_record_raw`) were refused with
+  `Capacity` although raw slots were free: they also counted against the
+  writer's small slots, so `WriterQuota::small(4, 256).with_raw(64, ..)` could
+  queue only 4 of its 64 originals before the next worker turn. The raw pool
+  alone now bounds them, and queued originals no longer take room from small
+  records or from the Important reserve.
+- A file output's write batch could hold every raw slot of a writer until the
+  batch wait (`Budget::batching`, 10 ms by default) ended, refusing
+  `try_acquire` meanwhile. The batch is now written as soon as it holds half
+  of a writer's raw slots, divided by the number of file outputs.
 
 - The `remote()` tap lost copies without a trace: a subscriber that read
   slowly saw only a gap, and copies still queued when shutdown closed the tap

@@ -656,7 +656,6 @@ fn profiling_measures_every_point_of_the_network_path() {
             | Counter::AcquireRefusedQueued
             | Counter::AcquireRefusedInUse
             | Counter::AcquireRefusedReturnPending
-            | Counter::RawRefusedQuota
             | Counter::RawRefusedQueue
             | Counter::RawRefusedCompletion
             | Counter::FileBatches

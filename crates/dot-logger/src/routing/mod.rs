@@ -191,7 +191,6 @@ impl Delivery<'_> {
         Some(budget)
     }
     /// Whether the payload is a zero-copy original (raw) rather than a small copy.
-    #[cfg(feature = "remote")]
     pub(crate) fn is_raw(&self) -> bool {
         matches!(self.shared.payload, Payload::Raw(_))
     }

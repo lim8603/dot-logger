@@ -98,7 +98,7 @@ usage: dot-logger-throughput --mode file|file-net|net|tap [flags]
   --batch-wait-ms <n>         Budget::batching wait of the file target in ms (default: product default, 10)
   --raw-slots <n>             raw slots of the raw writer (default 64)
   --client-threads <n>        subscriber runtime: 1 = current-thread (default), n > 1 = n workers
-  --raw-queue <n>             record queue depth of the raw writer, WriterQuota::small slots (default 4)
+  --raw-queue <n>             WriterQuota::small slots of the raw writer; raw records do not use them (default 4)
   --markers on|off            ask for End event and epoch markers where offered (default on)
 prints one JSON line; exit 0 when the run completed (lossless or not), 2 when it could not run";
 

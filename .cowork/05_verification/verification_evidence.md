@@ -3011,3 +3011,11 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **조치 뒤 재검사(`1e1d851d`, 19:17~19:40 KST):** 위와 같은 단계. 1.85.0 모두 exit 0. 1.96.0은 기능 조합 20번째(`remote,profiling`)에서 기존 시험 `stalled_callers_do_not_delay_the_next_caller` 1건 실패, 나머지 단계 exit 0. 원인은 시험의 대기 조건이 `COMMITTED`를 끝으로 본 경합(S1과 무관) — `APPLIED` 직전에 5 ms 지연을 넣으면 옛 시험은 실패, 고친 시험(`1b423cef`)은 통과. 고친 뒤 1.96.0 기능 조합 23개 exit 0(3분할), 1.85.0은 스위치 시험만 다시 Pass.
 - **리뷰:** [REV-111](reviews/REV-111_TASK060_S1_REVIEW.md) Pass(1차 `804aafca`, 2차 `ca29cd17`).
 - **미확인:** Windows·macOS(브랜치 CI 전), Apple 골든 값, 60 s 한계, SSD file-net.
+
+### EV-179 — TASK-060 S1b: `Budget::idle_wait` 기본값 500 µs
+
+- **대상:** 브랜치 `feature/task-060-s1b-idle-wait`(S1 브랜치 `44ed1fa8` 위, 코드 `38a8006c`, 주석·CHANGELOG `0cc95ce8`). Human 결정 2026-12-22.
+- **근거 측정(이 Linux PC, RT 커널):** 유휴(1건/s) 15 s × 4값 각 1회, file-net 64 KiB 4,000건/s 20 s(tmpfs) — 500 µs 3회 거절 0, 1 ms 3회 65·48·55. 표는 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S1 구현」, 원자료 `perf_runs/task060-s1-2026-12-22/runs.jsonl` 21~29번 줄.
+- **검사(19:58~20:19 KST, 1.96.0·1.85.0 각각):** 기능 조합 23개 행렬(3분할)·소비자·client·CLI·viewer·network-heap·하네스 시험·Clippy·rustdoc 2종 모두 exit 0, 실패 0. fmt, Clippy `-p dot-logger` 기본 기능(1.96.0) 0.
+- **리뷰:** [REV-112](reviews/REV-112_TASK060_S1B_REVIEW.md) Pass(`e7ae9769`).
+- **미확인:** Windows·macOS의 실제 수면 길이·유휴 CPU, 60 s 한계, SSD file-net.

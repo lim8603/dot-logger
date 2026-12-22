@@ -174,13 +174,14 @@ const WORKER_CPUS: usize = 7;
 
 impl Budget {
     /// Empty budget: loss values unset, performance values at facade defaults
-    /// (one IO thread, 256-record batches held at most 10 ms, 1 ms idle wait).
+    /// (one IO thread, 256-record batches held at most 10 ms, 500 µs idle
+    /// wait).
     pub fn new() -> Self {
         Self {
             io_threads: 1,
             batch_records: 256,
             batch_wait: Duration::from_millis(10),
-            idle_wait: Duration::from_millis(1),
+            idle_wait: Duration::from_micros(500),
             ..Self::default()
         }
     }
@@ -229,7 +230,12 @@ impl Budget {
         self.given |= 1 << BATCHING;
         self
     }
-    /// Longest sleep of an idle worker. RT writers never wake workers.
+    /// Longest sleep of an idle worker (the host thread and each file IO
+    /// thread). Default 500 µs. RT writers never wake workers, so a record can
+    /// wait this long in its slot before the worker sees it, and as long again
+    /// before a raw slot is free: a shorter wait needs fewer slots for the same
+    /// rate, a longer one costs less CPU while idle. A thread sleep can last
+    /// longer than asked; how much depends on the system's timer resolution.
     pub fn idle_wait(mut self, wait: Duration) -> Self {
         self.idle_wait = wait;
         self.given |= 1 << IDLE_WAIT;

@@ -7,7 +7,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-12-22 |
-| 다음 액션 | S0 브랜치 CI 초록 확인 → develop 머지 · REV-111 처리 → S1 브랜치 CI → 원인 2 결정(Human) |
+| 다음 액션 | S0·S1 브랜치 CI 초록 → develop 머지 · S1b REV-112 → 브랜치 CI → 머지 → S2 |
 | 의존 | TASK-053(측정·하네스) · TASK-058 |
 | 브랜치 | `feature/task-060-s0-…`부터 단계마다(develop에서) |
 
@@ -28,6 +28,7 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 |---|---|---|---|
 | S0 | 원인 확정 | 로거: 64 KiB 거절이 어느 풀(`try_acquire` 슬롯 / `try_record_raw` 큐)인지, 슬롯 보유 시간 구간별(수집 → host → 파일 → 네트워크 복사 → 반납) — `profiling` feature 안 계측. client: ACK 순환 구간별(수신 → ACK 송신 → RPC 완료 → 회수), host `idle_wait` 몫. 후보를 하나씩 바꾼 짧은 net 실행(SSD 쓰기 0)으로 원인 판정. 독립 리뷰 | 계측·실험 Done(`8dabf91e..99cc81fa`, [EV-177](../../05_verification/verification_evidence.md#ev-177)) → REV-110 |
 | S1 | 로거 수정 | S0 원인 제거, 64 KiB RT 거절 한계 상승 — 시험(실패 먼저)·독립 리뷰 | 구현·검증 Done(`3b437a05`·`1e1d851d`, [EV-178](../../05_verification/verification_evidence.md#ev-178)) → REV-111 |
+| S1b | 원인 2 — `idle_wait` 기본값 | 500 µs(Human 결정), 근거 표·시험·독립 리뷰 | 구현·검증 Done(`38a8006c`, [EV-179](../../05_verification/verification_evidence.md#ev-179), REV-112 Pass) → 브랜치 CI |
 | S2 | client 수정 | ACK 회수·묶음 단위(·host 주기는 S0 결과에 따라), 4 KiB 이상 Gap 한계 상승 — 시험·독립 리뷰 | Planned |
 | S3 | 재측정·공개 | S3 표·H6 재측정(약 1.5 h, `/data/db` 약 100 GB — 시작 전 Human 확인), README 갱신, NFR-009 내부 목표 대조 | Planned |
 
@@ -68,20 +69,19 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 | 원인 3만 분리: 고치기 전 + `--raw-queue 64`, file-net 4,000 | 2,638 | — |
 | 64 B net 50,000 · 4 KiB net 25,000 건/s | 0 · 0 | 0 · 0 |
 
-- **file-net 4,000의 남은 거절 — 원인 2(host `idle_wait`)가 지배:** 고친 바이너리에서 한 가지씩 바꾼 20 s 실행이다. 거절은 기본값 65·48건(2회), `--idle-wait-us 100` 0·0·0건(3회), `--raw-slots 96` 0·1·0건(3회).
+- **file-net 4,000의 남은 거절 — 원인 2(host `idle_wait`)가 지배:** 고친 바이너리에서 한 가지씩 바꾼 20 s 실행이다. `--idle-wait-us`를 줄이면 0건(아래 표), `--raw-slots 96`은 0·1·0건(3회).
   - 구조: 슬롯 64개 = 16 ms분. 최대 보유가 `RawInUse` 16.0~16.6 ms(묶음 보유 + 쓰기 1회 최대 7.0 ms)로 이미 예산을 채우고, host 턴 2회(`RawQueued`·`RawReturnPending` 각 최대 1.2 ms)가 얹혀 넘친다. 거절 순간 평균 분포(65건 실행)는 `InUse` 32.8 · `ReturnPending` 29.0 · `Queued` 2.2개.
-  - 비용: 100 µs로 줄이면 `dot-logger-host` 스레드 CPU가 20 s에 810 → 1,780~1,820 ms(코어의 약 4% → 9%)로 는다. 이 부하에서의 값이고 유휴 CPU는 재지 않았다.
-  - 값별 비교(고친 바이너리, 코어 1개 대비 %). 유휴는 1건/s로 15 s 1회, 부하는 file-net 64 KiB 4,000건/s로 20 s:
+  - 값별 비교(고친 바이너리, 코어 1개 대비 %). 유휴는 1건/s로 15 s 1회, 부하는 file-net 64 KiB 4,000건/s로 20 s. 모두 이 Linux PC에서 잰 값이다(Windows·macOS는 타이머 해상도에 따라 다르다):
 
     | `idle_wait` | 유휴 CPU host + IO 스레드 | 부하 RT 거절(실행별) | 부하 host CPU |
     |---|---|---|---|
-    | 1,000 µs(기본) | 2.0% | 65 · 48 · 55 | 4.0~4.3% |
-    | 500 µs | 3.4% | 0 · 0 · 0 | 5.0~5.1% |
+    | 1,000 µs(변경 전 기본) | 2.0% | 65 · 48 · 55 | 4.0~4.3% |
+    | **500 µs(새 기본)** | 3.4% | 0 · 0 · 0 | 5.0~5.1% |
     | 200 µs | 6.9% | 0(1회) | 7.4% |
     | 100 µs | 10.9% | 0 · 0 · 0 | 8.9~9.1% |
 
-  - 권고(Human 결정 대기): 기본값 500 µs. 이 부하의 거절이 없어지는 가장 큰 값이고 유휴 비용 증가가 코어의 1.4%다. `Budget::idle_wait`로 지금도 바꿀 수 있다.
-- 원인 2 결정에 쓸 근거다. 60 s 한계와 SSD file-net은 S3에서 잰다.
+  - **결정(2026-12-22 Human 「권고대로 500 µs로 줄여」):** 기본값 1 ms → 500 µs(`38a8006c`, 브랜치 `feature/task-060-s1b-idle-wait`). 잰 값 중 거절이 없던 가장 큰 값이고 유휴 비용 증가가 코어의 1.4%다.
+- 60 s 한계와 SSD file-net, README 처리량 표(1 ms에서 잰 값)와 릴리즈 노트 K12 갱신은 S3에서 한다.
 
 **종료가 묶음 대기를 기다리던 결함(시험 보강 중 발견, S1 이전부터 있던 것):** 종료를 시작해도 파일 묶음은 `batch_wait`가 끝나야 써져, `batch_wait`가 종료 기한보다 길면 기록 1건으로도 `Incomplete`가 됐다(`36b91239`에서 `batching(256, 4 s)`·기한 2 s로 재현. 기본값 10 ms에서는 최대 10 ms 지연). 종료가 시작되면 바로 쓴다(`Shared::closing`). 주기 sync는 여전히 묶음이 써진 뒤에 나가므로 손실 창은 `sync_every` + `batch_wait`다(기본값에서 +10 ms).
 

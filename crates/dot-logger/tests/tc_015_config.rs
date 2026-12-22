@@ -437,6 +437,15 @@ fn sources_list_every_key_in_a_fixed_order() {
     assert_eq!(source(&b, "budget.batching"), ValueSource::Default);
 }
 
+/// The documented performance defaults, which `Plan` does not report.
+#[test]
+fn the_default_worker_waits_are_the_documented_ones() {
+    let shown = format!("{:?}", Budget::new());
+    for value in ["batch_wait: 10ms", "idle_wait: 500µs"] {
+        assert!(shown.contains(value), "{value} not in {shown}");
+    }
+}
+
 #[test]
 fn one_topic_can_have_a_source_per_field() {
     let b = Logger::builder()

@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-22 / Antigravity (독립 리뷰 전용 세션 `0a3f4ad9`, `orca_session_id:0a3f4ad9-4eb0-451b-aa1b-a028a8f92eaa`) |
 | 대상 | [요청서](REV-111_REQUEST.md), 브랜치 `feature/task-060-s1-raw-queue-batch`의 코드 `36b91239..3b437a05` (`95798bef`·`e256859e`·`3b437a05`) 및 문서 `36b91239..1bd4e0e6` (`b7f07cf6`·`1bd4e0e6`), 코어 [capture/mod.rs](../../../crates/dot-logger/src/capture/mod.rs)·[capture/tests.rs](../../../crates/dot-logger/src/capture/tests.rs)·[profiling.rs](../../../crates/dot-logger/src/profiling.rs)·[routing/mod.rs](../../../crates/dot-logger/src/routing/mod.rs), 파사드 [logger/budget.rs](../../../crates/dot-logger/src/logger/budget.rs)·[logger/host.rs](../../../crates/dot-logger/src/logger/host.rs), 시험 [tc_002_pool.rs](../../../crates/dot-logger/tests/tc_002_pool.rs)·[tc_009_telemetry.rs](../../../crates/dot-logger/tests/tc_009_telemetry.rs)·[tc_013_facade.rs](../../../crates/dot-logger/tests/tc_013_facade.rs)·[tc_015_golden.rs](../../../crates/dot-logger/tests/tc_015_golden.rs)·[tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs)·[rt-allocation/src/tests.rs](../../../tests/rt-allocation/src/tests.rs)·[throughput/src/args.rs](../../../tests/throughput/src/args.rs), 문서 [CHANGELOG.md](../../../CHANGELOG.md)·[interface_contract.md](../../03_design_artifacts/interface_contract.md)·[TASK-060.md](../../04_implementation/tasks/TASK-060.md)·[EV-178](../verification_evidence.md#ev-178)·[runs.jsonl](../perf_runs/task060-s1-2026-12-22/runs.jsonl) |
-| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 4건) |
-| 상태 | **Open** (2026-12-22) — 최초 리뷰 완료, 개발 세션 조치 대기 |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 4건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved** (2026-12-22) — RV-444~447 조치 및 종료 묶음 대기 수정 확인(1차 재확인 Pass, `1e1d851d`·`4dc17a02`), 브랜치 CI·최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -56,10 +56,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-444 | P3 | [crates/dot-logger/src/logger/host.rs:1150-1156](../../../crates/dot-logger/src/logger/host.rs#L1150-L1156) | 원래 `struct IoTarget` 위에 있던 문서 주석 2줄(`One file target served by an IO thread...`)과 `struct IoTarget` 사이에 `RawHold`·`raw_holds`가 삽입되어, `IoTarget`의 문서 주석이 `RawHold`에 잘못 붙어 있음 | `/// One file target served by an IO thread...` 2줄을 `struct IoTarget<'s, 'o>` 바로 위로 옮겨 주석 대상을 바로잡는다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
-| RV-445 | P3 | [CHANGELOG.md:314-319](../../../CHANGELOG.md#L314-L319) | `Fixed` 첫 불릿이 `Raw originals (Producer::try_acquire, try_record_raw) were refused with Capacity although raw slots were free`로 적혀 있으나, small 한도 때문에 거절되던 함수는 `Producer::try_record_raw`뿐이며 `try_acquire`는 raw 풀만 검사함(`try_acquire` 거절은 바로 아래 두 번째 불릿) | 첫 불릿의 함수 표기를 `Producer::try_record_raw`로 한정해 두 불릿의 거절 경로 대응을 정확히 맞춘다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
-| RV-446 | P3 | [crates/dot-logger/tests/tc_013_facade.rs:2263-2326](../../../crates/dot-logger/tests/tc_013_facade.rs#L2263-L2326), [crates/dot-logger/tests/tc_002_pool.rs:246-304](../../../crates/dot-logger/tests/tc_002_pool.rs#L246-L304) | ① `write_batches_never_hold_a_whole_raw_pool`의 `(3, 1)`이 동일 8슬롯·순차 루프(`32 % 4 == 0`이라 매 작성자 끝마다 배치 0건)이고 `(1, 3)`은 `limit = 1`만 실행하므로, 비대칭 다중 작성자 교차 입력(예: 8슬롯·64슬롯)과 `limit >= 2` 다중 출력/`io_threads(2)` 경계가 미검증, ② `tc_002_pool`의 혼합 시험은 Normal 소비 경로만 지나가 `Important` 선입 소비 시 `normal_consumed`가 증가하지 않음을 직접 단언하지 않음 | ① 비대칭 슬롯 작성자 교차 입력과 `outputs = 2, io_threads = 2, raw_slots = 8`(`limit = 2`) 케이스를 추가하고, ② `tc_002_pool`에서 `Important` small 기록을 먼저 넣어 소비한 뒤에도 `Normal`은 여전히 `normal_limit`으로 막히고 `Important`만 1건 더 들어감을 단언한다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
-| RV-447 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:69-70](../../04_implementation/tasks/TASK-060.md#L69-L70) | `file-net 4,000` 남은 거절의 "원인 2로 확정" 기술에 Human 결정에 필요한 원자료 사실이 누락됨: `x-idle100-after`의 `dot-logger-host` CPU 2.2배 증가(810 → 1,780 ms), `x-idle100-after`·`x-slots96-after` 각 1회(20 s) 표본 한계, 거절 시점 슬롯 분포(`InUse 32.8 + ReturnPending 29.0 + Queued 2.2`, `x-repeat-after`의 `RawInUse` max 16.59 ms) | `TASK-060.md` 「S1 구현」에 `--idle-wait-us 100`의 `dot-logger-host` CPU 비용(810 → 1,780 ms, 2.2배), 1회 실행 표본 한계, 거절 시점 `InUse`/`ReturnPending` 분포를 함께 적어 원인 2 Human 결정 근거를 균형 있게 보완한다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-444 | P3 | [crates/dot-logger/src/logger/host.rs:1150-1156](../../../crates/dot-logger/src/logger/host.rs#L1150-L1156) | 원래 `struct IoTarget` 위에 있던 문서 주석 2줄(`One file target served by an IO thread...`)과 `struct IoTarget` 사이에 `RawHold`·`raw_holds`가 삽입되어, `IoTarget`의 문서 주석이 `RawHold`에 잘못 붙어 있음 | `/// One file target served by an IO thread...` 2줄을 `struct IoTarget<'s, 'o>` 바로 위로 옮겨 주석 대상을 바로잡는다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-445 | P3 | [CHANGELOG.md:314-319](../../../CHANGELOG.md#L314-L319) | `Fixed` 첫 불릿이 `Raw originals (Producer::try_acquire, try_record_raw) were refused with Capacity although raw slots were free`로 적혀 있으나, small 한도 때문에 거절되던 함수는 `Producer::try_record_raw`뿐이며 `try_acquire`는 raw 풀만 검사함(`try_acquire` 거절은 바로 아래 두 번째 불릿) | 첫 불릿의 함수 표기를 `Producer::try_record_raw`로 한정해 두 불릿의 거절 경로 대응을 정확히 맞춘다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-446 | P3 | [crates/dot-logger/tests/tc_013_facade.rs:2263-2326](../../../crates/dot-logger/tests/tc_013_facade.rs#L2263-L2326), [crates/dot-logger/tests/tc_002_pool.rs:246-304](../../../crates/dot-logger/tests/tc_002_pool.rs#L246-L304) | ① `write_batches_never_hold_a_whole_raw_pool`의 `(3, 1)`이 동일 8슬롯·순차 루프(`32 % 4 == 0`이라 매 작성자 끝마다 배치 0건)이고 `(1, 3)`은 `limit = 1`만 실행하므로, 비대칭 다중 작성자 교차 입력(예: 8슬롯·64슬롯)과 `limit >= 2` 다중 출력/`io_threads(2)` 경계가 미검증, ② `tc_002_pool`의 혼합 시험은 Normal 소비 경로만 지나가 `Important` 선입 소비 시 `normal_consumed`가 증가하지 않음을 직접 단언하지 않음 | ① 비대칭 슬롯 작성자 교차 입력과 `outputs = 2, io_threads = 2, raw_slots = 8`(`limit = 2`) 케이스를 추가하고, ② `tc_002_pool`에서 `Important` small 기록을 먼저 넣어 소비한 뒤에도 `Normal`은 여전히 `normal_limit`으로 막히고 `Important`만 1건 더 들어감을 단언한다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-447 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:69-70](../../04_implementation/tasks/TASK-060.md#L69-L70) | `file-net 4,000` 남은 거절의 "원인 2로 확정" 기술에 Human 결정에 필요한 원자료 사실이 누락됨: `x-idle100-after`의 `dot-logger-host` CPU 2.2배 증가(810 → 1,780 ms), `x-idle100-after`·`x-slots96-after` 각 1회(20 s) 표본 한계, 거절 시점 슬롯 분포(`InUse 32.8 + ReturnPending 29.0 + Queued 2.2`, `x-repeat-after`의 `RawInUse` max 16.59 ms) | `TASK-060.md` 「S1 구현」에 `--idle-wait-us 100`의 `dot-logger-host` CPU 비용(810 → 1,780 ms, 2.2배), 1회 실행 표본 한계, 거절 시점 `InUse`/`ReturnPending` 분포를 함께 적어 원인 2 Human 결정 근거를 균형 있게 보완한다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-444 — `host.rs` `IoTarget` 문서 주석이 `RawHold`에 잘못 부착됨
 
@@ -126,3 +126,28 @@ pub(crate) struct RawHold {
   - `PLAN_GOLDEN` 12행(non-Apple·Apple) 및 `PROFILING_GOLDEN` 2행 1바이트 단위 수식 검산 일치.
   - `runs.jsonl` 16건 전수 파싱 대조, 원자료 위생 검사(사용자명·홈 경로·UUID 0건), `/dev/shm/t060-s1` 정리 확인.
 - **미실행/미확인:** 워크스페이스 전체 시험 재실행, feature 조합 23개 행렬, Miri(EV-178 보고에 위임), Windows·macOS CI 및 Apple 실측 골든, 20 s 실험 재현 실행, 60 s 한계·SSD file-net 측정.
+
+## 5. 1차 재확인 (2026-12-22)
+
+대상 `74cb949a..4dc17a02`(코드·시험 `1e1d851d`, 문서·원자료·처리담당 답변 `4dc17a02`, 브랜치 `feature/task-060-s1-raw-queue-batch`). **Pass — 신규·잔여 P1 0건, P2 0건, P3 0건.** RV-444~447 4건의 해소와 함께, RV-446 시험 보강 중 발견된 종료 묶음 대기 결함 수정(`Shared::closing`)의 안전성 및 회귀 없음을 확인했다.
+
+### 해소 확인
+
+- **RV-444 (Resolved):** [host.rs:1175-1177](../../../crates/dot-logger/src/logger/host.rs#L1175-L1177) — `/// One file target served by an IO thread...` 2줄이 `struct IoTarget<'s, 'o>` 위로 정확히 복구됨(`1e1d851d`).
+- **RV-445 (Resolved):** [CHANGELOG.md:305-327](../../../CHANGELOG.md#L305-L327) — `Fixed` 첫 불릿이 `Producer::try_record_raw`로 정확히 한정됐고, 후속 의견 2번(`40 bytes per writer (32 input, 8 worker)`) 및 신규 종료 묶음 대기 수정 불릿까지 일관되게 반영됨(`1e1d851d`).
+- **RV-446 (Resolved):** [tc_013_facade.rs:2260-2343](../../../crates/dot-logger/tests/tc_013_facade.rs#L2260-L2343) `write_batches_never_hold_a_whole_raw_pool`이 5개 구성(`[8]`·`[8, 8, 8]`·`[8, 64]` × 1출력, `[8]` × 2출력·2 IO 스레드, `[8]` × 3출력)·작성자 교차 입력·35건(배치 잔여 포함)으로 확장되었고, [tc_002_pool.rs:306-336](../../../crates/dot-logger/tests/tc_002_pool.rs#L306-L336) `a_consumed_important_record_frees_no_normal_slot`이 Important 선입 소비 뒤 Normal 거절·Important 수락을 직접 단언함(`1e1d851d`).
+- **RV-447 (Resolved):** [runs.jsonl](../perf_runs/task060-s1-2026-12-22/runs.jsonl) 20줄(`run3.sh`로 `x-idle100-r2/r3`·`x-slots96-r2/r3` 4건 추가, 위생 0건, `/dev/shm/t060-s1` 정리 확인)과 [TASK-060.md:71-76](../../04_implementation/tasks/TASK-060.md#L71-L76)·[EV-178](../verification_evidence.md#ev-178) 전수 대조 일치 확인(`--idle-wait-us 100` 3회 0/0/0건·host CPU 810 → 1,780~1,820 ms, `--raw-slots 96` 3회 0/1/0건 정정, 거절 시점 분포 `InUse 32.8 / ReturnPending 29.0 / Queued 2.2`, `RawInUse` max 16.0~16.6 ms).
+
+### 추가 범위 검토 — 종료 시 파일 묶음 즉시 쓰기 (`Shared::closing`)
+
+- **결함 원인:** 종료 시작(`control.begin_shutdown`) 뒤 host는 모든 수용 레코드의 `Written` 완료를 기다려야 `shutdown_sync`·`finish`/`stop`을 발행할 수 있는데, IO 스레드가 마지막 잔여 레코드를 `batch_wait` 동안 보유하면 `syncs`와 `flags.stop`이 모두 열리지 않아 `batch_wait > shutdown_deadline`일 때 `Incomplete`로 끝났다.
+- **수정 검증([health.rs:157-158, 284](../../../crates/dot-logger/src/logger/health.rs#L157-L158), [host.rs:695, 1268](../../../crates/dot-logger/src/logger/host.rs#L695)):**
+  - `begin_shutdown` 단일 진입점(`Command::Shutdown`과 `TryRecvError::Disconnected` 모두 수렴, `host.rs:689`) 직후 `config.flags.closing.store(true, Ordering::Release)`를 기록하고, IO 스레드 `io_loop`의 `due` 조건(`host.rs:1268`)에서 `flags.closing.load(Ordering::Acquire)`를 확인해 보유 배치를 즉시 `write_batch`한다.
+  - `idle_sleep`(`host.rs:155-164`)은 `.fold(idle_wait, Duration::min)`으로 최대 `idle_wait`(기본 1 ms)만 대기하므로 `batch_wait`가 길어도 IO 스레드가 즉시 깨어난다. `while` 루프가 큐에 남은 레코드를 먼저 모은 뒤 `write_batch`하므로 불필요한 1건 분할도 없다.
+  - `Shared`는 `Arc<Shared>` 내부이며 `Plan` 골든 불변(`tc_015_golden` 기본·`profiling`·1.85 모두 4/4 Pass), RT 경로 무영향(`rt-allocation` 19/19 Pass).
+  - 회귀 시험 `shutdown_does_not_wait_for_the_batch_hold`(`tc_013_facade.rs:2345-2369`)가 `batching(256, 600 s)`·`shutdown(10 s)`으로 재현 및 통과를 검증한다.
+
+### 1차 재확인 독립 실행 및 검증 경계
+
+- **통과:** `git diff --check 74cb949a..4dc17a02`(0건), `cargo +1.96.0 fmt --check`, `cargo +1.96.0 clippy --workspace --all-targets --all-features -- -D warnings`(경고 0), `RUSTDOCFLAGS="-D warnings" cargo +1.96.0 doc --no-deps --workspace --all-features`(경고 0), `cargo +1.96.0 test` `tc_002_pool`(19/19)·`tc_013_facade`(45/45)·`tc_015_golden`(기본 4/4, `--features profiling` 4/4)·`logger::tests`(26/26)·`dot-logger-rt-allocation --features dot-logger/profiling`(19/19), `cargo +1.85.0 test` `tc_002_pool`(19/19)·`tc_013_facade`(45/45)·`tc_015_golden`(4/4), `runs.jsonl` 20줄 전수 대조·위생·`/dev/shm/t060-s1` 정리 확인.
+- **미실행/미확인:** 워크스페이스 전체 시험 재실행·feature 23개 행렬·Miri(개발 세션 전체 회귀 및 브랜치 CI에 위임), Windows·macOS CI 및 Apple 실측 골든, 20 s 실험 재현 실행.

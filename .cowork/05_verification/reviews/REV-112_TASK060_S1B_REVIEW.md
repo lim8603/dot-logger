@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-22 / Antigravity (독립 리뷰 전용 세션 `0a3f4ad9`, `orca_session_id:0a3f4ad9-4eb0-451b-aa1b-a028a8f92eaa`) |
 | 대상 | [요청서](REV-112_REQUEST.md), 브랜치 `feature/task-060-s1b-idle-wait`의 코드 `44ed1fa8..38a8006c` (`38a8006c`) 및 문서 `44ed1fa8..4e4b9f55` (`13f6e32b`·`4e4b9f55`), [logger/budget.rs](../../../crates/dot-logger/src/logger/budget.rs), [tc_015_config.rs](../../../crates/dot-logger/tests/tc_015_config.rs), [throughput/src/args.rs](../../../tests/throughput/src/args.rs), [CHANGELOG.md](../../../CHANGELOG.md), [interface_contract.md](../../03_design_artifacts/interface_contract.md), [TASK-060.md](../../04_implementation/tasks/TASK-060.md), [runs.jsonl](../perf_runs/task060-s1-2026-12-22/runs.jsonl) (`idle-*`·`load-*` 9줄) |
-| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 2건) |
-| 상태 | **Open** (2026-12-22) — 최초 리뷰 완료, 개발 세션 조치 대기 |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 2건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§5) |
+| 상태 | **Resolved** (2026-12-22) — RV-448~449 조치 확인(1차 재확인 Pass, `0cc95ce8`·`40919853`), 브랜치 CI·최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -41,8 +41,8 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-448 | P3 | [crates/dot-logger/src/logger/budget.rs:233-237](../../../crates/dot-logger/src/logger/budget.rs#L233-L237), [CHANGELOG.md:312-316](../../../CHANGELOG.md#L312-L316) | ① `budget.rs` rustdoc이 `a record can wait this long`이라 적어 OS 타이머 해상도(Windows 1~15.6 ms 틱, macOS timer coalescing)로 `thread::sleep(500 µs)`가 요청보다 길게 잘 수 있음을 밝히지 않음(`logger/mod.rs:1877` 선례), ② `CHANGELOG.md`의 유휴 CPU `3.4 % vs 2.0 %`에도 Linux(15 s 1회) 측정 조건 및 OS 타이머 해상도 의존성이 빠져 있음 | ① `budget.rs` `idle_wait` rustdoc에 OS 수면 해상도 한계(`std::thread::sleep`이 Windows·macOS에서 요청값보다 길게 잘 수 있음) 한 문장 추가, ② `CHANGELOG.md` 유휴 CPU 문장에 Linux 측정 조건 및 OS 타이머 해상도 안내를 짧게 덧붙인다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
-| RV-449 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:72-78](../../04_implementation/tasks/TASK-060.md#L72-L78) | 같은 불릿 안에서 74줄은 `"이 부하에서의 값이고 유휴 CPU는 재지 않았다"`고 적고 바로 다음 75줄에 유휴 CPU 4종 표를 두었으며, 72줄의 `"기본값 65·48건(2회)"`와 표의 `1,000 µs(기본) \| 65 · 48 · 55`(3회)가 서로 어긋남 | 72·74줄의 구 서술을 새 표와 일치하게 정리하고(3회 측정·유휴 미측정 문구 제거), 표의 `1,000 µs(기본)`도 `(변경 전)` 등으로 맞춘다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-448 | P3 | [crates/dot-logger/src/logger/budget.rs:233-237](../../../crates/dot-logger/src/logger/budget.rs#L233-L237), [CHANGELOG.md:312-316](../../../CHANGELOG.md#L312-L316) | ① `budget.rs` rustdoc이 `a record can wait this long`이라 적어 OS 타이머 해상도(Windows 1~15.6 ms 틱, macOS timer coalescing)로 `thread::sleep(500 µs)`가 요청보다 길게 잘 수 있음을 밝히지 않음(`logger/mod.rs:1877` 선례), ② `CHANGELOG.md`의 유휴 CPU `3.4 % vs 2.0 %`에도 Linux(15 s 1회) 측정 조건 및 OS 타이머 해상도 의존성이 빠져 있음 | ① `budget.rs` `idle_wait` rustdoc에 OS 수면 해상도 한계(`std::thread::sleep`이 Windows·macOS에서 요청값보다 길게 잘 수 있음) 한 문장 추가, ② `CHANGELOG.md` 유휴 CPU 문장에 Linux 측정 조건 및 OS 타이머 해상도 안내를 짧게 덧붙인다 | 수용 — 조치 확인 (§5) | Resolved |
+| RV-449 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:72-78](../../04_implementation/tasks/TASK-060.md#L72-L78) | 같은 불릿 안에서 74줄은 `"이 부하에서의 값이고 유휴 CPU는 재지 않았다"`고 적고 바로 다음 75줄에 유휴 CPU 4종 표를 두었으며, 72줄의 `"기본값 65·48건(2회)"`와 표의 `1,000 µs(기본) \| 65 · 48 · 55`(3회)가 서로 어긋남 | 72·74줄의 구 서술을 새 표와 일치하게 정리하고(3회 측정·유휴 미측정 문구 제거), 표의 `1,000 µs(기본)`도 `(변경 전)` 등으로 맞춘다 | 수용 — 조치 확인 (§5) | Resolved |
 
 ### RV-448 — `budget.rs` rustdoc·`CHANGELOG.md`의 OS 타이머 해상도 및 실측 환경 안내 보완
 
@@ -75,3 +75,12 @@
   - `cargo +1.85.0 test` — `tc_015_config`(27/27)·`tc_015_golden`(4/4) Pass.
   - `runs.jsonl` 21~29번 줄(`idle-*`·`load-*` 9건) 및 기존 5건 전수 검산, 위생 검사(0건), `/dev/shm/t060-s1` 정리 확인.
 - **미실행/미확인:** 워크스페이스 전체 회귀·feature 23개 행렬·Miri(진행 중인 개발 세션 회귀 및 브랜치 CI에 위임), Windows·macOS 실측 수면/유휴 CPU, 20 s/15 s 실험 재현 실행.
+
+## 5. 1차 재확인 (2026-12-22)
+
+대상 `e5ce17bc..40919853`(주석·CHANGELOG `0cc95ce8`, 작업 문서·처리담당 답변 `40919853`, 브랜치 `feature/task-060-s1b-idle-wait`). **Pass — 신규·잔여 P1 0건, P2 0건, P3 0건.**
+
+- **RV-448 (Resolved):** [budget.rs:237-238](../../../crates/dot-logger/src/logger/budget.rs#L237-L238) rustdoc에 `A thread sleep can last longer than asked; how much depends on the system's timer resolution.`을, [CHANGELOG.md:315-318](../../../CHANGELOG.md#L315-L318)에 `(one 15 s run each). Both were measured on Linux; on Windows and macOS the real sleep, and so both effects, depend on the system's timer resolution.`을 반영(`0cc95ce8`). 이 저장소에서 실측하지 않은 구체 틱 수치를 넣지 않은 판단도 근거 원칙에 부합한다.
+- **RV-449 (Resolved):** [TASK-060.md:72-80](../../04_implementation/tasks/TASK-060.md#L72-L80)에서 구 서술(2회·유휴 미측정)을 정리하고 Linux 측정 및 Windows·macOS 타이머 해상도 안내, `1,000 µs(변경 전 기본)` / `**500 µs(새 기본)**` 표기를 표와 일치시켰다(`40919853`).
+- **1차 재확인 독립 실행:** `git diff --check e5ce17bc..40919853`(0건), `cargo +1.96.0 fmt --check`, `RUSTDOCFLAGS="-D warnings" cargo +1.96.0 doc --no-deps -p dot-logger --all-features`(경고 0). 코드 로직 변경 없음(주석·문서만).
+- **미실행/미확인:** 진행 중인 전체 회귀(종료 후 EV-179 예정) 및 브랜치 CI.

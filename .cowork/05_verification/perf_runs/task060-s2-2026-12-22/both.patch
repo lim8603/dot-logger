@@ -1,0 +1,33 @@
+diff --git a/crates/dot-logger/src/adapters/remote/server.rs b/crates/dot-logger/src/adapters/remote/server.rs
+index 95e2671a..18f9b216 100644
+--- a/crates/dot-logger/src/adapters/remote/server.rs
++++ b/crates/dot-logger/src/adapters/remote/server.rs
+@@ -230,6 +230,16 @@ impl AsyncWrite for LimitedIo {
+     ) -> Poll<std::io::Result<usize>> {
+         Pin::new(&mut self.stream).poll_write(cx, buf)
+     }
++    fn poll_write_vectored(
++        mut self: Pin<&mut Self>,
++        cx: &mut Context<'_>,
++        bufs: &[std::io::IoSlice<'_>],
++    ) -> Poll<std::io::Result<usize>> {
++        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
++    }
++    fn is_write_vectored(&self) -> bool {
++        self.stream.is_write_vectored()
++    }
+     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+         Pin::new(&mut self.stream).poll_flush(cx)
+     }
+diff --git a/crates/dot-logger/src/logger/remote.rs b/crates/dot-logger/src/logger/remote.rs
+index c73af6d6..39a0e932 100644
+--- a/crates/dot-logger/src/logger/remote.rs
++++ b/crates/dot-logger/src/logger/remote.rs
+@@ -903,6 +903,7 @@ mod imp {
+                     };
+                     let runtime = match tokio::runtime::Builder::new_current_thread()
+                         .enable_all()
++                        .event_interval(1)
+                         .build()
+                     {
+                         Ok(runtime) => runtime,

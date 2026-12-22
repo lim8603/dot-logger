@@ -158,6 +158,12 @@ impl RemoteServer {
             .map_err(|_| RemoteError::Transport)
     }
     /// Serve until host shutdown. No detached application worker is created.
+    ///
+    /// On a current-thread runtime, build it with `event_interval(1)` as the
+    /// default `Logger` does. With Tokio's default of 61 a server busy sending
+    /// leaves arrived ACKs unread for milliseconds, and a subscriber whose
+    /// window fills up meanwhile gets a Gap.
+    ///
     /// Returns only after every server-side request and stream task has dropped
     /// its hub handle; host-owned commands keep theirs until the host drops them.
     pub async fn serve(self, shutdown: impl Future<Output = ()> + Send) -> Result<(), RemoteError> {
@@ -596,7 +602,7 @@ impl Drop for SubscriptionStream {
 impl Stream for SubscriptionStream {
     type Item = Result<wire::Frame, Status>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        if self.burst >= BURST_FRAMES {
+        if self.burst >= BURST_FRAMES && !self.finished {
             self.burst = 0;
             cx.waker().wake_by_ref();
             return Poll::Pending;
@@ -829,7 +835,7 @@ mod admission_tests {
                 // deliver.
                 let mut turns = 0;
                 let busy = tokio::spawn(poll_fn(move |cx| {
-                    if read.load(Ordering::Relaxed) > round {
+                    if read.load(Ordering::Relaxed) > round || turns >= 100 {
                         return Poll::Ready(turns);
                     }
                     turns += 1;

@@ -303,6 +303,38 @@ fn a_full_small_quota_and_queued_raw_originals_do_not_refuse_each_other() {
     });
 }
 
+/// An Important record returns its small slot but no Normal one.
+#[test]
+fn a_consumed_important_record_frees_no_normal_slot() {
+    let mut owner = owner();
+    owner.scope(|mut scope| {
+        let (mut producer, mut consumer) = scope.next().unwrap();
+        for _ in 0..2 {
+            producer
+                .try_record_small(meta(Importance::Important), b"i")
+                .unwrap();
+        }
+        for _ in 0..6 {
+            producer
+                .try_record_small(meta(Importance::Normal), b"s")
+                .unwrap();
+        }
+        let head = consumer.try_read(&mut [0; 16]).unwrap().unwrap();
+        assert_eq!(head.metadata.importance, Some(Importance::Important));
+        assert_eq!(
+            producer.try_record_small(meta(Importance::Normal), b"s"),
+            Err(CaptureError::Capacity)
+        );
+        producer
+            .try_record_small(meta(Importance::Important), b"i")
+            .unwrap();
+        assert_eq!(
+            producer.try_record_small(meta(Importance::Important), b"i"),
+            Err(CaptureError::Capacity)
+        );
+    });
+}
+
 /// The raw pool alone bounds raw records: a writer with few small slots
 /// queues every original it can borrow before the consumer runs once.
 #[test]

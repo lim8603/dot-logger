@@ -2259,24 +2259,34 @@ fn large_native_loss_checkpoints_fit_facade_storage_limits() {
 
 /// Write batches never keep a writer's raw pool until `batch_wait`: each
 /// writer goes on borrowing originals although the hold is far longer than
-/// this test waits, however many writers or outputs share the batches.
+/// this test waits, however many writers, outputs or IO threads share the
+/// batches, and whatever the other writers' pools hold.
 #[test]
 fn write_batches_never_hold_a_whole_raw_pool() {
     use dot_logger::capture::{CaptureError, Importance};
     use dot_logger::pool::RawRecordOutcome;
     use std::time::Instant;
-    const RAW_SLOTS: usize = 8;
-    for (writers, outputs) in [(1, 1), (3, 1), (1, 3)] {
+    // Raw slots of each writer, outputs, IO threads.
+    let shapes: [(&[usize], usize, usize); 5] = [
+        (&[8], 1, 1),
+        (&[8, 8, 8], 1, 1),
+        (&[8, 64], 1, 1),
+        (&[8], 2, 2),
+        (&[8], 3, 1),
+    ];
+    for shape in shapes {
+        let (pools, outputs, io_threads) = shape;
         let temp = Temp::new();
         // Only the raw rule can end a hold: no periodic sync, and a batch
-        // limit (half of all slots) above the raw pool.
+        // limit (half of all slots) above the smallest raw pool.
         let mut builder = Logger::builder().budget(
             Budget::new()
                 .memory_bytes(64 * MIB)
                 .sync_every(Duration::from_secs(600))
                 .drop_deadline(Duration::from_secs(3))
+                .io_threads(io_threads)
                 .batching(256, Duration::from_secs(600))
-                .writer_quota(WriterQuota::small(64, 64).with_raw(RAW_SLOTS, 4096)),
+                .writer_quota(WriterQuota::small(64, 64)),
         );
         for output in 0..outputs {
             builder = builder
@@ -2286,17 +2296,23 @@ fn write_batches_never_hold_a_whole_raw_pool() {
                     ChannelOptions::new().outputs(&[output]),
                 );
         }
-        for writer in 0..writers {
-            builder = builder.writer(&format!("w{writer}"));
+        for (w, slots) in pools.iter().enumerate() {
+            builder = builder.writer_with(
+                &format!("w{w}"),
+                WriterQuota::small(64, 64).with_raw(*slots, 4096),
+            );
         }
         let logger = builder.start().unwrap();
         let channels: Vec<_> = (0..outputs)
             .map(|o| logger.channel::<[u8]>(&format!("camera{o}")).unwrap())
             .collect();
+        let mut writers: Vec<_> = (0..pools.len())
+            .map(|w| logger.take_writer(&format!("w{w}")).unwrap())
+            .collect();
         let deadline = Instant::now() + Duration::from_secs(20);
-        for w in 0..writers {
-            let mut writer = logger.take_writer(&format!("w{w}")).unwrap();
-            for i in 0..4 * RAW_SLOTS {
+        // The writers take turns, so their records share every batch.
+        for i in 0..35 {
+            for (w, writer) in writers.iter_mut().enumerate() {
                 let metadata = channels[i % outputs].metadata(writer.now_ns(), 0);
                 let mut producer = writer.producer();
                 let mut loan = loop {
@@ -2304,8 +2320,7 @@ fn write_batches_never_hold_a_whole_raw_pool() {
                         Ok(loan) => break loan,
                         Err(CaptureError::Capacity) => assert!(
                             Instant::now() < deadline,
-                            "{writers} writers, {outputs} outputs: writer {w} has no raw slot \
-                             for record {i}"
+                            "{shape:?}: writer {w} has no raw slot for record {i}"
                         ),
                         Err(e) => panic!("{e:?}"),
                     }
@@ -2318,9 +2333,37 @@ fn write_batches_never_hold_a_whole_raw_pool() {
                 ));
             }
         }
-        let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
-            panic!("shutdown must close");
+        drop(writers);
+        let report = match logger.shutdown(Duration::from_secs(10)).unwrap() {
+            Shutdown::Closed(report) => report,
+            other => panic!("{shape:?}: shutdown must close: {other:?}"),
         };
-        assert!(report.is_success(), "{report:?}");
+        assert!(report.is_success(), "{shape:?}: {report:?}");
     }
+}
+
+/// Shutdown writes a held batch at once: a hold longer than the shutdown
+/// deadline neither delays nor fails it.
+#[test]
+fn shutdown_does_not_wait_for_the_batch_hold() {
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(
+            budget()
+                .sync_every(Duration::from_secs(600))
+                .batching(256, Duration::from_secs(600)),
+        )
+        .file_output(&temp.0, Retention::ring(64 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("w")
+        .start()
+        .unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    writer.try_log(blob, &[1_u8; 8][..]).unwrap();
+    drop(writer);
+    let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("shutdown must close");
+    };
+    assert!(report.is_success(), "{report:?}");
 }

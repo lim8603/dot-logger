@@ -692,6 +692,7 @@ fn run(
                             deadline,
                             &mut dispatcher,
                         )?;
+                        config.flags.closing.store(true, Ordering::Release);
                         shutdown = Some(ShutdownState {
                             reply,
                             token: None,
@@ -1147,8 +1148,6 @@ fn facade_report(
     report
 }
 
-/// One file target served by an IO thread. The consumer and log are borrowed
-/// from the host, so a panicking IO thread returns them for draining.
 /// Raw originals of one writer inside one output's batch.
 #[derive(Clone, Copy)]
 pub(crate) struct RawHold {
@@ -1173,6 +1172,8 @@ fn raw_holds(producers: &[crate::config::ProducerQuota], outputs: usize) -> Box<
         .collect()
 }
 
+/// One file target served by an IO thread. The consumer and log are borrowed
+/// from the host, so a panicking IO thread returns them for draining.
 struct IoTarget<'s, 'o> {
     id: u32,
     status: &'s OutputStatus,
@@ -1264,6 +1265,7 @@ fn io_loop(
                         .held_since
                         .is_some_and(|t| now.saturating_duration_since(t) >= tuning.batch_wait)
                     || syncs.iter().any(|(w, _)| w.target_id() == target_id)
+                    || flags.closing.load(Ordering::Acquire)
                     || flags.stop.load(Ordering::Acquire));
             if due {
                 write_batch(target, ns(origin, now), flags);

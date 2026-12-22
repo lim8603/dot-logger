@@ -3018,4 +3018,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **근거 측정(이 Linux PC, RT 커널):** 유휴(1건/s) 15 s × 4값 각 1회, file-net 64 KiB 4,000건/s 20 s(tmpfs) — 500 µs 3회 거절 0, 1 ms 3회 65·48·55. 표는 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S1 구현」, 원자료 `perf_runs/task060-s1-2026-12-22/runs.jsonl` 21~29번 줄.
 - **검사(19:58~20:19 KST, 1.96.0·1.85.0 각각):** 기능 조합 23개 행렬(3분할)·소비자·client·CLI·viewer·network-heap·하네스 시험·Clippy·rustdoc 2종 모두 exit 0, 실패 0. fmt, Clippy `-p dot-logger` 기본 기능(1.96.0) 0.
 - **리뷰:** [REV-112](reviews/REV-112_TASK060_S1B_REVIEW.md) Pass(`e7ae9769`).
+- **브랜치 CI:** `51044242946`(`db29374d`, S0·S1·S1b 전체) 19/19 — Windows·macOS·Apple 골든·Miri 포함. macOS 2개는 러너 부족으로 취소돼 재실행.
 - **미확인:** Windows·macOS의 실제 수면 길이·유휴 CPU, 60 s 한계, SSD file-net.

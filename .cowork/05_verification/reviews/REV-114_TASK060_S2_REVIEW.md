@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-22 / Antigravity (독립 리뷰 전용 세션 `0a3f4ad9`, `orca_session_id:0a3f4ad9-4eb0-451b-aa1b-a028a8f92eaa`) |
 | 대상 | [요청서](REV-114_REQUEST.md), 브랜치 `feature/task-060-s2-client-ack`, 기준 `git diff develop..feature/task-060-s2-client-ack` (`d4067224..f0a19461`, 코드 커밋 `2e2c4161`·`5e87ead2`·`c2983bef`), 클라이언트 [transport.rs](../../../crates/dot-logger-client/src/transport.rs)·[transport_marker_tests.rs](../../../crates/dot-logger-client/src/transport_marker_tests.rs), 서버 [mod.rs](../../../crates/dot-logger/src/adapters/remote/mod.rs)·[server.rs](../../../crates/dot-logger/src/adapters/remote/server.rs)·[ledger_tests.rs](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs)·[logger/remote.rs](../../../crates/dot-logger/src/logger/remote.rs), 문서·원자료 [CHANGELOG.md](../../../CHANGELOG.md)·[TASK-060.md](../../04_implementation/tasks/TASK-060.md)·[EV-179](../verification_evidence.md#ev-179)·[project_state.md](../../06_evolution/project_state.md)·[perf_runs/task060-s2-2026-12-22/](../perf_runs/task060-s2-2026-12-22/) |
-| 종합 판정 | **Conditional** (P1 0건, P2 0건, P3 4건 — `RV-450`~`RV-453`) |
-| 상태 | **Open** (2026-12-22) |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 4건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§6) |
+| 상태 | **Resolved** (2026-12-22) — RV-450~453·후속 의견 1 조치 확인(1차 재확인 Pass, `99ae1556`·`36d9c0fb`), 브랜치 CI·최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -50,10 +50,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-450 | P3 | [crates/dot-logger/src/adapters/remote/server.rs:34-36](../../../crates/dot-logger/src/adapters/remote/server.rs#L34-L36), [#L153-L156](../../../crates/dot-logger/src/adapters/remote/server.rs#L153-L156) | 공개 `RemoteServer`는 호출자가 Tokio 런타임을 직접 공급하는 API인데, 기본 `Logger`에 적용한 `event_interval(1)`이 커스텀 단일 스레드 런타임에는 적용되지 않는다는 안내가 문서 주석에 없음(요청서 §1.2) | `RemoteServer` 또는 `RemoteServer::serve` 문서 주석에 단일 스레드 Tokio 런타임 사용 시 송신 중 ACK 읽기가 밀리지 않도록 `event_interval(1)` 설정을 권장하는 안내를 덧붙인다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
-| RV-451 | P3 | [crates/dot-logger/src/adapters/remote/server.rs:809-844](../../../crates/dot-logger/src/adapters/remote/server.rs#L809-L844) | `a_busy_serving_thread_still_reads_what_arrived`의 `busy` 태스크 `poll_fn`에 최대 턴 탈출 상한이 없어, 읽기 태스크가 오류·EOF로 조기 종료하면 `assert!(turns < 10)`에 도달하지 못하고 CI 타임아웃까지 무한 대기함 | `poll_fn` 종료 조건에 상한(예: `turns >= 100`)을 추가해 실패 시에도 즉시 `assert!(turns < 10)`으로 종료하게 한다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
-| RV-452 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:10](../../04_implementation/tasks/TASK-060.md#L10), [#L119-L120](../../04_implementation/tasks/TASK-060.md#L119-L120) | ① `:120` `창 128건 ... 2,940~4,463건`의 상한 오기(`runs.jsonl` 4회 최댓값은 `m73-s2c` **4,433건**, `4,463`은 원자료에 없음), ② `:120` `창 256건 ... 3회 중 2회 0, 1회 233건`이 같은 조건의 앞선 2회(`i73w256a` 이후 304건·`i73w256b` 0)를 빼고 `n1~n3`만 집계(전체 5회 중 3회 0, 2회 304·233건), ③ `:119` `4 KiB 42,000건/s 62 → 54(4회 중 2회는 0)`에 `i42b`의 첫 1초 68건과 `h42-s2c`의 10 s 54건 분포가 생략돼 `c2983bef`로 첫 1초 Gap이 완전 소멸된 것처럼 읽힐 수 있음, ④ `:10` `다음 액션`에 `REV-113`이 낡게 남아 있음 | `4,463` → `4,433` 정정, `w=256` 5회 전체(또는 `n1~n3` 범위) 명시, `42,000건/s` 4회 전체(`54[10 s] · 0 · 68[첫 1초] · 0`)를 적어 8프레임 양보가 콜드 스타트 자체를 없애지 않음을 밝히고, `다음 액션`을 `REV-114`로 갱신한다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
-| RV-453 | P3 | [CHANGELOG.md:335-343](../../../CHANGELOG.md#L335-L343) | ① 첫 하위 불릿이 `The default Logger's network thread`로 적었으나 `event_interval(1)`이 적용된 스레드는 복사 링 스레드(`dot-logger-network`)가 아니라 원격 서빙 스레드(`dot-logger-remote`)임, ② 세 번째 하위 불릿의 `takes about a quarter less CPU`도 프로세스 전체가 아니라 서빙 스레드 기준(`v42-s2` 9.44~9.61 s → `v42-t-vec` 7.14 s ≈ -25%, `s2c` 최종 7.62~7.85 s ≈ -19%)임 | `network thread` → `remote serving thread`(또는 `serving thread`), `less CPU` → `less serving-thread CPU`로 대상을 정확히 맞춘다 | 수용 — 아래 | 조치 완료, 재확인 대기 |
+| RV-450 | P3 | [crates/dot-logger/src/adapters/remote/server.rs:34-36](../../../crates/dot-logger/src/adapters/remote/server.rs#L34-L36), [#L153-L156](../../../crates/dot-logger/src/adapters/remote/server.rs#L153-L156) | 공개 `RemoteServer`는 호출자가 Tokio 런타임을 직접 공급하는 API인데, 기본 `Logger`에 적용한 `event_interval(1)`이 커스텀 단일 스레드 런타임에는 적용되지 않는다는 안내가 문서 주석에 없음(요청서 §1.2) | `RemoteServer` 또는 `RemoteServer::serve` 문서 주석에 단일 스레드 Tokio 런타임 사용 시 송신 중 ACK 읽기가 밀리지 않도록 `event_interval(1)` 설정을 권장하는 안내를 덧붙인다 | 수용 — 조치 확인 (§6) | Resolved |
+| RV-451 | P3 | [crates/dot-logger/src/adapters/remote/server.rs:809-844](../../../crates/dot-logger/src/adapters/remote/server.rs#L809-L844) | `a_busy_serving_thread_still_reads_what_arrived`의 `busy` 태스크 `poll_fn`에 최대 턴 탈출 상한이 없어, 읽기 태스크가 오류·EOF로 조기 종료하면 `assert!(turns < 10)`에 도달하지 못하고 CI 타임아웃까지 무한 대기함 | `poll_fn` 종료 조건에 상한(예: `turns >= 100`)을 추가해 실패 시에도 즉시 `assert!(turns < 10)`으로 종료하게 한다 | 수용 — 조치 확인 (§6) | Resolved |
+| RV-452 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:10](../../04_implementation/tasks/TASK-060.md#L10), [#L119-L120](../../04_implementation/tasks/TASK-060.md#L119-L120) | ① `:120` `창 128건 ... 2,940~4,463건`의 상한 오기(`runs.jsonl` 4회 최댓값은 `m73-s2c` **4,433건**, `4,463`은 원자료에 없음), ② `:120` `창 256건 ... 3회 중 2회 0, 1회 233건`이 같은 조건의 앞선 2회(`i73w256a` 이후 304건·`i73w256b` 0)를 빼고 `n1~n3`만 집계(전체 5회 중 3회 0, 2회 304·233건), ③ `:119` `4 KiB 42,000건/s 62 → 54(4회 중 2회는 0)`에 `i42b`의 첫 1초 68건과 `h42-s2c`의 10 s 54건 분포가 생략돼 `c2983bef`로 첫 1초 Gap이 완전 소멸된 것처럼 읽힐 수 있음, ④ `:10` `다음 액션`에 `REV-113`이 낡게 남아 있음 | `4,463` → `4,433` 정정, `w=256` 5회 전체(또는 `n1~n3` 범위) 명시, `42,000건/s` 4회 전체(`54[10 s] · 0 · 68[첫 1초] · 0`)를 적어 8프레임 양보가 콜드 스타트 자체를 없애지 않음을 밝히고, `다음 액션`을 `REV-114`로 갱신한다 | 수용 — 조치 확인 (§6, `k73-s2c` 원자료 추가) | Resolved |
+| RV-453 | P3 | [CHANGELOG.md:335-343](../../../CHANGELOG.md#L335-L343) | ① 첫 하위 불릿이 `The default Logger's network thread`로 적었으나 `event_interval(1)`이 적용된 스레드는 복사 링 스레드(`dot-logger-network`)가 아니라 원격 서빙 스레드(`dot-logger-remote`)임, ② 세 번째 하위 불릿의 `takes about a quarter less CPU`도 프로세스 전체가 아니라 서빙 스레드 기준(`v42-s2` 9.44~9.61 s → `v42-t-vec` 7.14 s ≈ -25%, `s2c` 최종 7.62~7.85 s ≈ -19%)임 | `network thread` → `remote serving thread`(또는 `serving thread`), `less CPU` → `less serving-thread CPU`로 대상을 정확히 맞춘다 | 수용 — 조치 확인 (§6) | Resolved |
 
 ### RV-450 — 공개 `RemoteServer` 문서에 단일 스레드 커스텀 런타임 `event_interval(1)` 안내 누락
 
@@ -116,3 +116,21 @@ let busy = tokio::spawn(poll_fn(move |cx| {
   - `cargo +1.96.0 test -p dot-logger-client --features remote --lib transport::` → **32 passed, 0 failed** (0.02 s; `a_finished_ack_rpc_is_observed_while_queued_acks_wait` 및 RV-177·RV-384~387 시험 포함).
 - **미실행 검증:**
   - MSRV `1.85.0` 빌드·시험, 전체 워크스페이스 기능 조합 행렬·통합 시험·Miri, Windows·macOS CI 실행, 수정 제거 돌연변이 재실행, 60 s·`file-net` 처리량 재측정.
+
+## 6. 1차 재확인 (2026-12-22)
+
+- **기준:** `git diff 756943ac..36d9c0fb` (`99ae1556` 코드·시험·CHANGELOG 조치, `36d9c0fb` 문서·`EV-180`·`runs.jsonl` `k73-s2c` 추가)
+- **판정:** **Pass** — RV-450~453 및 후속 의견 1 모두 조치 확인, 신규·잔여 지적 **0건**(P1 0 / P2 0 / P3 0).
+- **항목별 확인:**
+  - **RV-450:** [server.rs:161-166](../../../crates/dot-logger/src/adapters/remote/server.rs#L161-L166) `RemoteServer::serve` 문서에 단일 스레드 런타임 `event_interval(1)` 권장 및 기본값 61의 ACK 읽기 지연 이유 명시 확인.
+  - **RV-451:** [server.rs:838](../../../crates/dot-logger/src/adapters/remote/server.rs#L838) `a_busy_serving_thread_still_reads_what_arrived`의 `poll_fn`에 `|| turns >= 100` 탈출 상한 추가 확인.
+  - **RV-452:** [runs.jsonl](../perf_runs/task060-s2-2026-12-22/runs.jsonl) 76번 줄에 누락됐던 `k73-s2c`(`gap=225(4,463)`, `net_gap=4,463`, `holes=4,463`) 추가 확인, [TASK-060.md:10, 121-122](../../04_implementation/tasks/TASK-060.md#L121-L122)의 `5회 2,940~4,463건`, 창 256건 5회 전체(3회 0, 2회 304·233건), 42,000건/s 4회 분포(`54[10 s에 한 번] · 0 · 68[첫 1초] · 0`) 및 다음 액션 갱신 확인.
+  - **RV-453:** [CHANGELOG.md:337-344](../../../CHANGELOG.md#L337-L344) `remote serving thread` 및 `alone took about a quarter off the serving thread's CPU time` 정밀화 확인.
+  - **후속 의견 1:** [server.rs:605](../../../crates/dot-logger/src/adapters/remote/server.rs#L605) `if self.burst >= BURST_FRAMES && !self.finished`로 마지막 프레임 뒤 불필요한 자가 깨우기 제거 확인.
+  - **EV-180:** [verification_evidence.md](../verification_evidence.md#ev-180) 기록의 커밋 해시·시험·미확인 경계 정합 확인.
+- **독립 실행 확인 (`99ae1556`·`36d9c0fb`, 별도 `CARGO_TARGET_DIR` 사용·정리):**
+  - `git diff --check 756943ac..36d9c0fb` → 공백 오류 0건.
+  - `cargo +1.96.0 fmt --check` → 통과.
+  - `cargo +1.96.0 clippy -p dot-logger --features remote --tests -- -D warnings` → 통과.
+  - `cargo +1.96.0 test -p dot-logger --features remote --lib adapters::remote::` → **72 passed, 0 failed** (2.32 s).
+- **미실행 검증:** 개발 세션의 전체 회귀(1.96.0·1.85.0 각 1,095 Pass, EV-180)와 별도로 본 세션에서는 `1.85.0`·전체 기능 조합 행렬·Windows/macOS CI·Miri를 직접 재실행하지 않았다.

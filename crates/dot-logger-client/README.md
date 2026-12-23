@@ -85,15 +85,16 @@ to ride out:
 
     records >= records per second x longest pause in seconds
 
-| Where | Pauses seen | Example |
+| Where | Pauses seen | Records to ride them out |
 |---|---|---|
-| Linux, one PC | 1 to 4 ms, when the system moves a thread or gives its core to another program | 73,500 records/s: 256 |
-| Windows, one PC | up to about 20 ms in loopback TCP | 10,000 records/s: 256 |
+| Linux, one PC | 1 to 4 ms, when the system moves a thread or gives its core to another program | 300 at 73,500 records/s |
+| Windows, one PC, loopback | mostly up to 20 ms, sometimes 30 to 50 ms | 200 at 10,000 records/s, 500 for the long ones |
 
-These come from one PC each, so treat them as a starting point and watch for
-Gaps. In 20 s runs on Linux at 73,500 records/s of 4 KiB, 256 records still
-lost 0 to 152 records after the first second. On Windows the same window lost
-nothing at 5,000 records/s and up to 0.2 % at 10,000.
+The last column is calculated. The pauses come from one PC each, so treat them
+as a starting point and watch for Gaps. Measured with 256 records of 4 KiB:
+on Linux at 73,500 records/s (3.5 ms), 20 s runs lost 0 to 152 records after
+the first second; on Windows, 10 s runs lost nothing at 5,000 records/s (51 ms)
+and up to 0.2 % at 10,000 (26 ms).
 
 The default of 128 records is enough for most loads. For more, set both sides:
 
@@ -105,11 +106,20 @@ NetworkOutput::new(server).window(256, 256 * 4096)
 ReceiverConfig { records: 256, record_bytes: 4096, ttl }
 ```
 
-In an options file the logger's side is
-`window = { records = 256, bytes = 1048576 }`. `bytes` must hold
-`records x record_bytes` and at least the largest record the logger can write.
-The logger reserves the window for every subscription and for its copy ring
-when it starts, so a larger one needs more of `Budget::memory_bytes`.
+In an options file the logger's side is a key of the network output:
+
+```toml
+[[output]]
+name = "net"
+kind = "network"
+bind = "127.0.0.1:0"
+window = { records = 256, bytes = 1048576 }
+```
+
+`bytes` must hold `records x record_bytes` and at least the largest record the
+logger can write. When it starts, the logger reserves the window for every
+subscription, and for its copy ring unless `ring` sets another size, so a
+larger one needs more of `Budget::memory_bytes`.
 
 Failures:
 

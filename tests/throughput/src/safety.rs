@@ -189,3 +189,14 @@ mod tests {
         assert!(!path.exists());
     }
 }
+
+#[cfg(all(test, not(target_os = "linux")))]
+mod other_target_tests {
+    use super::*;
+
+    #[test]
+    fn every_directory_is_refused() {
+        let refusal = check(&std::env::temp_dir(), 0).err().unwrap_or_default();
+        assert!(refusal.starts_with("refused"), "{refusal}");
+    }
+}

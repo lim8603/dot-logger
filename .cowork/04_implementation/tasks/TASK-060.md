@@ -31,7 +31,7 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 | S1b | 원인 2 — `idle_wait` 기본값 | 500 µs(Human 결정), 근거 표·시험·독립 리뷰 | 구현·검증 Done(`38a8006c`, [EV-179](../../05_verification/verification_evidence.md#ev-179), REV-112 Pass) → 브랜치 CI |
 | S2 | client 수정 | ACK 회수·묶음 단위(·host 주기는 S0 결과에 따라), 4 KiB 이상 Gap 한계 상승 — 시험·독립 리뷰 | 구현·검증 Done([EV-180](../../05_verification/verification_evidence.md#ev-180), REV-114 Pass) → 브랜치 CI |
 | S2b | 목표 속도에 남은 Gap | 원인을 측정으로 가르고 제품 결함은 수정 — 시험·독립 리뷰 | 원인 A 수정·원인 B 확인, 원인 셋 확인, REV-115 Resolved → 브랜치 CI([EV-181](../../05_verification/verification_evidence.md#ev-181)) |
-| S2c | 기본 수신 창 256칸 | 파생 한도·하네스·문서, 메모리 증가분 — 시험·독립 리뷰 | 구현([EV-182](../../05_verification/verification_evidence.md#ev-182)) → REV-116 |
+| S2c | 수신 창 안내 | 기본 128칸 유지(Human), 창 고르는 법 문서·시험, 하네스 윈도우 지원 — 독립 리뷰 | 구현([EV-182](../../05_verification/verification_evidence.md#ev-182)) → REV-116 |
 | S3 | 재측정·공개 | S3 표·H6 재측정(약 1.5 h, `/data/db` 약 100 GB — 시작 전 Human 확인), README 갱신, NFR-009 내부 목표 대조 | Planned |
 
 ## S0 결과 (2026-12-21, 서브 에이전트 Sonnet — 20 s 실행 기록 44회(조건당 1~3회 반복, 이분 탐색 없음), net 또는 tmpfs file-net, 보고서 `perf_runs/task060-s0-2026-12-21/report.md`)
@@ -157,22 +157,11 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 - **미확인:** 커널 안에서 멈추는 이유(윈도우 자체 / 보안 프로그램 등 필터 드라이버 / 이 PC — 관리자 권한 추적 필요), 실제 네트워크 카드에서도 나는지. 측정은 PC 한 대의 루프백뿐이다.
 - **창 크기(계산, 미측정):** 멈춤 약 20 ms를 넘기려면 창이 「초당 건수 × 0.02~0.025 s」는 되어야 한다(20,000건/s면 400~500건, client 상한은 1,024건).
 
-## S2c — 기본 수신 창 256칸 (2026-12-23, 브랜치 `feature/task-060-s2c-window-256`)
+## S2c — 수신 창 안내 (2026-12-23, 브랜치 `feature/task-060-s2c-window-256`)
 
-- **결정:** Human 2026-12-23 「256건으로 늘리기」(세션 관리자 전달). 근거는 「S2b」 — 코어 이동 뒤 약 1.5 ms의 느린 구간을 창 128건(1.74 ms분)은 못 넘기고 256건(3.48 ms분)은 대부분 넘긴다.
-- **구현:** 파생 한도 최소 128 → 256칸, 바이트 상한 8 → 16 MiB(64 KiB 기록까지 256칸이 들어가는 [TASK-058](TASK-058.md)의 규칙 그대로 — 상한은 AI 결정). 하네스 기본도 같게. viewer는 자기 요청 수(기본 4)를 쓰므로 그대로.
-- **비용(`plan().required_bytes`, 네트워크 출력 — 구독 4개와 복사 ring):**
-
-| 구성 | 0.1.1의 창 | 128칸 | 256칸 |
-|---|---|---|---|
-| 64 KiB slot 1개 | 9.7 MiB | 49.9 | 90.4 |
-| 64 KiB slot 64개 | 33.6 | 53.9 | 94.4 |
-| 4 KiB slot 64개 | 11.3 | 12.8 | 15.8 |
-| 256 B slot 64개 | 9.7 | 10.0 | 10.7 |
-| 4 KiB slot 16,384개 | 235.5 | 255.5 | 295.5 |
-| 1 MiB slot 4개 | 34.3 | 54.8 | 95.3 |
-
-- 줄이려면 `NetworkOutput::window`. README 처리량 표는 128칸 측정값이라 S3에서 다시 잰다.
+- **결정:** Human 2026-12-23 「응 128로 되돌리고 옵션으로 안내해줘」 — 기본 수신 창은 128칸·8 MiB([TASK-058](TASK-058.md)) 그대로, 더 필요한 앱은 양쪽을 설정한다.
+- **근거:** 실제 창은 client가 `ReceiverConfig::records`로 요청한 값이라 기본값만 올려서는 유실이 줄지 않는다. 256칸 기본은 64 KiB 기록 구성의 네트워크 출력 예약을 약 40 MiB 늘리고, 예산 64 MiB·64 KiB 기록 시험 2개가 `StartError::Budget`으로 시작하지 못했다. 필요한 크기는 속도와 OS마다 다르다.
+- **한 일:** client README 「Choosing the receive window」(크기 계산, 양쪽 설정, 옵션 파일), README·`NetworkOutput::window` 문서, 시험 `a_larger_window_admits_what_the_default_refuses`. 하네스의 윈도우 지원과 윈도우 측정 자료를 함께 담았다.
 
 ## 완료 기준
 

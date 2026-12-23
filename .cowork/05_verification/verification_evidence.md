@@ -3037,10 +3037,10 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **효과·한계:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S2b」. 회차마다 흔들림이 커서 한 회 비교로 판정하지 않는다.
 - **미확인:** Windows·macOS·Miri(CI 전), file-net, 창 256건의 멈춤 때 CPU를 쓴 프로세스 이름, 윈도우 루프백 TCP가 멈추는 커널 안의 이유와 실제 네트워크에서의 재현, `performance` governor에서의 첫 1초, `ledger` 락 대기의 유실 기여.
 
-### EV-182 — TASK-060 S2c: 기본 수신 창 256칸(구독 바이트 최대 16 MiB)
+### EV-182 — TASK-060 S2c: 수신 창 안내와 하네스 윈도우 지원
 
-- **대상:** 브랜치 `feature/task-060-s2c-window-256`(S2b 위), `default_limits`의 두 상수와 하네스 기본.
-- **실패 먼저:** `default_limits_admit_256_records_up_to_16_mib`(128칸·131,072 B), `the_default_window_charges_256_records_up_to_16_mib`(69,782,570 B ≠ 111,725,610 B), `the_default_window_accepts_256_records_of_64_kib`(구독 `InvalidInput`) — 고치기 전 셋 다 실패.
-- **효과(설정 없이 기본값, 네트워크 전용):** 4 KiB 73,500건/s 20 s 2회 모두 정상 구간 유실 0, 시작 직후 271·247건. 64 KiB 10,000건/s·h6 k=7.75·64 B 80,000건/s 15 s 각 1회는 이전 바이너리와 같이 유실·거절 0. 원자료 `perf_runs/task060-s2b-2026-12-23/default-window-256.jsonl`.
-- **전체 검사 실패(2026-12-23, `06925416`):** 1.96.0 client all-features에서 `f13_tap_copies_every_record_the_file_holds_after_a_full_retention`·`tap_counts_the_tail_cut_at_shutdown`이 `StartError::Budget`(필요 87.8·94.9 MB, 예산 64 MiB). 64 KiB 기록에 예산을 딱 맞춘 구성은 새 기본값에서 시작하지 않는다.
-- **한계:** 창을 256건으로 지정한 앞선 20 s 3회에서는 152·0·107건이 났다([EV-181](#ev-181)). 0을 보장하지 않는다. 60 s 한계·file-net·README 표는 S3에서 다시 잰다.
+- **대상:** 브랜치 `feature/task-060-s2c-window-256`(S2b 위). 제품 동작 변경 없음 — 기본 수신 창은 128칸·8 MiB.
+- **시험:** `a_larger_window_admits_what_the_default_refuses` — 기본값은 256칸 요청을 거절하고 `NetworkOutput::window(256, …)`는 받는다.
+- **256칸을 기본으로 했을 때(채택 안 함):** client all-features 시험 2개(`f13_tap_copies_every_record_the_file_holds_after_a_full_retention`·`tap_counts_the_tail_cut_at_shutdown`)가 `StartError::Budget`(필요 87.8·94.9 MB, 예산 64 MiB). 창 256칸의 측정값은 `perf_runs/task060-s2b-2026-12-23/default-window-256.jsonl`.
+- **윈도우:** 하네스 네트워크 모드를 윈도우에서 실행, 결과 `perf_runs/task060-windows-2026-12-23/`(PC 한 대, 루프백).
+- **미확인:** 안내한 창 크기 계산을 윈도우 20,000건/s 이상에서 재지 않았다. 실제 네트워크 카드.

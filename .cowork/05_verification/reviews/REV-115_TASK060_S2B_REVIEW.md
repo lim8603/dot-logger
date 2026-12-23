@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-23 / Antigravity (독립 리뷰 전용 세션 `98cdd0cb`, `orca_session_id:98cdd0cb-a5ef-42f0-aefe-4472b8b43958`) |
 | 대상 | [요청서](REV-115_REQUEST.md), 브랜치 `feature/task-060-s2b-client-read-yield`, 기준 `git diff 8b5b5b5d..41deb06a` (코드 커밋 `28647dec`, 문서 커밋 `23b10b54`·`41deb06a`), 클라이언트 [transport.rs](../../../crates/dot-logger-client/src/transport.rs), [CHANGELOG.md](../../../CHANGELOG.md), [TASK-060.md](../../04_implementation/tasks/TASK-060.md), [EV-181](../verification_evidence.md#ev-181), [project_state.md](../../06_evolution/project_state.md), [perf_runs/task060-s2b-2026-12-23/](../perf_runs/task060-s2b-2026-12-23/) |
-| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 3건) |
-| 상태 | **Open** (2026-12-23) — RV-454~456 조치 대기 |
+| 종합 판정 | 최초 **Conditional** (P1 0건, P2 0건, P3 3건). 1차 재확인 **Pass** — 신규·잔여 P1 0건, P2 0건, P3 0건 (§6) |
+| 상태 | **Resolved** (2026-12-23) — RV-454~456·후속 의견 1 조치 확인(1차 재확인 Pass, `4a46d315`·`e42ef7c3`), 브랜치 CI·최종 수락 대기 |
 
 ## 1. 요약정리
 
@@ -57,9 +57,9 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-454 | P3 | [crates/dot-logger-client/src/transport.rs:1844-1853](../../../crates/dot-logger-client/src/transport.rs#L1844-L1853) | `a_socket_with_a_backlog_lets_the_blocked_on_caller_run`의 `poll_fn`이 `now == BYTES as u64`만 탈출 조건으로 두고 있어, `connection` 태스크가 `read_u8`/`assert_eq!`에서 패닉하거나 조기 종료하면 `connection.await.unwrap()`에 도달하지 못하고 CI 타임아웃까지 무한 루프함(REV-114 RV-451 유사 패턴) | `if now == BYTES as u64 \|\| connection.is_finished()`로 탈출 조건을 보강해 `connection` 실패가 즉시 `connection.await.unwrap()`으로 드러나게 한다 | 대기 | Open |
-| RV-455 | P3 | [crates/dot-logger-client/src/transport.rs:163](../../../crates/dot-logger-client/src/transport.rs#L163), [.cowork/04_implementation/tasks/TASK-060.md:141](../../04_implementation/tasks/TASK-060.md#L141) | `TASK-060.md:141`의 `양보 간격 2·4·8·16 비교: 4가 가장 적다. 실행 전체 CPU 시간은 차이 없다(24~25 s)`가 원자료와 정밀도가 어긋남: ① `runs.jsonl`에서 `2` vs `4` 대조(`q128`)는 2회(`871[17] vs 510[13]`, `1,274[27] vs 1,296[24]`)로 동률에 가깝고 `16`은 1회(`y128`)뿐임, ② `runs.jsonl`에 CPU 시간 필드가 없어 `24~25 s`가 원자료에서 확인되지 않음 | `TASK-060.md:141`에 간격별 표본 수와 `2` vs `4` 2회 대조 분포(8·16보다 4가 적고 2와는 2회 동률, 작업 전환이 적은 4 선택)를 밝히고, `transport.rs:163` 주석도 과장 없이 맞춘다. CPU 시간 `24~25 s`는 원자료(`runs.jsonl`)에 남기거나 출처(`ab.sh` 표준출력)를 밝힌다 | 대기 | Open |
-| RV-456 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:32](../../04_implementation/tasks/TASK-060.md#L32), [#L143](../../04_implementation/tasks/TASK-060.md#L143), [#L146](../../04_implementation/tasks/TASK-060.md#L146) | ① `:143` `추적 1건(12회 실행 중)`이나 저장된 [hunt2.txt](../perf_runs/task060-s2b-2026-12-23/hunt2.txt)는 `late gaps` 실행 기록이 **9회**(8번째에서 `1.82 ms` 포착; `hunt2.sh`의 `--seconds 12`와 혼동 또는 3회 누락), ② `:146` `창 256건 25회에서 락 대기 최대값 ... 0.96 ms vs 0.93 ms`의 25회 원자료·`HubLockWait` 필드가 `perf_runs/task060-s2b-2026-12-23/`에 없음(또한 실행 전체 최댓값 중앙값 비교는 기동/포화 시점 교란이 있으므로 표본 부족 근거와 구분 필요), ③ `:32` 작업 단계 표의 `S2`가 여전히 `Planned`로 남아 있음(10 s·20 s 실행 길이도 `runs.jsonl`에 미기록) | ① `12회` → `9회`(또는 누락 3회 원자료 보강) 정정, ② 25회 락 대기 비교 원자료 추가 또는 미수록 문구 정리, ③ `TASK-060.md:32`의 `S2` 상태를 현행(REV-114 Pass)에 맞추고 표에 `10 s`/`20 s` 구분을 명시한다 | 대기 | Open |
+| RV-454 | P3 | [crates/dot-logger-client/src/transport.rs:1844-1853](../../../crates/dot-logger-client/src/transport.rs#L1844-L1853) | `a_socket_with_a_backlog_lets_the_blocked_on_caller_run`의 `poll_fn`이 `now == BYTES as u64`만 탈출 조건으로 두고 있어, `connection` 태스크가 `read_u8`/`assert_eq!`에서 패닉하거나 조기 종료하면 `connection.await.unwrap()`에 도달하지 못하고 CI 타임아웃까지 무한 루프함(REV-114 RV-451 유사 패턴) | `if now == BYTES as u64 \|\| connection.is_finished()`로 탈출 조건을 보강해 `connection` 실패가 즉시 `connection.await.unwrap()`으로 드러나게 한다 | 수용 — 조치 확인 (§6, `4a46d315`) | Resolved |
+| RV-455 | P3 | [crates/dot-logger-client/src/transport.rs:163](../../../crates/dot-logger-client/src/transport.rs#L163), [.cowork/04_implementation/tasks/TASK-060.md:141](../../04_implementation/tasks/TASK-060.md#L141) | `TASK-060.md:141`의 `양보 간격 2·4·8·16 비교: 4가 가장 적다. 실행 전체 CPU 시간은 차이 없다(24~25 s)`가 원자료와 정밀도가 어긋남: ① `runs.jsonl`에서 `2` vs `4` 대조(`q128`)는 2회(`871[17] vs 510[13]`, `1,274[27] vs 1,296[24]`)로 동률에 가깝고 `16`은 1회(`y128`)뿐임, ② `runs.jsonl`에 CPU 시간 필드가 없어 `24~25 s`가 원자료에서 확인되지 않음 | `TASK-060.md:141`에 간격별 표본 수와 `2` vs `4` 2회 대조 분포(8·16보다 4가 적고 2와는 2회 동률, 작업 전환이 적은 4 선택)를 밝히고, `transport.rs:163` 주석도 과장 없이 맞춘다. CPU 시간 `24~25 s`는 원자료(`runs.jsonl`)에 남기거나 출처(`ab.sh` 표준출력)를 밝힌다 | 수용 — 조치 확인 (§6, `4a46d315`·`e42ef7c3`) | Resolved |
+| RV-456 | P3 | [.cowork/04_implementation/tasks/TASK-060.md:32](../../04_implementation/tasks/TASK-060.md#L32), [#L143](../../04_implementation/tasks/TASK-060.md#L143), [#L146](../../04_implementation/tasks/TASK-060.md#L146) | ① `:143` `추적 1건(12회 실행 중)`이나 저장된 [hunt2.txt](../perf_runs/task060-s2b-2026-12-23/hunt2.txt)는 `late gaps` 실행 기록이 **9회**(8번째에서 `1.82 ms` 포착; `hunt2.sh`의 `--seconds 12`와 혼동 또는 3회 누락), ② `:146` `창 256건 25회에서 락 대기 최대값 ... 0.96 ms vs 0.93 ms`의 25회 원자료·`HubLockWait` 필드가 `perf_runs/task060-s2b-2026-12-23/`에 없음(또한 실행 전체 최댓값 중앙값 비교는 기동/포화 시점 교란이 있으므로 표본 부족 근거와 구분 필요), ③ `:32` 작업 단계 표의 `S2`가 여전히 `Planned`로 남아 있음(10 s·20 s 실행 길이도 `runs.jsonl`에 미기록) | ① `12회` → `9회`(또는 누락 3회 원자료 보강) 정정, ② 25회 락 대기 비교 원자료 추가 또는 미수록 문구 정리, ③ `TASK-060.md:32`의 `S2` 상태를 현행(REV-114 Pass)에 맞추고 표에 `10 s`/`20 s` 구분을 명시한다 | 수용 — 조치 확인 (§6, `e42ef7c3`) | Resolved |
 
 ### RV-454 — `a_socket_with_a_backlog_lets_the_blocked_on_caller_run`의 `poll_fn` 탈출 조건
 
@@ -118,3 +118,16 @@ connection.await.unwrap();
   - `cargo +1.85.0 test -p dot-logger-client --all-features` (MSRV 1.85.0) — **120 passed, 0 failed, 1 ignored**
   - 정적 대조: `tokio 1.51.6` (`yield_now`, `context::defer`, `current_thread`, `multi_thread`), `h2 0.4.20`, `tokio-rustls 0.26.6`, `perf_runs/task060-s2b-2026-12-23/` (`runs.jsonl` 60건·`hunt2.txt`·`first-second-report.md`), `/dev/shm` 잔여·위생 검사(개인정보·호스트명 0건).
 - **미실행 검증:** Windows·macOS 플랫폼 실행(브랜치 CI 몫), Miri(CI 몫), 전체 feature 조합 행렬(23종), `dot-logger` 코어 크레이트 전체 회귀(이번 코드 변경 없음), `READ_BURST` 재측정 및 `file-net`/60 s 한계 측정.
+
+## 6. 1차 재확인 (2026-12-23)
+
+- **검토 범위:** `git diff 3d8fbcb1..e42ef7c3` (`4a46d315` 시험·주석·CHANGELOG, `e42ef7c3` 문서·원자료).
+- **항목별 확인:**
+  - **RV-454 (`4a46d315`):** [transport.rs:1830-1837](../../../crates/dot-logger-client/src/transport.rs#L1830-L1837)에 `arrived > 0` 단정과 `arrived == BYTES` 종료, [transport.rs:1852](../../../crates/dot-logger-client/src/transport.rs#L1852)에 `connection.is_finished()` 탈출 조건이 반영되어 `connection` 패닉·조기 종료 시 무한 대기가 제거됨.
+  - **RV-455 (`4a46d315`·`e42ef7c3`):** [transport.rs:161-162](../../../crates/dot-logger-client/src/transport.rs#L161-L162) 주석과 [TASK-060.md:141](../../04_implementation/tasks/TASK-060.md#L141)에 간격별 표본 수(16: 1회, 8: 4회, 4: 6회, 2: 2회), 2·4 동률 및 작업 전환 근거가 정확히 반영됨. [runs.jsonl](../perf_runs/task060-s2b-2026-12-23/runs.jsonl)에 `cpu_s`·`seconds`가 수록되어 `f128` 수정 전 `25.1 s`(2회) vs 제품 수정 `25.0·25.4 s`와 일치함.
+  - **RV-456 (`e42ef7c3`):** ① [hunt2.txt](../perf_runs/task060-s2b-2026-12-23/hunt2.txt)에 누락 3회 보강으로 `late gaps` 정확히 **12회** 일치, ② [runs.jsonl](../perf_runs/task060-s2b-2026-12-23/runs.jsonl)에 `hub_lock_wait_max_ms` 수록(창 256건 25회: `later > 0` 11회 중앙값 `0.959 ms` vs `later == 0` 14회 중앙값 `0.929 ms`) 및 실행 전체 최댓값 한계 명시, ③ [TASK-060.md:32](../../04_implementation/tasks/TASK-060.md#L32) `S2` 상태 및 표의 `10 s`/`20 s` 실행 길이 정리 확인.
+  - **후속 의견 1 (`4a46d315`):** [CHANGELOG.md:349](../../../CHANGELOG.md#L349) `It now yields every few reads.` 반영 확인.
+- **재확인 검증 (`flock /tmp/dot-logger-measure.lock`, `e42ef7c3`):** 1.96.0 `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test -p dot-logger-client --all-features`(**120 passed, 0 failed, 1 ignored**), `RUSTDOCFLAGS="-D warnings" cargo doc -p dot-logger-client --all-features --no-deps`, MSRV 1.85.0 `cargo +1.85.0 test -p dot-logger-client --all-features`(**120 passed, 0 failed, 1 ignored**) 모두 통과.
+- **미실행:** Windows·macOS·Miri(브랜치 CI 몫), 전체 feature 조합 행렬(23종).
+- **1차 재확인 판정:** **Pass** (신규·잔여 P1 0건, P2 0건, P3 0건). 상태를 `Resolved`로 전환.
+

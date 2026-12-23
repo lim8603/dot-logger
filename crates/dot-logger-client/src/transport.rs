@@ -158,8 +158,8 @@ impl ConnectionState {
 /// With a server that keeps sending, that was up to Tokio's 128 reads, about
 /// 500 KiB, during which the subscriber took no record and no ACK left; a
 /// receive window of 128 records of 4 KiB filled up meanwhile and the server
-/// reported a Gap. Fewer reads per go cost a task switch each. Measured best
-/// of 2, 4, 8 and 16 with 4 KiB records.
+/// reported a Gap. With 4 KiB records, 4 reads lost fewer than 8 or 16, and 2
+/// no fewer than 4 for twice the task switches.
 const READ_BURST: usize = 4;
 struct ConnectionIo {
     stream: TcpStream,
@@ -1827,7 +1827,12 @@ mod tests {
                     .unwrap();
                 let (mut server, _) = listener.accept().await.unwrap();
                 server.write_all(&[7; BYTES]).await.unwrap();
-                while stream.peek(&mut [0; BYTES]).await.unwrap() < BYTES {
+                loop {
+                    let arrived = stream.peek(&mut [0; BYTES]).await.unwrap();
+                    assert!(arrived > 0, "the server closed the connection");
+                    if arrived == BYTES {
+                        break;
+                    }
                     tokio::task::yield_now().await;
                 }
                 let mut io = ConnectionIo::new(stream, Arc::new(ConnectionState::new()));
@@ -1844,7 +1849,7 @@ mod tests {
                 poll_fn(|cx| {
                     let now = read.load(Ordering::Relaxed);
                     most.set(most.get().max(now - seen.replace(now)));
-                    if now == BYTES as u64 {
+                    if now == BYTES as u64 || connection.is_finished() {
                         return Poll::Ready(());
                     }
                     cx.waker().wake_by_ref();

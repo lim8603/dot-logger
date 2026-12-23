@@ -3045,3 +3045,11 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **256칸을 기본으로 했을 때(채택 안 함):** client all-features 시험 2개(`f13_tap_copies_every_record_the_file_holds_after_a_full_retention`·`tap_counts_the_tail_cut_at_shutdown`)가 `StartError::Budget`(필요 87.8·94.9 MB, 예산 64 MiB). 창 256칸의 측정값은 `perf_runs/task060-s2b-2026-12-23/default-window-256.jsonl`.
 - **윈도우:** 하네스 네트워크 모드를 윈도우에서 실행, 결과 `perf_runs/task060-windows-2026-12-23/`(PC 한 대, 루프백).
 - **미확인:** 안내한 창 크기 계산을 윈도우 20,000건/s 이상에서 재지 않았다. 실제 네트워크 카드.
+
+### EV-183 — TASK-060 S3: 처리량 재측정과 README 표
+
+- **대상:** 브랜치 `feature/task-060-s3-remeasure`. 제품 코드는 develop `9ec5d34b`와 같다(문서·측정 스크립트만 변경).
+- **측정(2026-12-23 22:19~23:48 KST, Linux `7.0.0-44-realtime`, `/data/db` 100 GB 쓰기):** [보고서](perf_runs/task060-s3/report.md). 네트워크 전용은 60 s 탐색, 파일 + 네트워크는 20 s 탐색 뒤 60 s 확인. 1차가 도중에 끊겨 4 KiB부터 이어서 쟀다.
+- **결과:** README 「Network output throughput」 표. 내부 목표 300 MB/s는 64 KiB·1 MiB 충족, 4 KiB 미달(160 MB/s).
+- **머지:** S2b·S2c를 develop `9ec5d34b`로 반영. 브랜치 CI `51337718653` 19/19(macOS 2개는 러너 배정 실패로 취소 뒤 재실행), 머지 결과 트리가 CI 통과 커밋 `d0a6a142`와 같다.
+- **미확인:** 64 KiB + 파일의 RT 거절에서 삭제·디렉터리 동기화·새 파일 열기 중 무엇이 오래 걸리는지. 각 속도는 60 s 1회(4 KiB 네트워크 전용만 탐색 2회)다. file-net h6의 포화 비교는 상한에 걸려 재지 못했다.

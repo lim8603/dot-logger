@@ -1,0 +1,43 @@
+2026-12-23 22:19:22 KST S3 start at c79e014a, /dev/nvme0n1p1 (nvme0n1), budget 100 GB
+2026-12-23 22:19:22 KST stage A-net start: load 1.21 0.66 1.61, 0 GB used
+2026-12-23 22:53:26 KST stage A-net INTERRUPTED: Orca closed the idle parent session and killed the run (h6, 64, 256 complete; 4096 partial; 0 GB written)
+2026-12-23 22:54:24 KST S3 start at 5dbdf604, /dev/nvme0n1p1 (nvme0n1), budget 100 GB
+2026-12-23 22:54:24 KST stage A-net-2 start: load 1.02 1.90 1.97, 0 GB used
+2026-12-23 23:23:35 KST stage A-net-2 end rc=0: 0e8 B
+2026-12-23 23:23:35 KST stage T-target start: load 2.59 1.94 1.88, 0 GB used
+2026-12-23 23:29:38 KST stage T-target end rc=0: 0e8 B
+2026-12-23 23:29:38 KST stage C-4096 start: load 2.58 2.48 2.16, 0 GB used
+2026-12-23 23:32:23 KST stage C-4096 end rc=0: 178e8 B
+2026-12-23 23:32:23 KST C-4096: 20 s limit 37835 rec/s
+2026-12-23 23:32:23 KST stage C-4096-60s-1 start: load 3.12 2.68 2.28, 17 GB used
+2026-12-23 23:33:24 KST stage C-4096-60s-1 end rc=0: 96e8 B
+2026-12-23 23:33:24 KST stage C-4096-60s-2 start: load 2.30 2.52 2.25, 27 GB used
+2026-12-23 23:34:26 KST stage C-4096-60s-2 end rc=0: 91e8 B
+2026-12-23 23:34:26 KST C-4096: lossless 60 s at 35943
+2026-12-23 23:34:26 KST stage C-65536 start: load 2.81 2.63 2.31, 36 GB used
+2026-12-23 23:37:11 KST stage C-65536 end rc=0: 147e8 B
+2026-12-23 23:37:11 KST C-65536: 20 s limit 1525 rec/s
+2026-12-23 23:37:11 KST stage C-65536-60s-1 start: load 0.98 1.87 2.06, 51 GB used
+2026-12-23 23:38:12 KST stage C-65536-60s-1 end rc=0: 59e8 B
+2026-12-23 23:38:12 KST stage C-65536-60s-2 start: load 1.24 1.77 2.01, 57 GB used
+2026-12-23 23:39:14 KST stage C-65536-60s-2 end rc=0: 57e8 B
+2026-12-23 23:39:14 KST stage C-65536-60s-3 start: load 1.13 1.65 1.95, 63 GB used
+2026-12-23 23:40:15 KST stage C-65536-60s-3 end rc=0: 54e8 B
+2026-12-23 23:40:15 KST stage C-256 start: load 0.73 1.46 1.87, 68 GB used
+2026-12-23 23:42:39 KST stage C-256 end rc=0: 34e8 B
+2026-12-23 23:42:39 KST C-256: 20 s limit 50000 rec/s
+2026-12-23 23:42:39 KST stage C-256-60s-1 start: load 1.51 1.62 1.88, 71 GB used
+2026-12-23 23:43:41 KST stage C-256-60s-1 end rc=0: 11e8 B
+2026-12-23 23:43:41 KST stage C-256-60s-2 start: load 2.38 1.82 1.93, 73 GB used
+2026-12-23 23:44:42 KST stage C-256-60s-2 end rc=0: 11e8 B
+2026-12-23 23:44:42 KST C-256: lossless 60 s at 47500
+2026-12-23 23:44:42 KST stage B-file-50 start: load 2.37 1.92 1.96, 74 GB used
+2026-12-23 23:45:43 KST stage B-file-50 end rc=0: 77e8 B
+2026-12-23 23:45:43 KST stage B-file-net-40 start: load 2.58 2.07 2.01, 81 GB used
+2026-12-23 23:46:45 KST stage B-file-net-40 end rc=0: 61e8 B
+2026-12-23 23:46:45 KST stage B-file-75 start: load 4.76 2.71 2.23, 88 GB used
+2026-12-23 23:47:46 KST stage B-file-75 end rc=0: 103e8 B
+2026-12-23 23:47:46 KST stage B-file-net-75 start: load 3.31 2.67 2.25, 98 GB used
+2026-12-23 23:47:58 KST removing leftover /data/db/dot-logger-throughput-1659528-1798037266525048613
+2026-12-23 23:47:58 KST stage B-file-net-75 end rc=143 CUT at the disk budget: 17e8 B
+2026-12-23 23:47:58 KST S3 done: 100 GB written; /data/db: docker lost+found 

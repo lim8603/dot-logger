@@ -49,11 +49,14 @@ one() { # jsonl, args...
   local f=$1; shift; "$BIN" "$@" --shutdown-s 30 >> "$OUT/$f"
 }
 export -f one; export BIN OUT
+# Resume after an interrupted stage A: name the profiles still to run and a new
+# stage name, so the first part's output stays.
+A_PROFILES=${A_PROFILES:-h6,64,256,4096,65536,1048576}; A_STAGE=${A_STAGE:-A-net}; export A_PROFILES
 sweep() { python3 scripts/throughput-sweep.py --bin "$BIN" --out "$OUT" --yes "$@"; }
 export -f sweep
 
 log "S3 start at $(git rev-parse --short HEAD), $SRC ($DEV), budget $(( CAP / 1000000000 )) GB"
-stage A-net 0 bash -c 'sweep --seconds 60 --modes net --profiles h6,64,256,4096,65536,1048576'
+stage "$A_STAGE" 0 bash -c 'sweep --seconds 60 --modes net --profiles "$A_PROFILES"'
 stage T-target 0 bash -c 'for r in 1 2 3; do one target.jsonl --mode net --profile size:4096 --rate 73500 --seconds 60 --ack-window 128; one target.jsonl --mode net --profile size:4096 --rate 73500 --seconds 60 --ack-window 256; done'
 for spec in 4096:80000 65536:8000 256:100000; do
   size=${spec%%:*}

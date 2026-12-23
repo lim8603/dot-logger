@@ -3033,6 +3033,6 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 
 - **대상:** 브랜치 `feature/task-060-s2b-client-read-yield`(S2 `8b5b5b5d` 위), `ConnectionIo`의 읽기 4회 양보.
 - **실패 먼저:** `a_socket_with_a_backlog_lets_the_blocked_on_caller_run` — 양보 없음과 바로 깨우는 양보 모두 「40 reads between two turns of the caller」로 실패, 수정 뒤 통과.
-- **검사(1.96.0):** fmt, 워크스페이스 all-features Clippy(`-D warnings`), client·CLI·viewer all-features 194 Pass·0 실패·1 ignored, client 기본 feature 없음, network-heap, rustdoc. 1.85.0은 client all-features Pass.
+- **검사(2026-12-23 19:21~19:42 KST, `6fb3eb8a`, Linux):** 1.96.0·1.85.0 각각 fmt, 기능 조합 행렬(각 누적 16,101 Pass·0 실패), 외부 소비자, client·CLI·viewer all-features 194 Pass·0 실패, client 기본 feature 없음, network-heap, 워크스페이스 all-features Clippy, rustdoc 2종 모두 exit 0. 표면·프로토콜·soak 스크립트 검사 4종 exit 0. 리뷰: [REV-115](reviews/REV-115_TASK060_S2B_REVIEW.md) Resolved.
 - **효과·한계:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S2b」. 회차마다 흔들림이 커서 한 회 비교로 판정하지 않는다.
-- **미확인:** Windows·macOS·Miri(CI 전), 기능 조합 행렬, file-net, 창 256건에서 서버 스레드가 늦게 깨어나는 이유, `performance` governor에서의 첫 1초, `ledger` 락 대기의 유실 기여.
+- **미확인:** Windows·macOS·Miri(CI 전), file-net, 창 256건에서 서버 스레드가 늦게 깨어나는 이유, `performance` governor에서의 첫 1초, `ledger` 락 대기의 유실 기여.

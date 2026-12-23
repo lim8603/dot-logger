@@ -298,8 +298,8 @@ design review.
   `StartError::Budget`; set a smaller window with `NetworkOutput::window`
   (see Added), or give `remote_with` explicit `RemoteLimits` for the
   `remote()` tap. Small-record throughput is bounded by the subscriber's
-  receive window (measured on loopback, network only, 60 s:
-  128 records carried 2.0–2.1× the records of 64 at 64 B–4 KiB and 1.9× for
+  receive window (measured on loopback, network only, 60 s, when the default
+  changed: 128 records carried 2.0–2.1× the records of 64 at 64 B–4 KiB and 1.9× for
   the h6 mix; see "Network output throughput" in the README).
 - The ingress queue of a writer has room for its raw slots beside its small
   ones (see Fixed). `plan().required_bytes` grows by 40 bytes per writer (32
@@ -389,10 +389,13 @@ design review.
 ### Known issues
 
 - No production integration yet.
-- Network-output throughput of small records is bounded by the subscriber's
-  receive window and acknowledgement cycle, not by CPU (see
-  "Network output throughput" in the README); in that measurement 64 KiB
-  records hit the real-time capture limit first.
+- Network-output throughput of records up to 4 KiB is bounded by the
+  subscriber's receive window, which a pause of a few milliseconds fills, not
+  by CPU (see "Network output throughput" in the README).
+- With a file output on an SSD, some 64 KiB records are refused in real time
+  (0.4 % at 90 MB/s, 0.6 % at 100 MB/s) once the file output has reached its
+  retention limit, at each change to a new file. The logger deletes its oldest
+  file at the same moments; which step takes the time has not been measured.
 - Database outputs cannot be combined with the default `Logger`'s file and
   network outputs; use the advanced path for InfluxDB.
 - No subscription detects a connection that stops silently (no keepalive,

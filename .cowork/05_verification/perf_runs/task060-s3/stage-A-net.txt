@@ -1,0 +1,36 @@
+plan: 6 cells x up to 14 runs x (60 s + 10 s)
+estimated total time (worst case): 1.6 h  (5880 s)
+estimated bytes written to - (worst case, file modes, 300 MB/s cap): 0 GB
+  net            h6 rate 1            lossless
+  net            h6 rate 2            lossless
+  net            h6 rate 4            lossless
+  net            h6 rate 8            lossless
+  net            h6 rate 16           LOSSY: missing: subscriber 0 got 4808749 unique of 4809600 accepted; gap: subscriber 0 53 Gap events
+  net            h6 rate 12           LOSSY: missing: subscriber 0 got 3607161 unique of 3607200 accepted; gap: subscriber 0 1 Gap events
+  net            h6 rate 10           LOSSY: missing: subscriber 0 got 3005992 unique of 3006000 accepted; gap: subscriber 0 1 Gap events
+  net            h6 rate 9            LOSSY: missing: subscriber 0 got 2705329 unique of 2705400 accepted; gap: subscriber 0 26 Gap events
+  net            h6 rate 8.5          lossless
+  net            h6 rate 8.75         lossless
+  net            64 rate 5e+04        lossless
+  net            64 rate 1e+05        lossless
+  net            64 rate 2e+05        LOSSY: missing: subscriber 0 got 11573041 unique of 12000000 accepted; gap: subscriber 0 20312 Gap events
+  net            64 rate 1.5e+05      LOSSY: missing: subscriber 0 got 8952354 unique of 9000000 accepted; gap: subscriber 0 1464 Gap events
+  net            64 rate 1.25e+05     LOSSY: missing: subscriber 0 got 7497264 unique of 7500000 accepted; gap: subscriber 0 146 Gap events
+  net            64 rate 1.125e+05    LOSSY: missing: subscriber 0 got 6749435 unique of 6750000 accepted; gap: subscriber 0 102 Gap events
+  net            64 rate 1.062e+05    LOSSY: missing: subscriber 0 got 6374933 unique of 6375000 accepted; gap: subscriber 0 1 Gap events
+  net            64 rate 1.031e+05    LOSSY: missing: subscriber 0 got 6187428 unique of 6187500 accepted; gap: subscriber 0 1 Gap events
+  net           256 rate 5e+04        LOSSY: missing: subscriber 0 got 2999983 unique of 3000000 accepted; gap: subscriber 0 1 Gap events
+  net           256 rate 2.5e+04      lossless
+  net           256 rate 3.75e+04     lossless
+  net           256 rate 4.375e+04    lossless
+  net           256 rate 4.688e+04    lossless
+  net           256 rate 4.844e+04    lossless
+  net          4096 rate 4882         lossless
+  net          4096 rate 9764         lossless
+  net          4096 rate 1.953e+04    lossless
+  net          4096 rate 3.906e+04    lossless
+  net          4096 rate 7.811e+04    LOSSY: missing: subscriber 0 got 4653566 unique of 4686720 accepted; gap: subscriber 0 680 Gap events
+  net          4096 rate 5.858e+04    LOSSY: missing: subscriber 0 got 3514927 unique of 3515040 accepted; gap: subscriber 0 1 Gap events
+  net          4096 rate 4.882e+04    LOSSY: missing: subscriber 0 got 2929157 unique of 2929200 accepted; gap: subscriber 0 10 Gap events
+  net          4096 rate 4.394e+04    LOSSY: missing: subscriber 0 got 2636237 unique of 2636280 accepted; gap: subscriber 0 1 Gap events
+  net          4096 rate 4.15e+04     LOSSY: missing: subscriber 0 got 2489812 unique of 2489820 accepted; gap: subscriber 0 1 Gap events

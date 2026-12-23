@@ -1,0 +1,2 @@
+SRV t=10.6233s S(7)->S(0) dt_wall=1.388ms win_wall=2.064ms win_cpu=0.487ms off_cpu=1.577ms vol=39366 nonvol=3108 mig=728
+PEERS@10.623s(win=108ms) cpu=0 same_cpu=[] sib_cpu=[ksoftirqd/8(p=95,dt=0ms,st=R,rt=0,pol=0)] other=[diag2(p=1106490,c=1,dt=70ms,rt=0); diag2(p=1106490,c=11,dt=10ms,rt=0)] irq=[RES:+149,LOC:+115,CAL:+61]

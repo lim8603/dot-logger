@@ -1,0 +1,14 @@
+CLI t=3.8095s F(2)->i(2) dt_wall=0.617ms win_wall=0.772ms win_cpu=0.119ms off_cpu=0.653ms vol=51587 nonvol=909 mig=216
+CLI t=6.6075s F(4)->i(4) dt_wall=0.748ms win_wall=0.891ms win_cpu=0.132ms off_cpu=0.759ms vol=91271 nonvol=1544 mig=397
+PEERS@6.607s(win=211ms) cpu=4 same_cpu=[] sib_cpu=[dot-logger-netw(p=1107232,dt=30ms,st=S,rt=0,pol=0)] other=[thr-writer-rec(p=1107232,c=5,dt=210ms,rt=0); dot-logger-remo(p=1107232,c=7,dt=120ms,rt=0); dot-logger-remo(p=1107232,c=10,dt=20ms,rt=0); dot-logger-host(p=1107232,c=14,dt=10ms,rt=0)] irq=[RES:+495,LOC:+226,CAL:+1,TLB:+1]
+CLI t=7.6795s o(2)->i(2) dt_wall=0.707ms win_wall=0.990ms win_cpu=0.227ms off_cpu=0.763ms vol=105060 nonvol=1796 mig=460
+PEERS@7.679s(win=212ms) cpu=2 same_cpu=[] sib_cpu=[dot-logger-remo(p=1107232,dt=30ms,st=R,rt=0,pol=0)] other=[thr-writer-rec(p=1107232,c=5,dt=210ms,rt=0); dot-logger-remo(p=1107232,c=7,dt=130ms,rt=0); dot-logger-netw(p=1107232,c=12,dt=40ms,rt=0); ksoftirqd/0(p=14,c=0,dt=10ms,rt=0); dot-logger-host(p=1107232,c=3,dt=10ms,rt=0)] irq=[RES:+333,LOC:+196,IWI:+1]
+CLI t=8.1215s F(6)->i(14) dt_wall=1.049ms win_wall=2.079ms win_cpu=0.590ms off_cpu=1.488ms vol=110781 nonvol=1894 mig=495
+PEERS@8.121s(win=16ms) cpu=14 same_cpu=[] sib_cpu=[] other=[dot-logger-remo(p=1107232,c=7,dt=10ms,rt=0); dot-logger-netw(p=1107232,c=12,dt=10ms,rt=0); thr-writer-rec(p=1107232,c=5,dt=10ms,rt=0)] irq=[RES:+97,LOC:+26]
+CLI t=8.9745s F(6)->i(6) dt_wall=2.912ms win_wall=3.855ms win_cpu=0.549ms off_cpu=3.306ms vol=123038 nonvol=2074 mig=565
+PEERS@8.974s(win=202ms) cpu=6 same_cpu=[] sib_cpu=[dot-logger-remo(p=1107232,dt=20ms,st=R,rt=0,pol=0)] other=[thr-writer-rec(p=1107232,c=5,dt=210ms,rt=0); dot-logger-remo(p=1107232,c=7,dt=120ms,rt=0); dot-logger-netw(p=1107232,c=11,dt=40ms,rt=0); ksoftirqd/0(p=14,c=0,dt=10ms,rt=0); dot-logger-host(p=1107232,c=10,dt=10ms,rt=0)] irq=[RES:+437,LOC:+239]
+CLI t=10.9335s F(12)->i(12) dt_wall=0.642ms win_wall=1.334ms win_cpu=0.435ms off_cpu=0.899ms vol=150854 nonvol=2570 mig=692
+CLI t=14.9475s o(6)->i(6) dt_wall=1.817ms win_wall=1.840ms win_cpu=0.035ms off_cpu=1.805ms vol=206402 nonvol=3527 mig=993
+PEERS@14.947s(win=144ms) cpu=6 same_cpu=[] sib_cpu=[orca-journal-sq(p=3177,dt=10ms,st=S,rt=0,pol=0); ksoftirqd/14(p=149,dt=0ms,st=R,rt=0,pol=0)] other=[thr-writer-rec(p=1107232,c=5,dt=140ms,rt=0); dot-logger-remo(p=1107232,c=7,dt=80ms,rt=0); dot-logger-netw(p=1107232,c=1,dt=30ms,rt=0); dot-logger-host(p=1107232,c=2,dt=10ms,rt=0)] irq=[RES:+433,LOC:+159]
+CLI t=15.3842s I(6)->i(8) dt_wall=82.878ms win_wall=83.990ms win_cpu=0.623ms off_cpu=83.367ms vol=210941 nonvol=3686 mig=1281
+PEERS@15.384s(win=16ms) cpu=8 same_cpu=[] sib_cpu=[] other=[] irq=[LOC:+24,RES:+1]

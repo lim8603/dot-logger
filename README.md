@@ -333,9 +333,9 @@ The step next to the limit is noise: one pause can turn it.
    15,250 rec/s.
 3. No rate passed the 60 s check: 1,375 rec/s had 0.4 % real-time refusals.
    They start when the file output reaches its retention limit (2 GiB here)
-   and come back at every change to a new file (256 MiB each). At these
-   moments the logger also deletes its oldest file; which step takes the time
-   has not been measured. Up to 1,525 rec/s ran 20 s without loss, before the
+   and come back at every change to a new file (256 MiB each). The change
+   then takes 47 to 49 ms, 43 to 45 of them for deleting the oldest file
+   (ext4), longer than the 64 raw slots of the harness last. Up to 1,525 rec/s ran 20 s without loss, before the
    limit was reached. 953 rec/s was lossless for 60 s on 2026-12-20.
 4. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
 5. k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second.

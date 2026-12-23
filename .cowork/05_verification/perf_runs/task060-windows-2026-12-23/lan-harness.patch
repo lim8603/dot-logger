@@ -1,0 +1,57 @@
+diff --git a/tests/throughput/src/client.rs b/tests/throughput/src/client.rs
+index 365edd7..bbaaa60 100644
+--- a/tests/throughput/src/client.rs
++++ b/tests/throughput/src/client.rs
+@@ -221,7 +221,13 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
+     .map_err(|e| format!("runtime: {e}"))?;
+     let mut tally = Tally::default();
+     let (end, flush, markers) = rt.block_on(async {
+-        let mut config = RemoteConfig::new(format!("http://{address}"));
++        let lan = std::env::var_os("DL_LAN").map(std::path::PathBuf::from);
++        let mut config = RemoteConfig::new(format!("{}://{address}", if lan.is_some() { "https" } else { "http" }));
++        if let Some(dir) = &lan {
++            config.token = std::fs::read_to_string(dir.join("token")).ok().map(|t| t.trim().to_owned());
++            config.ca_certificate = std::fs::read(dir.join("ca.pem")).ok();
++            config.tls_domain = Some("dot-logger-lan".into());
++        }
+         // One deadline for connect, subscribe, every ACK RPC, `next` and
+         // `flush`: generous, so a slow ACK under load is not a false failure.
+         // A stop does not wait for it (the stop thread cancels).
+@@ -379,7 +385,10 @@ impl Child {
+         markers: bool,
+         threads: usize,
+     ) -> Result<Self, String> {
+-        let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
++        let exe = match std::env::var_os("DL_CLIENT_EXE") {
++            Some(p) => std::path::PathBuf::from(p),
++            None => std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?,
++        };
+         let mut process = Command::new(exe)
+             .args([
+                 "__client",
+diff --git a/tests/throughput/src/run.rs b/tests/throughput/src/run.rs
+index 04d1c9b..88849a5 100644
+--- a/tests/throughput/src/run.rs
++++ b/tests/throughput/src/run.rs
+@@ -158,9 +158,18 @@ fn measure(cfg: &Config) -> Result<Value, String> {
+         )
+     });
+     let ack_window = receive_window(cfg, &schedule, explicit_limits.as_ref())?;
+-    let server = || ServerConfig {
+-        enabled: true,
+-        ..Default::default()
++    let lan = std::env::var_os("DL_LAN").map(std::path::PathBuf::from);
++    let read = |name: &str| std::fs::read(lan.as_ref().map_or_else(Default::default, |d| d.join(name))).unwrap_or_default();
++    let server = || {
++        let mut config = ServerConfig { enabled: true, ..Default::default() };
++        if lan.is_some() {
++            use dot_logger::adapters::remote::{AccessToken, Permission, TlsIdentity};
++            let token = String::from_utf8_lossy(&read("token")).trim().to_owned();
++            if let Some(a) = std::env::var("DL_BIND").ok().and_then(|a| a.parse().ok()) { config.address = a; }
++            config.tokens = AccessToken::new(token, Permission::Read).into_iter().collect();
++            config.tls = TlsIdentity::new(read("cert.pem"), read("key.pem")).ok();
++        }
++        config
+     };
+ 
+     let mut budget = Budget::new()

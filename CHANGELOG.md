@@ -344,6 +344,9 @@ design review.
     records/s of 4 KiB.
   - `RemoteSubscription::next` left a finished ACK request unnoticed for up to
     5 ms when no frame arrived, and with it the ACKs queued behind it.
+  - The client's connection kept reading while the server kept sending, up to
+    about 500 KiB, before the subscriber got a turn to take records and send
+    ACKs. On a current-thread runtime it now gets one every few reads.
 
 - The `remote()` tap lost copies without a trace: a subscriber that read
   slowly saw only a gap, and copies still queued when shutdown closed the tap

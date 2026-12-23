@@ -1,3 +1,8 @@
+# runs 1-3, console output of the first call (before the longest-silence lines were added)
+late gaps [] | silences >0.6 ms after start: {'net': 26, 'host': 24} | writer late max ms 0.143164
+late gaps [] | silences >0.6 ms after start: {'net': 15, 'host': 3} | writer late max ms 0.45333
+late gaps [] | silences >0.6 ms after start: {'host': 22, 'net': 11} | writer late max ms 0.304264
+# runs 4-12
 late gaps [] | silences >0.6 ms after start: {'host': 35, 'net': 5} | writer late max ms 0.754447
    longest host [(0.625562, 8.719, 'H>j', '9>10', 0), (0.625623, 8.721, 'H>j', '10>11', 0), (0.628067, 8.717, 'H>j', '9>10', 0)]
    longest net [(0.602189, 5.66, 'n>m', '2>2', 0), (0.605646, 9.684, 'O>O', '6>6', 687413), (0.649977, 6.96, 'n>m', '3>3', 0)]

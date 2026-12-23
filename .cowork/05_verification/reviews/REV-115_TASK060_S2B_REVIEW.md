@@ -79,7 +79,7 @@ connection.await.unwrap();
 ```
 `connection` 태스크가 `read_u8().await.unwrap()` 오류나 `assert_eq!` 실패로 종료하면 `now`가 `BYTES`에 도달하지 못해 `poll_fn`이 영구 spin한다. `if now == BYTES as u64 || connection.is_finished()`를 탈출 조건으로 두면 실패가 즉시 `connection.await.unwrap()`으로 전파된다. (부수적으로 `:1828` `while stream.peek(...) < BYTES`도 `let n = stream.peek(...).await.unwrap(); assert!(n > 0);`이면 EOF 무한 대기를 막는다.)
 
-**[처리담당]** (대기)
+**[처리담당]** 수용. `connection.is_finished()` 탈출 조건을 넣고, `peek`이 0을 돌려주면 바로 실패하게 했다. 연결 작업의 기대값을 일부러 틀리게 하면 멈추지 않고 즉시 실패한다.
 
 ### RV-455 — `READ_BURST = 4` 근거 표본 수와 CPU 시간 원자료 정합성
 
@@ -91,7 +91,7 @@ connection.await.unwrap();
 
 `4`가 `8`·`16`보다 낫고 `2`보다 작업 전환이 절반인 점은 합리적인 선택이나, `q128` 2회 대조만으로는 「4가 가장 적다」는 단정이 강하다. 표본 수와 `2` vs `4` 동률 사실을 [TASK-060.md:141](../../04_implementation/tasks/TASK-060.md#L141)과 [transport.rs:163](../../../crates/dot-logger-client/src/transport.rs#L163)에 정확히 적고, `runs.jsonl`에 없는 `24~25 s` CPU 시간의 출처도 함께 맞춘다.
 
-**[처리담당]** (대기)
+**[처리담당]** 수용. 간격별 표본 수와 2·4의 우열 없음, 4를 고른 이유를 TASK-060과 주석에 적었다. `runs.jsonl`에 `cpu_s`와 `seconds`를 넣었다. CPU 시간은 8·16에서는 재지 않아 수정 전후 비교로 고쳤다.
 
 ### RV-456 — `TASK-060.md` 「S2b」 원자료 대조 불일치 및 단계 표 동기화
 
@@ -100,7 +100,7 @@ connection.await.unwrap();
 2. [TASK-060.md:146](../../04_implementation/tasks/TASK-060.md#L146): `창 256건 25회에서 락 대기 최대값도 유실이 있던 회차(중앙값 0.96 ms)와 없던 회차(0.93 ms)가 비슷하다`의 근거 원자료(`HubLockWait.max` 포함 25회)가 `perf_runs/task060-s2b-2026-12-23/`에 없다. 또한 실행 전체의 최댓값 중앙값은 유실 시점과 무관한 락 대기를 섞으므로, 소표본 미확정 판정 근거와 분리해 원자료를 남기거나 문구를 정리한다.
 3. [TASK-060.md:32](../../04_implementation/tasks/TASK-060.md#L32): `S2` 행 상태가 `Planned`로 남아 있어 S2 완료(REV-114 Pass) 및 S2b 진행 상태와 어긋난다. 또한 표의 창 128건(10 s)과 창 256건(`q256` 10 s · `f256`/`wc256` 20 s)의 실행 길이를 구분해 적어 두면 원자료와 1:1 대조가 명확해진다.
 
-**[처리담당]** (대기)
+**[처리담당]** 수용. ① 빠졌던 앞 3회 출력을 `hunt2.txt`에 넣어 12회로 맞췄다. ② `runs.jsonl`에 `hub_lock_wait_max_ms`를 넣고, 실행 전체 최대값이라는 한계를 본문에 적었다. ③ S2 상태와 실행 길이를 고쳤다. 후속 의견 1(CHANGELOG 문구)도 반영했다.
 
 ### 후속 의견 (지적 외 참고)
 

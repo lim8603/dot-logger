@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Per load and variant: losses (first second / later), lock waits and CPU of every run."""
-import glob, json, re, statistics as st, sys
-O = sys.argv[1] if len(sys.argv) > 1 else "/data/build/s1cmp/lock-out"
+"""Per load and variant: losses (first second / later), lock waits and CPU of every run.
+usage: summary.py runs.jsonl.gz   (set 1: all loads, 2: 4k128 again, 3: 64b128 again)"""
+import gzip, json, statistics as st, sys
 runs = {}
-for f in glob.glob(O + "/*.json"):
-    m = re.search(r"/(\w+)-(\d+)-(lk\d)\.json$", f)
-    try: r = json.loads(open(f).read())
-    except ValueError: print("unreadable", f); continue
+for x in map(json.loads, gzip.open(sys.argv[1], "rt")):
+    r, m = x["result"], (None, f'{x["load"]} set {x["set"]}', x["round"], x["variant"])
     s = r["queues"]["samples"]; tot = r["network"]["losses"]["gap"]
     first = sum(b["gap"] - a["gap"] for a, b in zip(s, s[1:]) if b["t"] <= 1.05)
     sec = {x["section"]: x for x in r["profiling"]["sections"]}; c = r["profiling"]["counters"]

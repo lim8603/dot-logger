@@ -152,9 +152,29 @@ impl ConnectionState {
         }
     }
 }
+/// Reads the connection does in one go before the subscriber gets a turn.
+///
+/// The HTTP/2 connection reads until the socket is empty and only then sends.
+/// With a server that keeps sending, that was up to Tokio's 128 reads, about
+/// 500 KiB, during which the subscriber took no record and no ACK left; a
+/// receive window of 128 records of 4 KiB filled up meanwhile and the server
+/// reported a Gap. With 4 KiB records, 4 reads lost fewer than 8 or 16, and 2
+/// no fewer than 4 for twice the task switches.
+const READ_BURST: usize = 4;
 struct ConnectionIo {
     stream: TcpStream,
     state: Arc<ConnectionState>,
+    /// Reads since the socket was last found empty or the last yield.
+    burst: usize,
+}
+impl ConnectionIo {
+    fn new(stream: TcpStream, state: Arc<ConnectionState>) -> Self {
+        Self {
+            stream,
+            state,
+            burst: 0,
+        }
+    }
 }
 impl Drop for ConnectionIo {
     fn drop(&mut self) {
@@ -170,8 +190,18 @@ impl AsyncRead for ConnectionIo {
         if let Err(e) = self.state.register(cx, false) {
             return Poll::Ready(Err(e));
         }
+        if self.burst >= READ_BURST {
+            self.burst = 0;
+            // `yield_now` wakes this task after the ready ones have run. Waking
+            // it directly would queue it at once, and a current-thread runtime
+            // runs the future given to `block_on`, often the subscriber, only
+            // when its queue is empty (or every 61 tasks).
+            let _ = std::pin::pin!(tokio::task::yield_now()).poll(cx);
+            return Poll::Pending;
+        }
         let before = buf.filled().len();
         let result = Pin::new(&mut self.stream).poll_read(cx, buf);
+        self.burst = if result.is_ready() { self.burst + 1 } else { 0 };
         if matches!(&result, Poll::Ready(Err(_)))
             || (matches!(&result, Poll::Ready(Ok(()))) && buf.filled().len() == before)
         {
@@ -351,10 +381,7 @@ impl RemoteClient {
                 stream
                     .set_nodelay(true)
                     .map_err(|_| ClientError::Remote(RemoteError::Transport))?;
-                let io = Arc::new(Mutex::new(Some(ConnectionIo {
-                    stream,
-                    state: state_io,
-                })));
+                let io = Arc::new(Mutex::new(Some(ConnectionIo::new(stream, state_io))));
                 let connector = tower::service_fn(move |_uri: Uri| {
                     let next = io.lock().ok().and_then(|mut io| io.take());
                     async move {
@@ -1779,6 +1806,63 @@ mod tests {
                 Err(ClientError::AcknowledgementUnknown)
             );
         });
+    }
+    // A socket that always has more to read lets the caller run every few
+    // reads. The caller is the future given to `block_on` on a default
+    // current-thread runtime, which runs it only once no task is ready: a
+    // connection that woke itself directly would still keep it waiting.
+    #[test]
+    fn a_socket_with_a_backlog_lets_the_blocked_on_caller_run() {
+        use std::{cell::Cell, future::poll_fn};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const BYTES: usize = 10 * READ_BURST;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let stream = TcpStream::connect(listener.local_addr().unwrap())
+                    .await
+                    .unwrap();
+                let (mut server, _) = listener.accept().await.unwrap();
+                server.write_all(&[7; BYTES]).await.unwrap();
+                loop {
+                    let arrived = stream.peek(&mut [0; BYTES]).await.unwrap();
+                    assert!(arrived > 0, "the server closed the connection");
+                    if arrived == BYTES {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                let mut io = ConnectionIo::new(stream, Arc::new(ConnectionState::new()));
+                let read = Arc::new(AtomicU64::new(0));
+                let count = read.clone();
+                let connection = tokio::spawn(async move {
+                    for _ in 0..BYTES {
+                        assert_eq!(io.read_u8().await.unwrap(), 7);
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+                let seen = Cell::new(0);
+                let most = Cell::new(0);
+                poll_fn(|cx| {
+                    let now = read.load(Ordering::Relaxed);
+                    most.set(most.get().max(now - seen.replace(now)));
+                    if now == BYTES as u64 || connection.is_finished() {
+                        return Poll::Ready(());
+                    }
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                })
+                .await;
+                connection.await.unwrap();
+                assert!(
+                    most.get() <= READ_BURST as u64,
+                    "{} reads between two turns of the caller",
+                    most.get()
+                );
+            });
     }
     // RV-166 (REV-070): the endpoint a viewer may display is the validated
     // scheme, host and port only; userinfo, path, query and other schemes fail.

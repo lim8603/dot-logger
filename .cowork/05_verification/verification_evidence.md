@@ -3028,3 +3028,11 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사:** `f0a19461`에서 22:49~23:10 KST, 1.96.0·1.85.0 각각 기능 조합 23개 행렬·소비자·client·CLI·viewer·network-heap·하네스·Clippy·rustdoc 2종 모두 exit 0. REV-114 조치 뒤(`99ae1556`)에는 두 Rust 워크스페이스 all-features 시험 각 1,095 Pass·0 실패, fmt·Clippy·rustdoc 2종(1.96.0).
 - **효과·한계:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S2 구현」, 원자료 `perf_runs/task060-s2-2026-12-22/`. 모두 20 s, 네트워크 전용.
 - **미확인:** Windows·macOS(브랜치 CI 전), Miri(CI), 60 s 한계, file-net, 목표 속도(73,500건/s)에 남은 Gap 0.2~0.3%의 원인.
+
+### EV-181 — TASK-060 S2b: client 읽기 양보와 목표 속도에 남은 Gap
+
+- **대상:** 브랜치 `feature/task-060-s2b-client-read-yield`(S2 `8b5b5b5d` 위), `ConnectionIo`의 읽기 4회 양보.
+- **실패 먼저:** `a_socket_with_a_backlog_lets_the_blocked_on_caller_run` — 양보 없음과 바로 깨우는 양보 모두 「40 reads between two turns of the caller」로 실패, 수정 뒤 통과.
+- **검사(2026-12-23 19:21~19:42 KST, `6fb3eb8a`, Linux):** 1.96.0·1.85.0 각각 fmt, 기능 조합 행렬(각 누적 16,101 Pass·0 실패), 외부 소비자, client·CLI·viewer all-features 194 Pass·0 실패, client 기본 feature 없음, network-heap, 워크스페이스 all-features Clippy, rustdoc 2종 모두 exit 0. 표면·프로토콜·soak 스크립트 검사 4종 exit 0. 리뷰: [REV-115](reviews/REV-115_TASK060_S2B_REVIEW.md) Resolved.
+- **효과·한계:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S2b」. 회차마다 흔들림이 커서 한 회 비교로 판정하지 않는다.
+- **미확인:** Windows·macOS·Miri(CI 전), file-net, 창 256건에서 서버 스레드가 늦게 깨어나는 이유, `performance` governor에서의 첫 1초, `ledger` 락 대기의 유실 기여.

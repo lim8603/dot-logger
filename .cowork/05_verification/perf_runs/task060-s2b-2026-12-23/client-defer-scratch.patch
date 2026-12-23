@@ -1,0 +1,128 @@
+diff --git a/crates/dot-logger-client/src/lib.rs b/crates/dot-logger-client/src/lib.rs
+index 312c839d..272ea894 100644
+--- a/crates/dot-logger-client/src/lib.rs
++++ b/crates/dot-logger-client/src/lib.rs
+@@ -20,6 +20,8 @@ mod transport;
+ #[cfg(feature = "remote")]
+ mod wire;
+ #[cfg(feature = "remote")]
++#[doc(hidden)]
++pub use transport::stall;
+ pub use transport::{
+     EndReason, EpochMarkers, RemoteClient, RemoteConfig, RemoteEvent, RemoteSubscription,
+ };
+diff --git a/crates/dot-logger-client/src/transport.rs b/crates/dot-logger-client/src/transport.rs
+index 474ce79e..7ed0009c 100644
+--- a/crates/dot-logger-client/src/transport.rs
++++ b/crates/dot-logger-client/src/transport.rs
+@@ -152,9 +152,38 @@ impl ConnectionState {
+         }
+     }
+ }
++/// SCRATCH: silence of the subscription while the connection keeps reading.
++#[doc(hidden)]
++#[allow(missing_docs)]
++pub mod stall {
++    use std::sync::{OnceLock, atomic::{AtomicU64, Ordering::Relaxed}};
++    pub static LAST: AtomicU64 = AtomicU64::new(0);
++    pub static BYTES: AtomicU64 = AtomicU64::new(0);
++    pub static READS: AtomicU64 = AtomicU64::new(0);
++    pub static HIST: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
++    pub static MAX: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
++    pub fn burst() -> (usize, bool) {
++        static B: OnceLock<(usize, bool)> = OnceLock::new();
++        *B.get_or_init(|| (std::env::var("YB").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX), std::env::var("YM").is_ok_and(|v| v == "defer")))
++    }
++    /// The subscription got a turn: how long and how much was read since the last one.
++    pub fn turn() {
++        let now = dot_logger::profiling::now_ns();
++        let last = LAST.swap(now, Relaxed);
++        let (b, r) = (BYTES.swap(0, Relaxed), READS.swap(0, Relaxed));
++        if last == 0 || r == 0 { return; }
++        let us = (now - last) / 1000;
++        HIST[(64 - (us / 50).leading_zeros() as usize).min(11)].fetch_add(1, Relaxed);
++        if b > MAX[1].load(Relaxed) { MAX[0].store(us, Relaxed); MAX[1].store(b, Relaxed); MAX[2].store(r, Relaxed); }
++    }
++    pub fn report() -> String {
++        format!("turn gaps by us <50,<100,<200..: {:?}; most read between turns: {} KiB in {} reads, {} us", HIST.iter().map(|h| h.load(Relaxed)).collect::<Vec<_>>(), MAX[1].load(Relaxed) / 1024, MAX[2].load(Relaxed), MAX[0].load(Relaxed))
++    }
++}
+ struct ConnectionIo {
+     stream: TcpStream,
+     state: Arc<ConnectionState>,
++    burst: usize,
+ }
+ impl Drop for ConnectionIo {
+     fn drop(&mut self) {
+@@ -170,8 +199,23 @@ impl AsyncRead for ConnectionIo {
+         if let Err(e) = self.state.register(cx, false) {
+             return Poll::Ready(Err(e));
+         }
++        let (limit, defer) = stall::burst();
++        if self.burst >= limit {
++            self.burst = 0;
++            if defer {
++                let _ = std::future::Future::poll(std::pin::pin!(tokio::task::yield_now()), cx);
++            } else {
++                cx.waker().wake_by_ref();
++            }
++            return Poll::Pending;
++        }
+         let before = buf.filled().len();
+         let result = Pin::new(&mut self.stream).poll_read(cx, buf);
++        self.burst = if result.is_ready() { self.burst + 1 } else { 0 };
++        if result.is_ready() {
++            stall::READS.fetch_add(1, Ordering::Relaxed);
++            stall::BYTES.fetch_add((buf.filled().len() - before) as u64, Ordering::Relaxed);
++        }
+         if matches!(&result, Poll::Ready(Err(_)))
+             || (matches!(&result, Poll::Ready(Ok(()))) && buf.filled().len() == before)
+         {
+@@ -354,6 +398,7 @@ impl RemoteClient {
+                 let io = Arc::new(Mutex::new(Some(ConnectionIo {
+                     stream,
+                     state: state_io,
++                    burst: 0,
+                 })));
+                 let connector = tower::service_fn(move |_uri: Uri| {
+                     let next = io.lock().ok().and_then(|mut io| io.take());
+@@ -1345,8 +1390,10 @@ impl RemoteSubscription {
+                     None => std::future::pending().await,
+                 }
+             };
++            stall::turn();
+             let message = tokio::select! {
+                 biased;
++                () = std::future::poll_fn(|_| { stall::turn(); Poll::Pending }) => None,
+                 message = stream.message() => Some(message),
+                 result = rpc => {
+                     settled = Some(result);
+diff --git a/tests/throughput/src/client.rs b/tests/throughput/src/client.rs
+index 365edd79..44140530 100644
+--- a/tests/throughput/src/client.rs
++++ b/tests/throughput/src/client.rs
+@@ -210,7 +210,11 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
+         .parse()
+         .map_err(|_| "bad --threads")?;
+     let rt = if threads <= 1 {
+-        tokio::runtime::Builder::new_current_thread()
++        let mut builder = tokio::runtime::Builder::new_current_thread();
++        if let Some(n) = std::env::var("EI").ok().and_then(|v| v.parse().ok()) {
++            builder.event_interval(n);
++        }
++        builder
+     } else {
+         let mut builder = tokio::runtime::Builder::new_multi_thread();
+         builder.worker_threads(threads);
+@@ -326,9 +330,10 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
+         "gap_events": tally.gap_events,
+         "gap_records": tally.gap_records,
+         "seq": tally.seen.iter().map(|s| {
+-            let (max, holes, ranges) = s.holes(16);
++            let (max, holes, ranges) = s.holes(100_000);
+             serde_json::json!({"max": max, "holes": holes, "hole_ranges": ranges})
+         }).collect::<Vec<_>>(),
++        "stall": dot_logger_client::stall::report(),
+         "first_rx_unix_ns": tally.first_rx_unix_ns,
+         "last_rx_unix_ns": tally.last_rx_unix_ns,
+         "end_unix_ns": unix_ns(),

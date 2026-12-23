@@ -4,12 +4,16 @@
 //! 4 GiB. The check runs in this process right before the first write, and
 //! again on the run directory it creates.
 
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "linux")]
 const TMPFS_MAGIC: i64 = 0x0102_1994;
 /// The one SSD allowed as an output (Human decision: measurement disk).
+#[cfg(target_os = "linux")]
 const DB_MOUNT: &str = "/data/db";
+#[cfg(target_os = "linux")]
 const HEADROOM: u64 = 4 << 30;
 
 /// What the check found.
@@ -22,8 +26,18 @@ pub struct DirFacts {
     pub needed_bytes: u64,
 }
 
+/// Refuses every directory: the device rule above is only known for Linux.
+#[cfg(not(target_os = "linux"))]
+pub fn check(dir: &Path, _footprint: u64) -> Result<DirFacts, String> {
+    Err(format!(
+        "refused: {}: file output is measured on Linux only, use --mode net",
+        dir.display()
+    ))
+}
+
 // `statfs` field types differ by architecture; the conversions are needed
 // elsewhere even where they are identities here.
+#[cfg(target_os = "linux")]
 #[allow(clippy::useless_conversion)]
 /// Check `dir` (it must exist). `footprint` is the most disk the run can hold
 /// at once (the smaller of the planned write volume and the ring).
@@ -72,6 +86,7 @@ pub fn check(dir: &Path, footprint: u64) -> Result<DirFacts, String> {
     })
 }
 
+#[cfg(target_os = "linux")]
 fn nearest_existing(dir: &Path) -> Result<PathBuf, String> {
     let mut at = dir.to_path_buf();
     loop {
@@ -121,7 +136,7 @@ impl Drop for RunDir {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;

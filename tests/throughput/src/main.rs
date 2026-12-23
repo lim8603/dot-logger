@@ -1,7 +1,8 @@
 //! TASK-053 S1: the measurement harness of MS-013 section 8.2.
 //!
 //! One run measures one configuration and prints ONE JSON line on stdout.
-//! `--help` lists the flags. The same binary is also the subscriber: the
+//! `--help` lists the flags. On Windows only the network mode runs and the
+//! CPU times are missing (empty `threads_cpu`, zero `writer_cpu_ms`). The same binary is also the subscriber: the
 //! hidden `__client` subcommand runs in a child process so the logger
 //! process's `profiling` totals hold no client work.
 //!
@@ -15,24 +16,24 @@
 // The result is one large `json!` literal.
 #![recursion_limit = "512"]
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod args;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod client;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod load;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod observe;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod run;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod safety;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod schedule;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod verdict;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("__client") {
@@ -47,8 +48,8 @@ fn main() -> std::process::ExitCode {
     run::main(&args)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() -> std::process::ExitCode {
-    eprintln!("dot-logger-throughput runs on Linux only");
+    eprintln!("dot-logger-throughput runs on Linux and Windows only");
     std::process::ExitCode::from(2)
 }

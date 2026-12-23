@@ -13,6 +13,7 @@ pub use hub::{Command, CommandInbox, PendingAck, RemoteDelivery, RemoteHub};
 #[cfg(test)]
 pub(crate) use hub::{EndCause, Event, Subscription};
 pub use receiver::{Reassembler, ReceivedRecord};
+pub(crate) use server::serving_runtime;
 pub use server::{REASON_KEY, RemoteServer};
 pub use types::*;
 pub(crate) use wire::marker_frames_fit;

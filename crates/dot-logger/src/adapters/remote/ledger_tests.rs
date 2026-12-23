@@ -1366,6 +1366,58 @@ fn a_closed_hub_ends_a_marker_stream_at_its_next_call() {
     assert_eq!(plain.next(&waker()).err(), Some(RemoteError::Gone));
 }
 
+/// A stream with more to send gives the thread back every few frames and
+/// asks to be polled again, so the connection writes what it has and reads
+/// ACKs in between. No frame is lost or reordered by it.
+#[test]
+#[cfg(not(miri))]
+fn a_stream_with_a_backlog_yields_every_few_frames() {
+    use std::{pin::Pin, sync::atomic, task};
+    use tonic::codegen::tokio_stream::Stream;
+    struct Wakes(atomic::AtomicUsize);
+    impl task::Wake for Wakes {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, atomic::Ordering::Relaxed);
+        }
+    }
+    const RECORDS: u64 = 20;
+    let runtime = super::server::serving_runtime().unwrap();
+    let _inside = runtime.enter();
+    let limits = RemoteLimits {
+        subscription_records: RECORDS as usize,
+        ..limits(1)
+    };
+    let (hub, _inbox) = RemoteHub::accounting(&budget(), limits, None).unwrap();
+    let s = sub(&hub, None, RECORDS as usize, 1024);
+    for seq in 1..=RECORDS {
+        item(&hub, seq, 1, b"x");
+    }
+    let (drain, _drained) = tokio::sync::mpsc::channel(1);
+    let mut stream = super::server::SubscriptionStream::new(s, drain, Duration::from_secs(5));
+    let wakes = Arc::new(Wakes(atomic::AtomicUsize::new(0)));
+    let waker = Waker::from(wakes.clone());
+    let mut cx = task::Context::from_waker(&waker);
+    let mut bursts = Vec::new();
+    let mut sequences = Vec::new();
+    loop {
+        let mut frames = 0;
+        while let task::Poll::Ready(frame) = Pin::new(&mut stream).poll_next(&mut cx) {
+            frames += 1;
+            if let Some(record) = frame.unwrap().unwrap().record {
+                sequences.push(record.sequence);
+            }
+        }
+        bursts.push(frames);
+        // Only a yield wakes the task itself; an empty stream waits.
+        if wakes.0.swap(0, atomic::Ordering::Relaxed) == 0 {
+            break;
+        }
+    }
+    // The handshake and 20 records.
+    assert_eq!(bursts, [8, 8, 5]);
+    assert_eq!(sequences, (1..=RECORDS).collect::<Vec<_>>());
+}
+
 /// The server's timer: with nothing to send, `next_due` gives a marker
 /// stream's heartbeat time (the same as `heartbeat_at`) and nothing for a
 /// plain stream; a call that gives an event leaves it empty.

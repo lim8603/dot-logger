@@ -158,6 +158,12 @@ impl RemoteServer {
             .map_err(|_| RemoteError::Transport)
     }
     /// Serve until host shutdown. No detached application worker is created.
+    ///
+    /// On a current-thread runtime, build it with `event_interval(1)` as the
+    /// default `Logger` does. With Tokio's default of 61 a server busy sending
+    /// leaves arrived ACKs unread for milliseconds, and a subscriber whose
+    /// window fills up meanwhile gets a Gap.
+    ///
     /// Returns only after every server-side request and stream task has dropped
     /// its hub handle; host-owned commands keep theirs until the host drops them.
     pub async fn serve(self, shutdown: impl Future<Output = ()> + Send) -> Result<(), RemoteError> {
@@ -203,6 +209,18 @@ impl RemoteServer {
         served
     }
 }
+/// The single-thread runtime the default `Logger` serves on.
+///
+/// It looks for arrived bytes after every task it runs. By default a runtime
+/// that never idles looks only every 61 tasks; while the server was sending a
+/// steady stream that left ACKs unread for about 3 ms, and the subscriber's
+/// window filled up meanwhile.
+pub(crate) fn serving_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .event_interval(1)
+        .build()
+}
 struct LimitedIo {
     stream: TcpStream,
     _permit: OwnedSemaphorePermit,
@@ -229,6 +247,16 @@ impl AsyncWrite for LimitedIo {
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
+    }
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.stream).poll_flush(cx)
@@ -526,24 +554,45 @@ impl tonic::server::ServerStreamingService<wire::SubscribeRequest> for Subscribe
                     markers,
                 )
                 .map_err(status)?;
-            Ok(Response::new(SubscriptionStream {
+            Ok(Response::new(SubscriptionStream::new(
                 sub,
-                _drain: s._drain.clone(),
-                started: false,
-                finished: false,
-                timer: Box::pin(tokio::time::sleep(age)),
+                s._drain.clone(),
                 age,
-            }))
+            )))
         })
     }
 }
-struct SubscriptionStream {
+/// Frames a stream gives in one go before it lets the connection run.
+///
+/// The stream and its HTTP/2 connection are tasks of one thread. A stream that
+/// kept going while it had records left the connection neither writing nor
+/// reading ACKs until about 400 KiB were queued. More frames per go bring that
+/// back; fewer cost a task switch each. Measured best of 4, 8, 16 and 32 with
+/// 4 KiB records.
+const BURST_FRAMES: usize = 8;
+pub(super) struct SubscriptionStream {
     sub: Arc<Subscription>,
     _drain: mpsc::Sender<()>,
     started: bool,
     finished: bool,
+    /// Frames given since the stream last returned `Pending`.
+    burst: usize,
     timer: Pin<Box<tokio::time::Sleep>>,
     age: Duration,
+}
+impl SubscriptionStream {
+    /// Must run inside the runtime that polls it.
+    pub(super) fn new(sub: Arc<Subscription>, drain: mpsc::Sender<()>, age: Duration) -> Self {
+        Self {
+            sub,
+            _drain: drain,
+            started: false,
+            finished: false,
+            burst: 0,
+            timer: Box::pin(tokio::time::sleep(age)),
+            age,
+        }
+    }
 }
 impl Drop for SubscriptionStream {
     fn drop(&mut self) {
@@ -553,6 +602,18 @@ impl Drop for SubscriptionStream {
 impl Stream for SubscriptionStream {
     type Item = Result<wire::Frame, Status>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.burst >= BURST_FRAMES && !self.finished {
+            self.burst = 0;
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        let frame = self.poll_frame(cx);
+        self.burst = if frame.is_ready() { self.burst + 1 } else { 0 };
+        frame
+    }
+}
+impl SubscriptionStream {
+    fn poll_frame(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<wire::Frame, Status>>> {
         if self.finished {
             return Poll::Ready(None);
         }
@@ -718,6 +779,74 @@ mod admission_tests {
                 assert_eq!(incoming.permits.available_permits(), 1);
                 drop((first_client, surplus, next_client));
             });
+    }
+
+    /// One record leaves as frame head and payload. Unless the socket says it
+    /// takes both in one write, HTTP/2 spends a system call on each.
+    #[test]
+    #[cfg(not(miri))]
+    fn an_accepted_connection_writes_several_buffers_at_once() {
+        serving_runtime().unwrap().block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let mut incoming = Incoming::new(listener, 1);
+            let _client = TcpStream::connect(address).await.unwrap();
+            let mut io = poll_fn(|cx| Pin::new(&mut incoming).poll_next(cx))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(io.is_write_vectored());
+            let parts = [
+                std::io::IoSlice::new(b"head"),
+                std::io::IoSlice::new(b"payload"),
+            ];
+            let written = poll_fn(|cx| Pin::new(&mut io).poll_write_vectored(cx, &parts))
+                .await
+                .unwrap();
+            assert_eq!(written, 11);
+        });
+    }
+
+    /// Bytes that arrived are read although another task never lets the
+    /// thread go idle: a server busy sending still sees the ACKs that open its
+    /// window. Counts turns of the busy task, not time.
+    #[test]
+    #[cfg(not(miri))]
+    fn a_busy_serving_thread_still_reads_what_arrived() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const ROUNDS: usize = 10;
+        serving_runtime().unwrap().block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let mut client = TcpStream::connect(address).await.unwrap();
+            let (mut served, _) = listener.accept().await.unwrap();
+            let read = Arc::new(AtomicUsize::new(0));
+            let seen = read.clone();
+            tokio::spawn(async move {
+                while served.read_u8().await.is_ok() {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            for round in 0..ROUNDS {
+                client.write_all(b"a").await.unwrap();
+                let read = read.clone();
+                // A spawned task that is always ready again, so the runtime
+                // never parks. Each turn lasts long enough for the loopback to
+                // deliver.
+                let mut turns = 0;
+                let busy = tokio::spawn(poll_fn(move |cx| {
+                    if read.load(Ordering::Relaxed) > round || turns >= 100 {
+                        return Poll::Ready(turns);
+                    }
+                    turns += 1;
+                    std::thread::sleep(Duration::from_millis(1));
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                }));
+                let turns = busy.await.unwrap();
+                assert!(turns < 10, "round {round}: read after {turns} turns");
+            }
+        });
     }
 
     #[test]

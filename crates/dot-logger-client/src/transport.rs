@@ -1325,26 +1325,34 @@ impl RemoteSubscription {
             };
             // Streaming::message keeps its decoder state in the stream, so the
             // ACK timer may drop the wait future (tonic 0.13.1). While an ACK
-            // RPC is outstanding, wait for it too so its failure surfaces now,
-            // not after the next frame or the local timeout (REV-071 RV-177).
+            // RPC is outstanding, wait for it too: its failure surfaces now, not
+            // after the next frame or the local timeout (REV-071 RV-177), and
+            // its success sends the queued ACKs now. With the server's window
+            // full no frame comes until they are sent.
             let mut settled = None;
             #[cfg(feature = "profiling")]
             let front = self.in_flight.front().map(|rpc| rpc.id());
-            let message = match (deadline, self.in_flight.front_mut()) {
-                (Some(deadline), _) => tokio::select! {
-                    biased;
-                    message = stream.message() => Some(message),
-                    () = tokio::time::sleep_until(deadline) => None,
-                },
-                (None, Some(rpc)) => tokio::select! {
-                    biased;
-                    message = stream.message() => Some(message),
-                    result = rpc => {
-                        settled = Some(result);
-                        None
-                    }
-                },
-                (None, None) => Some(stream.message().await),
+            let rpc = self.in_flight.front_mut();
+            let rpc = async {
+                match rpc {
+                    Some(rpc) => rpc.await,
+                    None => std::future::pending().await,
+                }
+            };
+            let due = async {
+                match deadline {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            let message = tokio::select! {
+                biased;
+                message = stream.message() => Some(message),
+                result = rpc => {
+                    settled = Some(result);
+                    None
+                }
+                () = due => None,
             };
             if let Some(result) = settled {
                 #[cfg(feature = "profiling")]

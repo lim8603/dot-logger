@@ -3018,4 +3018,13 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **근거 측정(이 Linux PC, RT 커널):** 유휴(1건/s) 15 s × 4값 각 1회, file-net 64 KiB 4,000건/s 20 s(tmpfs) — 500 µs 3회 거절 0, 1 ms 3회 65·48·55. 표는 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S1 구현」, 원자료 `perf_runs/task060-s1-2026-12-22/runs.jsonl` 21~29번 줄.
 - **검사(19:58~20:19 KST, 1.96.0·1.85.0 각각):** 기능 조합 23개 행렬(3분할)·소비자·client·CLI·viewer·network-heap·하네스 시험·Clippy·rustdoc 2종 모두 exit 0, 실패 0. fmt, Clippy `-p dot-logger` 기본 기능(1.96.0) 0.
 - **리뷰:** [REV-112](reviews/REV-112_TASK060_S1B_REVIEW.md) Pass(`e7ae9769`).
+- **브랜치 CI:** `51044242946`(`db29374d`, S0·S1·S1b 전체) 19/19 — Windows·macOS·Apple 골든·Miri 포함. macOS 2개는 러너 부족으로 취소돼 재실행.
 - **미확인:** Windows·macOS의 실제 수면 길이·유휴 CPU, 60 s 한계, SSD file-net.
+
+### EV-180 — TASK-060 S2: 수신 창 정체(ACK) 수정
+
+- **대상:** 브랜치 `feature/task-060-s2-client-ack`(develop `d4067224` 위). `2e2c4161` client ACK RPC 회수, `5e87ead2` 서버 `event_interval(1)`·vectored write, `c2983bef` 스트림 8프레임 양보, `99ae1556` REV-114 조치.
+- **실패 먼저:** `a_finished_ack_rpc_is_observed_while_queued_acks_wait`(5 ms → 0), `a_busy_serving_thread_still_reads_what_arrived`(61턴 뒤 읽음), `an_accepted_connection_writes_several_buffers_at_once`, `a_stream_with_a_backlog_yields_every_few_frames`(21프레임 연속) — 각 수정을 빼면 실패.
+- **검사:** `f0a19461`에서 22:49~23:10 KST, 1.96.0·1.85.0 각각 기능 조합 23개 행렬·소비자·client·CLI·viewer·network-heap·하네스·Clippy·rustdoc 2종 모두 exit 0. REV-114 조치 뒤(`99ae1556`)에는 두 Rust 워크스페이스 all-features 시험 각 1,095 Pass·0 실패, fmt·Clippy·rustdoc 2종(1.96.0).
+- **효과·한계:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S2 구현」, 원자료 `perf_runs/task060-s2-2026-12-22/`. 모두 20 s, 네트워크 전용.
+- **미확인:** Windows·macOS(브랜치 CI 전), Miri(CI), 60 s 한계, file-net, 목표 속도(73,500건/s)에 남은 Gap 0.2~0.3%의 원인.

@@ -901,10 +901,7 @@ mod imp {
                             Err(_) => Some(false),
                         },
                     };
-                    let runtime = match tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                    {
+                    let runtime = match crate::adapters::remote::serving_runtime() {
                         Ok(runtime) => runtime,
                         Err(error) => {
                             let _ = ready.send(Err(StartError::Io(error)));

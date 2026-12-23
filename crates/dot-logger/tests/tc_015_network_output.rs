@@ -275,19 +275,19 @@ fn ring_and_copy_budget_must_fit_the_largest_record() {
         .unwrap();
 }
 
-/// TASK-058: the derived default subscription window is at least 128 records
-/// and min(128 x the largest slot, 8 MiB), and at most 8 MiB (was: the slots'
-/// sum capped at 4 MiB). The plan charges exactly those limits:
-/// - 128 raw slots of 64 KiB (8 MiB of slots): only the byte cap moves, and
-///   each of the four subscriptions and the network copy ring (which follows
-///   the window) costs exactly 4 MiB more than with the old 4 MiB window;
-/// - 64 raw slots of 64 KiB (68 records, 4 MiB + 1 KiB of slots) now derive
-///   128 records and 8 MiB, the same as giving those limits explicitly.
+/// The derived default subscription window is at least 256 records and
+/// min(256 x the largest slot, 16 MiB), and at most 16 MiB. The plan charges
+/// exactly those limits:
+/// - 256 raw slots of 64 KiB (16 MiB of slots): each of the four
+///   subscriptions and the network copy ring (which follows the window) costs
+///   exactly 8 MiB more than with an 8 MiB window;
+/// - 64 raw slots of 64 KiB (68 records, 4 MiB + 1 KiB of slots) derive 256
+///   records and 16 MiB, the same as giving those limits explicitly.
 ///
 /// Configurations whose slots already exceed both floors keep their slot sum
 /// (the `l1_remote` golden is unchanged).
 #[test]
-fn the_default_window_charges_128_records_up_to_8_mib() {
+fn the_default_window_charges_256_records_up_to_16_mib() {
     let builder = |raw_slots: usize, limits: Option<RemoteLimits>| {
         let network = match limits {
             None => NetworkOutput::new(server()),
@@ -316,13 +316,16 @@ fn the_default_window_charges_128_records_up_to_8_mib() {
         max_age: Duration::from_secs(10),
         request_timeout: Duration::from_secs(5),
     };
-    let derived = required(128, None);
-    assert_eq!(derived, required(128, Some(limits(4 + 128, 8 * MIB))));
+    let derived = required(256, None);
+    assert_eq!(derived, required(256, Some(limits(4 + 256, 16 * MIB))));
     assert_eq!(
-        derived - required(128, Some(limits(4 + 128, 4 * MIB))),
-        (4 + 1) * 4 * MIB
+        derived - required(256, Some(limits(4 + 256, 8 * MIB))),
+        (4 + 1) * 8 * MIB
     );
-    assert_eq!(required(64, None), required(64, Some(limits(128, 8 * MIB))));
+    assert_eq!(
+        required(64, None),
+        required(64, Some(limits(256, 16 * MIB)))
+    );
 }
 
 /// TASK-058 S1b: `NetworkOutput::window(records, bytes)` replaces only the

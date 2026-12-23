@@ -587,7 +587,7 @@ mod network {
                 .required_bytes,
             plan(load(&narrowed).unwrap()).unwrap().required_bytes
         );
-        // Without `limits`, over the derived defaults (128 records, 8 KiB
+        // Without `limits`, over the derived defaults (256 records, 16 KiB
         // here): a smaller window reserves less.
         let derived = |extra: &str| {
             let text = net(extra);

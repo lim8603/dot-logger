@@ -329,12 +329,14 @@ mod imp {
     use super::super::affinity::pin_current;
     use super::super::budget::{STACK_BYTES, WriterQuota};
 
-    /// Receive window every derived subscription admits at least, in records
-    /// (TASK-058: small-record throughput is bounded by this window).
-    pub(crate) const DEFAULT_RECEIVE_RECORDS: usize = 128;
-    /// Largest derived subscription byte window: 128 records of 64 KiB
-    /// (TASK-058).
-    pub(crate) const DEFAULT_SUBSCRIPTION_BYTES: usize = 8 * 1024 * 1024;
+    /// Receive window every derived subscription admits at least, in records.
+    ///
+    /// It has to cover the time an ACK takes to come back. The scheduler moving
+    /// the serving thread to another core slows it for about 1.5 ms; at 73,500
+    /// records/s, 128 records last 1.74 ms and filled up, 256 last 3.5 ms.
+    pub(crate) const DEFAULT_RECEIVE_RECORDS: usize = 256;
+    /// Largest derived subscription byte window: 256 records of 64 KiB.
+    pub(crate) const DEFAULT_SUBSCRIPTION_BYTES: usize = 16 * 1024 * 1024;
 
     /// Deterministic limits from the writer quotas (API §18.11): four
     /// connections/subscriptions/commands, one record = the largest slot,

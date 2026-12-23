@@ -65,9 +65,9 @@ and the TLS name from `DOT_LOGGER_TLS_DOMAIN`.
 - `ReceiverConfig::records` also sets the window the subscription asks the
   server for: that many records and `records × record_bytes` bytes not yet
   acknowledged. Small-record throughput is bounded by it. A server with
-  default limits admits 128 records when `record_bytes` is at most 64 KiB,
-  and `min(128, 8 MiB / record_bytes)` (at least one) for larger records, e.g.
-  8 of 1 MiB; more when its writer slots hold more. Ask that many; a larger
+  default limits admits 256 records when `record_bytes` is at most 64 KiB,
+  and `min(256, 16 MiB / record_bytes)` (at least one) for larger records, e.g.
+  16 of 1 MiB; more when its writer slots hold more. Ask that many; a larger
   request is refused as `InvalidInput`. The server sets another window with
   `NetworkOutput::window` (or explicit `RemoteLimits`).
 - `flush(&cancel)` sends the queue and waits for every acknowledgement RPC.

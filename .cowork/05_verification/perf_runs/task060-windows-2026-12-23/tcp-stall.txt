@@ -1,0 +1,11 @@
+tcp_stall.exe 73500 6 <reply every>, in turn: 14 then 0, five rounds
+round 1 reply every 14: waits for room > 2 ms: 19 (reader had everything > 1 ms before the end: 8), p50 12.2 p90 17.3 max 23.4 ms
+round 1 reply every 0: waits for room > 2 ms: 0
+round 2 reply every 14: waits for room > 2 ms: 11 (reader had everything > 1 ms before the end: 4), p50 8.6 p90 13.4 max 16.3 ms
+round 2 reply every 0: waits for room > 2 ms: 0
+round 3 reply every 14: waits for room > 2 ms: 13 (reader had everything > 1 ms before the end: 1), p50 11.8 p90 13.5 max 15.7 ms
+round 3 reply every 0: waits for room > 2 ms: 0
+round 4 reply every 14: waits for room > 2 ms: 8 (reader had everything > 1 ms before the end: 1), p50 10.9 p90 14.4 max 22.6 ms
+round 4 reply every 0: waits for room > 2 ms: 0
+round 5 reply every 14: waits for room > 2 ms: 14 (reader had everything > 1 ms before the end: 1), p50 12.0 p90 13.0 max 22.1 ms
+round 5 reply every 0: waits for room > 2 ms: 0

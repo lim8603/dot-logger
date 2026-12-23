@@ -489,8 +489,7 @@ fn measure(cfg: &Config) -> Result<Value, String> {
     let file_json = file_json(cfg, report.as_ref(), &tel_in_window, window_s, &results);
 
     let uname = std::fs::read_to_string("/proc/sys/kernel/osrelease")
-        .map(|s| s.trim().to_owned())
-        .unwrap_or_default();
+        .map_or_else(|_| std::env::consts::OS.to_owned(), |s| s.trim().to_owned());
     let now_s = start_unix_ns / 1_000_000_000;
     let result = json!({
         "harness": "dot-logger-throughput",

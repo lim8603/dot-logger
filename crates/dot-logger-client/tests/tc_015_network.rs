@@ -779,6 +779,37 @@ fn a_smaller_window_is_what_the_server_admits() {
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
 }
 
+/// A larger window needs both sides: the default refuses 256 records, and
+/// `NetworkOutput::window` admits them.
+#[test]
+fn a_larger_window_admits_what_the_default_refuses() {
+    const RECORD: usize = 4096;
+    let ask = |network: NetworkOutput| {
+        let logger = Logger::builder()
+            .budget(
+                Budget::new()
+                    .memory_bytes(64 * MIB)
+                    .drop_deadline(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(64, RECORD)),
+            )
+            .network_output("n", network)
+            .channel::<[u8]>("net")
+            .writer("w")
+            .start()
+            .unwrap();
+        let answer =
+            Subscriber::connect_mode(&logger, &client_budget(), RECORD, 256, EpochMarkers::Off)
+                .map(drop);
+        let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+        answer
+    };
+    assert!(matches!(
+        ask(NetworkOutput::new(server())),
+        Err(ClientError::Remote(RemoteError::InvalidInput))
+    ));
+    ask(NetworkOutput::new(server()).window(256, 256 * RECORD)).unwrap();
+}
+
 fn network_only() -> Logger {
     Logger::builder()
         .budget(

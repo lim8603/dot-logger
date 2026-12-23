@@ -1,0 +1,25 @@
+SRV t=9.4482s k(7)->u(7) dt_wall=1.674ms dt_cpu=0.007ms off_cpu=1.667ms vol=38112 nonvol=2002 mig=2
+SRV t=9.4502s x(7)->S(7) dt_wall=0.921ms win_wall=1.684ms win_cpu=0.235ms off_cpu=1.449ms vol=38115 nonvol=2002 mig=2
+PEERS@9.450s(win=16ms) cpu=7 same_cpu=[] sib_cpu=[claude(p=14052,dt=0ms,st=R,rt=0,pol=0)] other=[diag2(p=1107334,c=10,dt=20ms,rt=0); diag2(p=1107334,c=2,dt=20ms,rt=0); MainThread(p=3177,c=12,dt=10ms,rt=0)] irq=[LOC:+23,RES:+16,CAL:+2]
+SRV t=9.5042s k(7)->u(7) dt_wall=3.197ms dt_cpu=0.009ms off_cpu=3.187ms vol=38223 nonvol=2029 mig=2
+SRV t=9.5085s ((7)->w(7) dt_wall=2.371ms win_wall=2.432ms win_cpu=0.061ms off_cpu=2.371ms vol=38223 nonvol=2031 mig=2
+PEERS@9.504s(win=44ms) cpu=7 same_cpu=[] sib_cpu=[] other=[diag2(p=1107334,c=2,dt=30ms,rt=0); claude(p=14052,c=14,dt=30ms,rt=0); diag2(p=1107334,c=11,dt=20ms,rt=0)] irq=[LOC:+74,RES:+31,IWI:+3,CAL:+3]
+PEERS@9.508s(win=15ms) cpu=7 same_cpu=[] sib_cpu=[] other=[diag2(p=1107334,c=1,dt=10ms,rt=0)] irq=[RES:+30,LOC:+22]
+SRV t=14.4512s k(7)->u(7) dt_wall=2.533ms dt_cpu=0.007ms off_cpu=2.526ms vol=58499 nonvol=3122 mig=2
+SRV t=14.4542s S(7)->y(7) dt_wall=2.032ms win_wall=2.219ms win_cpu=0.160ms off_cpu=2.059ms vol=58500 nonvol=3123 mig=2
+SRV t=14.4562s A(7)->r(7) dt_wall=1.373ms win_wall=1.483ms win_cpu=0.160ms off_cpu=1.323ms vol=58501 nonvol=3123 mig=2
+SRV t=14.4592s k(7)->u(7) dt_wall=2.120ms dt_cpu=0.008ms off_cpu=2.112ms vol=58502 nonvol=3123 mig=2
+SRV t=14.4622s S(7)->S(7) dt_wall=2.020ms win_wall=2.510ms win_cpu=0.426ms off_cpu=2.084ms vol=58502 nonvol=3124 mig=2
+SRV t=14.4652s ((7)->w(7) dt_wall=2.013ms win_wall=2.018ms win_cpu=0.013ms off_cpu=2.005ms vol=58502 nonvol=3125 mig=2
+SRV t=14.4662s k(7)->u(7) dt_wall=0.736ms dt_cpu=0.009ms off_cpu=0.727ms vol=58503 nonvol=3125 mig=2
+PEERS@14.451s(win=191ms) cpu=7 same_cpu=[python3(p=1107375,dt=0ms,st=R,rt=0,pol=0); ksoftirqd/7(p=86,dt=10ms,st=R,rt=0,pol=0)] sib_cpu=[] other=[diag2(p=1107334,c=6,dt=110ms,rt=0); diag2(p=1107334,c=8,dt=20ms,rt=0); claude(p=14052,c=0,dt=10ms,rt=0)] irq=[RES:+331,LOC:+305,CAL:+1,IWI:+1,TLB:+1]
+SRV t=14.4692s A(7)->x(7) dt_wall=2.979ms win_wall=3.020ms win_cpu=0.103ms off_cpu=2.917ms vol=58504 nonvol=3125 mig=2
+SRV t=14.4742s k(7)->u(7) dt_wall=2.901ms dt_cpu=0.008ms off_cpu=2.893ms vol=58505 nonvol=3126 mig=2
+SRV t=14.4762s S(7)->S(7) dt_wall=1.412ms win_wall=1.970ms win_cpu=0.484ms off_cpu=1.486ms vol=58506 nonvol=3126 mig=2
+SRV t=14.4792s S(7)->S(7) dt_wall=2.046ms win_wall=2.086ms win_cpu=0.041ms off_cpu=2.045ms vol=58506 nonvol=3127 mig=2
+PEERS@14.466s(win=17ms) cpu=7 same_cpu=[] sib_cpu=[python3(p=1107375,dt=10ms,st=R,rt=0,pol=0)] other=[diag2(p=1107334,c=4,dt=20ms,rt=0); diag2(p=1107334,c=6,dt=10ms,rt=0); MainThread(p=3177,c=4,dt=10ms,rt=0)] irq=[LOC:+27,RES:+2]
+PEERS@14.479s(win=17ms) cpu=7 same_cpu=[] sib_cpu=[] other=[diag2(p=1107334,c=6,dt=10ms,rt=0); diag2(p=1107334,c=4,dt=10ms,rt=0); claude(p=14052,c=0,dt=10ms,rt=0)] irq=[RES:+39,LOC:+27,CAL:+3,TLB:+2]
+SRV t=14.9092s k(7)->u(7) dt_wall=1.371ms dt_cpu=0.008ms off_cpu=1.363ms vol=60321 nonvol=3239 mig=2
+SRV t=14.9155s S(7)->S(7) dt_wall=3.376ms win_wall=3.788ms win_cpu=0.354ms off_cpu=3.434ms vol=60324 nonvol=3239 mig=2
+PEERS@14.909s(win=205ms) cpu=7 same_cpu=[] sib_cpu=[] other=[diag2(p=1107334,c=6,dt=130ms,rt=0); diag2(p=1107334,c=10,dt=30ms,rt=0); ktimers/4(p=58,c=4,dt=10ms,rt=1); orca-agents(p=3217,c=9,dt=10ms,rt=0); claude(p=14052,c=9,dt=10ms,rt=0); ksoftirqd/14(p=149,c=14,dt=10ms,rt=0)] irq=[LOC:+339,RES:+319]
+PEERS@14.915s(win=17ms) cpu=7 same_cpu=[] sib_cpu=[] other=[diag2(p=1107334,c=11,dt=10ms,rt=0)] irq=[LOC:+31,RES:+10]

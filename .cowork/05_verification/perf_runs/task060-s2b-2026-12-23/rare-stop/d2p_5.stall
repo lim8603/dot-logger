@@ -1,0 +1,2 @@
+SRV t=14.0890s k(7)->u(7) dt_wall=0.845ms dt_cpu=0.006ms off_cpu=0.839ms vol=57208 nonvol=3165 mig=1
+PEERS@14.089s(win=132ms) cpu=7 same_cpu=[] sib_cpu=[] other=[diag2(p=1107604,c=12,dt=80ms,rt=0); diag2(p=1107604,c=14,dt=20ms,rt=0)] irq=[RES:+242,LOC:+223]

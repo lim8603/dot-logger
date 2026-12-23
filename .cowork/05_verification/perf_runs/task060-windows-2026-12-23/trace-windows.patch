@@ -1,0 +1,355 @@
+diff --git a/crates/dot-logger-client/src/transport.rs b/crates/dot-logger-client/src/transport.rs
+index 185e892..d53e9d2 100644
+--- a/crates/dot-logger-client/src/transport.rs
++++ b/crates/dot-logger-client/src/transport.rs
+@@ -161,6 +161,14 @@ impl ConnectionState {
+ /// reported a Gap. With 4 KiB records, 4 reads lost fewer than 8 or 16, and 2
+ /// no fewer than 4 for twice the task switches.
+ const READ_BURST: usize = 4;
++/// SCRATCH: an ACK timer wait dropped after its deadline had passed.
++struct LateTimer(std::time::Instant);
++impl Drop for LateTimer {
++    fn drop(&mut self) {
++        let late = self.0.elapsed().as_nanos() as u64;
++        dot_logger::profiling::trace::ev(if late > 0 { b'E' } else { b'e' }, late);
++    }
++}
+ struct ConnectionIo {
+     stream: TcpStream,
+     state: Arc<ConnectionState>,
+@@ -201,6 +209,7 @@ impl AsyncRead for ConnectionIo {
+         }
+         let before = buf.filled().len();
+         let result = Pin::new(&mut self.stream).poll_read(cx, buf);
++        dot_logger::profiling::trace::ev(if result.is_pending() { b'I' } else { b'i' }, (buf.filled().len() - before) as u64);
+         self.burst = if result.is_ready() { self.burst + 1 } else { 0 };
+         if matches!(&result, Poll::Ready(Err(_)))
+             || (matches!(&result, Poll::Ready(Ok(()))) && buf.filled().len() == before)
+@@ -220,6 +229,7 @@ impl AsyncWrite for ConnectionIo {
+             return Poll::Ready(Err(e));
+         }
+         let result = Pin::new(&mut self.stream).poll_write(cx, buf);
++        dot_logger::profiling::trace::ev(if result.is_pending() { b'Z' } else { b'o' }, if let Poll::Ready(Ok(n)) = &result { *n as u64 } else { 0 });
+         if matches!(&result, Poll::Ready(Err(_))) {
+             self.state.close();
+         }
+@@ -381,6 +391,7 @@ impl RemoteClient {
+                 stream
+                     .set_nodelay(true)
+                     .map_err(|_| ClientError::Remote(RemoteError::Transport))?;
++                dot_logger::profiling::trace::watch(std::os::windows::io::AsRawSocket::as_raw_socket(&stream), *b"Nbcy");
+                 let io = Arc::new(Mutex::new(Some(ConnectionIo::new(stream, state_io))));
+                 let connector = tower::service_fn(move |_uri: Uri| {
+                     let next = io.lock().ok().and_then(|mut io| io.take());
+@@ -1114,7 +1125,9 @@ impl RemoteSubscription {
+         };
+         #[cfg(feature = "profiling")]
+         let task = async move {
++            dot_logger::profiling::trace::ev(b'T', 0);
+             let result = task.await;
++            dot_logger::profiling::trace::ev(b'D', 0);
+             task_done.store(dot_logger::profiling::now_ns(), Ordering::Release);
+             result
+         };
+@@ -1122,6 +1135,7 @@ impl RemoteSubscription {
+         // before this thread resumes, and its end must never precede it.
+         #[cfg(feature = "profiling")]
+         let sent_ns = dot_logger::profiling::now_ns();
++        dot_logger::profiling::trace::ev(b'Q', records);
+         let rpc = tokio::spawn(task);
+         #[cfg(feature = "profiling")]
+         ack_profile::sent(rpc.id(), self.prof.queued_ns, sent_ns, &done_ns);
+@@ -1368,7 +1382,11 @@ impl RemoteSubscription {
+             };
+             let due = async {
+                 match deadline {
+-                    Some(at) => tokio::time::sleep_until(at).await,
++                    Some(at) => {
++                        let _poll = LateTimer(at.into_std());
++                        tokio::time::sleep_until(at).await;
++                        dot_logger::profiling::trace::ev(b'L', at.elapsed().as_nanos() as u64);
++                    }
+                     None => std::future::pending().await,
+                 }
+             };
+@@ -1390,6 +1408,7 @@ impl RemoteSubscription {
+                 self.settle(result)?;
+                 continue;
+             }
++            if message.is_none() { dot_logger::profiling::trace::ev(b'V', 0); }
+             let Some(message) = message else {
+                 self.send_acks().await?;
+                 continue;
+@@ -1437,6 +1456,7 @@ impl RemoteSubscription {
+                         #[cfg(feature = "profiling")]
+                         {
+                             self.prof.frame_ns = dot_logger::profiling::now_ns();
++                            dot_logger::profiling::trace::ev(b'F', 0);
+                         }
+                         return Ok(Some(RemoteEvent::Record(record)));
+                     }
+diff --git a/crates/dot-logger/src/adapters/remote/hub.rs b/crates/dot-logger/src/adapters/remote/hub.rs
+index 956f4fc..201a1af 100644
+--- a/crates/dot-logger/src/adapters/remote/hub.rs
++++ b/crates/dot-logger/src/adapters/remote/hub.rs
+@@ -502,6 +502,7 @@ impl Subscription {
+                 #[cfg(feature = "profiling")]
+                 {
+                     t.sent_ns = profiling::now_ns();
++                    crate::profiling::trace::ev(b'S', t.chunk.transfer);
+                     profiling::record(
+                         Section::ServerSendWait,
+                         t.sent_ns.saturating_sub(t.queued_ns),
+@@ -554,6 +555,7 @@ impl Subscription {
+                 subscription: self.id,
+             }));
+         }
++        crate::profiling::trace::ev(b'P', s.records.len() as u64);
+         s.waker = Some(waker.clone());
+         if s.marker.is_some() {
+             *due = s.last_event.checked_add(self.age / 2);
+@@ -903,6 +905,7 @@ impl RemoteHub {
+         let overflow = s.gap.is_some()
+             || s.records.len() >= sub.records
+             || payload.len() > sub.bytes.saturating_sub(s.used);
++        crate::profiling::trace::ev(if overflow { b'G' } else { b'O' }, s.records.len() as u64);
+         if overflow {
+             match sub.filter.overflow {
+                 OverflowPolicy::Gap => {
+@@ -1314,6 +1317,7 @@ impl RemoteHub {
+         if acks.len() > sub.records || acks.iter().any(|a| a.subscription != sub.id) {
+             return Err(RemoteError::InvalidInput);
+         }
++        crate::profiling::trace::ev(b'A', acks.len() as u64);
+         for ack in acks {
+             sub.ack(ack, peer)?;
+         }
+diff --git a/crates/dot-logger/src/adapters/remote/server.rs b/crates/dot-logger/src/adapters/remote/server.rs
+index 5def38b..28ea2c1 100644
+--- a/crates/dot-logger/src/adapters/remote/server.rs
++++ b/crates/dot-logger/src/adapters/remote/server.rs
+@@ -219,6 +219,8 @@ pub(crate) fn serving_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+     tokio::runtime::Builder::new_current_thread()
+         .enable_all()
+         .event_interval(1)
++        .on_thread_park(|| crate::profiling::trace::ev(b'k', 0))
++        .on_thread_unpark(|| crate::profiling::trace::ev(b'u', 0))
+         .build()
+ }
+ struct LimitedIo {
+@@ -237,7 +239,10 @@ impl AsyncRead for LimitedIo {
+         cx: &mut Context<'_>,
+         buf: &mut ReadBuf<'_>,
+     ) -> Poll<std::io::Result<()>> {
+-        Pin::new(&mut self.stream).poll_read(cx, buf)
++        let n = buf.filled().len();
++        let r = Pin::new(&mut self.stream).poll_read(cx, buf);
++        crate::profiling::trace::ev(if r.is_pending() { b'x' } else { b'r' }, (buf.filled().len() - n) as u64);
++        r
+     }
+ }
+ impl AsyncWrite for LimitedIo {
+@@ -253,7 +258,9 @@ impl AsyncWrite for LimitedIo {
+         cx: &mut Context<'_>,
+         bufs: &[std::io::IoSlice<'_>],
+     ) -> Poll<std::io::Result<usize>> {
+-        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
++        let r = Pin::new(&mut self.stream).poll_write_vectored(cx, bufs);
++        crate::profiling::trace::ev(if r.is_pending() { b'X' } else { b'w' }, if let Poll::Ready(Ok(n)) = &r { *n as u64 } else { 0 });
++        r
+     }
+     fn is_write_vectored(&self) -> bool {
+         self.stream.is_write_vectored()
+@@ -297,6 +304,7 @@ impl Stream for Incoming {
+                         if let Err(error) = stream.set_nodelay(true) {
+                             return Poll::Ready(Some(Err(error)));
+                         }
++                        crate::profiling::trace::watch(std::os::windows::io::AsRawSocket::as_raw_socket(&stream), *b"MBCY");
+                         return Poll::Ready(Some(Ok(LimitedIo {
+                             stream,
+                             _permit: permit,
+diff --git a/crates/dot-logger/src/logger/host.rs b/crates/dot-logger/src/logger/host.rs
+index 8b1bc87..6aa5046 100644
+--- a/crates/dot-logger/src/logger/host.rs
++++ b/crates/dot-logger/src/logger/host.rs
+@@ -795,8 +795,12 @@ fn run(
+                         }
+                     }
+                 }
++                #[cfg(feature = "profiling")]
++                crate::profiling::trace::ev(b'H', turn.records as u64);
+                 if turn.records == 0 && turn.events == 0 {
+                     std::thread::sleep(config.tuning.idle_wait);
++                    #[cfg(feature = "profiling")]
++                    crate::profiling::trace::ev(b'j', 0);
+                 }
+             };
+             let (core_report, reply, mut incomplete_sent, deadline) = closed;
+diff --git a/crates/dot-logger/src/logger/remote.rs b/crates/dot-logger/src/logger/remote.rs
+index c4b34cc..47fa960 100644
+--- a/crates/dot-logger/src/logger/remote.rs
++++ b/crates/dot-logger/src/logger/remote.rs
+@@ -833,7 +833,9 @@ mod imp {
+                     let idle = NETWORK_IDLE;
+                     #[cfg(test)]
+                     parked.store(true, Ordering::SeqCst);
++                    crate::profiling::trace::ev(b'n', 0);
+                     std::thread::park_timeout(idle);
++                    crate::profiling::trace::ev(b'm', 0);
+                     #[cfg(test)]
+                     parked.store(false, Ordering::SeqCst);
+                 }
+diff --git a/crates/dot-logger/src/profiling.rs b/crates/dot-logger/src/profiling.rs
+index e3ed5b8..4730171 100644
+--- a/crates/dot-logger/src/profiling.rs
++++ b/crates/dot-logger/src/profiling.rs
+@@ -405,6 +405,106 @@ pub(crate) fn warm() {
+     let _ = now_ns();
+ }
+ 
++
++/// SCRATCH trace (TASK-060 Windows), on when `DL_TRACE_OUT` is set.
++#[doc(hidden)]
++#[cfg(feature = "profiling")]
++#[allow(missing_docs, unsafe_code, clippy::all)]
++pub mod trace {
++    use std::sync::{OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed}};
++    #[link(name = "kernel32")]
++    unsafe extern "system" { fn GetCurrentProcessorNumber() -> u32; }
++    #[link(name = "winmm")]
++    unsafe extern "system" { fn timeBeginPeriod(ms: u32) -> u32; }
++    #[link(name = "ntdll")]
++    unsafe extern "system" { fn NtQueryTimerResolution(max: *mut u32, min: *mut u32, now: *mut u32) -> i32; }
++    struct T { at: AtomicUsize, b: Box<[(AtomicU64, AtomicU64)]>, base: (std::time::Instant, u64) }
++    static T0: OnceLock<Option<T>> = OnceLock::new();
++    /// Call once before the load starts: sets the timer period and touches the buffer.
++    pub fn init() {
++        static ONCE: std::sync::Once = std::sync::Once::new();
++        ONCE.call_once(|| {
++            if let Some(ms) = std::env::var("DL_TIMER_MS").ok().and_then(|v| v.parse().ok()) {
++                // SAFETY: plain Win32 call, no pointers.
++                unsafe { timeBeginPeriod(ms) };
++            }
++            ev(b'R', resolution());
++        });
++    }
++
++    #[repr(C)]
++    #[derive(Default)]
++    struct TcpInfo { state: u32, mss: u32, ms: u64, ts: u8, rtt: u32, min_rtt: u32, in_flight: u32, cwnd: u32, snd_wnd: u32, rcv_wnd: u32, rcv_buf: u32, bytes_out: u64, bytes_in: u64, reordered: u32, retrans: u32, fast: u32, dup_acks: u32, timeouts: u32, syn: u8 }
++    #[repr(C)]
++    struct PollFd { fd: usize, events: i16, revents: i16 }
++    #[link(name = "ws2_32")]
++    unsafe extern "system" {
++        fn WSAPoll(fds: *mut PollFd, n: u32, timeout: i32) -> i32;
++        fn ioctlsocket(s: usize, cmd: i32, arg: *mut u32) -> i32;
++        fn WSAIoctl(s: usize, code: u32, i: *const u32, il: u32, o: *mut TcpInfo, ol: u32, ret: *mut u32, ov: *mut u8, cb: *mut u8) -> i32;
++    }
++    /// Samples socket `s` about every 0.3 ms: `kinds` = [readable bytes | writable << 40, bytes in flight, bytes in, retransmitted | timeouts << 32].
++    pub fn watch(s: u64, kinds: [u8; 4]) {
++        if std::env::var_os("DL_WATCH").is_none() { return; }
++        let s = s as usize;
++        std::thread::spawn(move || {
++            let end = std::time::Instant::now() + std::time::Duration::from_secs(12);
++            while std::time::Instant::now() < end {
++                let (mut avail, mut info, mut ret, version) = (0u32, TcpInfo::default(), 0u32, 0u32);
++                let mut p = PollFd { fd: s, events: 0x0010, revents: 0 };
++                // SAFETY: valid pointers to locals for the whole call; scratch code, the socket outlives the load.
++                let ok = unsafe {
++                    WSAPoll(&mut p, 1, 0);
++                    ioctlsocket(s, 0x4004_667f, &mut avail) == 0
++                        && WSAIoctl(s, 0xD800_0027, &version, 4, &mut info, size_of::<TcpInfo>() as u32, &mut ret, std::ptr::null_mut(), std::ptr::null_mut()) == 0
++                };
++                if !ok { return; }
++                ev(kinds[0], u64::from(avail) | (u64::from(p.revents & 0x0010 != 0) << 40));
++                ev(kinds[1], u64::from(info.in_flight));
++                ev(kinds[2], info.bytes_in);
++                ev(kinds[3], u64::from(info.retrans) | (u64::from(info.timeouts) << 32));
++                std::thread::sleep(std::time::Duration::from_micros(200));
++            }
++        });
++    }
++    fn resolution() -> u64 {
++        let (mut a, mut b, mut c) = (0, 0, 0);
++        // SAFETY: three valid out pointers.
++        unsafe { NtQueryTimerResolution(&mut a, &mut b, &mut c) };
++        u64::from(c)
++    }
++    fn t() -> Option<&'static T> {
++        T0.get_or_init(|| {
++            let out = std::env::var("DL_TRACE_OUT").ok()?;
++            let secs: f64 = std::env::var("DL_TRACE_S").ok()?.parse().ok()?;
++            std::thread::spawn(move || {
++                std::thread::sleep(std::time::Duration::from_secs_f64(secs));
++                ev(b'R', resolution());
++                let Some(t) = t() else { return };
++                let n = t.at.swap(usize::MAX / 2, Relaxed).min(t.b.len());
++                std::thread::sleep(std::time::Duration::from_millis(20));
++                let mut v = Vec::with_capacity(n * 16);
++                for e in &t.b[..n] { v.extend(e.0.load(Relaxed).to_le_bytes()); v.extend(e.1.load(Relaxed).to_le_bytes()); }
++                let _ = std::fs::write(format!("{out}-{}.bin", std::process::id()), v);
++            });
++            let b: Box<[_]> = (0..16_000_000).map(|_| (AtomicU64::new(1), AtomicU64::new(1))).collect();
++            let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
++            Some(T { at: AtomicUsize::new(0), b, base: (std::time::Instant::now(), unix) })
++        }).as_ref()
++    }
++    #[inline]
++    pub fn ev(kind: u8, v: u64) {
++        let Some(t) = t() else { return };
++        let i = t.at.fetch_add(1, Relaxed);
++        if let Some(e) = t.b.get(i) {
++            e.0.store(t.base.1 + t.base.0.elapsed().as_nanos() as u64, Relaxed);
++            // SAFETY: no arguments, no preconditions.
++            let cpu = u64::from(unsafe { GetCurrentProcessorNumber() }) & 0xff;
++            e.1.store((u64::from(kind) << 56) | (cpu << 48) | (v & ((1 << 48) - 1)), Relaxed);
++        }
++    }
++}
++
+ #[cfg(all(test, feature = "profiling"))]
+ mod tests {
+     use super::*;
+diff --git a/tests/throughput/src/client.rs b/tests/throughput/src/client.rs
+index 365edd7..b1b8af5 100644
+--- a/tests/throughput/src/client.rs
++++ b/tests/throughput/src/client.rs
+@@ -181,6 +181,7 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
+     let id: usize = arg(args, "--id")?.parse().map_err(|_| "bad --id")?;
+     let want_markers = arg(args, "--markers")? == "1";
+     dot_logger::profiling::reset();
++    dot_logger::profiling::trace::init();
+     let receiver = ReceiverConfig {
+         records: window,
+         record_bytes,
+@@ -210,7 +211,9 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
+         .parse()
+         .map_err(|_| "bad --threads")?;
+     let rt = if threads <= 1 {
+-        tokio::runtime::Builder::new_current_thread()
++        let mut builder = tokio::runtime::Builder::new_current_thread();
++        builder.on_thread_park(|| dot_logger::profiling::trace::ev(b'K', 0)).on_thread_unpark(|| dot_logger::profiling::trace::ev(b'U', 0));
++        builder
+     } else {
+         let mut builder = tokio::runtime::Builder::new_multi_thread();
+         builder.worker_threads(threads);
+diff --git a/tests/throughput/src/run.rs b/tests/throughput/src/run.rs
+index 04d1c9b..e289a91 100644
+--- a/tests/throughput/src/run.rs
++++ b/tests/throughput/src/run.rs
+@@ -137,6 +137,7 @@ fn receive_window(
+ 
+ fn measure(cfg: &Config) -> Result<Value, String> {
+     let schedule = Schedule::new(cfg);
++    dot_logger::profiling::trace::init();
+     let window = Duration::from_secs(cfg.seconds);
+     let planned_write = (schedule.bytes_per_s() * cfg.seconds as f64) as u64;
+     let ring_bytes = cfg.ring_mib << 20;
+@@ -274,6 +275,7 @@ fn measure(cfg: &Config) -> Result<Value, String> {
+     let cpu_before = observe::thread_cpu();
+     let start_unix_ns = unix_ns() + START_DELAY.as_nanos() as u64;
+     let start = Instant::now() + START_DELAY;
++    dot_logger::profiling::trace::ev(b'0', 0);
+     let done = AtomicUsize::new(0);
+     let mut nets: Vec<NetSample> = Vec::new();
+     let mut tels: Vec<TelSample> = Vec::new();

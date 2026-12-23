@@ -1,0 +1,14 @@
+CLI t=5.1157s F(6)->i(6) dt_wall=1.924ms win_wall=2.005ms win_cpu=0.081ms off_cpu=1.924ms vol=78200 nonvol=1107 mig=296
+PEERS@5.115s(win=16ms) cpu=6 same_cpu=[] sib_cpu=[] other=[thr-writer-rec(p=1107138,c=5,dt=20ms,rt=0)] irq=[RES:+62,LOC:+20]
+CLI t=7.2917s F(14)->i(14) dt_wall=1.019ms win_wall=2.010ms win_cpu=0.559ms off_cpu=1.451ms vol=112231 nonvol=1700 mig=599
+CLI t=7.3087s F(14)->i(14) dt_wall=0.766ms win_wall=1.479ms win_cpu=0.437ms off_cpu=1.041ms vol=112463 nonvol=1706 mig=602
+PEERS@7.291s(win=19ms) cpu=14 same_cpu=[] sib_cpu=[] other=[thr-writer-rec(p=1107138,c=5,dt=20ms,rt=0); dot-logger-remo(p=1107138,c=7,dt=10ms,rt=0)] irq=[RES:+50,LOC:+35]
+PEERS@7.308s(win=15ms) cpu=14 same_cpu=[ksoftirqd/14(p=149,dt=0ms,st=R,rt=0,pol=0)] sib_cpu=[] other=[thr-writer-rec(p=1107138,c=5,dt=10ms,rt=0); dot-logger-remo(p=1107138,c=7,dt=10ms,rt=0)] irq=[LOC:+30,RES:+13]
+CLI t=7.7985s F(14)->i(14) dt_wall=0.730ms win_wall=0.777ms win_cpu=0.056ms off_cpu=0.721ms vol=119469 nonvol=1841 mig=705
+PEERS@7.798s(win=36ms) cpu=14 same_cpu=[MainThread(p=3177,dt=10ms,st=S,rt=0,pol=0)] sib_cpu=[] other=[thr-writer-rec(p=1107138,c=4,dt=30ms,rt=0); dot-logger-remo(p=1107138,c=7,dt=20ms,rt=0); ksoftirqd/9(p=104,c=9,dt=10ms,rt=0)] irq=[RES:+43,LOC:+37,CAL:+3,TLB:+3]
+CLI t=9.1146s o(14)->i(14) dt_wall=0.853ms win_wall=0.860ms win_cpu=0.016ms off_cpu=0.845ms vol=139894 nonvol=2138 mig=787
+PEERS@9.114s(win=16ms) cpu=14 same_cpu=[] sib_cpu=[] other=[thr-writer-rec(p=1107138,c=13,dt=20ms,rt=0); dot-logger-remo(p=1107138,c=7,dt=10ms,rt=0)] irq=[RES:+24,LOC:+16]
+CLI t=13.2711s F(9)->i(9) dt_wall=0.791ms win_wall=1.016ms win_cpu=0.211ms off_cpu=0.805ms vol=205613 nonvol=3082 mig=1025
+PEERS@13.271s(win=56ms) cpu=9 same_cpu=[] sib_cpu=[dot-logger-host(p=1107138,dt=10ms,st=S,rt=0,pol=0)] other=[thr-writer-rec(p=1107138,c=5,dt=60ms,rt=0); dot-logger-remo(p=1107138,c=7,dt=40ms,rt=0); dot-logger-remo(p=1107138,c=8,dt=20ms,rt=0); dot-logger-netw(p=1107138,c=4,dt=10ms,rt=0)] irq=[RES:+70,LOC:+34,IWI:+1]
+CLI t=15.3814s I(10)->i(10) dt_wall=79.775ms win_wall=80.125ms win_cpu=0.361ms off_cpu=79.764ms vol=238750 nonvol=3555 mig=1176
+PEERS@15.381s(win=166ms) cpu=10 same_cpu=[] sib_cpu=[] other=[diag2(p=1107138,c=11,dt=70ms,rt=0); dot-logger-remo(p=1107138,c=14,dt=20ms,rt=0); ktimers/7(p=85,c=7,dt=10ms,rt=1)] irq=[RES:+177,91:+174,LOC:+113,CAL:+1,TLB:+1]

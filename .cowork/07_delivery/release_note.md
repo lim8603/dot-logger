@@ -67,7 +67,7 @@
 | R18 | 공유 설정 타입·옵션 파일(TOML, feature), `explain()` 출처 | 같은 바이너리를 파일로 구성 | TASK-051 / EV-154~158 |
 | R19 | 실행 중 전송 스위치(`set_output_enabled`·`output_state`·`switch_status`), 원격 표시·heartbeat·End frame, client `EpochMarkers`·`RemoteEvent::Epoch`·`End` | 켜고 끈 경계를 구독자가 생산자별로 안다 | TASK-052 / EV-159~165 / FR-023 |
 | R20 | feature `profiling`(네트워크 경로 비용 계측, SemVer 대상 아님) | 측정 재현 | TASK-050 K14 / EV-148 |
-| R21 | 기본 수신 창 128칸(구독 바이트 최대 8 MiB)·`NetworkOutput::window`·옵션 키 `window` | 작은 기록 처리량 약 2배, 구독당 예약 증가(64 KiB 기록 최대 약 40 MiB) | TASK-058 / EV-174 |
+| R21 | 기본 수신 창 256칸(구독 바이트 최대 16 MiB)·`NetworkOutput::window`·옵션 키 `window` | 작은 기록 처리량 증가(64 → 128칸에서 약 2배 측정, 256칸 표는 재측정 전), 예약 증가(64 KiB 기록 네트워크 출력 최대 약 81 MiB) | TASK-058·060 / EV-174·182 |
 | R22 | `FacadeReport::tap`·`Health::tap`(`TapReport`: gap·cut·unacked) | `remote()` tap 손실을 세고 드러낸다 | TASK-057 / EV-171 |
 
 #### 개선 사항 (Improvements)
@@ -91,7 +91,7 @@
 - core routing: `Route.observe`·`RoutingConfig.observer` 필드, `config::Resource::External`. (`QueryBudget`의 `Clone`·`Debug`와 0.2 새 타입 `ObserverCounts`의 `#[non_exhaustive]`는 깨지지 않는 추가라 Breaking이 아니다 — REV-098 RV-393)
 - facade: `is_success()` 의미 강화(파일 게시 기한), `budget()` 병합, 시작 오류 순서(이름 먼저), `Missing::Output`·`StartError::Conflict`·`Undeclared`, `Health` 새 필드(`durability`·`network`·`tap`)·`Degradation::OutputLosing`·`PlanWarning::Unused`, 보고·오류 타입 15개 `#[non_exhaustive]`. 목록은 `CHANGELOG.md` 세 Changed 절.
 - 원격 예약 증가: `RemoteLimits::reservation()` 구독당 송신 몫 `2 × message_bytes` → `5 × message_bytes + 20`. 0.1부터 있던 `remote()` tap·고급 경로 `RemoteHub`에도 적용되어 기본 한도(구독 4 × 32 KiB)에서 +393,296 B — 0.1.1 예약에 딱 맞춘 예산은 `StartError::Budget`이 될 수 있다(REV-095 RV-378, REV-098 RV-394).
-- 기본 수신 창 128칸(TASK-058): `remote()`·`network_output`의 파생 한도(명시 `RemoteLimits` 없음)가 구독 128칸·최대 8 MiB(0.1.1은 slot 합·최대 4 MiB)로 커져 `plan().required_bytes`가 는다 — 64 KiB 기록·slot 1개에서 네트워크 출력 약 +40 MiB·`remote()` 약 +32 MiB, 4 KiB 기록 약 +3 MiB. 딱 맞춘 예산은 `StartError::Budget` — `NetworkOutput::window` 또는 명시 `RemoteLimits`로 줄인다.
+- 기본 수신 창 256칸(TASK-058·060): `remote()`·`network_output`의 파생 한도(명시 `RemoteLimits` 없음)가 구독 256칸·최대 16 MiB(0.1.1은 slot 합·최대 4 MiB)로 커져 `plan().required_bytes`가 는다 — 64 KiB 기록·slot 1개에서 네트워크 출력 약 +81 MiB·`remote()` 약 +65 MiB, 4 KiB 기록 slot 64개에서 약 +5 MiB·+4 MiB. 딱 맞춘 예산은 `StartError::Budget` — `NetworkOutput::window` 또는 명시 `RemoteLimits`로 줄인다.
 
 #### 알려진 이슈 (Known Issues)
 
@@ -105,7 +105,7 @@
 
 #### 업그레이드 / 배포 메모
 
-- `tag = "v0.1.1"` → `tag = "v0.2.0"`(`version = "0.2"`를 함께 써도 맞는다). 0.1 코드는 Breaking Changes에 따라 고쳐야 할 수 있다(와일드카드 팔, 구조체 리터럴, `is_success()`·`budget()` 의미, `remote()` 예약 +393,296 B, 기본 창 128칸 예약 증가).
+- `tag = "v0.1.1"` → `tag = "v0.2.0"`(`version = "0.2"`를 함께 써도 맞는다). 0.1 코드는 Breaking Changes에 따라 고쳐야 할 수 있다(와일드카드 팔, 구조체 리터럴, `is_success()`·`budget()` 의미, `remote()` 예약 +393,296 B, 기본 창 256칸 예약 증가).
 - 자체 `Cargo.lock`이 있으면 `cargo update -p serde_json`(S2).
 - v0.1.1 client·서버와 섞어 써도 된다(표시 없이 동작, Required만 거절).
 

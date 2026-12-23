@@ -3036,3 +3036,10 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사(2026-12-23 19:21~19:42 KST, `6fb3eb8a`, Linux):** 1.96.0·1.85.0 각각 fmt, 기능 조합 행렬(각 누적 16,101 Pass·0 실패), 외부 소비자, client·CLI·viewer all-features 194 Pass·0 실패, client 기본 feature 없음, network-heap, 워크스페이스 all-features Clippy, rustdoc 2종 모두 exit 0. 표면·프로토콜·soak 스크립트 검사 4종 exit 0. 리뷰: [REV-115](reviews/REV-115_TASK060_S2B_REVIEW.md) Resolved.
 - **효과·한계:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S2b」. 회차마다 흔들림이 커서 한 회 비교로 판정하지 않는다.
 - **미확인:** Windows·macOS·Miri(CI 전), file-net, 창 256건에서 서버 스레드가 늦게 깨어나는 이유, `performance` governor에서의 첫 1초, `ledger` 락 대기의 유실 기여.
+
+### EV-182 — TASK-060 S2c: 기본 수신 창 256칸(구독 바이트 최대 16 MiB)
+
+- **대상:** 브랜치 `feature/task-060-s2c-window-256`(S2b 위), `default_limits`의 두 상수와 하네스 기본.
+- **실패 먼저:** `default_limits_admit_256_records_up_to_16_mib`(128칸·131,072 B), `the_default_window_charges_256_records_up_to_16_mib`(69,782,570 B ≠ 111,725,610 B), `the_default_window_accepts_256_records_of_64_kib`(구독 `InvalidInput`) — 고치기 전 셋 다 실패.
+- **효과(설정 없이 기본값, 네트워크 전용):** 4 KiB 73,500건/s 20 s 2회 모두 정상 구간 유실 0, 시작 직후 271·247건. 64 KiB 10,000건/s·h6 k=7.75·64 B 80,000건/s 15 s 각 1회는 이전 바이너리와 같이 유실·거절 0. 원자료 `perf_runs/task060-s2b-2026-12-23/default-window-256.jsonl`.
+- **한계:** 창을 256건으로 지정한 앞선 20 s 3회에서는 152·0·107건이 났다([EV-181](#ev-181)). 0을 보장하지 않는다. 60 s 한계·file-net·README 표는 S3에서 다시 잰다.

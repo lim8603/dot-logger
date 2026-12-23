@@ -21,6 +21,7 @@
 
 ## 현재 결정과 제약
 
+- **2026-12-23 Human 「256건으로 늘리기」(세션 관리자 전달) — 기본 수신 창:** 128 → 256칸, 구독 바이트 상한 8 → 16 MiB(상한은 TASK-058 규칙을 따른 AI 결정). 64 KiB 기록 구성의 네트워크 출력 예약 약 +40 MiB. 근거·비용 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S2c」. 2026-12-19의 128칸 결정을 대신한다.
 - **2026-12-22 Human 「권고대로 500 µs로 줄여」 — `Budget::idle_wait` 기본값:** 1 ms → 500 µs. 64 KiB file-net 4,000건/s의 남은 RT 거절(20 s에 48~65건) → 0, 유휴 CPU 코어의 2.0% → 3.4%. 근거 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S1 구현」.
 - **2026-12-21 Human 「브랜치 정책도 gitflow 따라가자」 — git-flow:** `main`은 릴리즈만(merge 커밋마다 태그), `develop` 통합, `feature/task-NNN…` → develop, `release/X.Y.Z`·`hotfix/X.Y.Z` → main + develop, 머지는 `--no-ff`, 1인이라 PR 없이 독립 리뷰가 대신. CI push 트리거 `main`·`develop`, release·hotfix는 main 머지 전 dispatch. `develop`은 main `4da4a23b`에서 생성·push(2026-12-21). 옛 `task-*` 브랜치는 그대로. 규칙 [coding_convention](../04_implementation/coding_convention.md) 「Git Workflow」.
 - **2026-12-21 Human 「응 지우고, 하나로 정리하자」 — 버전 이름:** `v0.2.0-alpha.1` 태그·pre-release 삭제, `v0.2.0` 하나로(TASK-059). 사전 릴리즈 꼬리표는 쓰지 않고 버전 이름은 Human이 정한다([릴리즈 노트](../07_delivery/release_note.md#버전호환-정책)).
@@ -82,7 +83,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | TASK-055 | v0.2.0-alpha.1 릴리즈(MS-010 1b) | AI | Done | 2026-12-19 | 완료: S1~S4 Done(EV-166·168, REV-098 Closed), 태그 `v0.2.0-alpha.1`·GitHub pre-release |
 | TASK-056 | 시험의 실제 시간 가정 정리(정리 후보 ①) | AI | Done | 2026-12-19 | S0~S3 Done(REV-099~101, EV-167·169·170). 남은 것은 Task 문서 각 단계 「남은 것」 |
 | TASK-058 | 기본 수신 창 128칸·`NetworkOutput::window` | AI | Done | 2026-12-20 | 완료: S1·S1b·S2(REV-105~107 Closed, 브랜치 CI `50564859169` 19/19, [EV-174](../05_verification/verification_evidence.md#ev-174)). main 반영(`2e44940`, Human 「반영」 세션 관리자 전달)·main CI `50573046380` 19/19 |
-| TASK-060 | 네트워크 출력 처리량 개선(로거 RT 거절·client ACK 순환) | AI | In Progress | 2026-12-23 | **S2b**(client 읽기 양보, 브랜치 `feature/task-060-s2b-client-read-yield`, EV-181) 구현 → 독립 리뷰. 목표 속도의 수신 창 크기는 Human 결정 대기. S0·S1·S1b Done(REV-110~112, CI `51044242946` 19/19, develop `a84338ee`). S2 구현·REV-114 Pass → 브랜치 CI → 머지. 목표 속도에 남은 Gap 조사 → S3 |
+| TASK-060 | 네트워크 출력 처리량 개선(로거 RT 거절·client ACK 순환) | AI | In Progress | 2026-12-23 | **S2b**(client 읽기 양보, 브랜치 `feature/task-060-s2b-client-read-yield`, EV-181) 구현 → 독립 리뷰. **S2c**(기본 수신 창 256칸, 브랜치 `feature/task-060-s2c-window-256`, EV-182) 구현 → REV-116. S0·S1·S1b Done(REV-110~112, CI `51044242946` 19/19, develop `a84338ee`). S2 구현·REV-114 Pass → 브랜치 CI → 머지. 목표 속도에 남은 Gap 조사 → S3 |
 | TASK-059 | v0.2.0 릴리즈 | AI | In Progress | 2026-12-21 | S1·S2 Done, 태그는 TASK-060 뒤 |
 | TASK-053·054 | MS-013 단계 5·6(처리량 공개 → DB 게이트) | AI | Planned | 2026-12-03 | 스텝·일정은 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록) |
 | TASK-043 | RT용 미룬 서식 로그 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |

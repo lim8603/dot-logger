@@ -313,8 +313,9 @@ The highest lossless rate per record size, measured 2026-12-23 with the
 default limits (receive window 128 records, subscription up to 8 MiB, copy
 ring following it). Lossless means no real-time refusal, no Gap, nothing
 missing or duplicated, and a queue that does not grow over the 60 s window
-(slope within 3σ of 0). Every rate in the table held for one 60 s run started
-on an idle CPU. The step next to the limit is noise: one pause can turn it.
+(slope within 3σ of 0). Every rate in the table, except 64 KiB with a file
+output, held for one 60 s run started on an idle CPU, and is rounded down.
+The step next to the limit is noise: one pause can turn it.
 
 | Record | Network only | File and network |
 |---|---|---|
@@ -325,32 +326,34 @@ on an idle CPU. The step next to the limit is noise: one pause can turn it.
 | 1 MiB | 750 rec/s (786 MB/s)⁴ | — |
 | mixed: 256 B + 64 KiB frames (h6) | 43,837 rec/s (16.9 MB/s)⁵ | — |
 
-1. Lossless in both of two searches. One of them was also lossless at
-   48,820 rec/s (200 MB/s); the other lost 8 records of 2.5 million at 41,497.
+1. Lossless in both of two searches. One was also lossless at 48,820 rec/s
+   (200 MB/s) and lost 78 records of 3.1 million at 51,261; the other lost 8
+   of 2.5 million at 41,497.
 2. The first loss is 10 real-time refusals (`CaptureError::Capacity`) at
    15,250 rec/s.
 3. No rate passed the 60 s check: 1,375 rec/s had 0.4 % real-time refusals.
    They start when the file output reaches its retention limit (2 GiB here)
-   and come back with every 256 MiB file after that, when the oldest file is
-   deleted. Up to 1,525 rec/s ran 20 s without loss, before the limit was
-   reached. 953 rec/s was lossless for 60 s on 2026-12-20.
+   and come back at every change to a new file (256 MiB each). At these
+   moments the logger also deletes its oldest file; which step takes the time
+   has not been measured. Up to 1,525 rec/s ran 20 s without loss, before the
+   limit was reached. 953 rec/s was lossless for 60 s on 2026-12-20.
 4. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
 5. k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second.
 
-Up to 4 KiB, and in the mix, the first loss is a Gap, and CPU is not the
-limit (the busiest thread of the logger, its server's, used at most 0.43
-cores). At these rates 128 records last 1.3 to 3.3 ms, and a longer pause of
-either side fills the window. A larger window rides out more: at 73,500 rec/s
-of 4 KiB (301 MB/s), three 60 s runs each lost 0.09 to 0.16 % with 128 records,
-spread over the run, and 0.005 to 0.014 % with 256, at least 40 % of it in the first
-second.
+Up to 4 KiB, and in the mix, the first loss is a Gap, and CPU is not the limit
+(the busiest thread of the logger, its server's, used at most 0.38 cores at
+the rates in the table). There 128 records last 1.3 to 3.6 ms, and a longer
+pause of either side fills the window. A larger window rides out more: at
+73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost 0.09 to 0.16 %
+with 128 records, spread over the run, and 0.005 to 0.014 % with 256, at least
+40 % of it in the first second.
 
 The network output does not slow the file side: at 200,400 rec/s (77 MB/s,
 0.8 of the file-only rate of 250,500 rec/s) with the network output on, no
 record was refused and every one reached the file, while the network output,
 far over its own limit, lost 51 % and counted it. At 1.5 of an earlier
-file-only limit the file completion rate fell 0.8–1.8 % (three pairs,
-2026-12-20).
+file-only limit the file completion rate fell 1.1–1.8 % in records and
+0.8–1.2 % in bytes (three pairs, 2026-12-20).
 
 Conditions: loopback, no TLS, one subscriber, one writer per record class
 (no CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime,

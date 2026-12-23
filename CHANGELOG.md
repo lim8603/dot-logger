@@ -392,9 +392,10 @@ design review.
 - Network-output throughput of records up to 4 KiB is bounded by the
   subscriber's receive window, which a pause of a few milliseconds fills, not
   by CPU (see "Network output throughput" in the README).
-- With a file output on an SSD, 64 KiB records at about 90 MB/s and more are
-  refused in real time (0.4 %) whenever the retention limit makes the logger
-  delete its oldest file.
+- With a file output on an SSD, some 64 KiB records are refused in real time
+  (0.4 % at 90 MB/s, 0.6 % at 100 MB/s) once the file output has reached its
+  retention limit, at each change to a new file. The logger deletes its oldest
+  file at the same moments; which step takes the time has not been measured.
 - Database outputs cannot be combined with the default `Logger`'s file and
   network outputs; use the advanced path for InfluxDB.
 - No subscription detects a connection that stops silently (no keepalive,

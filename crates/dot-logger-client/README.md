@@ -97,7 +97,8 @@ the first second; on Windows, 10 s runs lost nothing at 5,000 records/s (51 ms)
 and up to 0.2 % at 10,000 (26 ms). Over a wired 1 Gbps network from a Linux
 logger to a Windows subscriber (TLS) the pauses were far rarer: 4 of 6 runs of
 10 s and 3 of 4 of 60 s lost nothing at 10,000 and 20,000 records/s, and the
-other three lost 106, 137 and 957 records.
+other three lost 106, 137 and 957 records (the last while the Windows PC was
+busier than in the other runs).
 
 The default of 128 records is enough for most loads. For more, set both sides:
 

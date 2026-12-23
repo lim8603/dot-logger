@@ -24,12 +24,11 @@ const MEMORY: usize = 512 << 20;
 const SMALL_SLOTS: usize = 16_384;
 const SYNC_EVERY: Duration = Duration::from_millis(100);
 const START_DELAY: Duration = Duration::from_millis(300);
-/// Largest subscription window the default limits allow (before v0.2.0's
-/// final default the runs of TASK-053 had 4 MiB, then 8 MiB).
-const WINDOW_BYTES: usize = 16 << 20;
-/// Most records the subscriber asks by default (runs of TASK-053 had 64, then
-/// 128).
-const RECEIVE_RECORDS: usize = 256;
+/// Largest subscription window the default limits allow (8 MiB since
+/// TASK-058; the S2 run of TASK-053 had 4 MiB).
+const WINDOW_BYTES: usize = 8 << 20;
+/// Most records the subscriber asks by default (128 since TASK-058; S2 had 64).
+const RECEIVE_RECORDS: usize = 128;
 
 /// The writer quota of one class (the builder and `limits` share it).
 fn quota(class: &Class, schedule: &Schedule) -> WriterQuota {
@@ -62,8 +61,8 @@ fn limits(schedule: &Schedule, subscription_bytes: Option<usize>) -> RemoteLimit
         .iter()
         .map(|q| q.small_slots * q.small_slot_bytes + q.raw_slots * q.raw_slot_bytes)
         .sum();
-    // `None`: the derived default (every slot's bytes and at least 256
-    // records of the largest slot, at most 16 MiB).
+    // `None`: the derived default (every slot's bytes and at least 128
+    // records of the largest slot, at most 8 MiB).
     let subscription_bytes = subscription_bytes.unwrap_or(
         slot_bytes
             .max(RECEIVE_RECORDS.saturating_mul(record))
@@ -113,7 +112,7 @@ fn fail(error: &str) -> ExitCode {
 /// of the largest record as the server's subscription byte window holds, at
 /// most [`RECEIVE_RECORDS`]), checked against that window. The window is the one the server
 /// really uses: `--window-mib`, else the derived default (`limits(.., None)`):
-/// the slots' bytes and at least 256 of the largest record, at most 16 MiB
+/// the slots' bytes and at least 128 of the largest record, at most 8 MiB
 /// (never below one record).
 fn receive_window(
     cfg: &Config,
@@ -898,15 +897,15 @@ mod tests {
             assert_eq!(derived, copied, "{profile}");
             let wider = required(
                 &schedule,
-                NetworkOutput::new(server()).limits(limits(&schedule, Some(32 << 20))),
+                NetworkOutput::new(server()).limits(limits(&schedule, Some(16 << 20))),
             );
-            assert!(wider > derived, "{profile}: a 32 MiB window must cost more");
+            assert!(wider > derived, "{profile}: a 16 MiB window must cost more");
         }
     }
 
     /// The receive window is checked against the window the server derives,
-    /// not a fixed size (REV-104 RV-419). Defaults follow the 16 MiB derived
-    /// window and 256 records; the S2 conditions of TASK-053
+    /// not a fixed size (REV-104 RV-419). Defaults follow the 8 MiB derived
+    /// window and 128 records (TASK-058); the S2 conditions of TASK-053
     /// (raw data `ack_window_records`) are reproduced with explicit flags.
     #[test]
     fn receive_window_follows_the_derived_subscription_window() {
@@ -924,15 +923,15 @@ mod tests {
             });
             receive_window(&cfg, &schedule, explicit.as_ref())
         };
-        // Defaults: 256 records (the derived window holds at least 256 of
-        // the largest record up to 16 MiB); 1 MiB records fill 16 MiB with 16.
+        // Defaults: 128 records (the derived window holds at least 128 of
+        // the largest record up to 8 MiB); 1 MiB records fill 8 MiB with 8.
         for (profile, records) in [
-            ("h6", 256),
-            ("size:64", 256),
-            ("size:256", 256),
-            ("size:4096", 256),
-            ("size:65536", 256),
-            ("size:1048576", 16),
+            ("h6", 128),
+            ("size:64", 128),
+            ("size:256", 128),
+            ("size:4096", 128),
+            ("size:65536", 128),
+            ("size:1048576", 8),
         ] {
             assert_eq!(window(&["--profile", profile]), Ok(records), "{profile}");
         }
@@ -962,8 +961,8 @@ mod tests {
             ]),
             Ok(128)
         );
-        // A 16 MiB record gets a 16 MiB derived window: one record fits.
-        assert_eq!(window(&["--profile", "size:16777216"]), Ok(1));
+        // An 8 MiB record gets an 8 MiB derived window: one record fits.
+        assert_eq!(window(&["--profile", "size:8388608"]), Ok(1));
         // `size:64` derives 1 MiB, so 32768 x 64 B (2 MiB) is refused here,
         // not at the server's subscribe.
         let Err(err) = window(&["--profile", "size:64", "--ack-window", "32768"]) else {

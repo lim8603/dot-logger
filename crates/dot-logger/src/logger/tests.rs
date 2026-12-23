@@ -2285,12 +2285,13 @@ fn the_shutdown_drain_takes_acks_until_the_end_and_refuses_them_after() {
     }
 }
 
-/// Every derived subscription admits at least 256 records and
-/// min(256 x the largest slot, 16 MiB), more when the slots hold more, never less than one record, and
+/// TASK-058 derivation (API §18.11, REV-105 RV-426): every derived
+/// subscription admits at least 128 records and min(128 x the largest slot,
+/// 8 MiB), more when the slots hold more, never less than one record, and
 /// saturates instead of panicking before the budget check rejects a quota.
 #[cfg(feature = "remote")]
 #[test]
-fn default_limits_admit_256_records_up_to_16_mib() {
+fn default_limits_admit_128_records_up_to_8_mib() {
     use super::budget::WriterQuota;
     use super::remote::default_limits;
     const MIB: usize = 1024 * 1024;
@@ -2298,31 +2299,31 @@ fn default_limits_admit_256_records_up_to_16_mib() {
         let l = default_limits(quotas);
         (l.record_bytes, l.subscription_records, l.subscription_bytes)
     };
-    // Small slots below both floors rise to 256 records of the largest slot.
+    // Small slots below both floors rise to 128 records of the largest slot.
     assert_eq!(
         window(&[WriterQuota::small(10, 1024)]),
-        (1024, 256, 256 * 1024)
+        (1024, 128, 128 * 1024)
     );
-    // One 64 KiB raw slot: 256 x 64 KiB = 16 MiB.
+    // One 64 KiB raw slot: 128 x 64 KiB = 8 MiB.
     assert_eq!(
         window(&[WriterQuota::small(4, 256).with_raw(1, 64 * 1024)]),
-        (64 * 1024, 256, 16 * MIB)
+        (64 * 1024, 128, 8 * MIB)
     );
-    // 1 MiB records: the byte cap holds 16 of them (256 records requested of
-    // 1 MiB would exceed 16 MiB and be refused).
+    // 1 MiB records: the byte cap holds 8 of them (128 records requested of
+    // 1 MiB would exceed 8 MiB and be refused).
     assert_eq!(
         window(&[WriterQuota::small(4, 256).with_raw(4, MIB)]),
-        (MIB, 256, 16 * MIB)
+        (MIB, 128, 8 * MIB)
     );
     // A record above the cap still fits one.
     assert_eq!(
-        window(&[WriterQuota::small(4, 256).with_raw(2, 24 * MIB)]),
-        (24 * MIB, 256, 24 * MIB)
+        window(&[WriterQuota::small(4, 256).with_raw(2, 12 * MIB)]),
+        (12 * MIB, 128, 12 * MIB)
     );
     // Many slots keep their count; their bytes are capped.
     assert_eq!(
         window(&[WriterQuota::small(16_384, 4096)]),
-        (4096, 16_384, 16 * MIB)
+        (4096, 16_384, 8 * MIB)
     );
     // Slots across writers add up (both floors already exceeded).
     assert_eq!(

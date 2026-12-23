@@ -285,16 +285,16 @@ design review.
   are then not breaking. `Shutdown`, `Logged` and `Level` stay exhaustive.
 
 - The default limits derived for `remote()` and `network_output` (no explicit
-  `RemoteLimits`) admit a subscription window of at least 256 records,
-  whatever the writer slots: `subscription_records` is at least 256 and
-  `subscription_bytes` at least 256 records of the largest slot, capped at
-  16 MiB (up from the slots' sum capped at 4 MiB), so a subscriber can keep 256
+  `RemoteLimits`) admit a subscription window of at least 128 records,
+  whatever the writer slots: `subscription_records` is at least 128 and
+  `subscription_bytes` at least 128 records of the largest slot, capped at
+  8 MiB (up from the slots' sum capped at 4 MiB), so a subscriber can keep 128
   records of 64 KiB in flight. Each of the four subscriptions, and the network
   output's copy ring (which follows the window), reserve the larger window, so
   `plan().required_bytes` grows. With 64 KiB records and few slots the growth
-  is largest: about 81 MiB for a network output and 65 MiB for the `remote()`
-  tap with one 64 KiB slot, about 61 MiB and 49 MiB with 64 of them; with
-  64 slots of 4 KiB about 5 MiB and 4 MiB. A budget that no longer fits fails `start()` with
+  is largest: about 40 MiB for a network output and 32 MiB for the `remote()`
+  tap with one 64 KiB slot, about 20 MiB and 16 MiB with 64 of them; with
+  4 KiB records about 3 MiB. A budget that no longer fits fails `start()` with
   `StartError::Budget`; set a smaller window with `NetworkOutput::window`
   (see Added), or give `remote_with` explicit `RemoteLimits` for the
   `remote()` tap. Small-record throughput is bounded by the subscriber's

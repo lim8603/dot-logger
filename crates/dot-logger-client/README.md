@@ -65,15 +65,51 @@ and the TLS name from `DOT_LOGGER_TLS_DOMAIN`.
 - `ReceiverConfig::records` also sets the window the subscription asks the
   server for: that many records and `records × record_bytes` bytes not yet
   acknowledged. Small-record throughput is bounded by it. A server with
-  default limits admits 256 records when `record_bytes` is at most 64 KiB,
-  and `min(256, 16 MiB / record_bytes)` (at least one) for larger records, e.g.
-  16 of 1 MiB; more when its writer slots hold more. Ask that many; a larger
+  default limits admits 128 records when `record_bytes` is at most 64 KiB,
+  and `min(128, 8 MiB / record_bytes)` (at least one) for larger records, e.g.
+  8 of 1 MiB; more when its writer slots hold more. Ask that many; a larger
   request is refused as `InvalidInput`. The server sets another window with
-  `NetworkOutput::window` (or explicit `RemoteLimits`).
+  `NetworkOutput::window` (or explicit `RemoteLimits`); see
+  [Choosing the receive window](#choosing-the-receive-window).
 - `flush(&cancel)` sends the queue and waits for every acknowledgement RPC.
   `Ok` means the server confirmed every record handed off so far.
 - `acknowledged()` is the number of handed-off records the server has
   confirmed, including after a failure.
+
+### Choosing the receive window
+
+While either side is held up, records keep arriving at the logger. Once
+the window is full of unacknowledged records, the next ones are lost and
+reported as a Gap. So the window has to last longer than the pauses you want
+to ride out:
+
+    records >= records per second x longest pause in seconds
+
+| Where | Pauses seen | Example |
+|---|---|---|
+| Linux, one PC | 1 to 4 ms, when the system moves a thread or gives its core to another program | 73,500 records/s: 256 |
+| Windows, one PC | up to about 20 ms in loopback TCP | 10,000 records/s: 256 |
+
+These come from one PC each, so treat them as a starting point and watch for
+Gaps. In 20 s runs on Linux at 73,500 records/s of 4 KiB, 256 records still
+lost 0 to 152 records after the first second. On Windows the same window lost
+nothing at 5,000 records/s and up to 0.2 % at 10,000.
+
+The default of 128 records is enough for most loads. For more, set both sides:
+
+```rust,ignore
+// Logger: allow 256 records of up to 4 KiB per subscription.
+NetworkOutput::new(server).window(256, 256 * 4096)
+
+// Subscriber: ask for them (at most 1024 records).
+ReceiverConfig { records: 256, record_bytes: 4096, ttl }
+```
+
+In an options file the logger's side is
+`window = { records = 256, bytes = 1048576 }`. `bytes` must hold
+`records x record_bytes` and at least the largest record the logger can write.
+The logger reserves the window for every subscription and for its copy ring
+when it starts, so a larger one needs more of `Budget::memory_bytes`.
 
 Failures:
 

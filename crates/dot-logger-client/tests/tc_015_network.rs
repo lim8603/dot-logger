@@ -673,19 +673,20 @@ fn profiling_measures_every_point_of_the_network_path() {
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
 }
 
-/// A default network output accepts the 256-record receive window for 64 KiB
-/// records (16 MiB) and delivers a full-size record, whatever its writer
-/// slots: the derived window is at least 256 records and
-/// min(256 x the largest slot, 16 MiB). 256 raw slots hold 16 MiB themselves,
-/// 64 raw slots only 4 MiB.
+/// TASK-058: a default network output accepts the 128-record receive window
+/// for 64 KiB records (8 MiB) and delivers a full-size record, whatever its
+/// writer slots: the derived window is at least 128 records and
+/// min(128 x the largest slot, 8 MiB). Before, it was the slots' sum capped at
+/// 4 MiB, so both subscriptions were refused (`InvalidInput`): 128 raw slots
+/// (8 MiB) hit the cap, 64 raw slots (68 records, 4 MiB) the slot sum.
 #[test]
-fn the_default_window_accepts_256_records_of_64_kib() {
-    for raw_slots in [256, 64] {
-        receive_256_records_of_64_kib(raw_slots);
+fn the_default_window_accepts_128_records_of_64_kib() {
+    for raw_slots in [128, 64] {
+        receive_128_records_of_64_kib(raw_slots);
     }
 }
 
-fn receive_256_records_of_64_kib(raw_slots: usize) {
+fn receive_128_records_of_64_kib(raw_slots: usize) {
     const RECORD: usize = 64 * 1024;
     let logger = Logger::builder()
         .budget(
@@ -700,9 +701,9 @@ fn receive_256_records_of_64_kib(raw_slots: usize) {
         .start()
         .unwrap();
     let budget = client_budget();
-    let mut subscriber = Subscriber::connect_mode(&logger, &budget, RECORD, 256, EpochMarkers::Off)
+    let mut subscriber = Subscriber::connect_mode(&logger, &budget, RECORD, 128, EpochMarkers::Off)
         .unwrap_or_else(|e| {
-            panic!("{raw_slots} raw slots: 256 x 64 KiB must fit the default window: {e:?}")
+            panic!("{raw_slots} raw slots: 128 x 64 KiB must fit the default window: {e:?}")
         });
     until(&logger, "joined", |n| n.recent.len() == 1);
     let net = logger.channel::<[u8]>("net").unwrap();
@@ -738,7 +739,7 @@ fn receive_256_records_of_64_kib(raw_slots: usize) {
 /// TASK-058 S1b: the server admits subscriptions within the window
 /// `NetworkOutput::window` sets — 16 records and 8 x 64 KiB here — and
 /// refuses one over either value as `InvalidInput`, although the default
-/// would admit 256 records and 16 MiB: 17 small records exceed only the
+/// would admit 128 records and 8 MiB: 17 small records exceed only the
 /// record count, 16 records of 64 KiB only the bytes.
 #[test]
 fn a_smaller_window_is_what_the_server_admits() {
@@ -776,6 +777,37 @@ fn a_smaller_window_is_what_the_server_admits() {
     until(&logger, "joined", |n| n.recent.len() == 1);
     drop(subscriber);
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+/// A larger window needs both sides: the default refuses 256 records, and
+/// `NetworkOutput::window` admits them.
+#[test]
+fn a_larger_window_admits_what_the_default_refuses() {
+    const RECORD: usize = 4096;
+    let ask = |network: NetworkOutput| {
+        let logger = Logger::builder()
+            .budget(
+                Budget::new()
+                    .memory_bytes(64 * MIB)
+                    .drop_deadline(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(64, RECORD)),
+            )
+            .network_output("n", network)
+            .channel::<[u8]>("net")
+            .writer("w")
+            .start()
+            .unwrap();
+        let answer =
+            Subscriber::connect_mode(&logger, &client_budget(), RECORD, 256, EpochMarkers::Off)
+                .map(drop);
+        let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+        answer
+    };
+    assert!(matches!(
+        ask(NetworkOutput::new(server())),
+        Err(ClientError::Remote(RemoteError::InvalidInput))
+    ));
+    ask(NetworkOutput::new(server()).window(256, 256 * RECORD)).unwrap();
 }
 
 fn network_only() -> Logger {

@@ -309,10 +309,9 @@ loses but does not hold shutdown for them.
 
 ## Network output throughput
 
-The highest lossless rate per record size, measured 2026-12-20 with a
-receive window of 128 records, subscriptions of up to 8 MiB and a copy ring
-following them. The default window is 256 records and 16 MiB since; the table
-has not been measured again with it. Lossless means no real-time refusal, no Gap, nothing
+The highest lossless rate per record size, measured 2026-12-20 with the
+default limits (receive window 128 records, subscription up to 8 MiB, copy
+ring following it). Lossless means no real-time refusal, no Gap, nothing
 missing or duplicated, and a queue that does not grow over the 60 s window
 (slope within 3σ of 0). Each step is one 60 s run, so the step next to the
 limit is noise: one record can turn it.
@@ -335,7 +334,7 @@ limit is noise: one record can turn it.
    a lower bound rather than a sharp limit.
 
 Small records are bounded by the receive window, not CPU (the busiest
-thread of the logger, its server's, used at most 0.20 cores at 64 B–256 B):
+thread of the logger, its server's, used at most 0.20 cores at 64 B–256 B): the default of
 128 records carried 2.0–2.1 times the records of
 64 at 64 B–4 KiB and 1.9 times for the h6 mix. The file side is not slowed
 by the network output: at 0.8 of the file-only limit (200,400 rec/s,
@@ -354,11 +353,13 @@ method are in `.cowork/05_verification/perf_runs/task053-s3-2026-12-20/`.
 Enable the gRPC server on the default path with `LoggerBuilder::remote` or
 `LoggerBuilder::network_output`. It binds to loopback by default, on a port chosen by the system; read the actual
 address from `logger.remote_addr()`. Remote hosts need HTTPS and a token.
-Without explicit `RemoteLimits`, each subscription may hold 256
-unacknowledged records of up to 64 KiB (16 MiB); larger records get as many as
-fit 16 MiB (16 of 1 MiB, at least one). For throughput, subscribe with that
-receive window (see the [client README](crates/dot-logger-client/README.md)); to
-spend less memory, set a smaller one with `NetworkOutput::window(records, bytes)`.
+Without explicit `RemoteLimits`, each subscription may hold 128
+unacknowledged records of up to 64 KiB (8 MiB); larger records get as many as
+fit 8 MiB (8 of 1 MiB, at least one). For throughput, subscribe with that
+receive window. Set another one with `NetworkOutput::window(records, bytes)`:
+smaller to spend less memory, larger for tens of thousands of records per
+second or on Windows, where the subscriber has to ask for it too (see
+[Choosing the receive window](crates/dot-logger-client/README.md#choosing-the-receive-window)).
 
 The viewer turns that server into a Foxglove WebSocket and an operations
 dashboard. With the demo host:

@@ -7,7 +7,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-12-23 |
-| 다음 액션 | 64 KiB 거절(`unlink` 43~45 ms) 수정 여부·NFR-009 판단(Human) → TASK-059 태그 |
+| 다음 액션 | S4 설계 → 수정·리뷰·재측정, NFR-009 판단(Human) → TASK-059 태그 |
 | 의존 | TASK-053(측정·하네스) · TASK-058 |
 | 브랜치 | `feature/task-060-s0-…`부터 단계마다(develop에서) |
 
@@ -33,6 +33,7 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 | S2b | 목표 속도에 남은 Gap | 원인을 측정으로 가르고 제품 결함은 수정 — 시험·독립 리뷰 | 원인 A 수정·원인 B 확인, 원인 셋 확인, REV-115 Closed, develop 반영([EV-181](../../05_verification/verification_evidence.md#ev-181)) |
 | S2c | 수신 창 안내 | 기본 128칸 유지(Human), 창 고르는 법 문서·시험, 하네스 윈도우 지원 — 독립 리뷰 | Done([EV-182](../../05_verification/verification_evidence.md#ev-182), REV-116 Closed, develop `9ec5d34b`) |
 | S3 | 재측정·공개 | S3 표·H6 재측정(약 1.5 h, `/data/db` 약 100 GB — 시작 전 Human 확인), README 갱신, NFR-009 내부 목표 대조 | Done([EV-183](../../05_verification/verification_evidence.md#ev-183), REV-117 Closed, develop `c096b41a`) |
+| S4 | 64 KiB + 파일 출력의 RT 거절 제거 | 보관 한도가 찬 뒤 오래된 파일 삭제가 쓰기 경로를 막지 않게 한다 — 설계, 실패 시험 먼저, 독립 리뷰, 재측정과 README 갱신(Human 2026-12-24 결정) | Planned |
 
 ## S0 결과 (2026-12-21, 서브 에이전트 Sonnet — 20 s 실행 기록 44회(조건당 1~3회 반복, 이분 탐색 없음), net 또는 tmpfs file-net, 보고서 `perf_runs/task060-s0-2026-12-21/report.md`)
 
@@ -168,7 +169,7 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 
 - **네트워크 전용 무손실 최고(60 s):** 64 B 100,000 · 256 B 48,437 · 4 KiB 39,056 · 64 KiB 14,640 · 1 MiB 750 건/s, h6 k=8.75.
 - **내부 목표 ≥ 300 MB/s:** 64 KiB(959 MB/s)·1 MiB(786 MB/s) 충족, **4 KiB(160 MB/s) 미달**. 4 KiB 301 MB/s에서는 창 128칸이 0.09~0.16%, 256칸이 0.005~0.014%를 잃는다. 남은 것은 S2b에서 확인한 1~4 ms 멈춤과 시작 때 클럭 상승이다.
-- **파일 + 네트워크:** 256 B 47,500 · 4 KiB 35,943 건/s. 64 KiB는 60 s에서 확인된 값이 없다 — 보관 한도가 찬 뒤 새 파일로 바꿀 때마다 RT 거절(1,375건/s에서 0.4%). 원인은 가장 오래된 파일의 `unlink` 43~45 ms로, raw 슬롯 64개(1,525건/s에서 42 ms 분량)가 바닥난다([EV-185](../../05_verification/verification_evidence.md#ev-185)). 고칠지는 Human 결정.
+- **파일 + 네트워크:** 256 B 47,500 · 4 KiB 35,943 건/s. 64 KiB는 60 s에서 확인된 값이 없다 — 보관 한도가 찬 뒤 새 파일로 바꿀 때마다 RT 거절(1,375건/s에서 0.4%). 원인은 가장 오래된 파일의 `unlink` 43~45 ms로, raw 슬롯 64개(1,525건/s에서 42 ms 분량)가 바닥난다([EV-185](../../05_verification/verification_evidence.md#ev-185)). v0.2.0 전에 고친다(S4).
 - 상세·원자료: `perf_runs/task060-s3/report.md`.
 
 ## 장시간 시험과 락 줄이기 시제품 (2026-12-24)

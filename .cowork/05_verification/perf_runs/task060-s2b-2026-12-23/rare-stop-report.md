@@ -13,7 +13,7 @@
 서버 스레드(`dot-logger-remo`)가 시작 1초 이후 드물게 약 **1~3.5 ms 동안 진행하지 못하는 이유**는 제품 코드 결함(wakeup 누락·락 버그·`writev` 블로킹)이나 온-CPU 정체(SMI·클럭 저하)가 아니라, **호스트 OS 스케줄러(Linux `7.0.0-44-realtime` `PREEMPT_RT` EEVDF, `SCHED_OTHER nice 0`)에 의한 비자발적 오프-CPU 선점 및 깨어남 후 런큐 대기**다.
 
 - `diag2`에서 포착된 `dot-logger-remo`의 `> 0.7 ms` 멈춤 **25건 전수**(비고정 `d2u_1..4` 7건 + CPU 7 단독 격리 `d2p_3` 17건·`d2p_5` 1건)에서 멈춘 시간의 대부분이 CPU를 받지 못한 시간(`off_cpu`)이었다(`k->u`의 `dt_cpu = 0.004~0.011 ms`). `off_cpu`는 직전 확인 지점부터 재므로 `dt_wall`보다 클 수 있다. 실행 중 지점의 `nr_involuntary_switches`는 직전 기록보다 0~2 늘었다.
-- `dot-logger-remo`를 CPU 7에 단독 고정하고 우리 프로세스·클라이언트의 모든 다른 스레드(`writer`/`host`/`net`/`client`)를 `0-6,8-14`에 격리(SMT 형제 CPU 15도 배제)한 상태에서도, **`pin_2`(13건, 2.0~3.5 ms), `d2p_3`(15건, 1.37~3.38 ms), 순정 `fix_pin_2`(2건 late hole)**에서 동일한 1초 이후 멈춤과 Gap이 재현되었다.
+- `dot-logger-remo`를 CPU 7에 단독 고정하고 우리 프로세스·클라이언트의 모든 다른 스레드(`writer`/`host`/`net`/`client`)를 `0-6,8-14`에 격리(SMT 형제 CPU 15도 배제)한 상태에서도, **`pin_2`(13건, 2.0~3.5 ms), `d2p_3`(1 ms 넘는 것 15건, 1.37~3.38 ms), 순정 `fix_pin_2`(2건 late hole)**에서 동일한 1초 이후 멈춤과 Gap이 재현되었다.
 - `dot-logger`·TCP·`tokio`를 완전히 제거한 순수 C 루프 프로브를 CPU 7에 고정해 돌리면, 경쟁자 없는 15초 동안 `> 0.3 ms` 오프-CPU 선점이 **0건(`max_off = 0.000 ms`)**이었으나, 같은 CPU 7에 `SCHED_OTHER nice 0` 작업 1개(`python3` 60 ms)를 올리는 즉시 **`1.01, 1.19, 4.18, 2.19 ms`의 오프-CPU 선점(`dc = 0.001~0.013 ms`)**이 그대로 재현되었다.
 - `dot-logger-remo`는 초당 약 3,900회 `park`(`vol ≈ 58,000 / 15 s`)으로 짧게 CPU를 놓는데, 호스트에 `isolcpus`/코어 차폐나 RT 우선순위가 없어 그 틈새에 외부 `SCHED_OTHER` 태스크(`orca-child-proc`/`MainThread`/`orca-journal-sq`, `claude`, `python3`, `ksoftirqd` 등)가 같은 CPU로 유입되면 EEVDF 타임슬라이스(~1~4 ms) 단위로 1회 또는 30 ms 버스트(연속 5~11회) 선점이 발생한다.
 
@@ -47,7 +47,7 @@
 
 ### 2.3 `dot-logger-remo` CPU 7 단독 격리(`d2p_1..5`) + 비고정(`d2u_1..4`) 포착 사건
 
-#### (A) `d2p_3` — CPU 7 단독 격리(다른 우리 스레드 전부 `0-6,8-14`, SMT 형제 15 배제)에서 15건의 1.37~3.38 ms 선점 및 8개 late hole(2,056건)
+#### (A) `d2p_3` — CPU 7 단독 격리(다른 우리 스레드 전부 `0-6,8-14`, SMT 형제 15 배제)에서 1 ms 넘는 선점 15건(1.37~3.38 ms, 0.7 ms 넘는 것은 17건) 및 8개 late hole(2,156건)
 `d2p_3` 요약: `gap=2,393`, 1초 이후 `late_holes=8건(2,156건)`, `writer late_max=0.240 ms` (writer 정상), `HubLockWait.max=3,372.1 µs`, `ServerChunk.max=3,410.6 µs`.
 
 | 시각 `t` | 지점(CPU) | `dt_wall` | `dt_cpu` / `win_cpu` | `off_cpu` | `nonvol` 변화 | 트레이스 (`O`, `K=w.wake()`, `G`, `cli_o`) | 동시 관측 외부/커널 태스크 (`PEERS`) |
@@ -102,7 +102,7 @@
 |---|---|---|
 | 1. 제품 코드 wakeup 누락 (`w.wake()` 미호출) | **기각** | `d2p_3` `k->u` 멈춤 5건 모두 `O`(enqueue)와 `K`(`w.wake()`)가 멈춤 시작 후 `44.6~413.1 µs` 내에 실행되었으나, `dot-logger-remo`는 `1.37~3.20 ms` 뒤에야 깨어남. |
 | 2. 온-CPU 정체 (SMI, CPU 클럭 저하, 유저 스핀, `writev` 내부 블로킹) | **기각** | `diag2` 포착 25건 전수에서 멈춘 시간의 대부분이 `off_cpu`(`k->u` `dt_cpu = 0.004~0.011 ms`). `writev`뿐 아니라 `k->u`, `S->S`, `S->y`, `A->x`, `A->r` 어디서나 동일 길이로 발생. |
-| 3. 우리 프로세스 내부 스레드(`writer`/`host`/`net`/`client`) 간 코어 경합이 단독 원인 | **기각** | `dot-logger-remo`를 CPU 7에 단독 고정하고 나머지 우리 스레드를 전부 `0-6,8-14`에 격리(SMT 형제 15 배제)해도 `pin_2`(13건), `d2p_3`(15건), `fix_pin_2`(2건)에서 동일 현상 재현. (단, 비고정에서는 내부 경합도 추가 발생 — `d2u_2` `t=1.6897s`.) |
+| 3. 우리 프로세스 내부 스레드(`writer`/`host`/`net`/`client`) 간 코어 경합이 단독 원인 | **기각** | `dot-logger-remo`를 CPU 7에 단독 고정하고 나머지 우리 스레드를 전부 `0-6,8-14`에 격리(SMT 형제 15 배제)해도 `pin_2`(13건), `d2p_3`(1 ms 넘는 것 15건), `fix_pin_2`(2건)에서 동일 현상 재현. (단, 비고정에서는 내부 경합도 추가 발생 — `d2u_2` `t=1.6897s`.) |
 | 4. `HubLock` 경합 / 기아가 1차 원인 | **기각** | `HubLock`을 잡지 않는 `k->u`, `(->w`, `A->x`에서도 동일한 2~3.5 ms 멈춤 발생. `d2p_3`의 `HubLockWait.max=3,372 µs`는 `S->S 3.376 ms` 오프-CPU 구간이 락을 기다리는 동안과 겹친 결과(`HubLockHold` 최대 0.073 ms). |
 | 5. cgroup CPU quota throttling | **기각** | `/sys/fs/cgroup`의 `nr_throttled = 0`, `throttled_usec = 0`. |
 | 6. `thr-writer` 공급 중단이 주원인 | **기각** | `pin_2` (`writer late_max=0.241 ms`), `d2p_3` (`0.240 ms`), `fix_pin_2` (`0.045 ms`) 모두 writer 정상 상태에서 서버 멈춤 및 Gap 발생. (예외: `pin_4` `t=8.93s` 1건은 writer가 2.14 ms 멈춰 공급이 끊겼고 서버는 `O` 도착 9 µs 만에 정상 복귀.) |

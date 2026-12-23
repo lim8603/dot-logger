@@ -82,7 +82,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | TASK-055 | v0.2.0-alpha.1 릴리즈(MS-010 1b) | AI | Done | 2026-12-19 | 완료: S1~S4 Done(EV-166·168, REV-098 Closed), 태그 `v0.2.0-alpha.1`·GitHub pre-release |
 | TASK-056 | 시험의 실제 시간 가정 정리(정리 후보 ①) | AI | Done | 2026-12-19 | S0~S3 Done(REV-099~101, EV-167·169·170). 남은 것은 Task 문서 각 단계 「남은 것」 |
 | TASK-058 | 기본 수신 창 128칸·`NetworkOutput::window` | AI | Done | 2026-12-20 | 완료: S1·S1b·S2(REV-105~107 Closed, 브랜치 CI `50564859169` 19/19, [EV-174](../05_verification/verification_evidence.md#ev-174)). main 반영(`2e44940`, Human 「반영」 세션 관리자 전달)·main CI `50573046380` 19/19 |
-| TASK-060 | 네트워크 출력 처리량 개선(로거 RT 거절·client ACK 순환) | AI | In Progress | 2026-12-22 | S0·S1·S1b Done(REV-110~112, CI `51044242946` 19/19, develop `a84338ee`). S2 구현·REV-114 Pass → 브랜치 CI → 머지. 목표 속도에 남은 Gap 조사 → S3 |
+| TASK-060 | 네트워크 출력 처리량 개선(로거 RT 거절·client ACK 순환) | AI | In Progress | 2026-12-23 | **S2b**(client 읽기 양보, 브랜치 `feature/task-060-s2b-client-read-yield`, EV-181) 구현 → 독립 리뷰. 목표 속도의 수신 창 크기는 Human 결정 대기. S0·S1·S1b Done(REV-110~112, CI `51044242946` 19/19, develop `a84338ee`). S2 구현·REV-114 Pass → 브랜치 CI → 머지. 목표 속도에 남은 Gap 조사 → S3 |
 | TASK-059 | v0.2.0 릴리즈 | AI | In Progress | 2026-12-21 | S1·S2 Done, 태그는 TASK-060 뒤 |
 | TASK-053·054 | MS-013 단계 5·6(처리량 공개 → DB 게이트) | AI | Planned | 2026-12-03 | 스텝·일정은 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록) |
 | TASK-043 | RT용 미룬 서식 로그 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |

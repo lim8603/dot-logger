@@ -3041,6 +3041,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 
 - **대상:** 브랜치 `feature/task-060-s2c-window-256`(S2b 위). 제품 동작 변경 없음 — 기본 수신 창은 128칸·8 MiB.
 - **시험:** `a_larger_window_admits_what_the_default_refuses` — 기본값은 256칸 요청을 거절하고 `NetworkOutput::window(256, …)`는 받는다.
+- **검사(2026-12-23 21:23~21:45 KST, `0c4cfab8`, Linux):** 1.96.0·1.85.0 각각 fmt, 기능 조합 행렬(누적 16,101 Pass·0 실패), 외부 소비자, client·CLI·viewer all-features 195 Pass·0 실패, network-heap, 하네스, Clippy, rustdoc 2종 모두 exit 0. 스크립트 검사 4종 exit 0. 리뷰: [REV-116](reviews/REV-116_TASK060_S2C_REVIEW.md).
 - **256칸을 기본으로 했을 때(채택 안 함):** client all-features 시험 2개(`f13_tap_copies_every_record_the_file_holds_after_a_full_retention`·`tap_counts_the_tail_cut_at_shutdown`)가 `StartError::Budget`(필요 87.8·94.9 MB, 예산 64 MiB). 창 256칸의 측정값은 `perf_runs/task060-s2b-2026-12-23/default-window-256.jsonl`.
 - **윈도우:** 하네스 네트워크 모드를 윈도우에서 실행, 결과 `perf_runs/task060-windows-2026-12-23/`(PC 한 대, 루프백).
 - **미확인:** 안내한 창 크기 계산을 윈도우 20,000건/s 이상에서 재지 않았다. 실제 네트워크 카드.

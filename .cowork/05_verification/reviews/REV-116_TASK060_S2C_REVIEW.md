@@ -58,7 +58,7 @@
 - 윈도우 행의 `up to about 20 ms` + `10,000 records/s: 256`도 256칸(`25.6 ms`)이면 충분할 것처럼 보이나, [rate.jsonl](../perf_runs/task060-windows-2026-12-23/rate.jsonl) 10,000건/s 창 256건 3/3회 모두 유실(`hole 24`, `26`, `[33, 119, 20]` — 최대 구멍 119건은 256칸 소진 포함 ≥ 37.5 ms 멈춤 함의)이 났고 [stalls-default.txt](../perf_runs/task060-windows-2026-12-23/stalls-default.txt) 손실 길이 최댓값도 `20.5~48.3 ms`다.
 - `:94-96`에서 `"In 20 s runs on Linux ... On Windows the same window lost nothing at 5,000 records/s and up to 0.2 % at 10,000."`은 [rate.jsonl](../perf_runs/task060-windows-2026-12-23/rate.jsonl)의 실제 실행 길이(**10 s**, 각 3회)가 빠져 독자가 20 s 실행으로 오독한다.
 
-**[처리담당]**
+**[처리담당]** 수용. 표의 마지막 칸을 계산값(73,500건/s × 4 ms ≈ 300건, 10,000건/s × 20 ms = 200건·50 ms = 500건)으로 바꾸고 「계산한 값」이라고 밝혔다. 윈도우 멈춤은 「대개 20 ms까지, 때로 30~50 ms」로, 측정 문장에는 창이 버티는 시간과 실행 길이(20 s·10 s)를 넣었다.
 
 ### RV-458 — `rare-stop-report.md` 사건 수·`nonvol`·유실 건수 및 `HubLock` 보유자 선점 오귀속
 
@@ -69,7 +69,7 @@
 4. 보고서(`:25, :106`)는 `d2p_3`의 `HubLockWait.max = 3,372.1 µs`·`ServerChunk.max = 3,410.6 µs`를 「`HubLock` 보유 중 선점」으로 해석했으나, [hub.rs:432-433](../../../crates/dot-logger/src/adapters/remote/hub.rs#L432-L433)·[hub.rs:1402-1416](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1402-L1416)에서 `ServerChunk`는 `self.shared.ledger()?`(즉 `HubLockWait`)를 먼저 감싸고 `HubLockHold`는 락 획득 뒤에 시작한다. `d2p_3.json` 실측 `HubLockHold.max`는 **73.1 µs**에 불과하므로 3.37 ms 지연은 락 보유 중 선점이 아니라 **락 획득 대기(`HubLockWait`) 구간**의 오프-CPU 선점이다.
 5. 부수 오기: `:59` CPU 6 `CLI` 10회 범위 `1.7~3.6 ms` → `d2p_3.stall.cli:26-36` 실측 `1.120~3.608 ms`; `:73` `diag2 client` → 원문 `diag2(p=1106409,...)`; `:15` `off_cpu ≈ dt_wall`은 `win_wall` 기준이므로 `d2p_3.stall:2`(`dt_wall 0.921 ms`, `off_cpu 1.449 ms`) 등에서 차이가 난다.
 
-**[처리담당]**
+**[처리담당]** 수용. 25건, 유실 2,156건, 비자발적 전환 0~2회 증가, `dt_cpu` 0.011 ms, 「락을 기다리던 구간」, CLI 1.1~3.6 ms, `off_cpu`의 기준 차이를 고쳤다.
 
 ### RV-459 — `task060-windows-2026-12-23/direction.py` 음수 바이트 오집계 및 `report.md` 미고지
 
@@ -80,7 +80,7 @@ table[("server->client data " + ("under way" if d else "all read"), ...)] += 1
 ```
 [direction.txt:3](../perf_runs/task060-windows-2026-12-23/direction.txt#L3)(`watch-73500-256-r2a1.trace`, `min = -7,060,216`)와 [direction.txt:8](../perf_runs/task060-windows-2026-12-23/direction.txt#L8)(`timer-default-73500-256-r4a1.trace`, `min = -1,492,538`)에서 `d`가 큰 음수로 내려간 사건이 존재한다. 파이썬의 `if d`는 음수도 참으로 평가하므로 이 이상값들이 `"server->client data under way"`에 합산되며, [report.md:110-115](../perf_runs/task060-windows-2026-12-23/report.md#L110-L115) 분류 표는 이 점을 고지하지 않는다.
 
-**[처리담당]**
+**[처리담당]** 수용. 음수를 따로 세도록 스크립트를 고치고, 표가 근사라는 것과 잘못 들어간 최대 건수(18·24번)를 적었다. 원본 추적이 측정 PC에만 있어 다시 집계하지는 않았다.
 
 ### RV-460 — `task060-windows-2026-12-23/report.md` `timeBeginPeriod(1)` 표 출처 혼합 및 `1 ms` 중앙값 범위 오기
 
@@ -88,19 +88,19 @@ table[("server->client data " + ("under way" if d else "all read"), ...)] += 1
 - `유실 합계(5회)` 행은 [timer.jsonl](../perf_runs/task060-windows-2026-12-23/timer.jsonl)의 `gap_records`(`52,273·20,521·36,717·22,904·26,941` / `19,431·12,758·15,032·16,253·18,224`)를 썼으나, 바로 아래 `유실이 난 횟수(5회)` 행은 `timer.jsonl`의 `gap_events`(`50·22·32·29·33` / `41·24·31·35·34`)가 아니라 [stalls-default.txt](../perf_runs/task060-windows-2026-12-23/stalls-default.txt)·[stalls-1ms.txt](../perf_runs/task060-windows-2026-12-23/stalls-1ms.txt)의 트레이스 `losses`(`47·22·32·28·30` / `37·19·30·31·31`)를 출처 구분 없이 섞어 놓았다.
 - `함께 잠든 시간 중앙값(회차별)` 행에 `기본 8.7 ~ 12.3 ms` / `1 ms 4.1 ms`가 적혀 있으나, 커밋된 `stalls-1ms.txt`의 `server: silences > 1 ms` 5회 중앙값은 `4.42, 4.16, 4.09, 4.19, 4.18 ms`(범위 `4.1 ~ 4.4 ms`, 기본 `8.77 ~ 12.31 ms`)이며, 별도 스크립트로 잰 "함께 잠든 시간" 회차별 중앙값 원자료는 커밋되어 있지 않다.
 
-**[처리담당]**
+**[처리담당]** 수용. 두 행 모두 `timer.jsonl` 값으로 맞추고, 중앙값 행은 `stalls-*.txt`의 서버 값(8.8~12.3 / 4.1~4.4 ms)과 출처로 바꿨다.
 
 ### RV-461 — `rare-stop-report.md` 미커밋 원자료 인용 및 로컬 절대 경로 잔존
 
 **[리뷰어]** [rare-stop-report.md:4, 6, 32, 76, 77, 81, 113](../perf_runs/task060-s2b-2026-12-23/rare-stop-report.md#L4)가 `/data/build/rev-rare-stop/runs/`의 `scan_1..5`, `pin_1..4`, `fix_unpin_1..2`, `fix_pin_1..2`, `d2p_*.json`, `d2u_*.json` 및 `/data/build/rev-rare-stop/ROOT.md`(문법 오류로 미사용)를 인용하지만, 저장소에는 `rare-stop/*.stall*`과 `probe_*.txt`만 커밋되어 있고 로컬 절대 경로가 그대로 남아 있다. 저장소 커밋 자료와 측정 PC 잔류 자료의 경계를 밝히고 로컬 경로·미사용 `ROOT.md` 인용을 정리할 필요가 있다.
 
-**[처리담당]**
+**[처리담당]** 수용. 저장소에 있는 자료와 측정 PC에만 있는 자료를 나눠 적고, 로컬 절대 경로와 `ROOT.md` 인용을 지웠다.
 
 ### RV-462 — `crates/dot-logger-client/README.md` 옵션 파일 테이블 위치 및 `ring` 예외 보강
 
 **[리뷰어]** [crates/dot-logger-client/README.md:108-112](../../../crates/dot-logger-client/README.md#L108-L112)는 `window = { records = 256, bytes = 1048576 }`만 단독으로 보여 주어 `[[output]]` (`kind = "network"`) 아래 항목임이 드러나지 않으며([config_file.rs:783, 1018-1028](../../../crates/dot-logger/src/logger/config_file.rs#L783)), `ring`을 별도로 지정한 경우 copy ring이 `window`를 따라가지 않는 예외([output.rs:288](../../../crates/dot-logger/src/logger/output.rs#L288))가 빠져 있다.
 
-**[처리담당]**
+**[처리담당]** 수용. 옵션 파일 예에 표 머리와 `kind`를 넣고, `ring`을 따로 정하면 복사 ring은 따라가지 않는다고 적었다.
 
 ### RV-463 — `TASK-060.md` 헤더·윈도우 요약 단서 및 `tests/throughput/Cargo.toml` 주석 정합성
 
@@ -109,7 +109,7 @@ table[("server->client data " + ("under way" if d else "all read"), ...)] += 1
 2. [TASK-060.md:156](../../04_implementation/tasks/TASK-060.md#L156)에서 서로 다른 실행(`stalls-default.txt` 159회 중 157회와 `sockets.txt` 204회 중 199회)이 한 문장으로 이어지고, `tcp-stall` 65회 중 수신측 소진이 확인된 것은 15회뿐이라는 `report.md:114`의 핵심 단서가 생략되어 있다.
 3. [tests/throughput/Cargo.toml:16-17](../../../tests/throughput/Cargo.toml#L16-L17) 주석이 `Linux only (the harness is Tier 1 Linux, other targets get a stub binary)`로 남아 이번 Windows 네트워크 모드 지원([main.rs:4-5, 53](../../../tests/throughput/src/main.rs#L4-L5))과 어긋난다.
 
-**[처리담당]**
+**[처리담당]** 수용. Task 머리, 별도 실행 구분, 15/65 단서, `Cargo.toml` 주석을 고쳤다. 후속 의견 1(출처 표시)과 2(윈도우에서 디렉터리 거절 시험)도 반영했다.
 
 ### 후속 의견 (지적 외 참고)
 

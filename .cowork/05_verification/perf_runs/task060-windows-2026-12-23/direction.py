@@ -24,7 +24,7 @@ for prefix in args:
             if cp is not None and sp is not None and t[max(cp, sp)] > start and t[i] - t[max(cp, sp)] > 2_000_000:
                 a = max(cp, sp)
                 d, u = int(cum["w"][a] - cum["i"][a]), int(cum["o"][a] - cum["r"][a])
-                table[("server->client data " + ("under way" if d else "all read"), "client->server data " + ("under way" if u else "all read"))] += 1
+                table[("server->client data " + ("under way" if d > 0 else "all read" if d == 0 else "unknown (negative)"), "client->server data " + ("under way" if u > 0 else "all read" if u == 0 else "unknown (negative)"))] += 1
                 down.append(d)
             if c == "U":
                 cp = None

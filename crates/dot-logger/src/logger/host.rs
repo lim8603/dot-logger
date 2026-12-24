@@ -1569,7 +1569,7 @@ fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
         }
     }
     drop(refs);
-    target.batch.clear();
+    target.consumer.release(&mut target.batch);
     target.held_since = None;
     target.raw.iter_mut().for_each(|raw| raw.held = 0);
     target.raw_full = false;

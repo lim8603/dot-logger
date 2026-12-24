@@ -13,7 +13,7 @@ use crate::config::{
 use crate::platform::{PlatformCapabilities, Requirement};
 use std::time::{Duration, Instant};
 
-fn plan() -> crate::config::ValidatedConfig {
+pub(super) fn plan() -> crate::config::ValidatedConfig {
     SessionBuilder::new(SessionConfig {
         memory: MemoryBudget {
             total_bytes: 1024 * 1024 + 64 * 1024,
@@ -48,7 +48,7 @@ fn plan() -> crate::config::ValidatedConfig {
     .validate(&PlatformCapabilities::default())
     .unwrap()
 }
-fn meta(channel_id: u32) -> RecordMetadata {
+pub(super) fn meta(channel_id: u32) -> RecordMetadata {
     RecordMetadata {
         channel_id,
         schema_id: 99,

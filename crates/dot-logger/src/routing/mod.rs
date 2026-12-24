@@ -32,6 +32,8 @@ pub(crate) use observer::marker_buffer_bytes;
 pub(crate) use observer::reservation_bytes as observer_reservation_bytes;
 #[cfg(test)]
 mod observer_tests;
+#[cfg(test)]
+mod returned_tests;
 
 #[derive(Default)]
 pub(crate) struct SharedLedger {
@@ -127,6 +129,43 @@ impl SharedPayload<'_> {
         }
     }
 }
+const _: () = assert!(size_of::<Arc<SharedPayload<'_>>>() <= align_of::<SharedPayload<'_>>());
+/// Most finished small records one hand-over keeps, four default batches.
+const RETURNED_RECORDS: usize = 1024;
+/// Finished small records on their way back from the IO threads.
+///
+/// The dispatcher allocates a record's memory and an IO thread used to free it.
+/// Under load both waited for each other on the allocator's lock for a fifth
+/// of their time. Handed back whole, a record frees or reuses its memory on
+/// the thread that allocated it. It keeps its permit until then, so the shared
+/// limits count it like any live record. Neither side waits for this lock: an
+/// IO thread that misses it frees as before, the dispatcher looks again later.
+struct Returned<'owner>(std::sync::Mutex<Vec<Arc<SharedPayload<'owner>>>>);
+impl<'owner> Returned<'owner> {
+    /// `None` while the other side holds it. A list whose holder panicked is as
+    /// good as any other: it must still be emptied for a shutdown to finish.
+    fn try_lock(&self) -> Option<std::sync::MutexGuard<'_, Vec<Arc<SharedPayload<'owner>>>>> {
+        match self.0.try_lock() {
+            Ok(returned) => Some(returned),
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+    /// Swap what was handed back into the dispatcher's empty list.
+    fn take(&self, spares: &mut Vec<Arc<SharedPayload<'owner>>>) {
+        if spares.is_empty() {
+            if let Some(mut returned) = self.try_lock() {
+                std::mem::swap(&mut *returned, spares);
+            }
+        }
+    }
+    /// Entries of this list and of the dispatcher's own, which are swapped. Both
+    /// together take 8 bytes per shared record: the padding `arc_bytes` reserves
+    /// for each `SharedPayload`, whose size needs none.
+    fn capacity(shared_records: usize) -> usize {
+        (shared_records / 2).min(RETURNED_RECORDS)
+    }
+}
 struct TargetPermit {
     ledger: Arc<TargetLedger>,
     bytes: usize,
@@ -173,22 +212,14 @@ impl Delivery<'_> {
     pub fn record(&self) -> CapturedRecord {
         self.shared.record
     }
-    // Derive only from a live delivery of this exact router/target. Its payload
-    // owns the plan guard until IO and completion reporting have ended.
-    pub(crate) fn writer_budget(
-        &self,
-        base: &crate::storage::WriterBudget,
-    ) -> Option<crate::storage::WriterBudget> {
-        if self.target_id != base.target
-            || self.record().receipt.session_id != base.session
-            || !Arc::ptr_eq(&self._permit.ledger, &base.target_state)
-            || !Arc::ptr_eq(&self.shared._permit.ledger, &base.ledger)
-        {
-            return None;
-        }
-        let mut budget = base.clone();
-        budget.revision = self.record().revision;
-        Some(budget)
+    /// Whether this is a delivery of the exact router and target of `base`. Its
+    /// payload owns the plan guard until IO and completion reporting ended, so
+    /// `base` may be used at this record's revision until then.
+    pub(crate) fn belongs_to(&self, base: &crate::storage::WriterBudget) -> bool {
+        self.target_id == base.target
+            && self.shared.record.receipt.session_id == base.session
+            && Arc::ptr_eq(&self._permit.ledger, &base.target_state)
+            && Arc::ptr_eq(&self.shared._permit.ledger, &base.ledger)
     }
     /// Whether the payload is a zero-copy original (raw) rather than a small copy.
     pub(crate) fn is_raw(&self) -> bool {
@@ -206,11 +237,13 @@ impl Delivery<'_> {
     /// Busy changes nothing; retain the guard and retry on the general path.
     /// Releasing an unreported tracked guard becomes Unknown, never success.
     pub fn report(&self, update: Update) -> Result<(), CompletionError> {
-        self.completion.ok_or(CompletionError::Untracked)?.report(
-            self.record().receipt,
-            self.target_id,
-            update,
-        )
+        self.report_at(update, Instant::now())
+    }
+    /// [`report`](Self::report) with one clock reading for a batch of guards.
+    pub(crate) fn report_at(&self, update: Update, now: Instant) -> Result<(), CompletionError> {
+        self.completion
+            .ok_or(CompletionError::Untracked)?
+            .report_at(self.shared.record.receipt, self.target_id, update, now)
     }
     fn dropped_event(mut self, reason: DropReason) -> DispatchEvent {
         if let Some(marker) = &mut self.abandon {
@@ -324,12 +357,17 @@ impl Feedback {
         self.slots[index] = Some(event);
         self.len += 1;
     }
-    fn flush(&mut self, completion: Completion<'_>, limit: usize) -> Result<(), CompletionError> {
+    fn flush(
+        &mut self,
+        completion: Completion<'_>,
+        limit: usize,
+        now: Instant,
+    ) -> Result<(), CompletionError> {
         for _ in 0..self.len.min(limit) {
             let Some(event) = self.slots[self.head] else {
                 break;
             };
-            match completion.apply_dispatch(event) {
+            match completion.apply_dispatch(event, now) {
                 Ok(()) | Err(CompletionError::Expired) => {}
                 Err(CompletionError::Busy) => break,
                 Err(error) => return Err(error),
@@ -485,6 +523,7 @@ impl<'owner> Router<'owner> {
             array_bytes(config.shared_records, arc_bytes::<SharedPayload<'_>>())?,
         )?;
         add(&mut reserved, array_bytes(config.small_copy_bytes, 1)?)?;
+        add(&mut reserved, crate::sync::MUTEX_BYTES)?;
         let feedback_capacity = feedback.unwrap_or(0);
         add(
             &mut reserved,
@@ -783,6 +822,8 @@ impl<'owner> Router<'owner> {
         &mut self,
         callback: impl FnOnce(Dispatcher<'_, 'owner>, Vec<TargetConsumer<'_, 'owner>>) -> R,
     ) -> R {
+        let spares = Returned::capacity(self.config.shared_records);
+        let returned = Returned(crate::sync::warm_mutex(Vec::with_capacity(spares)));
         let mut writers = Vec::with_capacity(self.targets.len());
         let mut readers = Vec::with_capacity(self.targets.len());
         for target in &mut self.targets {
@@ -800,10 +841,13 @@ impl<'owner> Router<'owner> {
                 read: &mut target.read,
                 ledger: &target.ledger,
                 outcomes: target.outcomes_write.as_mut(),
+                returned: &returned,
             });
         }
         callback(
             Dispatcher {
+                returned: &returned,
+                spares: Vec::with_capacity(spares),
                 inputs: &mut self.inputs,
                 targets: writers,
                 routes: &self.routes,
@@ -826,6 +870,11 @@ impl<'owner> Router<'owner> {
 
 /// Single borrowed general-path dispatcher; all work is driven explicitly by turn.
 pub struct Dispatcher<'scope, 'owner> {
+    returned: &'scope Returned<'owner>,
+    /// Handed-back records not reused yet. Refilled only once empty and one
+    /// shorter with every record, so none stays here while others pass by; a
+    /// turn without records drops them all.
+    spares: Vec<Arc<SharedPayload<'owner>>>,
     inputs: &'scope mut [Input<'owner>],
     targets: Vec<TargetWriter<'scope, 'owner>>,
     routes: &'scope [Route],
@@ -945,6 +994,9 @@ impl Dispatcher<'_, '_> {
         self.completion
     }
     pub(crate) fn drain_state(&mut self) -> DrainState {
+        self.spares.clear();
+        self.returned.take(&mut self.spares);
+        self.spares.clear();
         let mut state = DrainState {
             live: self.ledger.records.load(Ordering::Acquire),
             feedback: self.feedback.len,
@@ -1110,7 +1162,9 @@ impl Dispatcher<'_, '_> {
             return Ok(());
         };
         let limit = completion.registry.limits.updates;
-        self.feedback.flush(completion, limit)?;
+        // The turn's own `now` may be a caller's clock; retention runs on this one.
+        let now = Instant::now();
+        self.feedback.flush(completion, limit, now)?;
         for target in &mut self.targets {
             if let Some(queue) = &mut target.outcomes {
                 for _ in 0..limit {
@@ -1121,7 +1175,7 @@ impl Dispatcher<'_, '_> {
                     let Some(event) = a.first().or_else(|| b.first()).copied() else {
                         break;
                     };
-                    match completion.apply_dispatch(event) {
+                    match completion.apply_dispatch(event, now) {
                         Ok(()) | Err(CompletionError::Expired) => chunk.commit_all(),
                         Err(CompletionError::Busy) => break,
                         Err(error) => return Err(error),
@@ -1136,6 +1190,9 @@ impl Dispatcher<'_, '_> {
         events: &[Option<DispatchEvent>],
         mut report: TurnReport,
     ) -> Result<TurnReport, RoutingError> {
+        if report.records == 0 {
+            self.spares.clear();
+        }
         if self.completion.is_some() {
             for event in events[..report.events].iter().flatten() {
                 self.feedback.push(*event);
@@ -1164,6 +1221,7 @@ impl Dispatcher<'_, '_> {
         let mut copied_bytes = 0usize;
         #[cfg(test)]
         self.ledger.turn.fetch_add(1, Ordering::Relaxed);
+        self.returned.take(&mut self.spares);
         if let Err(error) = self.flush_feedback() {
             report.fault = Some(RoutingError::Completion(error));
             return Ok(report);
@@ -1199,6 +1257,7 @@ impl Dispatcher<'_, '_> {
         'visit: for offset in 0..self.inputs.len() {
             let index = (first + offset) % self.inputs.len();
             self.cursor.next = (index + 1) % self.inputs.len();
+            self.returned.take(&mut self.spares);
             let input = &mut self.inputs[index];
             input.deficit = input
                 .deficit
@@ -1282,6 +1341,7 @@ impl Dispatcher<'_, '_> {
                 #[cfg(feature = "profiling")]
                 let hold = crate::profiling::span(crate::profiling::Section::DispatchHold);
                 let shared = match take_shared(
+                    &mut self.spares,
                     input,
                     head,
                     self.config,
@@ -1356,6 +1416,7 @@ pub struct TargetConsumer<'scope, 'owner> {
     read: &'scope mut rtrb::Consumer<Delivery<'owner>>,
     ledger: &'scope Arc<TargetLedger>,
     outcomes: Option<&'scope mut rtrb::Producer<DispatchEvent>>,
+    returned: &'scope Returned<'owner>,
 }
 impl<'owner> TargetConsumer<'_, 'owner> {
     /// Take one live IO guard or one explicit queued cancellation/expiry event.
@@ -1395,6 +1456,31 @@ impl<'owner> TargetConsumer<'_, 'owner> {
             None => Ok(delivery),
         })
     }
+    /// Release finished guards like dropping them, but hand the small records'
+    /// memory back to the dispatcher. Never waits.
+    pub(crate) fn release(&self, finished: &mut Vec<Delivery<'owner>>) {
+        let Some(mut returned) = self.returned.try_lock() else {
+            finished.clear();
+            return;
+        };
+        for delivery in finished.drain(..) {
+            // The order of the fields' own drop: target permit first.
+            let Delivery {
+                _permit,
+                shared,
+                abandon,
+                ..
+            } = delivery;
+            drop(_permit);
+            if matches!(shared.payload, Payload::Small(_)) && returned.len() < returned.capacity() {
+                returned.push(shared);
+            } else {
+                // A raw original goes back to its writer's pool right away.
+                drop(shared);
+            }
+            drop(abandon);
+        }
+    }
     /// Retention includes records already taken by an IO operation.
     pub fn snapshot(&self) -> TargetSnapshot {
         self.ledger.snapshot()
@@ -1406,27 +1492,78 @@ fn emit(events: &mut [Option<DispatchEvent>], report: &mut TurnReport, event: Di
     report.events += 1;
 }
 
+/// Give `head` the memory of a finished record of the same size, which keeps
+/// its permit. `None` leaves the input untouched.
+fn reuse<'owner>(
+    spares: &mut Vec<Arc<SharedPayload<'owner>>>,
+    input: &mut Input<'owner>,
+    head: CapturedRecord,
+) -> Option<Result<Arc<SharedPayload<'owner>>, RoutingError>> {
+    let mut shared = spares.pop()?;
+    // Another target may still hold it: then only this handle ends here.
+    let spare = Arc::get_mut(&mut shared)?;
+    let Payload::Small(bytes) = &mut spare.payload else {
+        return None;
+    };
+    if bytes.len() != head.payload_len {
+        return None;
+    }
+    // The guard of the same revision stays; another is taken before the record
+    // leaves the input, which protects its revision until then.
+    if spare.record.revision != head.revision {
+        spare._plan = input.consumer.retain_plan(head.revision);
+    }
+    match input.consumer.try_read(bytes) {
+        Ok(Some(record)) if record == head => {}
+        Ok(_) => return Some(Err(RoutingError::Read(ReadError::InconsistentQueue))),
+        Err(error) => return Some(Err(error.into())),
+    }
+    spare.record = head;
+    input.taken = head.receipt.accepted_seq;
+    Some(Ok(shared))
+}
+
 fn take_shared<'owner>(
+    spares: &mut Vec<Arc<SharedPayload<'owner>>>,
     input: &mut Input<'owner>,
     head: CapturedRecord,
     limits: Limits,
     ledger: &Arc<SharedLedger>,
     #[cfg_attr(not(test), allow(unused_variables))] observer_only: bool,
 ) -> Result<Option<Arc<SharedPayload<'owner>>>, RoutingError> {
-    if ledger.records.load(Ordering::Acquire) >= limits.shared_records {
-        return Ok(None);
+    // Finished records count until they are dropped here.
+    while ledger.records.load(Ordering::Acquire) >= limits.shared_records {
+        if spares.pop().is_none() {
+            return Ok(None);
+        }
     }
     let plan_guard = input.consumer.retain_plan(head.revision);
     let (payload, small, raw) = match input.consumer.try_take_raw() {
-        Ok(Some(raw)) => (Payload::Raw(raw), 0, head.payload_len),
+        Ok(Some(raw)) => {
+            // Raw records use no spare: without this, an input of raw records
+            // alone would keep them and their revision's guard for good.
+            spares.pop();
+            (Payload::Raw(raw), 0, head.payload_len)
+        }
         Ok(None) => return Err(RoutingError::Read(ReadError::InconsistentQueue)),
         Err(ReadError::PayloadKindMismatch) => {
-            if head.payload_len
+            #[cfg(test)]
+            let reusable = !observer_only;
+            #[cfg(not(test))]
+            let reusable = true;
+            if reusable {
+                if let Some(shared) = reuse(spares, input, head) {
+                    return shared.map(Some);
+                }
+            }
+            while head.payload_len
                 > limits
                     .small_copy_bytes
                     .saturating_sub(ledger.small.load(Ordering::Acquire))
             {
-                return Ok(None);
+                if spares.pop().is_none() {
+                    return Ok(None);
+                }
             }
             let mut copy = vec![0; head.payload_len].into_boxed_slice();
             if input.consumer.try_read(&mut copy)? != Some(head) {

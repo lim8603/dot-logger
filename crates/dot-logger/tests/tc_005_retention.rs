@@ -1083,6 +1083,71 @@ fn batch_capacity_failure_preserves_accepted_prefix_and_retention_cause() {
     });
 }
 
+/// One batch reads the free space once and then counts its own bytes against
+/// that reading. It reads again once its records could have used up the room,
+/// and a single append always reads for itself.
+#[test]
+fn a_batch_reads_the_free_space_once_until_its_own_bytes_could_matter() {
+    let plan = support::plan();
+    let route = support::routing();
+    let mut owner = CaptureOwner::new_tracked(
+        &plan,
+        42,
+        1,
+        &[ChannelConfig::new(7, 99, 1)],
+        &route,
+        support::tracking(32),
+    )
+    .unwrap();
+    owner.scope(|mut scope| {
+        let (mut producer, a) = scope.next().unwrap();
+        let (_, b) = scope.next().unwrap();
+        let mut router = Router::new(&plan, vec![a, b], route).unwrap();
+        let state = Rc::new(RefCell::new(State {
+            free: u64::MAX,
+            ..State::default()
+        }));
+        let mut limits = writer();
+        limits.max_records = 16;
+        let cfg = retention(RetentionMode::Continuous);
+        let needed = cfg.disk_reserve_bytes + cfg.max_segment_bytes;
+        let mut log = SegmentLog::new(
+            router.writer_budget(10).unwrap(),
+            limits,
+            channels(),
+            cfg,
+            Store(Rc::clone(&state)),
+            0,
+        )
+        .unwrap();
+        router.scope(|mut dispatch, mut outputs| {
+            let now = std::time::Instant::now();
+            // Plenty of space, then exactly the bytes a segment needs: there
+            // every record after the first may have used some of them.
+            for (free, probes) in [(u64::MAX, 1), (needed, 3), (u64::MAX, 1)] {
+                for _ in 0..3 {
+                    support::accepted(producer.try_record_small(support::meta(), &[1]).unwrap());
+                    dispatch.turn(now, &mut [None; 8]).unwrap();
+                }
+                let deliveries: Vec<_> = (0..3)
+                    .map(|_| outputs[0].try_next(now).unwrap().unwrap())
+                    .collect();
+                state.borrow_mut().free = free;
+                let before = state.borrow().free_probes;
+                log.write_batch(&deliveries.iter().collect::<Vec<_>>(), 1)
+                    .unwrap();
+                assert_eq!(state.borrow().free_probes - before, probes, "free {free}");
+            }
+            // The last batch's reading is not kept for a later append.
+            state.borrow_mut().free = needed - 1;
+            assert!(matches!(
+                log.append(record(100, 1), &[1], 1),
+                Err(RetentionError::Capacity)
+            ));
+        });
+    });
+}
+
 #[test]
 fn query_owned_pin_waits_for_reader_close_on_error_cancel_and_expiry() {
     use dot_logger::query::{Query, QueryBudget, QueryConfig, QueryError, Snapshot, TimeBasis};

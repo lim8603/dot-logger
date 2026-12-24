@@ -27,6 +27,7 @@ use crate::storage::{
 
 use super::affinity::pin_current;
 use super::budget::{self, STACK_BYTES, Tuning};
+use super::deleter::{DeletionThread, Deletions, OutputStore};
 use super::event::{EventWork, Marks};
 use super::health::{AFFINITY_APPLIED, AFFINITY_FAILED, AFFINITY_NONE, OutputStatus, Shared};
 use super::remote::{Remote, Tap};
@@ -35,7 +36,7 @@ use super::{ConfigError, FacadeReport, Held, StartError};
 use crate::control::config_update::{ChannelPatch, ConfigPatch, ConfigUpdateError, ConfigUpdates};
 
 type Probe = Box<dyn FnMut() -> std::io::Result<u64> + Send>;
-type Log = SegmentLog<FileStore<Probe>>;
+type Log = SegmentLog<OutputStore<Probe>>;
 
 /// Management command from the `Logger` handle.
 pub(crate) enum Command {
@@ -91,11 +92,19 @@ pub(crate) struct SpawnFailed {
     pub(crate) host: Option<JoinHandle<()>>,
 }
 
+// Test-only: the next start on this thread fails at its first IO thread.
+#[cfg(test)]
+thread_local!(pub(super) static FAIL_IO_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
 /// Start the host and wait until it built every component or failed.
 pub(crate) fn spawn(
     plan: HostPlan,
     commands: Receiver<Command>,
 ) -> Result<(Vec<PathBuf>, JoinHandle<()>), SpawnFailed> {
+    #[cfg(test)]
+    if FAIL_IO_START.take() {
+        plan.shared.inject.store(4, Ordering::Release);
+    }
     let (ready, started) = mpsc::sync_channel(1);
     let handle = std::thread::Builder::new()
         .name("dot-logger-host".into())
@@ -324,6 +333,7 @@ fn remove_created(directories: &[PathBuf]) {
 fn open_logs(
     router: &Router<'_>,
     config: &Config<'_>,
+    deletions: Option<&Deletions>,
 ) -> Result<(Vec<Log>, Vec<PathBuf>), StartError> {
     let mut logs = Vec::with_capacity(config.outputs.len());
     let mut directories = Vec::with_capacity(config.outputs.len());
@@ -336,6 +346,7 @@ fn open_logs(
             let probe: Probe = Box::new(move || available_bytes(&probe_path));
             let store = FileStore::new(base, &budget, probe).map_err(StartError::Io)?;
             directories.push(store.directory().to_path_buf());
+            let store = OutputStore::new(store, retention, deletions);
             logs.push(SegmentLog::new(
                 budget,
                 config.writer,
@@ -468,7 +479,13 @@ fn run(
     }
     // A failed network output is sealed once its ledger is free (RV-270).
     let mut sealing = false;
-    let (mut logs, directories) = open_logs(&router, config)?;
+    let mut deletions = config
+        .retention
+        .iter()
+        .any(RetentionConfig::deletes)
+        .then(Deletions::new);
+    let (mut logs, directories) =
+        open_logs(&router, config, deletions.as_ref().map(|(files, _)| files))?;
     let completion = core.completion().ok_or(StartError::InvalidBudget)?;
     let producers = core.producers();
     let telemetry = core.telemetry();
@@ -502,6 +519,21 @@ fn run(
             .collect();
         std::thread::scope(|scope| -> Result<(), StartError> {
             let stop = StopOnExit(config.flags);
+            // Before the IO threads: any later failure leaves this scope, which
+            // stops the thread by dropping it.
+            let mut deletion = match deletions.take() {
+                Some((files, work)) => Some(
+                    DeletionThread::spawn(
+                        scope,
+                        files,
+                        work,
+                        #[cfg(test)]
+                        Arc::clone(&config.flags.deletion),
+                    )
+                    .map_err(StartError::Io)?,
+                ),
+                None => None,
+            };
             let mut senders = Vec::with_capacity(threads);
             let mut handles = Vec::with_capacity(threads);
             let (pinned, placed) = mpsc::sync_channel(threads);
@@ -514,6 +546,12 @@ fn run(
                     .stack_size(STACK_BYTES)
                     .spawn_scoped(scope, move || {
                         let placed = pin(config);
+                        #[cfg(test)]
+                        let placed = if config.flags.inject.load(Ordering::Acquire) == 4 {
+                            Err(StartError::WorkerFailed)
+                        } else {
+                            placed
+                        };
                         let ok = placed.is_ok();
                         let _ = pinned.send(placed);
                         let at = if ok {
@@ -854,7 +892,10 @@ fn run(
                         }
                     }
                 }
-                let files_reclaimed = handles.iter().all(Option::is_none);
+                // The deletion thread ends after the last IO thread, which may
+                // still hand it a file.
+                let files_reclaimed = handles.iter().all(Option::is_none)
+                    && deletion.as_mut().is_none_or(DeletionThread::poll_stopped);
                 #[cfg(test)]
                 if let Some(at) = expire_for_test(config.flags, deadline) {
                     deadline = at;
@@ -923,6 +964,7 @@ fn run(
                 }
                 std::thread::sleep(config.tuning.idle_wait);
             }
+            drop(deletion);
             drop(stop);
             drop(senders);
             Ok(())
@@ -1590,6 +1632,7 @@ fn drain_failed(
     // immediately instead of waiting for the full event response deadline.
     for target in targets.iter_mut() {
         target.marks = None;
+        target.log.store_mut().abandon_deletion();
     }
     loop {
         let now = Instant::now();
@@ -1666,6 +1709,8 @@ mod tests {
             let budget = router.writer_budget(1).unwrap();
             let probe: Probe = Box::new(|| Ok(u64::MAX));
             let store = FileStore::new(&temp.0, &budget, probe).unwrap();
+            let (deletions, _work) = Deletions::new();
+            let store = OutputStore::new(store, &d.retention[0], Some(&deletions));
             let mut log =
                 SegmentLog::new(budget, d.writer, channels, d.retention[0], store, 0).unwrap();
             let flags = Shared::new(1, false, Duration::from_secs(1));
@@ -1827,6 +1872,23 @@ mod tests {
                 "panic drain retained a queued event reply"
             );
             assert!(target.marks.is_none());
+        });
+    }
+
+    /// An IO thread that panicked between the two parts of a deletion still
+    /// holds the file, and its log outlives it. Nobody may wait for that file.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn panic_drain_closes_the_file_of_an_interrupted_deletion() {
+        use crate::storage::SegmentStore;
+        with_target(|target, tuning, flags| {
+            let oldest = target.log.segments()[0].sequence;
+            target.log.store_mut().remove(oldest).unwrap();
+            assert_eq!(target.log.store_mut().open_deletions(), 1);
+            let (_sync, work) = mpsc::channel();
+            flags.stop.store(true, Ordering::Release);
+            drain_failed(std::slice::from_mut(target), &work, tuning, flags);
+            assert_eq!(target.log.store_mut().open_deletions(), 0);
         });
     }
 

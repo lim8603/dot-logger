@@ -317,8 +317,22 @@ design review.
   Windows and macOS the real sleep, and so both effects, depend on the
   system's timer resolution. Set `idle_wait` to 1 ms for the old behavior.
 
+- A logger with a `ring` output has one more worker thread
+  (`dot-logger-del`, see Fixed). `plan().required_bytes` grows by its 256 KiB
+  stack, so a `memory_bytes` set exactly to the old requirement fails
+  `start()` with `StartError::Budget`. `Shutdown::Closed` also waits until
+  every deleted file is closed.
+
 ### Fixed
 
+- Deleting the oldest file of a `ring` output held the file thread for 43 to
+  45 ms (256 MiB, ext4), and 64 KiB records at 100 MB/s with 64 raw slots were
+  refused at each change to a new file. The file thread now only removes the
+  name; another thread closes the file, which is what takes the time. In the
+  same two runs of 38 s (files synchronized every 100 ms) nothing was refused,
+  and the change took 3.0 to 10.1 ms instead of 46.6 to 48.7. Measured on
+  Linux (ext4) only. When several files are deleted
+  together, the directory is synchronized once instead of once per file.
 - `Producer::try_record_raw` refused raw originals with `Capacity` although
   their loan already held a raw slot: they also counted against the
   writer's small slots, so `WriterQuota::small(4, 256).with_raw(64, ..)` could
@@ -394,10 +408,12 @@ design review.
 - Network-output throughput of records up to 4 KiB is bounded by the
   subscriber's receive window, which a pause of a few milliseconds fills, not
   by CPU (see "Network output throughput" in the README).
-- With a file output on an SSD, some 64 KiB records are refused in real time
-  (0.4 % at 90 MB/s, 0.6 % at 100 MB/s) once the file output has reached its
-  retention limit, at each change to a new file. The logger deletes its oldest
-  file at the same moments; which step takes the time has not been measured.
+- A long `Budget::sync_every` refuses large records in real time: each
+  synchronization then has more data to write out and holds the file thread
+  longer than the slots last. With 64 raw slots, 64 KiB records at 100 MB/s
+  were refused at 1 s (2 %) and not at 100 ms or 20 ms (9 s runs on Linux,
+  no file deleted). Shorten the period or
+  add raw slots.
 - Database outputs cannot be combined with the default `Logger`'s file and
   network outputs; use the advanced path for InfluxDB.
 - No subscription detects a connection that stops silently (no keepalive,

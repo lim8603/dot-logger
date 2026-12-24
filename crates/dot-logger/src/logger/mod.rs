@@ -75,6 +75,7 @@ mod budget;
 mod config;
 #[cfg(feature = "config-file")]
 mod config_file;
+mod deleter;
 mod event;
 mod health;
 mod host;
@@ -598,11 +599,11 @@ pub struct TapReport {
 #[derive(Debug)]
 pub enum Shutdown {
     /// Cleanup finished: the core closed, every IO thread published its
-    /// segments and was joined, and the network output's counts are final
-    /// and its thread joined.
+    /// segments and was joined, every deleted file is closed, and the network
+    /// output's counts are final and its thread joined.
     Closed(FacadeReport),
-    /// The deadline passed first: the core, a file IO thread, the network
-    /// output or the legacy listener had not finished. The worker keeps
+    /// The deadline passed first: the core, a file IO thread, the deletion of
+    /// a file, the network output or the legacy listener had not finished. The worker keeps
     /// draining without releasing memory or IO in use; `pending` waits for
     /// the final report. `report.files_settled()` tells whether the file
     /// verdict is already final.

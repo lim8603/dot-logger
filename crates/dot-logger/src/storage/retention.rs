@@ -32,7 +32,8 @@ pub trait SegmentStore {
 }
 /// Standard filesystem store in a fresh system-named session/target directory.
 /// The host supplies an actual free-space probe; there is no invented capacity.
-/// On Unix, directory entries are made durable with a directory fsync. On
+/// `remove` releases the file's space before it returns, which takes tens of
+/// milliseconds for a large file. On Unix, directory entries are made durable with a directory fsync. On
 /// Windows, which cannot open a directory for flushing through std, file
 /// contents are still flushed (`FlushFileBuffers`) but the directory is not:
 /// entries rely on local NTFS metadata journaling, which keeps each entry
@@ -96,6 +97,18 @@ impl<F: FnMut() -> io::Result<u64>> FileStore<F> {
     pub fn directory(&self) -> &Path {
         &self.directory
     }
+    /// A store over an existing directory, without a session namespace.
+    #[cfg(test)]
+    pub(crate) fn at(directory: &Path, free: F) -> Self {
+        Self {
+            directory: directory.to_path_buf(),
+            free,
+        }
+    }
+    /// Path of a published file.
+    pub(crate) fn closed_path(&self, seq: u64) -> PathBuf {
+        self.directory.join(format!("{seq}.mcap"))
+    }
 }
 impl<F: FnMut() -> io::Result<u64>> SegmentStore for FileStore<F> {
     type Sink = std::fs::File;
@@ -113,7 +126,7 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for FileStore<F> {
             .open(self.directory.join(format!("{seq}.active")))
     }
     fn finalize(&mut self, seq: u64) -> io::Result<()> {
-        let dest = self.directory.join(format!("{seq}.mcap"));
+        let dest = self.closed_path(seq);
         if dest.try_exists()? {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -125,7 +138,7 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for FileStore<F> {
         sync_dir(&self.directory)
     }
     fn remove(&mut self, seq: u64) -> io::Result<()> {
-        std::fs::remove_file(self.directory.join(format!("{seq}.mcap")))
+        std::fs::remove_file(self.closed_path(seq))
     }
 }
 /// Fixed general-path retention failures; file IO errors preserve the OS cause.
@@ -467,7 +480,28 @@ impl<S: SegmentStore> SegmentLog<S> {
             Ok(())
         }
     }
+    /// Make room for the next segment, deleting files where the mode allows.
     fn room(&mut self, now: u64, rotating: bool) -> Result<(), RetentionError> {
+        let mut unsynced = false;
+        let result = self.make_room(now, rotating, &mut unsynced);
+        if unsynced {
+            if let Err(e) = self.store.sync_directory() {
+                // A deletion that failed before this keeps its own error.
+                if !std::mem::replace(&mut self.poisoned, true) {
+                    return Err(e.into());
+                }
+            }
+        }
+        result
+    }
+    /// `unsynced` is set while deleted names await the one directory sync
+    /// that covers them all.
+    fn make_room(
+        &mut self,
+        now: u64,
+        rotating: bool,
+        unsynced: &mut bool,
+    ) -> Result<(), RetentionError> {
         loop {
             let cfg = self.catalog.config;
             let old = self
@@ -491,14 +525,24 @@ impl<S: SegmentStore> SegmentLog<S> {
             let count = self.catalog.closed.len()
                 + usize::from(self.active.is_some())
                 + usize::from(self.active.is_none() || rotating);
-            let free = self.store.available_bytes()?;
+            let mut free = self.store.available_bytes()?;
+            if *unsynced && free < cfg.free_needed() {
+                // A filesystem may count the space of deleted files only once
+                // the deletion is durable; without this, one more would go.
+                *unsynced = false;
+                if let Err(e) = self.store.sync_directory() {
+                    self.poisoned = true;
+                    return Err(e.into());
+                }
+                free = self.store.available_bytes()?;
+            }
             let fits = closed
                 .checked_add(active)
                 .and_then(|n| n.checked_add(needed))
                 .is_some_and(|n| n <= cfg.disk_bytes)
                 && count <= cfg.max_segments
-                && free >= cfg.disk_reserve_bytes + cfg.max_segment_bytes;
-            if cfg.mode == RetentionMode::Continuous {
+                && free >= cfg.free_needed();
+            if !cfg.deletes() {
                 let active_old = self
                     .active
                     .as_ref()
@@ -528,10 +572,7 @@ impl<S: SegmentStore> SegmentLog<S> {
                 // Unlink already changed the live namespace. Do not offer a pin
                 // to a missing file when the subsequent durability step fails.
                 self.catalog.closed.remove(index);
-                if let Err(e) = self.store.sync_directory() {
-                    self.poisoned = true;
-                    return Err(e.into());
-                }
+                *unsynced = true;
             } else {
                 return if fits {
                     Ok(())
@@ -566,6 +607,10 @@ impl<S: SegmentStore> SegmentLog<S> {
         });
         self.next = next;
         Ok(())
+    }
+    /// The owner's own store, for work outside the log's operations.
+    pub(crate) fn store_mut(&mut self) -> &mut S {
+        &mut self.store
     }
     /// Published closed files only. Active/uncommitted files are never included.
     pub fn segments(&self) -> &[SegmentInfo] {

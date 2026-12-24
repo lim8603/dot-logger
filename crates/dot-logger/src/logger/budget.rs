@@ -39,6 +39,9 @@ pub(crate) const NETWORK_OBSERVER: u32 = 0;
 
 /// Stack reserved for every facade thread, counted in the worker partition.
 pub(crate) const STACK_BYTES: usize = 2 * 1024 * 1024;
+/// Stack of the thread that closes deleted files. It only receives and drops
+/// handles, and is charged beside the `STACK_BYTES` threads.
+pub(crate) const DELETION_STACK_BYTES: usize = 256 * 1024;
 /// Queued deliveries older than this are dropped; only reachable on an IO stall.
 const MAX_QUEUE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const SEGMENT_CEILING: u64 = 256 * 1024 * 1024;
@@ -46,6 +49,10 @@ const SEGMENT_FLOOR: u64 = 8 * 1024 * 1024;
 
 /// Fixed ingress slots of one writer. Slot counts bound how much a burst can
 /// queue before RT admission is rejected, so they are loss values.
+///
+/// They must last through the longest pause of the file output. A file
+/// synchronization is one, and it grows with the data written since the last
+/// one: a longer [`Budget::sync_every`] needs more slots.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WriterQuota {
     /// Small-record slots copied by `try_log`.
@@ -193,6 +200,13 @@ impl Budget {
     }
     /// Period of the ordinary file synchronization barrier. Records accepted
     /// after the last barrier can be lost on power failure.
+    ///
+    /// A longer period also makes each barrier longer: more unwritten data
+    /// waits for it, and meanwhile the output returns no slots. Writers whose
+    /// slots last less than that are refused with `Capacity`. One SSD took 64
+    /// to 85 ms for 1 s of 64 KiB records at 100 MB/s; with 64 raw slots
+    /// (42 ms) 2 % of them were refused, and none at 100 ms (9 s runs). Shorten the
+    /// period or add slots ([`WriterQuota`]).
     /// Required with a file output; a network-only logger has no periodic
     /// sync and reports a given value as `PlanWarning::Unused`.
     pub fn sync_every(mut self, period: Duration) -> Self {
@@ -241,9 +255,9 @@ impl Budget {
         self.given |= 1 << IDLE_WAIT;
         self
     }
-    /// Restrict every worker thread (host and IO) to these CPUs to reduce
-    /// interference with RT threads; this is not isolation. Default: no
-    /// restriction. An unknown or duplicate CPU always rejects `start()`. An
+    /// Restrict every worker thread (host, IO and the one that closes deleted
+    /// files) to these CPUs to reduce interference with RT threads; this is
+    /// not isolation. Default: no restriction. An unknown or duplicate CPU always rejects `start()`. An
     /// `Optional` placement that the platform cannot apply is reported by
     /// `Health::affinity`; a `Required` one rejects `start()`.
     pub fn worker_cpus(mut self, cpus: &[usize], requirement: Requirement) -> Self {
@@ -389,6 +403,11 @@ impl EventWindow {
 
 impl Retention {
     /// Delete the oldest closed files to stay within `bytes`.
+    ///
+    /// A deleted file leaves the directory at once; its space follows within
+    /// tens of milliseconds, so the disk can hold up to one file more than
+    /// `bytes` for that long. On Windows before version 1909, or on a file
+    /// system other than NTFS there, its name goes with the space.
     ///
     /// `bytes` must hold two segments (at least 16 MiB); a smaller ring could
     /// never rotate, so start rejects it with [`StartError::Retention`].
@@ -758,8 +777,17 @@ pub(crate) fn derive(
         .filter_map(|r| r.events.and_then(|w| w.limits))
         .try_fold(0usize, |sum, (n, _)| sum.checked_add(n))
         .ok_or_else(overflow)?;
+    let deletion = if retention
+        .iter()
+        .any(|r| r.mode != RetentionMode::Continuous)
+    {
+        DELETION_STACK_BYTES
+    } else {
+        0
+    };
     let worker = threads
         .checked_mul(STACK_BYTES)
+        .and_then(|n| n.checked_add(deletion))
         .and_then(|n| {
             n.checked_add(facade_bytes(
                 &quotas,

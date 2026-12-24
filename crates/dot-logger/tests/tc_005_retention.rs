@@ -15,6 +15,10 @@ struct State {
     free: u64,
     free_probes: usize,
     fail: Option<&'static str>,
+    /// Free bytes each removed file gives back; counted into `free` only by
+    /// the next directory sync, like a filesystem that frees on commit.
+    gives_back: u64,
+    owed: u64,
 }
 #[derive(Clone)]
 struct Store(Rc<RefCell<State>>);
@@ -79,18 +83,20 @@ impl SegmentStore for Store {
     fn sync_directory(&mut self) -> io::Result<()> {
         let mut s = self.0.borrow_mut();
         s.ops.push("dir".into());
-        if s.fail == Some("dir") {
+        if matches!(s.fail, Some("dir" | "delete:1, dir")) {
             return Err(io::Error::other("dir"));
         }
+        s.free = s.free.saturating_add(std::mem::take(&mut s.owed));
         Ok(())
     }
     fn remove(&mut self, sequence: u64) -> io::Result<()> {
         let mut s = self.0.borrow_mut();
         s.ops.push(format!("delete:{sequence}"));
-        if s.fail == Some("delete") {
+        if s.fail == Some("delete") || (s.fail == Some("delete:1, dir") && sequence == 1) {
             return Err(io::Error::other("delete"));
         }
         s.files.remove(&sequence);
+        s.owed += s.gives_back;
         Ok(())
     }
 }
@@ -305,6 +311,111 @@ fn overlapping_events_charge_unique_files_and_protect_future_post_window() {
         assert!(log.protected_bytes() > 0);
         log.release_event(b.event_id).unwrap();
         log.append(record(5, 31), &[1], 31).unwrap();
+    });
+}
+/// Five small closed files (two records each) and an active one holding the
+/// rest of `records`.
+fn five_closed_files(log: &mut SegmentLog<Store>, records: u64) {
+    for n in 1..=records {
+        log.append(record(n, n), &[1], n).unwrap();
+    }
+    assert_eq!(log.segments().len(), 5);
+}
+fn ops_after(state: &Rc<RefCell<State>>, start: usize) -> Vec<String> {
+    state.borrow().ops[start..].to_vec()
+}
+/// One rotation that deletes several files syncs the directory once for all
+/// of them: each sync costs the caller up to a millisecond.
+#[test]
+fn deleting_several_files_syncs_the_directory_once() {
+    let mut cfg = retention(RetentionMode::Circular);
+    cfg.max_age_ns = 1_000;
+    cfg.max_segment_ns = 1_000_000;
+    with_log(cfg, writer(), |mut log, state| {
+        five_closed_files(&mut log, 12);
+        let start = state.borrow().ops.len();
+        // Every closed file has expired.
+        log.append(record(13, 13), &[1], 5_000).unwrap();
+        let ops = ops_after(&state, start);
+        let deletes: Vec<_> = (0..5).map(|n| format!("delete:{n}")).collect();
+        assert_eq!(ops[..5], deletes, "{ops:?}");
+        // Closing the active file makes it an expired one as well.
+        assert_eq!(
+            ops[5..],
+            [
+                "dir", "sync:5", "rename:5", "dir", "delete:5", "dir", "create:6"
+            ],
+            "{ops:?}"
+        );
+        assert!(log.segments().is_empty());
+    });
+}
+/// A directory sync that fails after the names are gone stops the output, and
+/// no deleted file stays in the catalog.
+#[test]
+fn a_failed_sync_after_several_deletions_poisons_and_forgets_the_files() {
+    let mut cfg = retention(RetentionMode::Circular);
+    cfg.max_segment_ns = 1_000_000;
+    with_log(cfg, writer(), |mut log, state| {
+        // The active file has room, so nothing but the deletion syncs.
+        five_closed_files(&mut log, 11);
+        state.borrow_mut().fail = Some("dir");
+        assert!(matches!(
+            log.append(record(12, 12), &[1], 5_000),
+            Err(RetentionError::Io(_))
+        ));
+        assert!(log.segments().is_empty());
+        assert!(matches!(
+            log.append(record(12, 12), &[1], 5_001),
+            Err(RetentionError::Poisoned)
+        ));
+    });
+}
+/// A deletion that fails after another one keeps its own error, although the
+/// directory sync for the first one fails as well.
+#[test]
+fn a_failed_deletion_keeps_its_error_over_the_failed_sync() {
+    let mut cfg = retention(RetentionMode::Circular);
+    cfg.max_segment_ns = 1_000_000;
+    with_log(cfg, writer(), |mut log, state| {
+        five_closed_files(&mut log, 11);
+        let start = state.borrow().ops.len();
+        state.borrow_mut().fail = Some("delete:1, dir");
+        let error = log.append(record(12, 12), &[1], 5_000).unwrap_err();
+        assert!(
+            matches!(&error, RetentionError::Io(e) if e.to_string() == "delete"),
+            "{error:?}"
+        );
+        assert_eq!(ops_after(&state, start), ["delete:0", "delete:1", "dir"]);
+        assert_eq!(log.segments()[0].sequence, 1, "only file 0 is gone");
+        assert!(matches!(
+            log.append(record(12, 12), &[1], 5_001),
+            Err(RetentionError::Poisoned)
+        ));
+    });
+}
+/// Space that comes back only with the directory sync is waited for: a full
+/// disk costs exactly the files it needs, not one more.
+#[test]
+fn a_full_disk_deletes_only_as_many_files_as_it_needs() {
+    let mut cfg = retention(RetentionMode::Circular);
+    cfg.max_segment_ns = 1_000_000;
+    cfg.max_age_ns = 1_000_000;
+    with_log(cfg, writer(), |mut log, state| {
+        five_closed_files(&mut log, 12);
+        let start = state.borrow().ops.len();
+        {
+            // Two files short of `disk_reserve_bytes + max_segment_bytes`.
+            let mut s = state.borrow_mut();
+            s.free = 100_100 - 150;
+            s.gives_back = 100;
+        }
+        log.append(record(13, 13), &[1], 13).unwrap();
+        let deleted = ops_after(&state, start)
+            .iter()
+            .filter(|op| op.starts_with("delete"))
+            .count();
+        assert_eq!(deleted, 2, "{:?}", ops_after(&state, start));
     });
 }
 #[test]

@@ -313,8 +313,8 @@ The highest lossless rate per record size, measured 2026-12-23 with the
 default limits (receive window 128 records, subscription up to 8 MiB, copy
 ring following it). Lossless means no real-time refusal, no Gap, nothing
 missing or duplicated, and a queue that does not grow over the 60 s window
-(slope within 3σ of 0). Every rate in the table, except 64 KiB with a file
-output, held for one 60 s run started on an idle CPU, and is rounded down.
+(slope within 3σ of 0). Every rate in the table held for one 60 s run started
+on an idle CPU, and is rounded down.
 The step next to the limit is noise: one pause can turn it.
 
 | Record | Network only | File and network |
@@ -322,7 +322,7 @@ The step next to the limit is noise: one pause can turn it.
 | 64 B | 100,000 rec/s (6.4 MB/s) | — |
 | 256 B | 48,437 rec/s (12.4 MB/s) | 47,500 rec/s (12.2 MB/s) |
 | 4 KiB | 39,056 rec/s (160 MB/s)¹ | 35,943 rec/s (147 MB/s) |
-| 64 KiB | 14,640 rec/s (959 MB/s)² | below 1,375 rec/s (90 MB/s)³ |
+| 64 KiB | 14,640 rec/s (959 MB/s)² | 1,935 rec/s (127 MB/s)³ |
 | 1 MiB | 750 rec/s (786 MB/s)⁴ | — |
 | mixed: 256 B + 64 KiB frames (h6) | 43,837 rec/s (16.9 MB/s)⁵ | — |
 
@@ -331,12 +331,11 @@ The step next to the limit is noise: one pause can turn it.
    of 2.5 million at 41,497.
 2. The first loss is 10 real-time refusals (`CaptureError::Capacity`) at
    15,250 rec/s.
-3. No rate passed the 60 s check: 1,375 rec/s had 0.4 % real-time refusals.
-   They start when the file output reaches its retention limit (2 GiB here)
-   and come back at every change to a new file (256 MiB each). At these
-   moments the logger also deletes its oldest file; which step takes the time
-   has not been measured. Up to 1,525 rec/s ran 20 s without loss, before the
-   limit was reached. 953 rec/s was lossless for 60 s on 2026-12-20.
+3. Measured 2026-12-24 on ext4, after deleting old files stopped holding the
+   file thread. The first losses are real-time refusals: 0.2 % at 2,104 rec/s
+   and 0.007 % at 2,287 rec/s, one 60 s run each. The files were synchronized
+   every 100 ms; a longer `sync_every` needs more than the 64 raw slots used
+   here.
 4. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
 5. k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second.
 
@@ -346,7 +345,10 @@ the rates in the table). There 128 records last 1.3 to 3.6 ms, and a longer
 pause of either side fills the window. A larger window rides out more: at
 73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost 0.09 to 0.16 %
 with 128 records, spread over the run, and 0.005 to 0.014 % with 256, at least
-40 % of it in the first second.
+40 % of it in the first second. With 512 or 1,024 records (three runs each,
+2026-12-24) the only loss was one gap of up to 953 records within 0.03 s of the
+start, and one run had none. That rate needs a quiet PC: about 384 MB/s was the
+most that arrived, and with every CPU busy 15 to 25 % was lost.
 
 The network output does not slow the file side: at 200,400 rec/s (77 MB/s,
 0.8 of the file-only rate of 250,500 rec/s) with the network output on, no

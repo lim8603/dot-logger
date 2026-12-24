@@ -60,8 +60,8 @@
 | RV-484 | P3 | [CHANGELOG.md:332-334, 412-414](../../../CHANGELOG.md#L332-L334), [release_note.md:102](../../07_delivery/release_note.md#L102), [s4-design/report.md:5, 15](../perf_runs/task060-s4-design-2026-12-24/report.md#L5), [budget.rs:202](../../../crates/dot-logger/src/logger/budget.rs#L202) | ① `CHANGELOG.md:333` `3 to 10 ms`(실측 `2.99~10.14 ms` 상단 축소) 및 `sync_every` 100 ms·`syncprobe` `9 s·삭제 없음` 조건 생략(K15도 동일). ② `s4-design report.md:5` 이름 지우기 `0.02 ~ 0.04 ms`(thread 2회차 실측 `0.01 ms`, 단독 기준 미명시)·`:15` `dirsync` 생략. ③ `budget.rs:202` `65 to 85 ms`(실측 p50 `64.1~67.4`, max `77.1~85.3`, 보고서는 `64 ~ 85 ms`) | 상단 반올림(`3 to 10.1 ms`), 구간(`64 to 85 ms`, `0.01 ~ 0.04 ms` 또는 단독 기준), 짧은 조건(`sync_every 100 ms`, `9 s·삭제 없음`)을 원자료에 맞춘다 | 수용 — 조치 | Resolved |
 | RV-485 | P3 | [task060-s4-2026-12-24/report.md:9, 25](../perf_runs/task060-s4-2026-12-24/report.md#L9) | EV-185와 달리 S4 재측정의 계측 패치·기준 커밋/바이너리 해시가 없고, 본문 시작 1분 부하 평균 `13.4`도 원자료에 저장돼 있지 않다 | 보고서 「미확인」에 계측 패치·바이너리 해시 미보관 및 부하 평균 `13.4` 수기 기록 경계를 한 줄 명시한다 | 수용 — 조치 | Resolved |
 | RV-486 | P3 | [TASK-060.md:10, 36](../../04_implementation/tasks/TASK-060.md#L10) | 상단 `다음 액션`(`:10` 「S4 재측정·독립 리뷰」)과 `작업 단계` S4 행(`:36` 「설계 승인, 구현·시험」)이 이미 완료된 구현·재측정(`:256`, EV-187)과 어긋난다 | 상단 요약 행을 `REV-119 리뷰 중(구현·재측정 완료, EV-187)`으로 동기화한다 | 수용 — 조치 | Resolved |
-| RV-487 | P2 | [host.rs:1245-1256, 1632-1642](../../../crates/dot-logger/src/logger/host.rs#L1632-L1642), [deleter.rs:91-97, 134](../../../crates/dot-logger/src/logger/deleter.rs#L134) | **1차 재확인 신규:** `RV-476` 수정으로 `Deleter.unnamed`가 `Open` 가드를 보관한다. `make_room` 중 `remove` 뒤 `sync_directory` 전에 패닉(unwind)이 나면 `io_main`의 `catch_unwind`가 감싼 `&mut Log`(scope 바깥 소유) 안에 `Deleter.unnamed`가 남아 `drain_failed`도 비우지 않으므로 `Deletions::open >= 1`이 영구 고정된다. `io_threads >= 2`에서 다른 IO 스레드가 `wait_closed()`에 진입하면 종료 플래그 없이 무한 대기해 `thread::scope`·`host`까지 영구 데드락된다 | 공개 `SegmentStore`를 건드리지 않고 `OutputStore::drop_unnamed(&mut self)`와 `SegmentLog::store_mut(&mut self)`(`pub(crate)`)를 추가해 `host.rs:1639`(`drain_failed` 시작부 `target.marks = None` 옆)에서 호출한다 | | Open |
-| RV-488 | P2 | [deleter.rs:449-452, 464, 470, 487-501](../../../crates/dot-logger/src/logger/deleter.rs#L449-L452) | **1차 재확인 신규:** 두 대기 단위 시험의 `probe` 클로저가 `free.load(Acquire)` **전에** `probes.fetch_add(1)`을 실행한다. 바쁜 CI에서 그 사이에 선점되면 보조 스레드가 `free.store(NEEDED)`와 `drop`을 먼저 마쳐 첫 조회가 `NEEDED`를 반환하므로 `:470`(`probes == 3`)이 `2 != 3`으로 간헐 실패하고, `:487` 시험은 `probes == 2` 단언도 빠져 `wait_closed()` 없이 false green으로 통과한다 | 두 `probe` 클로저를 `let value = free.load(Ordering::Acquire); probes.fetch_add(1, Ordering::AcqRel); Ok(value)` 순서로 고치고 `a_file_not_yet_handed_over_is_waited_for` 끝에 `assert_eq!(probes.load(Ordering::Acquire), 2, "read again");`을 추가한다 | | Open |
+| RV-487 | P2 | [host.rs:1245-1256, 1632-1642](../../../crates/dot-logger/src/logger/host.rs#L1632-L1642), [deleter.rs:91-97, 134](../../../crates/dot-logger/src/logger/deleter.rs#L134) | **1차 재확인 신규:** `RV-476` 수정으로 `Deleter.unnamed`가 `Open` 가드를 보관한다. `make_room` 중 `remove` 뒤 `sync_directory` 전에 패닉(unwind)이 나면 `io_main`의 `catch_unwind`가 감싼 `&mut Log`(scope 바깥 소유) 안에 `Deleter.unnamed`가 남아 `drain_failed`도 비우지 않으므로 `Deletions::open >= 1`이 영구 고정된다. `io_threads >= 2`에서 다른 IO 스레드가 `wait_closed()`에 진입하면 종료 플래그 없이 무한 대기해 `thread::scope`·`host`까지 영구 데드락된다 | 공개 `SegmentStore`를 건드리지 않고 `OutputStore::drop_unnamed(&mut self)`와 `SegmentLog::store_mut(&mut self)`(`pub(crate)`)를 추가해 `host.rs:1639`(`drain_failed` 시작부 `target.marks = None` 옆)에서 호출한다 | 수용 — 조치 | 재확인 대기 |
+| RV-488 | P2 | [deleter.rs:449-452, 464, 470, 487-501](../../../crates/dot-logger/src/logger/deleter.rs#L449-L452) | **1차 재확인 신규:** 두 대기 단위 시험의 `probe` 클로저가 `free.load(Acquire)` **전에** `probes.fetch_add(1)`을 실행한다. 바쁜 CI에서 그 사이에 선점되면 보조 스레드가 `free.store(NEEDED)`와 `drop`을 먼저 마쳐 첫 조회가 `NEEDED`를 반환하므로 `:470`(`probes == 3`)이 `2 != 3`으로 간헐 실패하고, `:487` 시험은 `probes == 2` 단언도 빠져 `wait_closed()` 없이 false green으로 통과한다 | 두 `probe` 클로저를 `let value = free.load(Ordering::Acquire); probes.fetch_add(1, Ordering::AcqRel); Ok(value)` 순서로 고치고 `a_file_not_yet_handed_over_is_waited_for` 끝에 `assert_eq!(probes.load(Ordering::Acquire), 2, "read again");`을 추가한다 | 수용 — 조치 | 재확인 대기 |
 
 ### RV-475 — Windows `DeleteFileW` delete-pending에 따른 단위 시험 3건 실패 및 계약 불일치
 
@@ -141,7 +141,7 @@
 
 **[리뷰어]** `with_full_disk` 통합 시험 2건(`deleter.rs:550`)의 Linux 한정, `:440` early return 타임아웃 부재, `:530-541` `continuous`의 실제 `wait_closed()` 경로 미통과, [retention.rs:487-493](../../../crates/dot-logger/src/storage/retention.rs#L487-L493) `remove`+`sync_directory` 연쇄 실패 시 선행 오류 보존 분기 미시험을 기록한다.
 
-**[처리담당]** 수용. 삭제 실패와 동기화 실패가 이어질 때의 시험을 추가했다(`a_failed_deletion_keeps_its_error_over_the_failed_sync`). 닫힌 뒤에 끝을 알리는 순서의 시험(`the_count_drops_only_after_the_close`, unix)도 더했다. 이 시험은 자식 프로세스를 띄우는 시험과 겹치면 실패했다 — 자식이 프로그램을 시작하기 전까지 열린 파일의 사본을 갖기 때문이고 제품 결함은 아니다. 두 시험을 잠금으로 떼어 놓았고, 3개씩 겹쳐 24번 돌려 모두 통과했다. 디스크가 찬 통합 시험 2건이 Linux 한정(`/proc/self/fd`)인 것은 그대로다. 다른 OS는 같은 규칙의 단위 시험이 돈다.
+**[처리담당]** 수용. 삭제 실패와 동기화 실패가 이어질 때의 시험을 추가했다(`a_failed_deletion_keeps_its_error_over_the_failed_sync`). 닫힌 뒤에 끝을 알리는 순서의 시험(`the_count_drops_only_after_the_close`, unix)도 더했다. 이 시험은 다른 시험이 열린 파일을 잠깐 붙잡으면 실패했다 — 자식 프로세스가 프로그램을 시작하기 전의 사본과, `/proc/self/fd`를 읽는 시험(처음에는 놓쳤고 1차 재확인 뒤 찾았다). 제품의 순서는 맞다. 세 시험을 잠금 하나로 떼어 놓았고, 실패하던 조합 300번과 전체 묶음 32번(4개씩 겹쳐)이 모두 통과했다. 디스크가 찬 통합 시험 2건이 Linux 한정(`/proc/self/fd`)인 것은 그대로다. 다른 OS는 같은 규칙의 단위 시험이 돈다.
 
 ### RV-484 — `CHANGELOG.md`·K15·`s4-design/report.md`·`budget.rs` 세부 범위/반올림 오차
 
@@ -169,7 +169,7 @@
 - 이때 `IoTarget.log`는 `thread::scope` 바깥(`host.rs:483`)에 소유된 `logs`의 `&mut Log` 참조이므로 drop되지 않으며, `drain_failed`는 `target.marks = None`만 정리하고 `Deleter.unnamed`를 비우지 않는다. 그 결과 `Deletions::open >= 1`이 영구 고정되어, 같은 로거의 IO 스레드 2가 `available_bytes()` → `wait_closed()`([deleter.rs:91-97](../../../crates/dot-logger/src/logger/deleter.rs#L91-L97))에 진입하면 종료 플래그 없이 무한 대기하고 `thread::scope`와 `dot-logger-host`까지 영구 데드락되어 `host.rs:1249-1251` 패닉 격리 계약이 깨진다.
 - 제안: `OutputStore::drop_unnamed(&mut self)`와 `SegmentLog::store_mut(&mut self)`(`pub(crate)`)를 추가해 `host.rs:1639`(`drain_failed` 시작부 `target.marks = None` 옆)에서 호출한다.
 
-**[처리담당]**
+**[처리담당]** 수용. 실패 시험 `panic_drain_closes_the_file_of_an_interrupted_deletion`으로 재현한 뒤 고쳤다. `drain_failed`가 시작할 때 `OutputStore::abandon_deletion`으로 중단된 삭제의 파일을 닫는다(`SegmentLog::store_mut`, 둘 다 `pub(crate)`).
 
 ### RV-488 — `deleter.rs` 대기 단위 시험 2건의 `probes.fetch_add` 선행 경주 및 재조회 횟수 미단언
 
@@ -178,7 +178,7 @@
 - 바쁜 CI에서 `fetch_add` 직후·`free.load` 직전에 메인 스레드가 선점되면 보조 스레드가 즉시 `free.store(NEEDED)`와 `drop`을 실행해 첫 조회에서 이미 `NEEDED`를 반환하므로, `:470`의 `assert_eq!(probes, 3)`이 `2 != 3`으로 간헐 실패(flaky)하고, `:487` 시험은 `probes == 2` 단언도 빠져 `wait_closed()`를 거치지 않고 false green으로 통과한다.
 - 제안: 두 클로저 모두 `free.load`를 먼저 읽은 뒤 `probes.fetch_add(1)`을 호출하고, `a_file_not_yet_handed_over_is_waited_for` 말미에 `assert_eq!(probes.load(Ordering::Acquire), 2, "read again");`을 추가한다.
 
-**[처리담당]**
+**[처리담당]** 수용. 두 probe가 값을 먼저 읽고 센다. `a_file_not_yet_handed_over_is_waited_for`에 다시 읽은 횟수(2) 단언을 더했다.
 
 ## 5. 독립 검증 근거 및 미실행 경계
 

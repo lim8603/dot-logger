@@ -264,13 +264,17 @@ fn reconnects_and_saturated_subscriptions_keep_the_heap_bounded() {
             std::thread::yield_now();
         }
     }
-    // Wait for the network thread to drain the ring.
+    // Wait for the dispatcher to see every record and the network thread to
+    // drain the ring, in a fresh reading: a stale one can show an empty ring.
     let drain = Instant::now();
-    while logger.health().network.unwrap().ring.ring_pending.records > 0 {
-        assert!(drain.elapsed() < Duration::from_secs(10));
+    let health = loop {
+        let n = logger.health().network.unwrap();
+        if !n.stale && n.observed.observed.records >= sent && n.ring.ring_pending.records == 0 {
+            break n;
+        }
+        assert!(drain.elapsed() < Duration::from_secs(10), "{n:?}");
         std::thread::sleep(Duration::from_millis(10));
-    }
-    let health = logger.health().network.unwrap();
+    };
     assert!(health.subscriptions.gap.records > 0, "{health:?}");
     assert!(health.subscriptions.is_conserved(), "{health:?}");
     let peak = counting::PEAK.load(Relaxed);

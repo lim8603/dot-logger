@@ -519,6 +519,12 @@ impl<'owner> Completion<'owner> {
         if slot.sequence.load(Ordering::Acquire) != receipt.accepted_seq {
             return Err(CompletionError::Expired);
         }
+        #[cfg(test)]
+        WHILE_REPORTING.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().as_mut() {
+                hook(receipt);
+            }
+        });
         if self
             .registry
             .expired(slot.terminal_at.load(Ordering::Acquire), now)
@@ -763,6 +769,33 @@ impl<'owner> Completion<'owner> {
         word & (NOT_ROUTED | TERM_MASK) == 0
             && confirmed.contains(Boundary::Written)
             && !confirmed.contains(Boundary::Synced)
+    }
+    /// Physical slot at which a sweep over `producer`'s window starts: the oldest
+    /// record, less the few the producer needs next.
+    ///
+    /// Marking a record holds its slot for a moment, and a producer that needs
+    /// the slot then is refused. A sweep in slot order overtook a busy producer
+    /// and met it there. From here the sweep moves away from the producer and
+    /// normally ends before the producer comes around; it reaches the skipped
+    /// slots last. A Normal record also needs the slots of the Important
+    /// reserve behind its own (see `reserve`), so those are skipped as well.
+    pub(crate) fn sweep_start(self, producer: usize) -> u32 {
+        let window = self.registry.limits.window as u64;
+        let state = &self.registry.producers[producer];
+        let reserve = (state.important_reserve as u64).min(window - 1);
+        let lead = (window / 256).max(1).min(window - 1 - reserve);
+        let next = state.accepted.load(Ordering::Acquire) % window + 1;
+        // Any start is correct; a window too large for it would start at slot 0.
+        u32::try_from((next + reserve + lead) % window).unwrap_or(0)
+    }
+    /// Swap a record's phase, as an update that was preempted would leave it.
+    #[cfg(test)]
+    pub(crate) fn swap_phase(self, receipt: CaptureReceipt, phase: Option<u8>) -> u8 {
+        self.registry
+            .locate(receipt)
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .phase
+            .swap(phase.unwrap_or(UPDATING), Ordering::AcqRel)
     }
     pub(crate) fn receipt_at(self, index: usize) -> Option<CaptureReceipt> {
         let producer = self
@@ -1178,6 +1211,10 @@ mod tests;
 #[cfg(test)]
 thread_local! {
     static TOTALS_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Runs inside `report_at` while it holds the record's slot.
+    #[allow(clippy::type_complexity)]
+    pub(crate) static WHILE_REPORTING: std::cell::RefCell<Option<Box<dyn FnMut(CaptureReceipt)>>> =
+        const { std::cell::RefCell::new(None) };
     /// Runs inside `reconcile` just before it stores the sweep remainder, so a
     /// test can pause one reconciler there (REV-053 RV-131).
     pub(crate) static BEFORE_SWEEP_STORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =

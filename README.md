@@ -309,59 +309,61 @@ loses but does not hold shutdown for them.
 
 ## Network output throughput
 
-The highest lossless rate per record size, measured 2026-12-23 with the
-default limits (receive window 128 records, subscription up to 8 MiB, copy
-ring following it). Lossless means no real-time refusal, no Gap, nothing
-missing or duplicated, and a queue that does not grow over the 60 s window
-(slope within 3σ of 0). Every rate in the table held for one 60 s run started
-on an idle CPU, and is rounded down.
-The step next to the limit is noise: one pause can turn it.
+The highest lossless rate per record size, measured 2026-12-25 unless noted.
+Lossless means no real-time refusal, no Gap, nothing missing or duplicated,
+and a queue that does not grow over the 60 s window (slope within 3σ of 0).
+Every rate in the table held for one 60 s run started on an idle CPU, and is
+rounded down.
 
-| Record | Network only | File and network |
-|---|---|---|
-| 64 B | 100,000 rec/s (6.4 MB/s) | — |
-| 256 B | 48,437 rec/s (12.4 MB/s) | 47,500 rec/s (12.2 MB/s) |
-| 4 KiB | 39,056 rec/s (160 MB/s)¹ | 35,943 rec/s (147 MB/s) |
-| 64 KiB | 14,640 rec/s (959 MB/s)² | 1,935 rec/s (127 MB/s)³ |
-| 1 MiB | 750 rec/s (786 MB/s)⁴ | — |
-| mixed: 256 B + 64 KiB frames (h6) | 43,837 rec/s (16.9 MB/s)⁵ | — |
+| Record | Network only, default window (128 records) | Network only, 512 records | File and network, default window |
+|---|---|---|---|
+| 64 B | 68,281 rec/s (4.4 MB/s)¹ | — | — |
+| 256 B | 68,750 rec/s (17.6 MB/s) | 168,750 rec/s (43.2 MB/s) | 47,500 rec/s (12.2 MB/s)² |
+| 4 KiB | 35,943 rec/s (147 MB/s)¹ | 81,163 rec/s (332 MB/s) | 35,943 rec/s (147 MB/s)² |
+| 64 KiB | 14,640 rec/s (959 MB/s)³ | — | 1,935 rec/s (127 MB/s)⁴ |
+| 1 MiB | 641 rec/s (672 MB/s)¹ ⁵ | — | — |
+| mixed: 256 B + 64 KiB frames (h6) | 43,837 rec/s (16.9 MB/s)⁶ | — | — |
 
-1. Lossless in both of two searches. One was also lossless at 48,820 rec/s
-   (200 MB/s) and lost 78 records of 3.1 million at 51,261; the other lost 8
-   of 2.5 million at 41,497.
-2. The first loss is 10 real-time refusals (`CaptureError::Capacity`) at
-   15,250 rec/s.
-3. Measured 2026-12-24 on ext4, after deleting old files stopped holding the
-   file thread. The first losses are real-time refusals: 0.2 % at 2,104 rec/s
-   and 0.007 % at 2,287 rec/s, one 60 s run each. The files were synchronized
-   every 100 ms; a longer `sync_every` needs more than the 64 raw slots used
-   here.
-4. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
-5. k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second.
+1. The step next to the limit is noise: one pause can turn it. The table of
+   2026-12-23 had 100,000 rec/s of 64 B, 39,056 of 4 KiB and 750 of 1 MiB.
+   Compared in turns near these limits, five 20 s runs of each version
+   (`profiling` off), no loss from the change shows: 64 B was lossless in 2 of
+   5 both before and after, 4 KiB in 5 and 4, 1 MiB in 2 and 4.
+2. Measured 2026-12-23.
+3. The first loss is at 15,250 rec/s: 191 records in 20 s.
+4. Measured 2026-12-24 on ext4. The first losses are real-time refusals:
+   0.2 % at 2,104 rec/s and 0.007 % at 2,287 rec/s, one 60 s run each. The
+   files were synchronized every 100 ms; a longer `sync_every` needs more than
+   the 64 raw slots used here.
+5. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
+6. Measured 2026-12-23: k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second. On
+   2026-12-25 the lowest rate tried for 60 s, 72,995 rec/s, lost 1 record of
+   4.4 million.
 
 Up to 4 KiB, and in the mix, the first loss is a Gap, and CPU is not the limit
-(the busiest thread of the logger, its server's, used at most 0.38 cores at
-the rates in the table). There 128 records last 1.3 to 3.6 ms, and a longer
-pause of either side fills the window. A larger window rides out more: at
-73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost 0.09 to 0.16 %
-with 128 records, spread over the run, and 0.005 to 0.014 % with 256, at least
-40 % of it in the first second. With 512 or 1,024 records (three runs each,
-2026-12-24) the only loss was one gap of up to 953 records within 0.03 s of the
-start, and one run had none. That rate needs a quiet PC: about 384 MB/s was the
-most that arrived, and with every CPU busy 15 to 25 % was lost.
+(the busiest thread of the logger, its server's, used at most 0.33 cores at
+the 2026-12-25 rates in the first column up to 4 KiB). There 128 records last
+1.9 to 3.6 ms, and a longer pause of either side fills the window. A larger
+window rides out more: at 73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost
+0.004 to 0.007 % with 128 records and 0 to 0.003 % with 256, and with 512 the
+table's 332 MB/s held. That rate needs a quiet PC: with every CPU busy 15 to
+25 % was lost (2026-12-24, before the record cost work). The most that
+arrived, with far more offered, was 784 MB/s of 4 KiB and 418,000 rec/s of
+256 B (mean of three 2 s runs, 512 records, `profiling` off).
 
-The network output does not slow the file side: at 200,400 rec/s (77 MB/s,
-0.8 of the file-only rate of 250,500 rec/s) with the network output on, no
-record was refused and every one reached the file, while the network output,
-far over its own limit, lost 51 % and counted it. At 1.5 of an earlier
-file-only limit the file completion rate fell 1.1–1.8 % in records and
-0.8–1.2 % in bytes (three pairs, 2026-12-20).
+The network output does not slow the file side: at 200,400 rec/s (77 MB/s)
+with the network output on, no record was refused and every one reached the
+file, while the network output, far over its own limit, lost 51 % and counted
+it (2026-12-23). A file alone, one writer of 256 B, took 1.11 million rec/s on
+the SSD with more offered (mean of three 2 s runs, `profiling` off).
 
 Conditions: loopback, no TLS, one subscriber, one writer per record class
 (no CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime,
 files on a separate NVMe SSD (ext4), feature `profiling` on. Measured with
 `tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
-method are in `.cowork/05_verification/perf_runs/task060-s3/`.
+method are in `.cowork/05_verification/perf_runs/` (`record-cost-*`;
+`task060-s3` for the rates of 2026-12-23, `task060-s4-max-2026-12-24` for
+note 4 and `task060-goal-2026-12-24` for the busy PC).
 
 ## Live view and dashboard
 

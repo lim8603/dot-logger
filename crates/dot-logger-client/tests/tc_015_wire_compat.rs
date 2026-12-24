@@ -115,14 +115,15 @@ fn send(writer: &mut Writer, channel: Channel<[u8]>, payload: &[u8]) {
     }
 }
 
-/// Poll the network output's health until `ok`, at most five seconds.
-fn until(logger: &Logger, what: &str, ok: impl Fn(&NetworkHealth) -> bool) {
+/// Poll the network output until a fresh reading is `ok`, at most five
+/// seconds, and return that reading.
+fn until(logger: &Logger, what: &str, ok: impl Fn(&NetworkHealth) -> bool) -> NetworkHealth {
     let begun = Instant::now();
     loop {
         let health = logger.health();
-        let network = health.network.as_ref().expect("network output declared");
-        if ok(network) {
-            return;
+        let network = health.network.expect("network output declared");
+        if !network.stale && ok(&network) {
+            return network;
         }
         assert!(
             begun.elapsed() < Duration::from_secs(5),
@@ -468,11 +469,9 @@ fn a_v0_1_1_client_on_a_switch_output_gets_a_gap_when_its_window_overflows() {
     assert_eq!(whole(&later), [100; 4]);
     assert_eq!(later.transfer, gap_last + 1, "{later:?}");
     t.rt.block_on(t.old.ack(&later));
-    until(&t.logger, "later acknowledged", |n| {
+    let network = until(&t.logger, "later acknowledged", |n| {
         n.subscriptions.acked.records == WINDOW + 1
     });
-    let health = t.logger.health();
-    let network = health.network.as_ref().unwrap();
     assert!(network.subscriptions.is_conserved(), "{network:?}");
     assert_eq!(network.subscriptions.gap.records, 3, "{network:?}");
 
@@ -526,8 +525,7 @@ fn a_v0_1_1_client_on_a_switch_output_is_ended_when_its_window_overflows() {
         Some(V0_1_1_ENDING),
         "{end:?}"
     );
-    let health = t.logger.health();
-    let network = health.network.as_ref().unwrap();
+    let network = until(&t.logger, "fresh", |_| true);
     let counts = &network.subscriptions;
     assert!(counts.is_conserved(), "{network:?}");
     // Every record before the overflow was either sent or cut, none lost

@@ -542,7 +542,8 @@ impl NetworkReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct NetworkReport {
-    /// Its accounting, read by the worker itself (`stale` is false).
+    /// Its accounting, read by the worker itself. `stale` is false once
+    /// [`finalized`](Self::finalized); a report at the deadline can be stale.
     pub counts: NetworkHealth,
     /// The counts are final: copying stopped and the network thread either
     /// finished its streams or was settled by the worker (§5.4). Only then

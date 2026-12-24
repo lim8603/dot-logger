@@ -502,8 +502,10 @@ fn a_network_only_logger_runs_and_closes_without_files() {
     loop {
         let n = logger.health().network.unwrap();
         let l1 = n.observed;
-        assert!(l1.is_conserved() && n.ring.is_conserved(), "{n:?}");
-        if l1.observed.records == 100 && n.ring.no_subscriber == l1.copied {
+        // The ring adds up with L1 in a fresh reading only.
+        assert!(l1.is_conserved(), "{n:?}");
+        assert!(n.stale || n.ring.is_conserved(), "{n:?}");
+        if !n.stale && l1.observed.records == 100 && n.ring.no_subscriber == l1.copied {
             assert_eq!(l1.copied.records + l1.ring_full.records, 100, "{n:?}");
             break;
         }

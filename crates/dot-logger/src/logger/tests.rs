@@ -728,7 +728,7 @@ fn a_failed_network_thread_degrades_only_that_output() {
         h.state == HealthState::Degraded(Degradation::OutputLosing)
             && h.network
                 .as_ref()
-                .is_some_and(|n| n.failed && n.ring.abandoned.records == 1)
+                .is_some_and(|n| !n.stale && n.failed && n.ring.abandoned.records == 1)
     });
     let network = failed.network.unwrap();
     assert!(network.ring.is_conserved(), "{network:?}");

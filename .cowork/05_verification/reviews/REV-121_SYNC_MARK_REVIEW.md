@@ -3,9 +3,9 @@
 | 항목 | 내용 |
 |---|---|
 | 일자 / 리뷰어 | 2026-12-25 / Antigravity (독립 리뷰 전용 세션 `98cdd0cb`, `orca_session_id:98cdd0cb-a5ef-42f0-aefe-4472b8b43958`) |
-| 대상 | [요청서](REV-121_REQUEST.md), 브랜치 `feature/sync-mark-collision`, 기준 `git diff f59dae0c..ce8952cc` (최초 `f59dae0c..54106ac4`, 1차 재확인 `70494723..ce8952cc` — 코드 `e0672651`·`2a58f62e`, 시험 예산 신규 변경 `0e7f5230`, 문서·측정 자료 `54106ac4`·`ce8952cc`), [completion/mod.rs](../../../crates/dot-logger/src/completion/mod.rs), [control/mod.rs](../../../crates/dot-logger/src/control/mod.rs), [control/tests.rs](../../../crates/dot-logger/src/control/tests.rs), [tc_004_storage.rs](../../../crates/dot-logger/tests/tc_004_storage.rs), [README.md](../../../README.md), [CHANGELOG.md](../../../CHANGELOG.md), [release_note.md](../../07_delivery/release_note.md), [EV-190](../verification_evidence.md#ev-190), [EV-191](../verification_evidence.md#ev-191), [perf_runs/record-cost-ssd-2026-12-25/](../perf_runs/record-cost-ssd-2026-12-25/report.md), [perf_runs/record-cost-readme-2026-12-25/](../perf_runs/record-cost-readme-2026-12-25/report.md) |
-| 종합 판정 | 최초 Conditional (P1 0건, P2 5건, P3 4건) → **1차 재확인 Pass** (신규·잔여 0건) |
-| 상태 | **Resolved** (2026-12-25, 1차 재확인 Pass) |
+| 대상 | [요청서](REV-121_REQUEST.md), 브랜치 `feature/sync-mark-collision`, 기준 `git diff f59dae0c..ddd13a18` (최초 `f59dae0c..54106ac4`, 1차 재확인 `70494723..ce8952cc`, 2차 추가 확인 `32baa152..ddd13a18` — 시험 `5e9a3c5b`, `EV-189` `ddd13a18`), [completion/mod.rs](../../../crates/dot-logger/src/completion/mod.rs), [control/mod.rs](../../../crates/dot-logger/src/control/mod.rs), [control/tests.rs](../../../crates/dot-logger/src/control/tests.rs), [tc_004_storage.rs](../../../crates/dot-logger/tests/tc_004_storage.rs), [tc_015_network_output.rs](../../../crates/dot-logger/tests/tc_015_network_output.rs), [tc_015_network.rs](../../../crates/dot-logger-client/tests/tc_015_network.rs), [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs), [network.rs](../../../crates/dot-logger/src/logger/network.rs), [observer.rs](../../../crates/dot-logger/src/routing/observer.rs), [tests/network-heap/src/tests.rs](../../../tests/network-heap/src/tests.rs), [README.md](../../../README.md), [CHANGELOG.md](../../../CHANGELOG.md), [release_note.md](../../07_delivery/release_note.md), [EV-189](../verification_evidence.md#ev-189)·[EV-190](../verification_evidence.md#ev-190)·[EV-191](../verification_evidence.md#ev-191), [perf_runs/record-cost-ssd-2026-12-25/](../perf_runs/record-cost-ssd-2026-12-25/report.md), [perf_runs/record-cost-readme-2026-12-25/](../perf_runs/record-cost-readme-2026-12-25/report.md) |
+| 종합 판정 | 최초 Conditional (P1 0, P2 5, P3 4) → 1차 재확인 Pass → **2차 추가 확인 Conditional** (신규 P1 0건, P2 2건, P3 2건 — `RV-510`~`RV-513`) |
+| 상태 | **Open** (2026-12-25, 2차 추가 확인 Conditional) |
 
 ## 1. 요약정리
 
@@ -176,3 +176,60 @@ u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
 
 1. [record-cost-ssd-2026-12-25/report.md:47-52](../perf_runs/record-cost-ssd-2026-12-25/report.md#L47-L52): `soak-*.rss`의 `VmRSS`(KiB)를 1,000으로 나눠 `MB`로 적으면서 약 2.4% 단위 차이가 난다(예: `20,160~21,916 KiB` = `19.7~21.4 MiB` / 십진 `20.6~22.4 MB`). 「메모리가 늘지 않음」 결론에는 영향 없으나 다음 편집 시 `MiB` 또는 십진 환산으로 맞추면 더 정확하다.
 2. [soak.sh:4](../perf_runs/record-cost-ssd-2026-12-25/soak.sh#L4): 실행 원본 보존 파일이라 수정 불필요하나, 향후 재사용 시 `go()` 내부 `trap`이 둘째 호출에서 첫 임시 디렉터리 정리를 덮어쓰지 않도록 함수 밖으로 빼는 것을 권장한다.
+
+## 7. 2차 추가 확인 — CI `stale` 시험 수정 (`32baa152..ddd13a18`, 2026-12-25)
+
+- **대상:** `git diff 32baa152..ddd13a18` (커밋 `5e9a3c5b` 시험 3곳 — [tc_015_network_output.rs:505-508](../../../crates/dot-logger/tests/tc_015_network_output.rs#L505-L508), [tc_015_network.rs:293-303](../../../crates/dot-logger-client/tests/tc_015_network.rs#L293-L303), [logger/tests.rs:731](../../../crates/dot-logger/src/logger/tests.rs#L731); 커밋 `ddd13a18` [EV-189](../verification_evidence.md#ev-189) 문단).
+- **판정:** **Conditional** (신규 **P1 0건, P2 2건, P3 2건** — `RV-510`~`RV-513`; 상태 **Open**).
+
+### 7.1 요청 질문 3건에 대한 진단
+
+1. **수정된 3곳의 검출력은 약화되지 않았는가?** — **약화 없음(오히려 강화).**
+   - L1(`observed.is_conserved()`)과 L3(`subscriptions.is_conserved()`, `recent[i].counts.is_conserved()`)은 단일 seqlock 묶음(및 직전 정상값 폴백)이므로 `stale`일 때도 항상 참이며, 시험들은 이를 계속 무조건 단언한다.
+   - `RingCounts`는 L1 `copied`와 L2 `taken`의 교차 합성이므로 `stale_l1 == true`일 때 `last_observed.copied < taken`이 되면 `ring_pending = copied.saturating_sub(taken) == 0`으로 포화되어 `ring.is_conserved()`가 거짓이 된다.
+   - 3곳 모두 루프 탈출·반환에 `!stale`을 강제하므로 제품 결함으로 `stale`이 영구 고착되면 5초 타임아웃으로 즉시 잡히고(특히 `a_failed_network_thread_degrades_only_that_output`은 수정 전보다 검출력이 강해짐), 정지 상태의 신선한 읽기에서 `ring.is_conserved()`와 단계 교차 등식을 그대로 검증한다.
+2. **`stale` 계약에 비추어 시험 완화만으로 충분한가?** — **아니오 (`RV-510`, `RV-512`).**
+   - `Observer::observe`([observer.rs:395-409](../../../crates/dot-logger/src/routing/observer.rs#L395-L409))가 `entries.push`(Release 게시)를 `stats.record(&stats.copied, len)`보다 먼저 실행해 **`stale == false`(신선한 읽기)에서도 `copied < taken` → `ring.is_conserved() == false`가 발생할 수 있는 제품 코드 순서 역전 창**이 남아 있다(`RV-510`).
+   - 또한 공개 rustdoc([network.rs:125-135](../../../crates/dot-logger/src/logger/network.rs#L125-L135))이 `"gets the last consistent one with stale set. Each identity holds within its snapshot."`라고 적어 `stale`일 때 `ring.is_conserved()`가 깨질 수 있다는 사실과 괴리가 있다(`RV-512`).
+3. **같은 문제가 남은 시험이 있는가?** — **있음 (`RV-511`, `RV-513`).**
+   - 저장소 전체(`crates/`, `tests/`)의 `health()`·`NetworkHealth`·`is_conserved()` 호출처를 전수 분류한 결과, [tests/network-heap/src/tests.rs:269-275](../../../tests/network-heap/src/tests.rs#L269-L275)에 **`stale_l1` 시 `ring_pending == 0` 포화로 배수 루프를 조기 탈출하고 직후 단발 `health()`가 `stale` 미확인으로 `gap > 0`을 단언하는 취약점**이 그대로 남아 있다(`RV-511`).
+   - 동형 헬퍼인 [tc_015_wire_compat.rs:119-132, 474-477, 529-540](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L119-L132)도 `until`의 `!stale` 게이트와 반환값 전달이 빠져 단발 `health()` 2곳이 직전 캐시에 암묵 의존한다(`RV-513`).
+
+### 7.2 신규 리뷰 포인트 (`RV-510`~`RV-513`)
+
+| ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
+|---|---|---|---|---|---|---|
+| RV-510 | P2 | [observer.rs:395-409](../../../crates/dot-logger/src/routing/observer.rs#L395-L409), [health.rs:498](../../../crates/dot-logger/src/logger/health.rs#L498), [network.rs:183-184](../../../crates/dot-logger/src/logger/network.rs#L183-L184) | `Observer::observe`가 `self.entries.push(...)`(395줄, `rtrb` Release 게시)와 `drop(copy_span)`(407줄)을 먼저 실행한 뒤 409줄에서야 `stats.record(&stats.copied, len)`을 올린다. 395~409줄 사이에 디스패처가 선점되고 네트워크 스레드가 항목을 꺼내 L2 `taken`을 올리면, `logger.health()`가 **`stale == false`인 신선한 읽기에서도 `copied < taken` → `ring_pending = 0` → `ring.is_conserved() == false`**를 반환한다. 따라서 `5e9a3c5b` 시험 완화만으로는 `"신선한 읽기에서 `ring.is_conserved()` 성립"` 계약이 닫히지 않으며 CI 간헐 실패 원인이 남는다 | `entries.push`는 378·384줄에서 슬롯·페이로드 여유를 이미 확인한 단일 생산자 경로이므로, `stats.record(&stats.copied, len)`을 `entries.push`보다 먼저 수행해(또는 게시 전 L1 `copied` 반영) `"L2 먼저, L1 나중"` 읽기 순서를 실제 happens-before로 보장하고 회귀 시험을 추가한다 | — | Open |
+| RV-511 | P2 | [tests/network-heap/src/tests.rs:269-275](../../../tests/network-heap/src/tests.rs#L269-L275) | 1초 포화 직후 첫 `logger.health()` 호출(`network_last.copied == 0`)에서 `while logger.health().network.unwrap().ring.ring_pending.records > 0`으로 배수를 기다린다. `stale_l1`이 1회만 걸려도 `ring_pending = 0.saturating_sub(taken) == 0`으로 **링 배수 전 루프를 즉시 조기 탈출**하며, 273줄도 `stale` 확인 없이 단발 `logger.health()`로 `gap.records > 0`을 단언해 거짓 실패 및 조기 `PEAK` 측정 위험이 있다 | 배수 대기 루프에서 `!n.stale && n.ring.ring_pending.records == 0`(및 `n.observed.observed.records == sent` 등 생산분 도달)을 확인한 뒤 그 신선한 `health`로 `gap > 0`·`is_conserved()`를 단언하도록 수정한다 | — | Open |
+| RV-512 | P3 | [network.rs:11-31, 125-135](../../../crates/dot-logger/src/logger/network.rs#L11-L31), [logger/mod.rs:545](../../../crates/dot-logger/src/logger/mod.rs#L545) | 공개 rustdoc이 `"gets the last consistent one with stale set. Each identity holds within its snapshot."`라고 서술해 `RingCounts`(L1 `copied` + L2 합성)가 `stale` 시 `is_conserved() == false`가 될 수 있다는 구현과 어긋난다. `NetworkReport.counts`의 ``(`stale` is false)`` 문구도 기한(`Incomplete`) 보고에서 `stale`을 유지하는 [remote.rs:118](../../../crates/dot-logger/src/logger/remote.rs#L118)과 괴리가 있다 | `RingCounts`/`NetworkHealth` rustdoc에 `ring`은 L1·L2 합성이라 `!stale`일 때만 `ring.is_conserved()`가 성립함을 명시하고(`observed`/`subscriptions`는 `stale`에서도 성립), `NetworkReport.counts`의 `stale is false`도 `finalized` 최종 보고 기준으로 한정한다 | — | Open |
+| RV-513 | P3 | [tc_015_wire_compat.rs:119-132, 474-477, 529-540](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L119-L132), [verification_evidence.md:3100](../verification_evidence.md#L3100) | ① `tc_015_wire_compat.rs:119` 동형 `until`에 `!network.stale` 게이트와 `Health` 반환이 빠져 474·529줄 단발 `health()` 2곳이 직전 `last.totals` 캐시에 암묵 의존한다(강제 `stale` 사본에서 실패 가능). ② `EV-189` 문단이 `"같은 자리 세 곳을 고쳤다"`로 닫고 `network-heap`·rustdoc 괴리·CI `51649223902` 실패 스냅샷의 실제 `stale` 값을 밝히지 않았다 | `tc_015_wire_compat.rs`의 `until`이 `!network.stale` 신선한 `Health`를 반환하게 통일해 474·529줄 단발 호출을 제거하고, `EV-189`를 조치 결과에 맞춰 보강한다 | — | Open |
+
+### RV-510 — `Observer::observe`의 `entries.push` → `stats.record(&stats.copied)` 순서 역전
+
+**[리뷰어]** [observer.rs:395-409](../../../crates/dot-logger/src/routing/observer.rs#L395-L409)에서 `self.entries.push(...)`(395줄)가 `rtrb` Release로 네트워크 스레드에 항목을 먼저 노출한 뒤 `drop(copy_span)`(407줄)을 거쳐 409줄에서야 `stats.record(&stats.copied, len)`을 갱신한다. 디스패처가 395~409줄 사이에서 선점되고 네트워크 스레드가 항목을 꺼내 L2 `taken`을 올리면, 제3 스레드의 `logger.health()`는 `hub.counts()`(`stale = false`, `taken = C + 1`)와 `stats.snapshot()`(`stale_l1 = false`, `copied = C`)를 모두 신선하게 읽고 **`stale == false` && `ring.is_conserved() == false`**를 돌려준다. `entries.push`는 378·384줄에서 여유를 이미 확인한 단일 생산자 경로이므로 `stats.record(&stats.copied, len)`을 `entries.push` 앞으로 옮겨(또는 `copied` 선행 갱신 후 push) `!stale`에서의 `copied >= taken` 불변식을 실제로 성립시켜야 한다.
+
+**[처리담당]** (미처리)
+
+### RV-511 — `tests/network-heap/src/tests.rs:269-275`의 `stale` 미확인 배수 대기 및 단발 단언
+
+**[리뷰어]** [tests/network-heap/src/tests.rs:269-275](../../../tests/network-heap/src/tests.rs#L269-L275)은 1초 포화 직후 첫 `logger.health()` 호출에서 `ring_pending.records > 0`만 보며 대기한다. 첫 호출은 `network_last.copied == 0`이므로 `stale_l1 == true`가 발생하면 `ring_pending = 0.saturating_sub(taken) == 0`이 되어 링 배수 전에 루프를 즉시 탈출하고, 273줄 단발 `health()`에서 `gap.records == 0` 거짓 실패 및 조기 `PEAK` 힙 측정으로 이어질 수 있다.
+
+**[처리담당]** (미처리)
+
+### RV-512 — `NetworkHealth`·`RingCounts`·`NetworkReport` 공개 rustdoc의 `stale` 계약 괴리
+
+**[리뷰어]** [network.rs:11-31, 125-135](../../../crates/dot-logger/src/logger/network.rs#L11-L31)은 `stale` 시 직전 일관 스냅샷을 반환하며 `"Each identity holds within its snapshot."`라고 적지만, `RingCounts`는 L1 `copied`와 L2의 합성이므로 `stale_l1`에서 `is_conserved()`가 거짓이 된다. 또한 [logger/mod.rs:545](../../../crates/dot-logger/src/logger/mod.rs#L545)은 `NetworkReport.counts`에서 `stale`이 항상 `false`라고 적지만 기한(`Incomplete`) 보고는 [remote.rs:118](../../../crates/dot-logger/src/logger/remote.rs#L118)에서 `stale`을 보존한다.
+
+**[처리담당]** (미처리)
+
+### RV-513 — `tc_015_wire_compat.rs` 동형 `until`·단발 `health()` 및 `EV-189` 정리
+
+**[리뷰어]** [tc_015_wire_compat.rs:119-132, 474-477, 529-540](../../../crates/dot-logger-client/tests/tc_015_wire_compat.rs#L119-L132)의 `until`은 `!network.stale` 게이트와 `Health` 반환이 없어 474·529줄이 라이브 로거에 단발 `health()`를 다시 호출한다. [EV-189](../verification_evidence.md#ev-189) 문단도 `RV-510`~`512` 조치 후 사실관계(고친 범위, CI `51649223902` 실제 `stale` 여부 확인 가능 시 기록)를 맞춰야 한다.
+
+**[처리담당]** (미처리)
+
+### 7.3 검증 경계 및 범위 밖 후속 관찰
+
+- **직접 실행 확인:** `flock /tmp/dot-logger-measure.lock` 하 Linux `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features` → **1,134 Pass, 0 failed, 5 ignored** (`a_network_only_logger_runs_and_closes_without_files`, `a_failed_network_thread_degrades_only_that_output` 포함).
+- **미확인(정적 확인만 수행):** `observer.rs:395-409` 선점 주입 재현, `tests/network-heap` 강제 `stale_l1` 재현, GitHub Actions `51649223902` 원시 로그(`{n:?}`의 `stale` 값), MSRV 1.85·Miri·macOS/Windows 실실행.
+- **범위 밖 후속 관찰(별도 검토 권장):** 전수 감사 과정에서 [loss_file.rs:583-584](../../../crates/dot-logger/src/logger/loss_file.rs#L583-L584)가 `stats.failed.store(true, Ordering::Release)` **뒤에** `stats.dropped.fetch_add(1, Ordering::Relaxed)`를 실행하는 반면 [logger/tests.rs:1514-1517](../../../crates/dot-logger/src/logger/tests.rs#L1514-L1517)이 `OutputLosing` 감지 직후 같은 스냅샷에서 `loss_file_dropped > 0`을 단언하는 선점·메모리 순서 창을 확인했다(`stale` 범위 밖이나 `dropped.fetch_add`를 `failed.store` 앞으로 옮기면 해소).

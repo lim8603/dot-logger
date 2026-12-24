@@ -203,7 +203,8 @@ fn setup_with(
         &[ChannelConfig::new(7, 99, 1)],
         &routing,
         CompletionConfig {
-            history_retention: Duration::from_secs(60),
+            // Never reached, also in a slow Miri run: it uses the real clock.
+            history_retention: Duration::from_secs(24 * 3600),
             window_records,
             max_queries: 1,
             page_items: 2,
@@ -459,6 +460,7 @@ impl Drop for ReportHook {
 // while the slot is held, and none may be refused. `busy` leaves one record
 // under another update for a while, so the sweep stops there and resumes.
 fn mark_while_writing(window: u64, producers: usize, important_slots: usize, busy: bool) {
+    let window = if cfg!(miri) { window.min(64) } else { window };
     let case = format!("window {window}, producers {producers}, important {important_slots}");
     let (mut owner, plan, route) = setup_with(window as usize, producers, 256, important_slots);
     owner.scope(|scope| {

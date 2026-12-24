@@ -519,6 +519,12 @@ impl<'owner> Completion<'owner> {
         if slot.sequence.load(Ordering::Acquire) != receipt.accepted_seq {
             return Err(CompletionError::Expired);
         }
+        #[cfg(test)]
+        WHILE_REPORTING.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().as_mut() {
+                hook(receipt);
+            }
+        });
         if self
             .registry
             .expired(slot.terminal_at.load(Ordering::Acquire), now)
@@ -763,6 +769,21 @@ impl<'owner> Completion<'owner> {
         word & (NOT_ROUTED | TERM_MASK) == 0
             && confirmed.contains(Boundary::Written)
             && !confirmed.contains(Boundary::Synced)
+    }
+    /// Physical slot at which a sweep over `producer`'s window starts: the oldest
+    /// record, less a few the producer may reuse meanwhile.
+    ///
+    /// Marking a record holds its slot for a moment, and a producer that needs
+    /// the slot then is refused. A sweep in slot order overtook a busy producer
+    /// and met it there. From here the sweep runs ahead of the producer, which
+    /// is slower, and reaches the skipped records last, once they are reused.
+    pub(crate) fn sweep_start(self, producer: usize) -> u32 {
+        let window = self.registry.limits.window as u64;
+        let accepted = self.registry.producers[producer]
+            .accepted
+            .load(Ordering::Acquire);
+        // Any start is correct; a window too large for it would start at slot 0.
+        u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
     }
     pub(crate) fn receipt_at(self, index: usize) -> Option<CaptureReceipt> {
         let producer = self
@@ -1178,6 +1199,10 @@ mod tests;
 #[cfg(test)]
 thread_local! {
     static TOTALS_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Runs inside `report_at` while it holds the record's slot.
+    #[allow(clippy::type_complexity)]
+    pub(crate) static WHILE_REPORTING: std::cell::RefCell<Option<Box<dyn FnMut(CaptureReceipt)>>> =
+        const { std::cell::RefCell::new(None) };
     /// Runs inside `reconcile` just before it stores the sweep remainder, so a
     /// test can pause one reconciler there (REV-053 RV-131).
     pub(crate) static BEFORE_SWEEP_STORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =

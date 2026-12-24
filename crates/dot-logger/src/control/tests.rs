@@ -125,6 +125,10 @@ pub(super) fn pause_sync_submission() {
 }
 
 fn setup() -> (CaptureOwner, ValidatedConfig, RoutingConfig) {
+    setup_window(2)
+}
+
+fn setup_window(window_records: usize) -> (CaptureOwner, ValidatedConfig, RoutingConfig) {
     let plan = SessionBuilder::new(SessionConfig {
         memory: MemoryBudget {
             total_bytes: 1024 * 1024,
@@ -189,7 +193,7 @@ fn setup() -> (CaptureOwner, ValidatedConfig, RoutingConfig) {
         &routing,
         CompletionConfig {
             history_retention: Duration::from_secs(60),
-            window_records: 2,
+            window_records,
             max_queries: 1,
             page_items: 2,
             feedback_events: 1,
@@ -422,5 +426,80 @@ fn host_shutdown_poll_still_closes_with_counted_totals() {
             ));
             assert!(crate::completion::totals_scans() > scans);
         });
+    });
+}
+
+// EV-190: a producer is refused when it needs a slot whose old record is being
+// marked Synced. The sweep must not cross a producer that keeps writing.
+#[test]
+fn marking_synced_records_stays_clear_of_the_slot_the_producer_needs_next() {
+    const WINDOW: u64 = 256;
+    let (mut owner, plan, route) = setup_window(WINDOW as usize);
+    owner.scope(|mut scope| {
+        let completion = scope.completion().unwrap();
+        let now = Instant::now();
+        let control = ControlOwner::new(
+            &plan,
+            scope.control(),
+            ControlConfig {
+                sync_slots: 1,
+                work_per_poll: 64,
+            },
+            now,
+        )
+        .unwrap();
+        let (mut producer, reader) = scope.next().unwrap();
+        let mut router = Router::new(&plan, vec![reader], route).unwrap();
+        // The window is full of written records and wraps in its middle.
+        let accepted = WINDOW + WINDOW / 2;
+        let token = router.scope(|mut d, mut outputs| {
+            for _ in 0..accepted {
+                producer.try_record_small(small_metadata(), &[1]).unwrap();
+                d.turn(now, &mut [None; 4]).unwrap();
+                let delivery = outputs[0].try_next(now).unwrap().unwrap();
+                delivery
+                    .report(Update::Confirmed(Boundary::Written))
+                    .unwrap();
+            }
+            d.turn(now, &mut [None; 4]).unwrap();
+            let mut ranges = [ProducerRange::default(); 1];
+            let frozen = completion.capture_scope(&mut ranges).unwrap();
+            let token = control
+                .request_sync(frozen, &[10], now, now + Duration::from_secs(1))
+                .unwrap();
+            let mut cutoffs = [ProducerRange::default(); 1];
+            control
+                .next_sync(token, 10, now, &mut d, &mut cutoffs)
+                .unwrap()
+                .unwrap()
+                .complete(SyncResult::Synced);
+            token
+        });
+        let marked = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let seen = std::rc::Rc::clone(&marked);
+        crate::completion::WHILE_REPORTING.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |receipt| {
+                seen.borrow_mut().push(receipt.accepted_seq);
+            }));
+        });
+        while !control.sync_snapshot(token, now).unwrap().finished {
+            control.poll(now).unwrap();
+        }
+        crate::completion::WHILE_REPORTING.with(|hook| *hook.borrow_mut() = None);
+        let marked = marked.borrow();
+        // Every record is marked, each once.
+        let mut all = marked.clone();
+        all.sort_unstable();
+        assert_eq!(all, (accepted - WINDOW + 1..=accepted).collect::<Vec<_>>());
+        // A producer that writes one record per four marks never needs the slot
+        // that is held.
+        for (i, held) in marked.iter().enumerate() {
+            let next = accepted + 1 + i as u64 / 4;
+            assert_ne!(
+                held % WINDOW,
+                next % WINDOW,
+                "mark {i} holds the slot of record {next}"
+            );
+        }
     });
 }

@@ -3094,6 +3094,6 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **대상:** 브랜치 `feature/record-cost` `96668455`, 비교 기준 `fbd357d9`(코드는 develop `1c4537b7`과 같음). 2026-12-25 01:05~01:08 KST, Linux tmpfs·루프백, 한 번 2~5 s, 전후 번갈아 각 3회. SSD 쓰기 없음. [보고서](perf_runs/record-cost-2026-12-24/report.md).
 - **결과(평균):** 256 B 파일 포화 46.4만 → 217.8만 건/s, 거절이 거의 없는 속도 40만(거절 0~1건) → 180만 건/s(거절 3~7건). 4 KiB 네트워크 341 → 784 MB/s, 256 B 네트워크 9.3만 → 41.8만 건/s, 64 KiB 네트워크는 차이 없음. 4 KiB 301 MB/s(창 512칸) 유실 426~494건 → 3회 모두 0.
 - **원인:** 기록마다 여유 공간 조회(IO 스레드의 59%), 기록마다 소켓 쓰기(서버 스레드의 57%), 창 전체 훑기(네트워크 스레드의 44%), host와 IO 스레드의 할당기 잠금 경합.
-- **검사:** 로컬 시험 dot-logger 763개, clippy, Miri(routing) 통과. 새 시험은 코드를 망가뜨려 잡는지 확인했다. 나머지 크레이트 241개와 rustdoc·Rust 1.85는 `ec1fbc4a`에서 통과했다.
+- **검사:** 로컬 시험 dot-logger 763개, clippy, Miri(routing) 통과. 새 시험은 코드를 망가뜨려 잡는지 확인했다. 나머지 크레이트 241개, rustdoc, Rust 1.85(라이브러리·보관 시험)도 통과했다.
 - **독립 리뷰:** [REV-120](reviews/REV-120_RECORD_COST_REVIEW.md).
 - **미확인:** SSD에서의 효과, macOS·Windows(필요 메모리 골든의 Apple 값은 계산값), 긴 실행.

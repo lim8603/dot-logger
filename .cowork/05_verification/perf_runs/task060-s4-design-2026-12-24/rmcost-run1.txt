@@ -1,0 +1,33 @@
+round 0 cached      unlink=38.13
+round 0 open handle unlink=0.03 dirsync=0.49 close=37.68
+round 0 uncached    dontneed=40.06 unlink=0.05
+round 1 cached      unlink=37.11
+round 1 open handle unlink=0.02 dirsync=0.57 close=36.56
+round 1 uncached    dontneed=38.99 unlink=0.04
+round 2 cached      unlink=37.37
+round 2 open handle unlink=0.04 dirsync=0.49 close=37.90
+round 2 uncached    dontneed=38.05 unlink=0.04
+mode=inline rotations with delete: total/unlink ms ["39.6/38.52", "40.3/39.40", "40.2/39.59", "52.3/38.79", "41.1/39.15", "43.9/39.42"]
+  close ms []
+  write in 60 ms after delete n=1350 p50=0.034 max=[0.21, 0.2, 0.19]
+  write otherwise             n=39610 p50=0.064 max=[0.3, 0.3, 0.27]
+  periodic sync               n=25 p50=64.741 max=[79.32, 75.1, 75.1]
+  worst lag per file ms       n=6 p50=79.374 max=[119.66, 110.85, 89.78]
+mode=thread rotations with delete: total/unlink ms ["0.5/0.02", "0.5/0.02", "0.5/0.02", "0.5/0.03", "0.5/0.02", "0.4/0.02"]
+  close ms ["41.5", "39.6", "40.2", "39.6", "40.4", "39.8"]
+  write in 60 ms after delete n=944 p50=0.059 max=[0.2, 0.13, 0.13]
+  write otherwise             n=40016 p50=0.064 max=[0.38, 0.38, 0.36]
+  periodic sync               n=25 p50=67.360 max=[79.44, 78.76, 78.32]
+  worst lag per file ms       n=6 p50=71.092 max=[79.43, 78.23, 77.8]
+mode=inline rotations with delete: total/unlink ms ["47.2/41.01", "42.3/38.13", "41.4/40.80", "37.7/37.01", "40.5/39.60", "39.2/38.48"]
+  close ms []
+  write in 60 ms after delete n=1248 p50=0.034 max=[0.37, 0.27, 0.18]
+  write otherwise             n=39712 p50=0.064 max=[0.42, 0.41, 0.39]
+  periodic sync               n=25 p50=66.391 max=[85.27, 82.25, 79.27]
+  worst lag per file ms       n=6 p50=69.357 max=[99.45, 92.13, 85.49]
+mode=thread rotations with delete: total/unlink ms ["0.5/0.02", "0.5/0.02", "0.6/0.03", "0.6/0.01", "0.4/0.02", "0.4/0.02"]
+  close ms ["39.9", "38.3", "39.7", "37.4", "39.8", "40.4"]
+  write in 60 ms after delete n=912 p50=0.063 max=[0.24, 0.21, 0.17]
+  write otherwise             n=40048 p50=0.064 max=[0.54, 0.29, 0.29]
+  periodic sync               n=25 p50=64.096 max=[77.11, 76.66, 75.58]
+  worst lag per file ms       n=6 p50=65.292 max=[76.59, 75.05, 72.06]

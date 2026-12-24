@@ -1,0 +1,5 @@
+sync=100ms slots=64 sent=13725 refused=0 (0.00%) closed=true bursts=[]
+sync=1000ms slots=64 sent=13725 refused=274 (2.00%) closed=true bursts=["1.05s", "2.05s", "2.67s", "4.05s", "5.05s", "6.05s", "7.05s", "7.94s"]
+sync=20ms slots=64 sent=13725 refused=0 (0.00%) closed=true bursts=[]
+sync=1000ms slots=64 sent=13725 refused=278 (2.03%) closed=true bursts=["1.05s", "2.05s", "2.67s", "4.05s", "5.05s", "6.05s", "7.05s", "7.94s"]
+sync=1000ms slots=256 sent=13725 refused=0 (0.00%) closed=true bursts=[]

@@ -1,50 +1,76 @@
-# sym.py <prof> <thread> [bin]: self time by innermost dot-logger/mcap frame + leaf, inline expanded
-import sys,subprocess,collections,re
-prof,thr,binp=sys.argv[1],sys.argv[2],sys.argv[3]; depth=int(sys.argv[4]) if len(sys.argv)>4 else 40
-maps=[];S=[]
-for l in open(prof):
-    p=l.split()
-    if p[0]=='M':
-        a,b=[int(x,16) for x in p[1].split('-')]; maps.append((a,b,int(p[3],16),p[6]))
-    elif p[1]==thr[:15]: S.append([int(x,16) for x in p[2:]])
-base=min(a-o for a,b,o,f in maps if f.endswith(binp.split('/')[-1]))
+#!/usr/bin/env python3
+"""Where one thread spent its CPU time: samples of prof.c, inlined frames expanded.
+
+  sym.py PROF.<pid> THREAD [ROWS]
+
+THREAD is the name's first 15 characters. Prints the share of samples whose
+stack passes each dot-logger or mcap function, then the innermost such line
+with the function that ran.
+"""
+import collections, re, struct, subprocess, sys
+
+if len(sys.argv) < 3:
+    sys.exit(__doc__)
+prof, thread = sys.argv[1], sys.argv[2][:15]
+rows = int(sys.argv[3]) if len(sys.argv) > 3 else 25
+maps = []
+for line in open(prof):
+    p = line.split()
+    a, b = (int(x, 16) for x in p[1].split("-"))
+    maps.append((a, b, int(p[3], 16), p[6]))
+load = {}
+for a, _, off, f in maps:
+    load[f] = min(load.get(f, a - off), a - off)
+RECORD = struct.Struct("<16sH6x24Q")
+samples = []
+with open(prof + ".bin", "rb") as f:
+    while len(raw := f.read(RECORD.size)) == RECORD.size and raw[0]:
+        name, n, *pcs = RECORD.unpack(raw)
+        if name.split(b"\0")[0].decode() == thread:
+            samples.append(pcs[:n])
+if not samples:
+    sys.exit(f"no samples of thread {thread!r}")
+
+
 def where(pc):
-    for a,b,o,f in maps:
-        if a<=pc<b: return f,pc-min(x-y for x,_,y,g in maps if g==f)
-    return None,pc
-need=collections.defaultdict(set)
-for s in S:
-    for i,pc in enumerate(s):
-        f,o=where(pc if i==0 else pc-1)
-        if f: need[f].add(o)
-tab={}
-for f,os_ in need.items():
-    os_=sorted(os_); 
-    try: out=subprocess.run(['addr2line','-a','-i','-f','-C','-e',f],input='\n'.join(hex(x) for x in os_),capture_output=True,text=True).stdout.split('\n')
-    except Exception: continue
-    cur=None;i=0
-    while i<len(out):
-        if out[i].startswith('0x'): cur=(f,int(out[i],16)); tab[cur]=[]; i+=1; continue
-        if i+1<len(out) and cur: tab[cur].append((out[i],out[i+1].split(' ')[0]))
-        i+=2
-def frames(s):
-    r=[]
-    for i,pc in enumerate(s):
-        if i==1: continue
-        f,o=where(pc if i==0 else pc-1)
-        if not f: continue
-        t=tab.get((f,o)) or []
-        if not t or t[0][0]=='??': r.append((f.split('/')[-1],'')) 
-        else: r+=t
-    return r
-short=lambda n: re.sub(r'<[^<>]*>','',re.sub(r'<[^<>]*>','',re.sub(r'<[^<>]*>','',n)))[-70:]
-own=collections.Counter();leaf=collections.Counter();incl=collections.Counter()
-for s in S:
-    fr=frames(s); L=short(fr[0][0]) if fr else '?'
-    mine=[(short(n),re.sub(r'.*/(dot-logger|mcap-0.26.0)/src/','',w)) for n,w in fr if (('/cost1/' in w or '/src/dot-logger/' in w) or 'github' in w or '/src/dot-logger/' in w)]
-    o=mine[0] if mine else ('(none)','')
-    own[(o[1],o[0],L)]+=1; leaf[L]+=1
-    for x in {m[0] for m in mine}: incl[x]+=1
-n=len(S); print(n,'samples')
-print('== inclusive'); [print(f'{c/n*100:5.1f}% {k}') for k,c in incl.most_common(depth)]
-print('== own line -> leaf'); [print(f'{c/n*100:5.1f}% {k[0]:44} {k[1]:46} <- {k[2]}') for k,c in own.most_common(depth+15)]
+    for a, b, _, f in maps:
+        if a <= pc < b:
+            return f, pc - load[f]
+    return None
+
+
+# Slot 1 is the raw word at the stack pointer, not a frame; return addresses
+# point behind their call.
+stacks = [[where(pc if i == 0 else pc - 1) for i, pc in enumerate(s) if i != 1] for s in samples]
+need = collections.defaultdict(set)
+for place in (p for s in stacks for p in s if p):
+    need[place[0]].add(place[1])
+names = {}
+for f, offsets in need.items():
+    out = subprocess.run(["addr2line", "-aifCe", f], input="\n".join(map(hex, offsets)), capture_output=True, text=True).stdout.splitlines()
+    key, i = None, 0
+    while i < len(out):
+        if out[i].startswith("0x"):
+            key = (f, int(out[i], 16)); names[key] = []; i += 1
+        else:
+            names[key].append((out[i], out[i + 1].split(" ")[0])); i += 2
+
+
+def short(name):
+    while (cut := re.sub(r"<[^<>]*>", "", name)) != name:
+        name = cut
+    return name[-60:]
+
+
+OURS = re.compile(r".*/(?:crates/dot-logger[a-z-]*|mcap-0\.26\.0)/src/")
+through, inner = collections.Counter(), collections.Counter()
+for s in stacks:
+    frames = [x for p in s if p for x in names.get(p, [])]
+    ours = [(short(n), OURS.sub("", w)) for n, w in frames if OURS.match(w)]
+    through.update({n for n, _ in ours})
+    inner[(ours[0][1] if ours else "-", short(frames[0][0]) if frames else "?")] += 1
+print(f"{thread}: {len(samples)} samples")
+for title, counts in ("through the function", through), ("innermost line <- running", inner):
+    print(f"  {title}")
+    for k, c in counts.most_common(rows):
+        print(f"  {100 * c / len(samples):5.1f} %  {k if isinstance(k, str) else ' <- '.join(k)}")

@@ -1,4 +1,8 @@
-// LD_PRELOAD sampler: per-thread CPU timer, 1 ms, frame-pointer stacks. No privileges needed.
+// One-off research sampler for x86-64 Linux: LD_PRELOAD, one CPU timer (1 ms)
+// per thread, frame-pointer stacks. Needs no privileges. Not product code.
+//   gcc -O2 -shared -fPIC -o prof.so prof.c -ldl
+//   LD_PRELOAD=./prof.so PROF_OUT=/tmp/x.prof <harness from mk.sh> ...
+// writes /tmp/x.prof.<pid> (memory map) and .bin (samples) for sym.py.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
@@ -38,13 +42,20 @@ int pthread_create(pthread_t *t, const pthread_attr_t *at, void *(*f)(void *), v
   static int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
   if (!real) real = dlsym(RTLD_NEXT, "pthread_create");
   if (!buf) return real(t, at, f, x);
-  struct a *a = malloc(sizeof *a); a->f = f; a->x = x; return real(t, at, tr, a);
+  struct a *a = malloc(sizeof *a); if (!a) return real(t, at, f, x); a->f = f; a->x = x; return real(t, at, tr, a);
 }
 __attribute__((constructor)) static void init(void) {
-  if (!getenv("PROF_OUT")) return; char nm[512], l[4096]; size_t z = (size_t)N * sizeof *buf;
-  snprintf(nm, sizeof nm, "%s.%d", getenv("PROF_OUT"), getpid()); FILE *o = fopen(nm, "w"), *m = fopen("/proc/self/maps", "r");
-  while (fgets(l, sizeof l, m)) if (strstr(l, "/")) fprintf(o, "M %s", l); fclose(m); fclose(o);
-  strcat(nm, ".bin"); int fd = open(nm, O_RDWR | O_CREAT | O_TRUNC, 0644); if (ftruncate(fd, z)) return;
-  buf = mmap(0, z, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-  struct sigaction s = {0}; s.sa_sigaction = h; s.sa_flags = SA_SIGINFO | SA_RESTART; sigaction(SIGPROF, &s, 0); arm();
+  const char *out = getenv("PROF_OUT"); if (!out) return;
+  char nm[512], l[4096]; size_t z = (size_t)N * sizeof *buf;
+  if (snprintf(nm, sizeof nm - 4, "%s.%d", out, getpid()) >= (int)sizeof nm - 4) return;
+  FILE *o = fopen(nm, "w"), *m = fopen("/proc/self/maps", "r");
+  if (!o || !m) { perror("prof: map file"); return; }
+  while (fgets(l, sizeof l, m)) if (strstr(l, "/")) fprintf(o, "M %s", l);
+  fclose(m); fclose(o); strcat(nm, ".bin");
+  int fd = open(nm, O_RDWR | O_CREAT | O_TRUNC, 0644);
+  if (fd < 0 || ftruncate(fd, z)) { perror("prof: sample file"); return; }
+  void *p = mmap(0, z, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0); close(fd);
+  if (p == MAP_FAILED) { perror("prof: mmap"); return; }
+  buf = p; struct sigaction s = {0}; s.sa_sigaction = h; s.sa_flags = SA_SIGINFO | SA_RESTART;
+  sigaction(SIGPROF, &s, 0); arm();
 }

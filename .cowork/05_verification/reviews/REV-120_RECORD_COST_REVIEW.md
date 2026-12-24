@@ -50,18 +50,18 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-489 | P2 | [server.rs:427-435](../../../crates/dot-logger/src/adapters/remote/server.rs#L427-L435), [marker_wire_tests.rs:277-327, 422-486](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L277-L327), [types.rs:97-101](../../../crates/dot-logger/src/adapters/remote/types.rs#L97-L101), [interface_contract.md:1831](../../03_design_artifacts/interface_contract.md#L1831) | `tonic::codec::encode::encode_item`이 `buf.reserve(5)` + `advance_mut(5)` 뒤 `dst.reserve(m)`을 호출하므로, 연속 준비 프레임 `[frame(J+3), frame(J-1), frame(M+5)]`에서 `offset = J+3`, `len = J+4`가 되어 `offset + len + M = 2J + M + 7 > 2J + M + 5 = joining_block(M)`이고 `offset >= len`도 거짓이다. 그 결과 `BytesMut`가 `4J + 2M + 10`으로 2배 재할당되어 `send_share(M) = 5M + 20`을 초과한다(`M = 32,768`에서 ~194 KiB > 163,860 B; 퍼사드는 `m <= M-5`로 비켜감). 무성장 시험은 `Frame::heartbeat(1)`(`offset = 11`)만 검사해 이를 놓쳤다 | `joining_block(M)`을 `2 * J + M + 2 * GRPC_PREFIX`(`2J + M + 10`, +5 B)로 늘리고(`send_share`·골든 불변), `marker_wire_tests.rs`에 `[frame(J+3), frame(J-1), frame(M+5)]` 경계를 추가하며 `types.rs`·`interface_contract.md:1831` 수식을 동기화한다 | | Open |
-| RV-490 | P2 | [ledger_tests.rs:1391-1431](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1391-L1431) | `a_body_with_a_backlog_yields_every_few_pieces`의 `size = 1`이 `records = 400` 상한 때문에 총 ~32~34 KiB(`< YIELD_BYTES` 64 KiB)만 전송해 양보가 0회 일어나고 `yields >= 1` 단언도 없다. `:1422` 상한식 `YIELD_BYTES + join_limit(max) + max`에도 `GRPC_PREFIX`(5 B)가 누락됨 | 모든 `size`에서 총 바이트가 `2 * YIELD_BYTES` 이상이 되도록 레코드 수를 계산하고 `yields >= 1`과 `GRPC_PREFIX` 포함 상한을 단언한다 | | Open |
-| RV-491 | P2 | [tc_005_retention.rs:1086-1149](../../../crates/dot-logger/tests/tc_005_retention.rs#L1086-L1149) | `a_batch_reads_the_free_space_once_until_its_own_bytes_could_matter`가 `(u64::MAX, 1), (needed, 3), (u64::MAX, 1)`만 검사해 `retention.rs:763`이 `saturating_sub(1)`로 깨지거나 `retention.rs:596`(`open` 내 `room_left = None`)이 삭제돼도 통과한다 | `free = needed + charge` 경계 차감 케이스, `write_batch` 도중 회전 뒤 재프로브 검증, 단독 `log.append`의 `free_probes` +1 직접 단언을 추가한다 | | Open |
-| RV-492 | P2 | [returned_tests.rs:112-116](../../../crates/dot-logger/src/routing/returned_tests.rs#L112-L116) 및 파일 전반 | ① `:112-116` 짧은 레코드(3 B)가 6 B 버퍼를 재사용하지 않는 블록에 `live_records == 1`과 포인터 비동일성 단언 누락. ② `Returned` 시험이 단일 스레드뿐이며 `Returned::capacity(1) == 0`·`> 2048` 클램프(`1024`)·포화 즉시 drop 및 dispatcher↔IO 스레드 동시 반납·재사용 시험 부재 | `:112-116`에 `live_records == 1` 및 포인터 비동일성 단언을 추가하고, 용량 경계·포화 및 2스레드 반납·재사용 회귀 시험을 보강한다 | | Open |
-| RV-493 | P2 | [record-cost/report.md:5, 30-33](../perf_runs/record-cost-2026-12-24/report.md#L5), [EV-189](../verification_evidence.md#ev-189), [project_state.md:143](../../06_evolution/project_state.md#L143) | ① 「거절이 거의 없는 최고 속도 **40만** → 180만 건/s」의 이전 40만 행이 `runs.jsonl` 44행에 없다(`Z*-before`는 모두 `2,500,000/s` 포화 실행). ② 4 KiB 네트워크 `344 → 720 MB/s`가 기준을 섞었다(전 `n=3`: 평균 `343.41`, 중앙값 `344.52`; 후 `n=3`: 평균 `719.91`, 중앙값 `723.94`). 표에 표본 수(`n=1` vs `n=3`)와 범위 누락 | 40만 건/s 원자료 행을 추가하거나 「원자료 미보존(이전 측정치)」으로 분리 표기하고, 전 지표를 단일 기준(평균 `343 → 720` 또는 중앙값 `345 → 724`)으로 통일해 `n`과 범위를 병기하며 `project_state.md:143`도 맞춘다 | | Open |
-| RV-494 | P2 | [record-cost/report.md:9, 15-25, 38](../perf_runs/record-cost-2026-12-24/report.md#L9), [EV-189](../verification_evidence.md#ev-189), [runs.jsonl](../perf_runs/record-cost-2026-12-24/runs.jsonl) | ① `runs.jsonl`의 `seconds`는 `[2, 3, 5, 6]`(`n-before-301-*` 4건이 `6 s`, `n-Z-301-*`는 `5 s`)인데 보고서·EV-189는 `2~5 s`로 축소 표기했고 시각·순번이 없어 「번갈아 잼」 검증 불가. ② 원인 비중 표(`59%·61%·42%` 등), `statfs 1.1 µs / ext4 같음`, `CRC 16% / 1~4%`, `문턱 32 KiB +12%`, `129 MB 바이트 동일` 원자료와 `F1`/`Z` 차이·바이너리 해시 미보존(기준 커밋도 보고서 `1c4537b7` vs 요청서 `fbd357d9`) | 측정 시간을 `2~6 s`(before 301 MB/s 6 s vs after 5 s)로 정정하고, `F1`/`Z` 구분·바이너리 해시 미보관·미커밋 프로파일/보조 수치의 「당시 관찰값(원자료 미보존)」 경계를 명시한다 | | Open |
-| RV-495 | P2 | [sum.py](../perf_runs/record-cost-2026-12-24/sum.py), [sumh.py](../perf_runs/record-cost-2026-12-24/sumh.py), [mk.sh:3-6](../perf_runs/record-cost-2026-12-24/mk.sh#L3-L6), [run.sh:4-7](../perf_runs/record-cost-2026-12-24/run.sh#L4-L7), [runh.sh:4-7](../perf_runs/record-cost-2026-12-24/runh.sh#L4-L7) | ① `sum.py`·`sumh.py`는 하네스 개별 JSON 전용이라 커밋된 `runs.jsonl`에 실행 시 `JSONDecodeError`/`KeyError: 'rt'` 실패. ② `mk.sh:5`에 `pipefail`이 없어 `cargo build \| grep` 실패 시 이전 바이너리를 복사할 수 있음. ③ `run.sh`/`runh.sh`에 `mktemp -d /dev/shm/...` 정리 `trap` 누락 | 스크립트 용도(하네스 개별 JSON/원본 `.prof`용) 안내 또는 `runs.jsonl` 집계 분리를 추가하고, `mk.sh`에 `set -euo pipefail`, `run.sh`/`runh.sh`에 `EXIT` `trap`을 추가한다 | | Open |
-| RV-496 | P3 | [interface_contract.md:1831, 1835](../../03_design_artifacts/interface_contract.md#L1831), [CHANGELOG.md:230-239](../../../CHANGELOG.md#L230-L239), [record-cost/report.md:33](../perf_runs/record-cost-2026-12-24/report.md#L33) | ① `interface_contract.md:1835`에 구 시험 문구("준비된 frame 4개를 하나씩 넘김") 잔존 및 `:1831`에 `CopyData` `YIELD_BYTES = 64 KiB` 미언급. ② `CHANGELOG.md:230-239`의 `40 to 120 bytes more`·`once per batch`·`joins records`에 조건(출력 수/플랫폼, 회전·잔여 부족 재확인, `join_limit`) 축약. ③ `report.md:33` 정속 8만 건/s의 `dot-logger-netw` CPU `0.090 → 0.117코어` 미언급 | `interface_contract.md:1835` 구 문구를 현 시험으로 갱신하고, `CHANGELOG`·`report.md` 조건을 짧게 보강한다 | | Open |
-| RV-497 | P3 | [ledger_tests.rs:1403, 1426, 1447-1464](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1403) | ① `Duration::from_secs(5)` 타이머가 극단적 CI 정지 시 wake되어 `given >= YIELD_BYTES`가 흔들릴 수 있음. ② `hub.rs:368-375` `front()` 전용 만료 변경에 대해 `discard_generations`와 만료 경계가 겹치는 직접 회귀 시험 미추가 | 테스트 타임아웃을 `60 s` 이상으로 늘리고 `discard_generations`+만료 경계 시험 1건 보강을 권장한다 | | Open |
-| RV-498 | P3 | [routing/mod.rs:1550-1553](../../../crates/dot-logger/src/routing/mod.rs#L1550-L1553) | `#[cfg(test)] let reusable = !observer_only;`로 테스트에서만 프로덕션(`true`)과 다른 `reuse` 우회 분기를 탐 | `reuse` 안에서 `#[cfg(test)]` 필드(`born`, `observer_only`)를 갱신해 프로덕션과 동일 경로를 타도록 통일 권장 | | Open |
-| RV-499 | P3 | [perf_runs/record-cost-2026-12-24/](../perf_runs/record-cost-2026-12-24/) (`*.sh`, `sym.py`, `conv.py`) | 측정 PC 전용 경로(`/data/build/cost1`, `~/src/dot-logger`) 하드코딩, `runh.sh:2` 주석 오기(`256 B` 복붙), `sym.py` `[bin]` 필수 접근·`ZeroDivisionError`, `conv.py` append 무가드 | 측정 PC 경로 명시, `runh.sh:2` 주석 정정, 0 나눗셈·인자 검증 보강 | | Open |
-| RV-500 | P3 | [prof.c:22-47](../perf_runs/record-cost-2026-12-24/prof.c#L22-L47) | `mmap == MAP_FAILED`·`fopen`·`open`·`malloc` 반환값 미검사, `strcat` 버퍼 길이 미검사, x86-64 Linux 전용·일회성 연구용 샘플러 표기 누락 | 일회성 x86-64 Linux 연구용 샘플러임을 주석에 밝히고 반환값 검사를 보강한다 | | Open |
+| RV-489 | P2 | [server.rs:427-435](../../../crates/dot-logger/src/adapters/remote/server.rs#L427-L435), [marker_wire_tests.rs:277-327, 422-486](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L277-L327), [types.rs:97-101](../../../crates/dot-logger/src/adapters/remote/types.rs#L97-L101), [interface_contract.md:1831](../../03_design_artifacts/interface_contract.md#L1831) | `tonic::codec::encode::encode_item`이 `buf.reserve(5)` + `advance_mut(5)` 뒤 `dst.reserve(m)`을 호출하므로, 연속 준비 프레임 `[frame(J+3), frame(J-1), frame(M+5)]`에서 `offset = J+3`, `len = J+4`가 되어 `offset + len + M = 2J + M + 7 > 2J + M + 5 = joining_block(M)`이고 `offset >= len`도 거짓이다. 그 결과 `BytesMut`가 `4J + 2M + 10`으로 2배 재할당되어 `send_share(M) = 5M + 20`을 초과한다(`M = 32,768`에서 ~194 KiB > 163,860 B; 퍼사드는 `m <= M-5`로 비켜감). 무성장 시험은 `Frame::heartbeat(1)`(`offset = 11`)만 검사해 이를 놓쳤다 | `joining_block(M)`을 `2 * J + M + 2 * GRPC_PREFIX`(`2J + M + 10`, +5 B)로 늘리고(`send_share`·골든 불변), `marker_wire_tests.rs`에 `[frame(J+3), frame(J-1), frame(M+5)]` 경계를 추가하며 `types.rs`·`interface_contract.md:1831` 수식을 동기화한다 | 수용 | Resolved(재확인 대기) |
+| RV-490 | P2 | [ledger_tests.rs:1391-1431](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1391-L1431) | `a_body_with_a_backlog_yields_every_few_pieces`의 `size = 1`이 `records = 400` 상한 때문에 총 ~32~34 KiB(`< YIELD_BYTES` 64 KiB)만 전송해 양보가 0회 일어나고 `yields >= 1` 단언도 없다. `:1422` 상한식 `YIELD_BYTES + join_limit(max) + max`에도 `GRPC_PREFIX`(5 B)가 누락됨 | 모든 `size`에서 총 바이트가 `2 * YIELD_BYTES` 이상이 되도록 레코드 수를 계산하고 `yields >= 1`과 `GRPC_PREFIX` 포함 상한을 단언한다 | 수용 | Resolved(재확인 대기) |
+| RV-491 | P2 | [tc_005_retention.rs:1086-1149](../../../crates/dot-logger/tests/tc_005_retention.rs#L1086-L1149) | `a_batch_reads_the_free_space_once_until_its_own_bytes_could_matter`가 `(u64::MAX, 1), (needed, 3), (u64::MAX, 1)`만 검사해 `retention.rs:763`이 `saturating_sub(1)`로 깨지거나 `retention.rs:596`(`open` 내 `room_left = None`)이 삭제돼도 통과한다 | `free = needed + charge` 경계 차감 케이스, `write_batch` 도중 회전 뒤 재프로브 검증, 단독 `log.append`의 `free_probes` +1 직접 단언을 추가한다 | 수용 | Resolved(재확인 대기) |
+| RV-492 | P2 | [returned_tests.rs:112-116](../../../crates/dot-logger/src/routing/returned_tests.rs#L112-L116) 및 파일 전반 | ① `:112-116` 짧은 레코드(3 B)가 6 B 버퍼를 재사용하지 않는 블록에 `live_records == 1`과 포인터 비동일성 단언 누락. ② `Returned` 시험이 단일 스레드뿐이며 `Returned::capacity(1) == 0`·`> 2048` 클램프(`1024`)·포화 즉시 drop 및 dispatcher↔IO 스레드 동시 반납·재사용 시험 부재 | `:112-116`에 `live_records == 1` 및 포인터 비동일성 단언을 추가하고, 용량 경계·포화 및 2스레드 반납·재사용 회귀 시험을 보강한다 | 부분 수용 | Resolved(재확인 대기) |
+| RV-493 | P2 | [record-cost/report.md:5, 30-33](../perf_runs/record-cost-2026-12-24/report.md#L5), [EV-189](../verification_evidence.md#ev-189), [project_state.md:143](../../06_evolution/project_state.md#L143) | ① 「거절이 거의 없는 최고 속도 **40만** → 180만 건/s」의 이전 40만 행이 `runs.jsonl` 44행에 없다(`Z*-before`는 모두 `2,500,000/s` 포화 실행). ② 4 KiB 네트워크 `344 → 720 MB/s`가 기준을 섞었다(전 `n=3`: 평균 `343.41`, 중앙값 `344.52`; 후 `n=3`: 평균 `719.91`, 중앙값 `723.94`). 표에 표본 수(`n=1` vs `n=3`)와 범위 누락 | 40만 건/s 원자료 행을 추가하거나 「원자료 미보존(이전 측정치)」으로 분리 표기하고, 전 지표를 단일 기준(평균 `343 → 720` 또는 중앙값 `345 → 724`)으로 통일해 `n`과 범위를 병기하며 `project_state.md:143`도 맞춘다 | 수용 | Resolved(재확인 대기) |
+| RV-494 | P2 | [record-cost/report.md:9, 15-25, 38](../perf_runs/record-cost-2026-12-24/report.md#L9), [EV-189](../verification_evidence.md#ev-189), [runs.jsonl](../perf_runs/record-cost-2026-12-24/runs.jsonl) | ① `runs.jsonl`의 `seconds`는 `[2, 3, 5, 6]`(`n-before-301-*` 4건이 `6 s`, `n-Z-301-*`는 `5 s`)인데 보고서·EV-189는 `2~5 s`로 축소 표기했고 시각·순번이 없어 「번갈아 잼」 검증 불가. ② 원인 비중 표(`59%·61%·42%` 등), `statfs 1.1 µs / ext4 같음`, `CRC 16% / 1~4%`, `문턱 32 KiB +12%`, `129 MB 바이트 동일` 원자료와 `F1`/`Z` 차이·바이너리 해시 미보존(기준 커밋도 보고서 `1c4537b7` vs 요청서 `fbd357d9`) | 측정 시간을 `2~6 s`(before 301 MB/s 6 s vs after 5 s)로 정정하고, `F1`/`Z` 구분·바이너리 해시 미보관·미커밋 프로파일/보조 수치의 「당시 관찰값(원자료 미보존)」 경계를 명시한다 | 수용 | Resolved(재확인 대기) |
+| RV-495 | P2 | [sum.py](../perf_runs/record-cost-2026-12-24/sum.py), [sumh.py](../perf_runs/record-cost-2026-12-24/sumh.py), [mk.sh:3-6](../perf_runs/record-cost-2026-12-24/mk.sh#L3-L6), [run.sh:4-7](../perf_runs/record-cost-2026-12-24/run.sh#L4-L7), [runh.sh:4-7](../perf_runs/record-cost-2026-12-24/runh.sh#L4-L7) | ① `sum.py`·`sumh.py`는 하네스 개별 JSON 전용이라 커밋된 `runs.jsonl`에 실행 시 `JSONDecodeError`/`KeyError: 'rt'` 실패. ② `mk.sh:5`에 `pipefail`이 없어 `cargo build \| grep` 실패 시 이전 바이너리를 복사할 수 있음. ③ `run.sh`/`runh.sh`에 `mktemp -d /dev/shm/...` 정리 `trap` 누락 | 스크립트 용도(하네스 개별 JSON/원본 `.prof`용) 안내 또는 `runs.jsonl` 집계 분리를 추가하고, `mk.sh`에 `set -euo pipefail`, `run.sh`/`runh.sh`에 `EXIT` `trap`을 추가한다 | 수용 | Resolved(재확인 대기) |
+| RV-496 | P3 | [interface_contract.md:1831, 1835](../../03_design_artifacts/interface_contract.md#L1831), [CHANGELOG.md:230-239](../../../CHANGELOG.md#L230-L239), [record-cost/report.md:33](../perf_runs/record-cost-2026-12-24/report.md#L33) | ① `interface_contract.md:1835`에 구 시험 문구("준비된 frame 4개를 하나씩 넘김") 잔존 및 `:1831`에 `CopyData` `YIELD_BYTES = 64 KiB` 미언급. ② `CHANGELOG.md:230-239`의 `40 to 120 bytes more`·`once per batch`·`joins records`에 조건(출력 수/플랫폼, 회전·잔여 부족 재확인, `join_limit`) 축약. ③ `report.md:33` 정속 8만 건/s의 `dot-logger-netw` CPU `0.090 → 0.117코어` 미언급 | `interface_contract.md:1835` 구 문구를 현 시험으로 갱신하고, `CHANGELOG`·`report.md` 조건을 짧게 보강한다 | 수용 | Resolved(재확인 대기) |
+| RV-497 | P3 | [ledger_tests.rs:1403, 1426, 1447-1464](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1403) | ① `Duration::from_secs(5)` 타이머가 극단적 CI 정지 시 wake되어 `given >= YIELD_BYTES`가 흔들릴 수 있음. ② `hub.rs:368-375` `front()` 전용 만료 변경에 대해 `discard_generations`와 만료 경계가 겹치는 직접 회귀 시험 미추가 | 테스트 타임아웃을 `60 s` 이상으로 늘리고 `discard_generations`+만료 경계 시험 1건 보강을 권장한다 | 수용 | Resolved(재확인 대기) |
+| RV-498 | P3 | [routing/mod.rs:1550-1553](../../../crates/dot-logger/src/routing/mod.rs#L1550-L1553) | `#[cfg(test)] let reusable = !observer_only;`로 테스트에서만 프로덕션(`true`)과 다른 `reuse` 우회 분기를 탐 | `reuse` 안에서 `#[cfg(test)]` 필드(`born`, `observer_only`)를 갱신해 프로덕션과 동일 경로를 타도록 통일 권장 | 수용 | Resolved(재확인 대기) |
+| RV-499 | P3 | [perf_runs/record-cost-2026-12-24/](../perf_runs/record-cost-2026-12-24/) (`*.sh`, `sym.py`, `conv.py`) | 측정 PC 전용 경로(`/data/build/cost1`, `~/src/dot-logger`) 하드코딩, `runh.sh:2` 주석 오기(`256 B` 복붙), `sym.py` `[bin]` 필수 접근·`ZeroDivisionError`, `conv.py` append 무가드 | 측정 PC 경로 명시, `runh.sh:2` 주석 정정, 0 나눗셈·인자 검증 보강 | 수용 | Resolved(재확인 대기) |
+| RV-500 | P3 | [prof.c:22-47](../perf_runs/record-cost-2026-12-24/prof.c#L22-L47) | `mmap == MAP_FAILED`·`fopen`·`open`·`malloc` 반환값 미검사, `strcat` 버퍼 길이 미검사, x86-64 Linux 전용·일회성 연구용 샘플러 표기 누락 | 일회성 x86-64 Linux 연구용 샘플러임을 주석에 밝히고 반환값 검사를 보강한다 | 수용 | Resolved(재확인 대기) |
 
 ### RV-489 — `joining_block(M)` 산식 5 B 부족으로 인한 블록 2배 재할당·`send_share` 초과 및 최악 경계 시험 누락
 
@@ -72,25 +72,25 @@
 4. [marker_wire_tests.rs:277-327](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L277-L327)은 첫 조각을 `Frame::heartbeat(1)`(`offset = 11`)로만 두어 이 경계를 놓쳤다.
 5. `joining_block(M)`을 `2 * J + M + 2 * GRPC_PREFIX`(`2J + M + 10`, +5 B)로 늘리면 총 상한 `3(M + 5) + 4J + 5 + 1 KiB <= 5M - 1004 < 5M + 20`이므로 `send_share(M)`과 골든 수치를 바꾸지 않고 전 범위 무성장이 보장된다.
 
-**[처리담당]**
+**[처리담당]** 수용. 시험을 먼저 고쳐 재현했다(M = 2,048, 첫 조각 514 B에서 최고 8,306 B > 6,149 B). `joining_block`을 `2J + M + 2 × 5`로 바꿨다. 새 시험 `no_first_piece_makes_the_encoders_block_grow`가 첫 조각을 heartbeat와 J ~ J + 6 B로 바꿔 가며 M 네 가지에서 확인하고, 머리 5 B를 하나로 되돌리면 실패한다. `types.rs`와 계약 1831행의 식도 맞췄다. `send_share`와 골든은 그대로다.
 
 ### RV-490 — `ledger_tests.rs` 양보 시험 `size = 1` 미발동 및 상한식 `GRPC_PREFIX` 누락
 
 **[리뷰어]** [ledger_tests.rs:1391-1431](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1391-L1431)에서 `size = 1`은 `records = 400`으로 총 전송량 ~32~34 KiB(`< YIELD_BYTES = 64 KiB`)라 `CopyData` 양보가 0회 실행되고 `yields >= 1` 단언도 없다. `:1422` 상한식 `YIELD_BYTES + join_limit(max) + max`에도 `GRPC_PREFIX`(5 B)가 빠졌다.
 
-**[처리담당]**
+**[처리담당]** 수용. 모든 크기에서 두 번 이상 나눠 보내도록 기록 수를 계산하고, 양보가 한 번 이상 일어났는지 단언한다. 상한식에 머리 5 B를 더했다.
 
 ### RV-491 — `tc_005_retention.rs` 묶음 확인 시험의 `charge` 차감·회전 리셋 미검증
 
 **[리뷰어]** [tc_005_retention.rs:1086-1149](../../../crates/dot-logger/tests/tc_005_retention.rs#L1086-L1149)은 `free = needed + charge` 경계 차감과 `write_batch` 도중 세그먼트 회전 후 `open()`의 `room_left = None` 리셋을 검증하지 않아 두 로직이 깨져도 통과한다.
 
-**[처리담당]**
+**[처리담당]** 수용. 묶음 시험을 `needed + 2 × charge`와 1 B 모자란 값, `needed + charge - 1`까지 넓히고 단독 `append`의 조회 1회를 직접 단언한다. 묶음 도중 회전은 새 시험 `a_batch_reads_the_free_space_again_in_a_new_file`이 고정한다. 차감을 1 B로 바꾸거나 새 파일의 비우기를 지우면 각각 실패한다.
 
 ### RV-492 — `returned_tests.rs` 짧은 레코드 비재사용 단언 및 다중 스레드·용량 경계 시험 누락
 
 **[리뷰어]** [returned_tests.rs:112-116](../../../crates/dot-logger/src/routing/returned_tests.rs#L112-L116)의 짧은 레코드(3 B) 블록에 `live_records == 1`과 직전 6 B 버퍼 포인터 비동일성 단언이 빠졌고, `Returned::capacity(1) == 0`·`> 2048` 클램프·포화 즉시 drop 및 2스레드 동시 반납·재사용 시험이 없다.
 
-**[처리담당]**
+**[처리담당]** 부분 수용. 짧은 기록 뒤 살아 있는 기록이 1개임을 단언하고, 용량 경계(0·1·2·2,047·2,048·2^20)와 가득 찬 목록, 두 스레드가 2만 건을 돌리는 시험을 더했다. **포인터가 달라야 한다는 단언은 넣지 않았다:** 6 B 버퍼를 해제한 자리를 할당기가 3 B에 다시 줄 수 있어 올바른 코드에서도 실패한다. 기록 수와 내용으로 고정했고, 다른 크기를 버리지 않게 만든 변이는 실패한다.
 
 ### RV-493 — 기준선 「40만 건/s」 원자료 부재 및 4 KiB 네트워크 「344 → 720 MB/s」 집계 기준 혼용
 
@@ -98,49 +98,49 @@
 - 256 B 파일 before 행은 `Z1..Z3-before`(`rate_per_s = 2,500,000` 포화 실행)뿐이며 비포화 「40만 건/s」 행이 없다.
 - `n-before-4K-1..3`(n=3): `[336.63, 344.52, 349.08]` → 평균 `343.41`, 중앙값 `344.52`. `n-Z-4K-1..3`(n=3): `[709.60, 723.94, 726.19]` → 평균 `719.91`, 중앙값 `723.94`. 전은 중앙값 버림(`344`), 후는 평균 반올림(`720`)이 섞였고 표에 `n`과 범위가 빠졌다.
 
-**[처리담당]**
+**[처리담당]** 수용. 같은 방법으로 만든 두 바이너리로 전부 다시 쟀다. 전 40만 건/s를 포함한 48회 원자료가 있고, 표는 `measure.py table`이 평균·최소·최대·n으로 계산한다. EV-189와 `project_state.md`도 그 값으로 바꿨다.
 
 ### RV-494 — 측정 시간 `2~6 s` 축소 표기 및 미보존 프로파일·`F1`/`Z` 바이너리 경계
 
 **[리뷰어]** `runs.jsonl`의 `conditions.seconds` 집합은 `[2, 3, 5, 6]`(`n-before-301-*` 4건이 `6 s`, `n-Z-301-*`는 `5 s`)이나 보고서·EV-189는 `2~5 s`로 적었고, 타임스탬프·순번이 없어 「번갈아 잼」 확인이 불가하다. 원인 비중 표·`ext4` 비교·`CRC`·`문턱 32 KiB`·`129 MB` 비교 원자료와 `F1`/`Z` 차이·바이너리 해시도 미보존이다.
 
-**[처리담당]**
+**[처리담당]** 수용. 새 원자료에 순번·시작 시각·바이너리 해시·조건이 있다. 원인 비중의 근거로 전후 프로파일 원문(`profiles.txt`)을 남겼다. 다시 재지 않은 보조 수치는 「당시 관찰값(원자료를 남기지 않음)」으로 옮겨 판정에서 뺐다. 기준 커밋 표기도 통일했다.
 
 ### RV-495 — `sum.py`/`sumh.py` 실행 불가 및 `mk.sh` `pipefail`·`run*.sh` tmpfs 정리 누락
 
 **[리뷰어]** `sum.py`·`sumh.py`를 커밋된 `runs.jsonl`에 실행하면 `JSONDecodeError`, 단일 행에는 `KeyError: 'rt'`로 실패한다. `mk.sh:5`는 `pipefail` 누락으로 빌드 실패 시 이전 바이너리를 복사할 수 있고, `run.sh`/`runh.sh`는 `/dev/shm/cost1.XXXX` 정리 `trap`이 없다.
 
-**[처리담당]**
+**[처리담당]** 수용. 실행·집계 스크립트 6개를 `measure.py` 하나로 합쳤다. 저장한 `runs.jsonl`을 그대로 읽고, tmpfs 폴더는 오류가 나도 지운다. `mk.sh`는 `set -euo pipefail`과 정리 `trap`을 쓰고 커밋을 받아 빌드한다.
 
 ### RV-496 — `interface_contract.md:1835` 구 시험 문구 잔존 및 `CHANGELOG`·`report.md` 문구 정밀도
 
 **[리뷰어]** [interface_contract.md:1835](../../03_design_artifacts/interface_contract.md#L1835)의 구 표현("준비된 frame 4개를 하나씩 넘김") 갱신, `:1831` `YIELD_BYTES = 64 KiB` 언급, `CHANGELOG.md:230-239` 조건 보강, `report.md:33` 정속 8만 건/s의 `dot-logger-netw` CPU(`0.090 → 0.117코어`) 병기를 제안한다.
 
-**[처리담당]**
+**[처리담당]** 수용. 계약 1835행의 시험 문구와 1831행의 64 KiB 양보, CHANGELOG의 재확인 조건·묶음 상한·필요 메모리, 보고서의 네트워크 스레드 증가를 적었다.
 
 ### RV-497 — `ledger_tests.rs` 5초 타이머 플래키 가능성 및 `hub.rs` `expire` 경계 시험 보강
 
 **[리뷰어]** [ledger_tests.rs:1403](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1403)의 `5 s` 타이머 확대 및 `discard_generations`와 만료 경계 직접 회귀 시험 1건 보강을 권장한다.
 
-**[처리담당]**
+**[처리담당]** 수용. 타이머를 600 s로 늘리고, lease가 끝난 뒤 버리는 경우 각 사본을 한 번만 세는 시험을 더했다.
 
 ### RV-498 — `routing/mod.rs` `#[cfg(test)]` 전용 `reusable` 우회 분기
 
 **[리뷰어]** [routing/mod.rs:1550-1553](../../../crates/dot-logger/src/routing/mod.rs#L1550-L1553)의 테스트 전용 우회 대신 `reuse` 안에서 `#[cfg(test)]` 필드를 갱신해 프로덕션과 동일 경로를 타도록 통일할 것을 권장한다.
 
-**[처리담당]**
+**[처리담당]** 수용. 시험 전용 우회를 없앴다. 다시 쓴 기록의 시험용 필드만 갱신하므로 시험과 제품이 같은 길을 탄다.
 
 ### RV-499 — `perf_runs/record-cost-2026-12-24/` 스크립트 경로·주석·입력 검증
 
 **[리뷰어]** 측정 PC 하드코딩 경로 명시, `runh.sh:2` 주석(`256 B` → `h6`) 정정, `sym.py`·`nrun.sh` 0 나눗셈 및 `conv.py` append 가드 보강을 제안한다.
 
-**[처리담당]**
+**[처리담당]** 수용. 고정 경로를 없애고, `sym.py`는 인자와 빈 표본을 검사하며 표본 파일을 직접 읽는다(`conv.py` 삭제). `runh.sh`는 없앴다.
 
 ### RV-500 — `prof.c` 반환값 검사 누락 및 x86-64 Linux 전용 표기
 
 **[리뷰어]** [prof.c:22-47](../perf_runs/record-cost-2026-12-24/prof.c#L22-L47)의 `MAP_FAILED`·`fopen`·`open`·`malloc` 검사와 x86-64 Linux 일회성 연구용 샘플러 주석 명시를 제안한다.
 
-**[처리담당]**
+**[처리담당]** 수용. x86-64 Linux 연구용임과 사용법을 적고 `malloc`·`fopen`·`open`·`ftruncate`·`mmap` 실패와 이름 길이를 검사한다.
 
 ## 5. 독립 검증 근거 및 미실행 경계
 

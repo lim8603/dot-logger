@@ -255,6 +255,9 @@ pub struct SegmentLog<S: SegmentStore> {
     dirty: bool,
     appended_records: u64,
     published_records: u64,
+    /// Free bytes left by this batch's last passed room check, less what the
+    /// batch appended since. `None` before the first check of a batch or file.
+    room_left: Option<u64>,
     now: u64,
     next: u64,
     poisoned: bool,
@@ -452,6 +455,7 @@ impl<S: SegmentStore> SegmentLog<S> {
             appended_records: 0,
             published_records: 0,
             now,
+            room_left: None,
             next: 0,
             poisoned: false,
             sealed: false,
@@ -548,6 +552,7 @@ impl<S: SegmentStore> SegmentLog<S> {
                     .as_ref()
                     .is_some_and(|a| now.saturating_sub(a.opened) >= cfg.max_age_ns);
                 return if fits && !old && !active_old {
+                    self.room_left = Some(free);
                     Ok(())
                 } else {
                     Err(RetentionError::Capacity)
@@ -575,6 +580,7 @@ impl<S: SegmentStore> SegmentLog<S> {
                 *unsynced = true;
             } else {
                 return if fits {
+                    self.room_left = Some(free);
                     Ok(())
                 } else {
                     Err(RetentionError::Capacity)
@@ -586,6 +592,8 @@ impl<S: SegmentStore> SegmentLog<S> {
         self.room(now, false)?;
         let sequence = self.next;
         let next = sequence.checked_add(1).ok_or(RetentionError::Capacity)?;
+        // Checked for a file that did not exist yet: its first append checks.
+        self.room_left = None;
         let sink = self.store.create(sequence)?;
         let writer = SegmentWriter::with_target(
             self.budget.clone(),
@@ -645,6 +653,21 @@ impl<S: SegmentStore> SegmentLog<S> {
         if !self.budget.same_target(&budget) {
             return Err(RetentionError::InvalidRecord);
         }
+        self.room_left = None;
+        let budget = (budget.revision != self.budget.revision).then_some(budget);
+        self.append_inner(budget, record, payload, now)
+    }
+    /// `budget` is this target's budget of another revision, `None` for the
+    /// revision of the open file.
+    fn append_inner(
+        &mut self,
+        budget: Option<WriterBudget>,
+        record: CapturedRecord,
+        payload: &[u8],
+        now: u64,
+    ) -> Result<AppendReport, RetentionError> {
+        self.healthy()?;
+        let revision = budget.as_ref().map_or(self.budget.revision, |b| b.revision);
         self.clock(now)?;
         let next_count = self
             .appended_records
@@ -657,7 +680,7 @@ impl<S: SegmentStore> SegmentLog<S> {
             .find(|c| c.channel.channel_id == record.metadata.channel_id)
             .ok_or(RetentionError::InvalidRecord)?;
         if record.receipt.session_id != self.budget.session
-            || record.revision != budget.revision
+            || record.revision != revision
             || p >= self.last.len()
             || record.receipt.accepted_seq <= self.last[p]
             || record.metadata.schema_id != channel.channel.schema_id
@@ -692,8 +715,14 @@ impl<S: SegmentStore> SegmentLog<S> {
             None
         };
         if rotated.is_some() {
+            let budget = budget.unwrap_or_else(|| self.budget.clone());
             self.rotate_to(budget, now)?;
-        } else {
+        } else if self
+            .room_left
+            .is_none_or(|left| left < self.catalog.config.free_needed())
+        {
+            // Within a batch the clock and the closed files stay the same, so
+            // only this batch's own bytes can change the answer.
             self.room(now, false)?;
         }
         let mono = record.metadata.mono_ns;
@@ -731,6 +760,7 @@ impl<S: SegmentStore> SegmentLog<S> {
             .ok_or(RetentionError::InvalidRecord)?;
         a.records += 1;
         a.range = range(a.range);
+        self.room_left = self.room_left.map(|left| left.saturating_sub(charge));
         if self.first[p] == 0 {
             self.first[p] = record.receipt.accepted_seq;
         }
@@ -1027,6 +1057,9 @@ impl<S: SegmentStore> SegmentLog<S> {
         result.map_err(|error| SyncWorkError { error, work: None })
     }
     /// Write a finite target batch across rotations, flush, then report Written.
+    /// The free space is read once per batch and file, and again when the batch's
+    /// own bytes could have used up the room; other writers of the same disk are
+    /// seen by the next reading.
     /// Prefix/error meanings match SegmentWriter::write_batch; never append the
     /// accepted prefix again, and retry only reports after successful final flush.
     pub fn write_batch(
@@ -1041,12 +1074,18 @@ impl<S: SegmentStore> SegmentLog<S> {
             reported: 0,
         };
         let start = self.appended_records;
+        self.room_left = None;
         for delivery in deliveries {
-            let result = match delivery.writer_budget(&self.budget) {
-                Some(budget) => {
-                    self.append_with_budget(budget, delivery.record(), delivery.payload(), now)
-                }
-                None => Err(RetentionError::InvalidRecord),
+            let result = if !delivery.belongs_to(&self.budget) {
+                Err(RetentionError::InvalidRecord)
+            } else {
+                let record = delivery.record();
+                // The open file's revision needs no budget of its own.
+                let budget = (record.revision != self.budget.revision).then(|| WriterBudget {
+                    revision: record.revision,
+                    ..self.budget.clone()
+                });
+                self.append_inner(budget, record, delivery.payload(), now)
             };
             if let Err(error) = result {
                 progress.error = error;
@@ -1084,8 +1123,9 @@ impl<S: SegmentStore> SegmentLog<S> {
         deliveries: &[&Delivery<'_>],
         progress: &mut RetentionBatchError,
     ) -> Result<(), StorageError> {
+        let now = std::time::Instant::now();
         for delivery in &deliveries[progress.reported..progress.written] {
-            super::writer::report_written(delivery)?;
+            super::writer::report_written(delivery, now)?;
             progress.reported += 1;
         }
         Ok(())

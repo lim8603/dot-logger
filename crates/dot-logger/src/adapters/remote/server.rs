@@ -389,15 +389,13 @@ impl tonic::codec::Codec for SubscribeCodec {
         tonic::codec::ProstCodec::<wire::Frame, wire::SubscribeRequest>::default().decoder()
     }
 }
-/// Subscribe's encoder (REV-095 RV-378). Tonic's default joins every ready
-/// frame into one buffer of up to 32 KiB; this one hands each frame to
-/// HTTP/2 alone (yield threshold 0). Its buffer starts at one whole message
-/// with gRPC's prefix (`max + 5`) and it reserves each frame's length before
-/// prost writes it. With [`CopyData`] releasing every piece, the buffer is
-/// always its own block again before the next frame, so it never grows or
-/// gets a second block: one stream holds the frame being encoded (≤ max),
-/// this buffer (max + 5) and the copy HTTP/2 holds (≤ max + 5), within
-/// `send_share` in `RemoteLimits::reservation`.
+/// Subscribe's encoder (REV-095 RV-378). It joins ready frames up to
+/// [`join_limit`] and reserves each frame's length before prost writes it.
+/// With [`CopyData`] releasing every piece, its buffer is always its own block
+/// again before the next piece, so it never grows past [`joining_block`] or
+/// gets a second block: one stream holds the frame being encoded or a new
+/// copy, this block and the copy HTTP/2 holds, within `send_share` in
+/// `RemoteLimits::reservation`.
 pub(super) struct SubscribeEncoder {
     max: usize,
 }
@@ -415,8 +413,27 @@ impl tonic::codec::Encoder for SubscribeEncoder {
             .map_err(|_| Status::internal("frame encoding"))
     }
     fn buffer_settings(&self) -> tonic::codec::BufferSettings {
-        tonic::codec::BufferSettings::new(self.max.saturating_add(GRPC_PREFIX), 0)
+        tonic::codec::BufferSettings::new(joining_block(self.max), join_limit(self.max))
     }
+}
+/// Bytes of ready frames the Subscribe encoder joins before it hands them on.
+/// HTTP/2 writes each piece to the socket on its own, so handing on every
+/// 4 KiB record alone cost more than all other work of the stream. Frames are
+/// joined only while more are ready; none waits. The share of the message
+/// size keeps [`joining_block`] and two pieces within `send_share`.
+pub(super) fn join_limit(message_bytes: usize) -> usize {
+    (32 * 1024).min(message_bytes.saturating_sub(1024) / 2)
+}
+/// The encoder's one block. It moves back to its start only when the piece
+/// before covers what it holds, so it must take a piece in front that does not:
+/// at most `join_limit + 4` bytes, then frames of `join_limit - 1`, and the
+/// prefix (Tonic writes it before the message's own room is reserved) and
+/// longest message on top.
+pub(super) fn joining_block(message_bytes: usize) -> usize {
+    join_limit(message_bytes)
+        .saturating_mul(2)
+        .saturating_add(message_bytes)
+        .saturating_add(2 * GRPC_PREFIX)
 }
 /// gRPC's message prefix (compression flag and length).
 const GRPC_PREFIX: usize = 5;
@@ -425,13 +442,32 @@ const GRPC_PREFIX: usize = 5;
 /// piece from its encoding buffer, sharing that block; while HTTP/2 held
 /// it, the next frame needed a new block, which `bytes` sizes and grows by
 /// its own rules (up to doubling, with a moving reallocation). The copy
-/// costs one `memcpy` of at most one message per frame.
-pub(super) struct CopyData<B>(Pin<Box<B>>);
+/// costs one `memcpy` per piece.
+///
+/// The body also lets its connection run every [`YIELD_BYTES`]. Only here does
+/// a yield reach HTTP/2: Tonic turns the stream's own `Pending` into a piece
+/// while its buffer holds frames, and then asks for more at once.
+pub(super) struct CopyData<B> {
+    body: Pin<Box<B>>,
+    /// Bytes handed on since the last `Pending`.
+    given: usize,
+}
 impl<B> CopyData<B> {
     pub(super) fn new(body: B) -> Self {
-        Self(Box::pin(body))
+        Self {
+            body: Box::pin(body),
+            given: 0,
+        }
     }
 }
+/// Bytes a Subscribe body gives in one go before it lets the connection run.
+///
+/// The body and its HTTP/2 connection are tasks of one thread. A body that
+/// kept going while it had records left the connection neither writing nor
+/// reading ACKs until about 400 KiB were queued. More bytes per go bring that
+/// back; fewer cost a task switch each. Of 16, 32, 64 and 128 KiB this gave the
+/// best throughput over 256 B, 4 KiB and 64 KiB records together.
+pub(super) const YIELD_BYTES: usize = 64 * 1024;
 impl<B> tonic::codegen::Body for CopyData<B>
 where
     B: tonic::codegen::Body<Data = tonic::codegen::Bytes>,
@@ -442,19 +478,29 @@ where
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
-        self.0.as_mut().poll_frame(cx).map(|frame| {
+        if self.given >= YIELD_BYTES {
+            self.given = 0;
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        let Poll::Ready(frame) = self.body.as_mut().poll_frame(cx) else {
+            self.given = 0;
+            return Poll::Pending;
+        };
+        Poll::Ready(frame.map(|frame| {
             frame.map(|frame| {
-                frame.map(|frame| {
-                    frame.map_data(|data| tonic::codegen::Bytes::copy_from_slice(&data))
+                frame.map_data(|data| {
+                    self.given += data.len();
+                    tonic::codegen::Bytes::copy_from_slice(&data)
                 })
             })
-        })
+        }))
     }
     fn is_end_stream(&self) -> bool {
-        self.0.is_end_stream()
+        self.body.is_end_stream()
     }
     fn size_hint(&self) -> http_body::SizeHint {
-        self.0.size_hint()
+        self.body.size_hint()
     }
 }
 /// The Subscribe encoder for messages of at most `max` bytes.
@@ -562,21 +608,11 @@ impl tonic::server::ServerStreamingService<wire::SubscribeRequest> for Subscribe
         })
     }
 }
-/// Frames a stream gives in one go before it lets the connection run.
-///
-/// The stream and its HTTP/2 connection are tasks of one thread. A stream that
-/// kept going while it had records left the connection neither writing nor
-/// reading ACKs until about 400 KiB were queued. More frames per go bring that
-/// back; fewer cost a task switch each. Measured best of 4, 8, 16 and 32 with
-/// 4 KiB records.
-const BURST_FRAMES: usize = 8;
 pub(super) struct SubscriptionStream {
     sub: Arc<Subscription>,
     _drain: mpsc::Sender<()>,
     started: bool,
     finished: bool,
-    /// Frames given since the stream last returned `Pending`.
-    burst: usize,
     timer: Pin<Box<tokio::time::Sleep>>,
     age: Duration,
 }
@@ -588,7 +624,6 @@ impl SubscriptionStream {
             _drain: drain,
             started: false,
             finished: false,
-            burst: 0,
             timer: Box::pin(tokio::time::sleep(age)),
             age,
         }
@@ -602,14 +637,7 @@ impl Drop for SubscriptionStream {
 impl Stream for SubscriptionStream {
     type Item = Result<wire::Frame, Status>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        if self.burst >= BURST_FRAMES && !self.finished {
-            self.burst = 0;
-            cx.waker().wake_by_ref();
-            return Poll::Pending;
-        }
-        let frame = self.poll_frame(cx);
-        self.burst = if frame.is_ready() { self.burst + 1 } else { 0 };
-        frame
+        self.poll_frame(cx)
     }
 }
 impl SubscriptionStream {

@@ -365,13 +365,17 @@ impl Subscription {
         }
     }
     fn expire(&self, s: &mut SubState, ledger: &mut Ledger, now: Instant) {
-        if s.records.iter().any(|t| now >= t.expires) {
+        // Copies are queued under the state lock with one age, so the front one
+        // lapses first. This runs for every copy queued, sent and acknowledged:
+        // it must not walk the window.
+        if s.records.front().is_some_and(|t| now >= t.expires) {
             // A lapsed lease ends the stream now with Gone, as `close`
             // does, not at a later record's timer (REV-071 RV-178).
             self.end(s, ledger, EndCause::Lease);
-            return;
         }
-        // Copies dropped by `discard_generations` leave the queue here.
+    }
+    /// Take the copies marked by `discard_generations` out of the queue.
+    fn purge(&self, s: &mut SubState, ledger: &mut Ledger) {
         let slot = self.slot;
         let counting = !self.ended.load(Ordering::Relaxed);
         s.records.retain(|t| {
@@ -1292,6 +1296,7 @@ impl RemoteHub {
             }
         }
         sub.expire(&mut s, &mut ledger, Instant::now());
+        sub.purge(&mut s, &mut ledger);
         drop(s);
         ledger.publish(&self.shared.published);
         Ok(())

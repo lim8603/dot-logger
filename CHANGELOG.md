@@ -225,6 +225,22 @@ design review.
   acknowledgement never came (`unacked`). Every read is one consistent
   state. Shutdown still does not wait for the tap to drain.
 
+### Performance
+
+- Small records cost far less on the way to a file: the free space is read
+  once per batch instead of once per record, a message header is written in
+  one piece, and finished records hand their memory back to the dispatcher
+  instead of freeing it on the IO thread. A batch reads the space again in a
+  new file and when its own bytes could have used up the room; space taken by
+  other programs is seen at the next reading. A single `append` always reads.
+  A plan needs 32 bytes and 8 per output more (64 more on macOS), plus the
+  preset's margin.
+- The network output joins records that are already waiting into one socket
+  write (up to 32 KiB, less with a small `message_bytes`) and no longer
+  checks every record of the window for each one sent or acknowledged.
+  Nothing waits for more records, and the memory reserved per subscription
+  is unchanged.
+
 ### Changed (breaking for client users)
 
 - `#[non_exhaustive]` on `dot_logger_client::RemoteEvent` (new `Epoch` and

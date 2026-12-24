@@ -151,15 +151,15 @@ fn the_worst_marker_frame_is_measured_and_bounds_every_real_one() {
     assert!(!marker_frames_fit(&l, usize::MAX));
 }
 
-/// REV-095 RV-378: Subscribe's encoder hands each frame to HTTP/2 alone,
-/// so its buffer never holds more than one encoded message. Three ready
-/// chunks and a marker at the smallest message size come out as four
-/// pieces, each within the limit; Tonic's default encoder would join them
+/// REV-095 RV-378: Subscribe's encoder joins ready frames only up to a
+/// share of the message size. At the smallest one every frame of this
+/// sequence reaches that limit: three chunks and a marker come out as four
+/// pieces, each within one message; Tonic's default encoder would join them
 /// into one piece of more than two messages.
 #[test]
 // The stream items are `Result<Frame, Status>`, as Tonic takes them.
 #[allow(clippy::result_large_err)]
-fn the_subscribe_encoder_hands_each_ready_frame_on_alone() {
+fn the_subscribe_encoder_does_not_join_frames_past_its_limit() {
     use std::task::{Context, Poll, Waker};
     use tonic::codec::{Codec, EncodeBody, ProstCodec};
     use tonic::codegen::{Body, tokio_stream};
@@ -218,6 +218,124 @@ fn the_subscribe_encoder_hands_each_ready_frame_on_alone() {
     assert!(joined[0] > 2 * max);
 }
 
+/// Ready frames go to HTTP/2 joined, because it writes each piece to the
+/// socket on its own: 64 records of 4 KiB leave in a few pieces. A piece ends
+/// at the first frame that reaches the joining limit, so it never holds more
+/// than the limit and one message, and a stream with nothing more to give
+/// hands on what it has.
+#[test]
+#[allow(clippy::result_large_err)]
+fn ready_frames_leave_in_joined_pieces_and_never_wait_for_more() {
+    use std::task::{Context, Poll, Waker};
+    use tonic::codec::EncodeBody;
+    use tonic::codegen::Body;
+    let max = MAX_CHUNK_BYTES + 1024;
+    let limit = super::server::join_limit(max);
+    let one = chunk_frame(1, 4096).encoded_len() + 5;
+    let mut given = 0;
+    // Twenty frames are ready, then none for one poll, then five more.
+    let source = PollFn(move |_: &mut Context<'_>| {
+        given += 1;
+        match given {
+            21 => Poll::Pending,
+            1..=26 => Poll::Ready(Some(Ok(chunk_frame(1, 4096)))),
+            _ => Poll::Ready(None),
+        }
+    });
+    let mut body = std::pin::pin!(EncodeBody::new_client(
+        super::server::subscribe_encoder(max),
+        source,
+        None,
+        Some(max),
+    ));
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut pieces = Vec::new();
+    while let Poll::Ready(Some(Ok(frame))) = body.as_mut().poll_frame(&mut cx) {
+        pieces.extend(frame.into_data().map(|data| data.len()));
+    }
+    let full = limit.div_ceil(one) * one;
+    let mut expected = vec![full; 20 * one / full];
+    expected.extend((20 * one % full != 0).then_some(20 * one % full));
+    expected.push(5 * one);
+    assert_eq!(pieces, expected);
+    assert!(full > 4 * one && full < limit + one);
+}
+struct PollFn<F>(F);
+impl<T, F> tonic::codegen::tokio_stream::Stream for PollFn<F>
+where
+    F: FnMut(&mut std::task::Context<'_>) -> std::task::Poll<Option<T>> + Unpin,
+{
+    type Item = T;
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<T>> {
+        (self.0)(cx)
+    }
+}
+
+/// The encoder's block never grows. It cannot move back to its start while the
+/// piece before is shorter than what it holds, so the worst starts are a short
+/// piece handed on alone and pieces just past the joining limit. After them
+/// come a frame just short of the limit and one of exactly `max` bytes.
+#[test]
+#[allow(clippy::result_large_err)]
+fn no_first_piece_makes_the_encoders_block_grow() {
+    use std::task::{Context, Poll, Waker};
+    use tonic::codec::EncodeBody;
+    use tonic::codegen::Body;
+    /// A frame that takes exactly `bytes` with gRPC's prefix.
+    fn frame(bytes: usize) -> Frame {
+        // One field more or less closes the gaps where a length grows a byte.
+        [1, 1 << 7, 1 << 14]
+            .into_iter()
+            .flat_map(|transfer| {
+                let data = (bytes - 120..bytes).rev();
+                data.map(move |data| (transfer, data))
+            })
+            .map(|(transfer, data)| chunk_frame(transfer, data))
+            .find(|f| f.encoded_len() + 5 == bytes)
+            .unwrap()
+    }
+    for max in [2048, 4096, 32 * 1024, MAX_CHUNK_BYTES + 1024] {
+        let limit = super::server::join_limit(max);
+        let starts = std::iter::once((Frame::heartbeat(1), true))
+            .chain((0..=6).map(|over| (frame(limit + over), false)));
+        for (first, pause) in starts {
+            let start = first.encoded_len() + 5;
+            let mut frames = std::collections::VecDeque::from([Some(first)]);
+            frames.extend(pause.then_some(None));
+            frames.extend([Some(frame(limit - 1)), Some(frame(max + 5))]);
+            let (sent, peak) = crate::test_alloc::peak_bytes(|| {
+                let source = PollFn(|_: &mut Context<'_>| match frames.pop_front() {
+                    Some(Some(frame)) => Poll::Ready(Some(Ok(frame.clone()))),
+                    Some(None) => Poll::Pending,
+                    None => Poll::Ready(None),
+                });
+                let mut body = std::pin::pin!(EncodeBody::new_client(
+                    super::server::subscribe_encoder(max),
+                    source,
+                    None,
+                    Some(max),
+                ));
+                let mut cx = Context::from_waker(Waker::noop());
+                let mut sent = 0;
+                while let Poll::Ready(Some(Ok(piece))) = body.as_mut().poll_frame(&mut cx) {
+                    sent += piece.into_data().map_or(0, |data| data.len());
+                }
+                sent
+            });
+            assert_eq!(sent, start + limit - 1 + max + 5);
+            // The block and one frame being encoded, plus small fixed state.
+            let bound = super::server::joining_block(max) + max + 1024;
+            assert!(
+                peak <= bound as u64,
+                "message {max}, first piece {start}: peak {peak} > {bound}"
+            );
+        }
+    }
+}
+
 /// The most bytes the Subscribe encoder path holds at once for messages of
 /// at most `max`, over `count` frames from `frame(i)` (each made when
 /// polled): the frame being encoded, the encoding buffer, and the copied
@@ -244,7 +362,8 @@ fn encoder_peak(max: usize, count: u64, frame: impl FnMut(u64) -> Frame) -> u64 
             match body.as_mut().poll_frame(&mut cx) {
                 Poll::Ready(Some(Ok(piece))) => {
                     if let Ok(data) = piece.into_data() {
-                        assert!(data.len() <= max + 5, "one message per piece");
+                        let most = super::server::join_limit(max) + max + 5;
+                        assert!(data.len() <= most, "the joining limit and one message");
                         before = Some(data);
                     }
                 }
@@ -307,12 +426,14 @@ fn marker_frame(producers: usize, epoch: u64, enabled: bool, at_ns: u64) -> Fram
 fn the_encoder_path_stays_within_each_subscriptions_send_share() {
     // Within the reservation, and within the design's own bound (REV-095
     // RV-378 §7): the frame or the new copy, the encoder's one block and the
-    // copied piece before — three messages with gRPC's prefix — plus fixed
-    // stream state (the boxed body, `Bytes` headers: measured under 500 B
-    // at every size).
+    // copied piece before — two pieces and the block — plus fixed stream
+    // state (the boxed body, `Bytes` headers: measured under 500 B at every
+    // size).
     let share = |max: usize| {
         let share = super::types::send_share(max).unwrap() as u64;
-        share.min(3 * (max as u64 + 5) + 1024)
+        let piece = super::server::join_limit(max) + max + 5;
+        let block = super::server::joining_block(max);
+        share.min((2 * piece + block) as u64 + 1024)
     };
     for max in [
         2048,

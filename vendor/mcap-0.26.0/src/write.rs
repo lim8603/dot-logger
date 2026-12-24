@@ -61,6 +61,9 @@ pub enum PrivateRecordOptions {
     IncludeInChunks,
 }
 
+/// Serialized length of [`MessageHeader`]: channel id, sequence, log and publish time.
+const MESSAGE_HEADER_LEN: usize = 2 + 4 + 8 + 8;
+
 fn op_and_len<W: Write>(w: &mut W, op: u8, len: u64) -> io::Result<()> {
     w.write_u8(op)?;
     w.write_u64::<LE>(len)?;
@@ -1809,10 +1812,18 @@ impl<W: Write + Seek> ChunkWriter<W> {
                 });
         }
 
-        self.write_record(&Record::Message {
-            header: *header,
-            data: Cow::Borrowed(data),
-        })?;
+        // The same bytes as `write_record`, with the fixed-size fields in one write: each write
+        // passes through the CRC, sink and buffer layers, and small messages spent more time
+        // there on seven field writes than on their payload.
+        let mut head = [0; 9 + MESSAGE_HEADER_LEN];
+        head[0] = op::MESSAGE;
+        head[1..9].copy_from_slice(&((MESSAGE_HEADER_LEN + data.len()) as u64).to_le_bytes());
+        head[9..11].copy_from_slice(&header.channel_id.to_le_bytes());
+        head[11..15].copy_from_slice(&header.sequence.to_le_bytes());
+        head[15..23].copy_from_slice(&header.log_time.to_le_bytes());
+        head[23..31].copy_from_slice(&header.publish_time.to_le_bytes());
+        self.compressor.write_all(&head)?;
+        self.compressor.write_all(data)?;
 
         Ok(())
     }

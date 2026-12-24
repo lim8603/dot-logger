@@ -274,55 +274,65 @@ where
     }
 }
 
-/// The encoder's block never grows. The worst start for it is a short piece
-/// handed on alone: the block cannot move back to its start for the frames that
-/// follow, and those are one just short of the joining limit and a longest one.
+/// The encoder's block never grows. It cannot move back to its start while the
+/// piece before is shorter than what it holds, so the worst starts are a short
+/// piece handed on alone and pieces just past the joining limit. After them
+/// come a frame just short of the limit and one of exactly `max` bytes.
 #[test]
 #[allow(clippy::result_large_err)]
-fn a_short_piece_first_does_not_make_the_encoders_block_grow() {
+fn no_first_piece_makes_the_encoders_block_grow() {
     use std::task::{Context, Poll, Waker};
     use tonic::codec::EncodeBody;
     use tonic::codegen::Body;
+    /// A frame that takes exactly `bytes` with gRPC's prefix.
+    fn frame(bytes: usize) -> Frame {
+        // One field more or less closes the gaps where a length grows a byte.
+        [1, 1 << 7, 1 << 14]
+            .into_iter()
+            .flat_map(|transfer| {
+                let data = (bytes - 120..bytes).rev();
+                data.map(move |data| (transfer, data))
+            })
+            .map(|(transfer, data)| chunk_frame(transfer, data))
+            .find(|f| f.encoded_len() + 5 == bytes)
+            .unwrap()
+    }
     for max in [2048, 4096, 32 * 1024, MAX_CHUNK_BYTES + 1024] {
         let limit = super::server::join_limit(max);
-        // The longest frame of at most `bytes` with gRPC's prefix.
-        let frame = |bytes: usize| {
-            (0..bytes)
-                .rev()
-                .map(|data| chunk_frame(1, data))
-                .find(|f| f.encoded_len() + 5 <= bytes)
-                .unwrap()
-        };
-        let (short, long) = (frame(limit - 1), frame(max + 5));
-        let (sent, peak) = crate::test_alloc::peak_bytes(|| {
-            let mut given = 0;
-            let source = PollFn(|_: &mut Context<'_>| {
-                given += 1;
-                match given {
-                    1 => Poll::Ready(Some(Ok(Frame::heartbeat(1)))),
-                    2 => Poll::Pending,
-                    3 => Poll::Ready(Some(Ok(short.clone()))),
-                    4 => Poll::Ready(Some(Ok(long.clone()))),
-                    _ => Poll::Ready(None),
+        let starts = std::iter::once((Frame::heartbeat(1), true))
+            .chain((0..=6).map(|over| (frame(limit + over), false)));
+        for (first, pause) in starts {
+            let start = first.encoded_len() + 5;
+            let mut frames = std::collections::VecDeque::from([Some(first)]);
+            frames.extend(pause.then_some(None));
+            frames.extend([Some(frame(limit - 1)), Some(frame(max + 5))]);
+            let (sent, peak) = crate::test_alloc::peak_bytes(|| {
+                let source = PollFn(|_: &mut Context<'_>| match frames.pop_front() {
+                    Some(Some(frame)) => Poll::Ready(Some(Ok(frame.clone()))),
+                    Some(None) => Poll::Pending,
+                    None => Poll::Ready(None),
+                });
+                let mut body = std::pin::pin!(EncodeBody::new_client(
+                    super::server::subscribe_encoder(max),
+                    source,
+                    None,
+                    Some(max),
+                ));
+                let mut cx = Context::from_waker(Waker::noop());
+                let mut sent = 0;
+                while let Poll::Ready(Some(Ok(piece))) = body.as_mut().poll_frame(&mut cx) {
+                    sent += piece.into_data().map_or(0, |data| data.len());
                 }
+                sent
             });
-            let mut body = std::pin::pin!(EncodeBody::new_client(
-                super::server::subscribe_encoder(max),
-                source,
-                None,
-                Some(max),
-            ));
-            let mut cx = Context::from_waker(Waker::noop());
-            let mut sent = 0;
-            while let Poll::Ready(Some(Ok(piece))) = body.as_mut().poll_frame(&mut cx) {
-                sent += piece.into_data().map_or(0, |data| data.len());
-            }
-            sent
-        });
-        assert!(sent > max, "both frames left");
-        // The block and one frame being encoded, plus small fixed state.
-        let bound = super::server::joining_block(max) + max + 1024;
-        assert!(peak <= bound as u64, "message {max}: peak {peak} > {bound}");
+            assert_eq!(sent, start + limit - 1 + max + 5);
+            // The block and one frame being encoded, plus small fixed state.
+            let bound = super::server::joining_block(max) + max + 1024;
+            assert!(
+                peak <= bound as u64,
+                "message {max}, first piece {start}: peak {peak} > {bound}"
+            );
+        }
     }
 }
 

@@ -1083,22 +1083,19 @@ fn batch_capacity_failure_preserves_accepted_prefix_and_retention_cause() {
     });
 }
 
-/// One batch reads the free space once and then counts its own bytes against
-/// that reading. It reads again once its records could have used up the room,
-/// and a single append always reads for itself.
-#[test]
-fn a_batch_reads_the_free_space_once_until_its_own_bytes_could_matter() {
+/// Write one batch per entry of `batches` (records, free bytes) to a log of
+/// `max_records` a file; returns how often each read the free space. `then`
+/// gets the log afterwards.
+fn free_probes_of_batches(
+    max_records: usize,
+    batches: &[(usize, u64)],
+    then: impl FnOnce(&mut SegmentLog<Store>, &RefCell<State>),
+) -> Vec<usize> {
     let plan = support::plan();
     let route = support::routing();
-    let mut owner = CaptureOwner::new_tracked(
-        &plan,
-        42,
-        1,
-        &[ChannelConfig::new(7, 99, 1)],
-        &route,
-        support::tracking(32),
-    )
-    .unwrap();
+    let channel = [ChannelConfig::new(7, 99, 1)];
+    let mut owner =
+        CaptureOwner::new_tracked(&plan, 42, 1, &channel, &route, support::tracking(32)).unwrap();
     owner.scope(|mut scope| {
         let (mut producer, a) = scope.next().unwrap();
         let (_, b) = scope.next().unwrap();
@@ -1108,44 +1105,88 @@ fn a_batch_reads_the_free_space_once_until_its_own_bytes_could_matter() {
             ..State::default()
         }));
         let mut limits = writer();
-        limits.max_records = 16;
-        let cfg = retention(RetentionMode::Continuous);
-        let needed = cfg.disk_reserve_bytes + cfg.max_segment_bytes;
+        limits.max_records = max_records;
+        limits.max_chunks = 16;
         let mut log = SegmentLog::new(
             router.writer_budget(10).unwrap(),
             limits,
             channels(),
-            cfg,
+            retention(RetentionMode::Continuous),
             Store(Rc::clone(&state)),
             0,
         )
         .unwrap();
-        router.scope(|mut dispatch, mut outputs| {
+        let probes = router.scope(|mut dispatch, mut outputs| {
             let now = std::time::Instant::now();
-            // Plenty of space, then exactly the bytes a segment needs: there
-            // every record after the first may have used some of them.
-            for (free, probes) in [(u64::MAX, 1), (needed, 3), (u64::MAX, 1)] {
-                for _ in 0..3 {
+            let mut probes = Vec::new();
+            for &(records, free) in batches {
+                for _ in 0..records {
                     support::accepted(producer.try_record_small(support::meta(), &[1]).unwrap());
                     dispatch.turn(now, &mut [None; 8]).unwrap();
                 }
-                let deliveries: Vec<_> = (0..3)
+                let deliveries: Vec<_> = (0..records)
                     .map(|_| outputs[0].try_next(now).unwrap().unwrap())
                     .collect();
                 state.borrow_mut().free = free;
                 let before = state.borrow().free_probes;
                 log.write_batch(&deliveries.iter().collect::<Vec<_>>(), 1)
                     .unwrap();
-                assert_eq!(state.borrow().free_probes - before, probes, "free {free}");
+                probes.push(state.borrow().free_probes - before);
             }
-            // The last batch's reading is not kept for a later append.
-            state.borrow_mut().free = needed - 1;
-            assert!(matches!(
-                log.append(record(100, 1), &[1], 1),
-                Err(RetentionError::Capacity)
-            ));
+            probes
         });
+        then(&mut log, &state);
+        probes
+    })
+}
+
+/// One batch reads the free space once and then counts its own bytes against
+/// that reading. It reads again once its records could have used up the room,
+/// and a single append always reads for itself.
+#[test]
+fn a_batch_reads_the_free_space_once_until_its_own_bytes_could_matter() {
+    let cfg = retention(RetentionMode::Continuous);
+    let needed = cfg.disk_reserve_bytes + cfg.max_segment_bytes;
+    // What the log charges a record of one byte: payload, metadata and framing.
+    let charge = 1 + 512 + 2048;
+    let batches = [
+        (3, u64::MAX),
+        // The first two records leave exactly what a segment needs, or a
+        // byte less.
+        (3, needed + 2 * charge),
+        (3, needed + 2 * charge - 1),
+        (3, needed + charge - 1),
+        (3, needed),
+        (3, u64::MAX),
+    ];
+    let probes = free_probes_of_batches(32, &batches, |log, state| {
+        // The last batch's reading is not kept for a later append.
+        state.borrow_mut().free = needed;
+        for seq in [100, 101] {
+            let before = state.borrow().free_probes;
+            log.append(record(seq, 1), &[1], 1).unwrap();
+            assert_eq!(state.borrow().free_probes - before, 1);
+        }
+        state.borrow_mut().free = needed - 1;
+        assert!(matches!(
+            log.append(record(102, 1), &[1], 1),
+            Err(RetentionError::Capacity)
+        ));
     });
+    assert_eq!(probes, [1, 1, 2, 3, 3, 1]);
+}
+
+/// A batch that rotates checks the new file again: twice for the rotation
+/// itself (before the old file closes and before the new one opens), and once
+/// for the next record after the one that caused it.
+#[test]
+fn a_batch_reads_the_free_space_again_in_a_new_file() {
+    let probes = free_probes_of_batches(3, &[(3, u64::MAX), (4, u64::MAX)], |log, _| {
+        assert_eq!(log.segments().len(), 2);
+    });
+    // The second batch: 2 for its first record's rotation, 1 for the next
+    // record; its fourth record rotates once more.
+    assert_eq!(probes, [1, 5]);
 }
 
 #[test]

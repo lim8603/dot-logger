@@ -109,8 +109,9 @@ fn a_returned_record_keeps_its_permit_until_its_memory_is_used_again_or_freed() 
         let mut batch = take(&mut outputs[0]);
         assert_eq!(contents(&batch), [(5, vec![5; 6])]);
         outputs[0].release(&mut batch);
-        // A shorter record does not fit a longer one's memory either.
-        send(producer, d, &[&[6; 3]]);
+        // A shorter record does not fit a longer one's memory either: that one
+        // is freed, not kept beside it.
+        assert_eq!(send(producer, d, &[&[6; 3]]), 1);
         let mut batch = take(&mut outputs[0]);
         assert_eq!(contents(&batch), [(6, vec![6; 3])]);
         outputs[0].release(&mut batch);
@@ -147,6 +148,65 @@ fn returned_records_never_hold_the_shared_limits_against_new_ones() {
         outputs[0].release(&mut batch);
         assert_eq!(send(producer, d, &[&[3; 12]]), 8);
         assert_eq!(held.len(), 7);
+    });
+}
+
+#[test]
+fn a_full_list_frees_the_rest_at_once() {
+    assert_eq!(
+        [0, 1, 2, 2047, 2048, 1 << 20].map(Returned::capacity),
+        [0, 0, 1, 1023, 1024, 1024]
+    );
+    for (shared, kept) in [(8, 4), (6, 3), (4, 2)] {
+        with_outputs(1, shared, |producer, d, outputs| {
+            let payloads = vec![[1; 4].as_slice(); shared];
+            assert_eq!(send(producer, d, &payloads), shared);
+            let mut batch = take(&mut outputs[0]);
+            outputs[0].release(&mut batch);
+            assert_eq!(d.snapshot().live_records, kept);
+        });
+    }
+}
+
+/// The dispatcher and an output on their own threads, as the logger runs them:
+/// every record arrives once, in order and with its own bytes, while its
+/// memory goes round, and nothing is left at the end.
+#[test]
+fn records_go_round_between_two_threads_unmixed() {
+    const RECORDS: u64 = if cfg!(miri) { 60 } else { 20_000 };
+    let payload = |seq: u64| vec![seq as u8; 1 + (seq / 7 % 3) as usize * 4];
+    with_outputs(1, 8, |producer, d, outputs| {
+        std::thread::scope(|threads| {
+            let output = &mut outputs[0];
+            let reader = threads.spawn(move || {
+                let mut seen = 0;
+                while seen < RECORDS {
+                    let mut batch = take(output);
+                    for delivery in &batch {
+                        seen += 1;
+                        assert_eq!(delivery.record().receipt.accepted_seq, seen);
+                        assert_eq!(delivery.payload(), payload(seen));
+                    }
+                    output.release(&mut batch);
+                    std::thread::yield_now();
+                }
+            });
+            let mut sent = 0;
+            while !reader.is_finished() {
+                // A full input just takes the record on a later round.
+                if sent < RECORDS
+                    && producer
+                        .try_record_small(meta(7), &payload(sent + 1))
+                        .is_ok()
+                {
+                    sent += 1;
+                }
+                let report = d.turn(Instant::now(), &mut [None; 32]).unwrap();
+                assert_eq!(report.fault, None);
+            }
+            reader.join().unwrap();
+        });
+        assert_eq!(d.drain_state().live, 0);
     });
 }
 

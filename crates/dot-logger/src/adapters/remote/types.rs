@@ -97,8 +97,8 @@ impl RemoteLimits {
 /// The Subscribe path holds less: the frame being encoded or a new copy, the
 /// encoder's one block and the copy of the piece before that HTTP/2 may still
 /// hold. With the encoder's joining limit J ≤ (M - 1024) / 2 a piece is at most
-/// J + M + 5 and the block 2 J + M + 5, plus fixed stream state: in all
-/// 3 (M + 5) + 4 J + 1 KiB, which a test measures on mixed frame sequences.
+/// J + M + 5 and the block 2 J + M + 10, plus fixed stream state: in all
+/// 3 (M + 5) + 4 J + 5 B + 1 KiB, which a test measures on mixed frame sequences.
 pub(crate) fn send_share(message_bytes: usize) -> Option<usize> {
     message_bytes.checked_mul(5)?.checked_add(20)
 }

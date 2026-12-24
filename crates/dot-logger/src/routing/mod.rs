@@ -1547,14 +1547,14 @@ fn take_shared<'owner>(
         }
         Ok(None) => return Err(RoutingError::Read(ReadError::InconsistentQueue)),
         Err(ReadError::PayloadKindMismatch) => {
-            #[cfg(test)]
-            let reusable = !observer_only;
-            #[cfg(not(test))]
-            let reusable = true;
-            if reusable {
-                if let Some(shared) = reuse(spares, input, head) {
-                    return shared.map(Some);
+            #[cfg_attr(not(test), allow(unused_mut))]
+            if let Some(mut shared) = reuse(spares, input, head) {
+                #[cfg(test)]
+                if let Some(spare) = shared.as_mut().ok().and_then(Arc::get_mut) {
+                    spare._permit.born = ledger.turn.load(Ordering::Relaxed);
+                    spare._permit.observer_only = observer_only;
                 }
+                return shared.map(Some);
             }
             while head.payload_len
                 > limits

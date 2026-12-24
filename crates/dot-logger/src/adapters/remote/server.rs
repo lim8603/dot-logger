@@ -424,14 +424,16 @@ impl tonic::codec::Encoder for SubscribeEncoder {
 pub(super) fn join_limit(message_bytes: usize) -> usize {
     (32 * 1024).min(message_bytes.saturating_sub(1024) / 2)
 }
-/// The encoder's one block. A piece ends below `join_limit` and one message.
-/// The block moves back to its start only when the pieces handed on since
-/// cover what it holds, so another `join_limit` in front keeps it from growing.
+/// The encoder's one block. It moves back to its start only when the piece
+/// before covers what it holds, so it must take a piece in front that does not:
+/// at most `join_limit + 4` bytes, then frames of `join_limit - 1`, and the
+/// prefix (Tonic writes it before the message's own room is reserved) and
+/// longest message on top.
 pub(super) fn joining_block(message_bytes: usize) -> usize {
     join_limit(message_bytes)
         .saturating_mul(2)
         .saturating_add(message_bytes)
-        .saturating_add(GRPC_PREFIX)
+        .saturating_add(2 * GRPC_PREFIX)
 }
 /// gRPC's message prefix (compression flag and length).
 const GRPC_PREFIX: usize = 5;

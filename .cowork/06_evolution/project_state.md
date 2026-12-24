@@ -86,8 +86,8 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | TASK-056 | 시험의 실제 시간 가정 정리(정리 후보 ①) | AI | Done | 2026-12-19 | S0~S3 Done(REV-099~101, EV-167·169·170). 남은 것은 Task 문서 각 단계 「남은 것」 |
 | TASK-058 | 기본 수신 창 128칸·`NetworkOutput::window` | AI | Done | 2026-12-20 | 완료: S1·S1b·S2(REV-105~107 Closed, 브랜치 CI `50564859169` 19/19, [EV-174](../05_verification/verification_evidence.md#ev-174)). main 반영(`2e44940`, Human 「반영」 세션 관리자 전달)·main CI `50573046380` 19/19 |
 | TASK-060 | 네트워크 출력 처리량 개선(로거 RT 거절·client ACK 순환) | AI | In Progress | 2026-12-24 | S0~S3 Done(develop `c096b41a`, EV-183). 4 KiB는 160 MB/s로 내부 목표 300 MB/s 미달, 64 KiB·1 MiB는 충족 → NFR-009 판단(Human). 64 KiB를 SSD 파일과 함께 쓰면 보관 한도가 찬 뒤 새 파일로 바꿀 때마다 RT 거절(원인: 오래된 파일 `unlink` 43~45 ms, EV-185) → S4에서 고침: 닫기를 별도 스레드로, 재측정 거절 0건, 최고 1,935건/s(EV-187, REV-119 Closed, develop 반영). `sync_every` 1 s이면 삭제 없이도 2.0% 거절(EV-186, 문서로 안내). 4시간 시험 유실 0, 락 시제품은 64 B에만 효과(EV-184). 상세 [TASK-060](../04_implementation/tasks/TASK-060.md) |
-| TASK-059 | v0.2.0 릴리즈 | AI | In Progress | 2026-12-21 | S1·S2 Done, 태그는 TASK-060 뒤 |
-| TASK-061 | SSD 처리량 저하의 원인, 다른 로거 비교(rosbag2 포함)와 공개 | AI | In Progress | 2026-12-25 | [Task 문서](../04_implementation/tasks/TASK-061.md). `feature/sync-mark-collision` 머지 뒤 S1부터, 끝나면 비교표 공개(S5). v0.2.0을 막지 않음(권고) |
+| TASK-059 | v0.2.0 릴리즈 | AI | In Progress | 2026-12-25 | S1·S2 Done, 태그는 TASK-061 뒤(Human 2026-12-25) |
+| TASK-061 | SSD 처리량 저하의 원인, 다른 로거 비교(rosbag2 포함)와 공개 | AI | In Progress | 2026-12-25 | [Task 문서](../04_implementation/tasks/TASK-061.md). `feature/sync-mark-collision` 머지 뒤 S1부터, 끝나면 v0.2.0(Human 「끝나면 내자」). 비교표 공개(S5) 여부는 Human이 정함 |
 | TASK-062 | 외부 최신 기법(배치 · 캐시 · 검색 · 전송) 조사 · 적용 · 측정 | AI | Planned | 2026-12-25 | [Task 문서](../04_implementation/tasks/TASK-062.md). TASK-061 뒤. 고르기(S2)와 보장 · 형식 변경은 Human 확인 |
 | TASK-053·054 | MS-013 단계 5·6(처리량 공개 → DB 게이트) | AI | 053 main 반영, NFR-009 수락(2026-12-25 Human) · 054 Planned | 2026-12-24 | 스텝·일정은 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록) |
 | TASK-043 | RT용 미룬 서식 로그 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |

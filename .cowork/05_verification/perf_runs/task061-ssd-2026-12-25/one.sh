@@ -9,5 +9,5 @@ tag,d,sy,sec,dev=sys.argv[1:]; sec=int(sec); r=json.load(open(f'/data/build/ssd1
 io=next(t['cpu_ms'] for t in r['threads_cpu'] if '-io' in t['thread'])
 print(f"{d} sync {sy} ms: {acc/sec/1e4:.1f} 만/s, IO cpu {io/sec/10:.0f}% ({io*1e6/acc:.0f} ns/rec), device {int(dev)/1e9:.2f} GB")
 for l in open(f'/data/build/ssd1/out/iot.{tag}'):
-    if '-io' in l or 'delet' in l or 'syncer' in l: print('    ',l.strip())
+    if '-io' in l or '-del' in l or 'delet' in l or 'syncer' in l: print('    ',l.strip())
 P

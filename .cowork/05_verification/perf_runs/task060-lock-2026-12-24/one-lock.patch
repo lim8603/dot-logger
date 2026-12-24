@@ -1,0 +1,200 @@
+diff --git a/crates/dot-logger/src/adapters/remote/hub.rs b/crates/dot-logger/src/adapters/remote/hub.rs
+index 956f4fc6..dcc194ec 100644
+--- a/crates/dot-logger/src/adapters/remote/hub.rs
++++ b/crates/dot-logger/src/adapters/remote/hub.rs
+@@ -605,22 +605,32 @@ impl Subscription {
+         if peer != self.peer {
+             return Err(RemoteError::PermissionDenied);
+         }
++        self.ack_all(&[ack])
++    }
++    /// Settle acknowledgements in order in one ledger section, stopping at
++    /// the first failure. The caller checked the peer.
++    fn ack_all(&self, acks: &[Ack]) -> Result<(), RemoteError> {
+         let mut ledger = self.shared.ledger()?;
+         let mut s = self.state.lock().map_err(|_| RemoteError::Transport)?;
+         self.expire(&mut s, &mut ledger, Instant::now());
+-        let result = Self::settle_ack(&mut s, ack);
+-        let result = match result {
+-            Ok((bytes, true)) => {
+-                ledger.step(self.slot, Step::Acked, bytes);
+-                Ok(())
+-            }
+-            // Its observer already called it Unknown (lease) while we removed it.
+-            Ok((bytes, false)) => {
+-                ledger.step(self.slot, Step::Unacked, bytes);
+-                Err(RemoteError::Gone)
++        let mut result = Ok(());
++        for &ack in acks {
++            result = match Self::settle_ack(&mut s, ack) {
++                Ok((bytes, true)) => {
++                    ledger.step(self.slot, Step::Acked, bytes);
++                    Ok(())
++                }
++                // Its observer already called it Unknown (lease) while we removed it.
++                Ok((bytes, false)) => {
++                    ledger.step(self.slot, Step::Unacked, bytes);
++                    Err(RemoteError::Gone)
++                }
++                Err(error) => Err(error),
++            };
++            if result.is_err() {
++                break;
+             }
+-            Err(error) => Err(error),
+-        };
++        }
+         drop(s);
+         ledger.publish(&self.shared.published);
+         result
+@@ -1042,39 +1052,89 @@ impl RemoteHub {
+         let Some((slot, bytes)) = ledger.owed(subscription) else {
+             return Ok(());
+         };
+-        let step = if payload.len() > self.shared.limits.record_bytes {
+-            Some(Step::TooLarge)
+-        } else {
+-            match sub.state.lock() {
+-                Err(_) => Some(Step::AdapterFailed),
+-                Ok(mut s) => {
+-                    match self.enqueue(
+-                        &sub,
+-                        &mut s,
+-                        &mut ledger,
+-                        Queued {
+-                            record,
+-                            payload,
+-                            original,
+-                            generation: 1,
+-                        },
+-                    ) {
+-                        Ok(Offered::Queued(_)) => Some(Step::Enqueued),
+-                        Ok(Offered::Overflow(_)) => Some(Step::Gap),
+-                        Ok(Offered::TooLarge) => Some(Step::TooLarge),
+-                        Ok(Offered::Closed) => None,
+-                        Err(_) => Some(Step::AdapterFailed),
+-                    }
+-                }
+-            }
+-        };
+-        if let Some(step) = step {
++        if let Some(step) = self.offer_step(&sub, &mut ledger, record, payload, original) {
+             ledger.step(slot, step, bytes);
+             ledger.settle(subscription);
+         }
+         ledger.publish(&self.shared.published);
+         Ok(())
+     }
++    /// `begin_item`, one `offer_item` per owed subscription and `end_item` in
++    /// one ledger section (prototype, TASK-060): one lock per record
++    /// instead of `2 + subscriptions`.
++    pub(crate) fn record_item(
++        &self,
++        record: crate::capture::CapturedRecord,
++        payload: &[u8],
++        original: bool,
++        owed: &mut [u64],
++    ) -> Result<(), RemoteError> {
++        // Declared before the ledger, so the handles drop after its guard: a
++        // stream's last handle takes the ledger in its destructor (RV-304).
++        let mut held: [Option<Arc<Subscription>>; 8] = [const { None }; 8];
++        let mut ledger = self.shared.ledger()?;
++        if ledger.sealed {
++            return Err(RemoteError::Gone);
++        }
++        let count = ledger.begin(&record, original, record.payload_len, owed);
++        if count > held.len() {
++            // More streams than handle places: the three-step path.
++            ledger.publish(&self.shared.published);
++            drop(ledger);
++            for &id in &owed[..count] {
++                self.offer_item(id, record, payload, original)?;
++            }
++            return self.end_item();
++        }
++        for (place, &id) in held.iter_mut().zip(&owed[..count]) {
++            // Lock order ledger → registry → state.
++            let Ok(sub) = self.find(id) else {
++                continue;
++            };
++            let sub = &*place.insert(sub);
++            let Some((slot, bytes)) = ledger.owed(id) else {
++                continue;
++            };
++            if let Some(step) = self.offer_step(sub, &mut ledger, record, payload, original) {
++                ledger.step(slot, step, bytes);
++                ledger.settle(id);
++            }
++        }
++        ledger.finish();
++        ledger.publish(&self.shared.published);
++        drop(ledger);
++        Ok(())
++    }
++    /// Offer a copy to one stream under the held ledger; `None` when the
++    /// stream already ended (it stays owed until the item ends).
++    fn offer_step(
++        &self,
++        sub: &Subscription,
++        ledger: &mut Ledger,
++        record: crate::capture::CapturedRecord,
++        payload: &[u8],
++        original: bool,
++    ) -> Option<Step> {
++        if payload.len() > self.shared.limits.record_bytes {
++            return Some(Step::TooLarge);
++        }
++        let Ok(mut s) = sub.state.lock() else {
++            return Some(Step::AdapterFailed);
++        };
++        let copy = Queued {
++            record,
++            payload,
++            original,
++            generation: 1,
++        };
++        match self.enqueue(sub, &mut s, ledger, copy) {
++            Ok(Offered::Queued(_)) => Some(Step::Enqueued),
++            Ok(Offered::Overflow(_)) => Some(Step::Gap),
++            Ok(Offered::TooLarge) => Some(Step::TooLarge),
++            Ok(Offered::Closed) => None,
++            Err(_) => Some(Step::AdapterFailed),
++        }
++    }
+     /// The network thread took a switch marker (MS-013 §5.6): it becomes the
+     /// ring-position state a later subscription starts from, and goes to
+     /// every active marker stream. `boundary` is one little-endian `u64` per
+@@ -1314,10 +1374,7 @@ impl RemoteHub {
+         if acks.len() > sub.records || acks.iter().any(|a| a.subscription != sub.id) {
+             return Err(RemoteError::InvalidInput);
+         }
+-        for ack in acks {
+-            sub.ack(ack, peer)?;
+-        }
+-        Ok(())
++        sub.ack_all(&acks)
+     }
+     pub(crate) async fn request(
+         &self,
+diff --git a/crates/dot-logger/src/logger/remote.rs b/crates/dot-logger/src/logger/remote.rs
+index c4b34cc9..088a4870 100644
+--- a/crates/dot-logger/src/logger/remote.rs
++++ b/crates/dot-logger/src/logger/remote.rs
+@@ -786,16 +786,7 @@ mod imp {
+                         panic!("injected network output fault");
+                     }
+                     let bytes = &payload[..item.len];
+-                    let count = match hub.begin_item(&item.record, item.original, owed) {
+-                        Ok(count) => count,
+-                        Err(e) => return ended(e),
+-                    };
+-                    for &id in &owed[..count] {
+-                        if let Err(e) = hub.offer_item(id, item.record, bytes, item.original) {
+-                            return ended(e);
+-                        }
+-                    }
+-                    if let Err(e) = hub.end_item() {
++                    if let Err(e) = hub.record_item(item.record, bytes, item.original, owed) {
+                         return ended(e);
+                     }
+                     drop(span);

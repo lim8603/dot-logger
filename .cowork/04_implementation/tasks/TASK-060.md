@@ -7,7 +7,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-12-23 |
-| 다음 액션 | S3 REV-117 → NFR-009 판단(Human) → TASK-059 태그 |
+| 다음 액션 | NFR-009 판단(Human) → TASK-059 태그 |
 | 의존 | TASK-053(측정·하네스) · TASK-058 |
 | 브랜치 | `feature/task-060-s0-…`부터 단계마다(develop에서) |
 
@@ -32,7 +32,7 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 | S2 | client 수정 | ACK 회수·묶음 단위(·host 주기는 S0 결과에 따라), 4 KiB 이상 Gap 한계 상승 — 시험·독립 리뷰 | 구현·검증 Done([EV-180](../../05_verification/verification_evidence.md#ev-180), REV-114 Pass) → 브랜치 CI |
 | S2b | 목표 속도에 남은 Gap | 원인을 측정으로 가르고 제품 결함은 수정 — 시험·독립 리뷰 | 원인 A 수정·원인 B 확인, 원인 셋 확인, REV-115 Closed, develop 반영([EV-181](../../05_verification/verification_evidence.md#ev-181)) |
 | S2c | 수신 창 안내 | 기본 128칸 유지(Human), 창 고르는 법 문서·시험, 하네스 윈도우 지원 — 독립 리뷰 | Done([EV-182](../../05_verification/verification_evidence.md#ev-182), REV-116 Closed, develop `9ec5d34b`) |
-| S3 | 재측정·공개 | S3 표·H6 재측정(약 1.5 h, `/data/db` 약 100 GB — 시작 전 Human 확인), README 갱신, NFR-009 내부 목표 대조 | 측정·문서 Done([EV-183](../../05_verification/verification_evidence.md#ev-183)) → REV-117 |
+| S3 | 재측정·공개 | S3 표·H6 재측정(약 1.5 h, `/data/db` 약 100 GB — 시작 전 Human 확인), README 갱신, NFR-009 내부 목표 대조 | Done([EV-183](../../05_verification/verification_evidence.md#ev-183), REV-117 Closed, develop `c096b41a`) |
 
 ## S0 결과 (2026-12-21, 서브 에이전트 Sonnet — 20 s 실행 기록 44회(조건당 1~3회 반복, 이분 탐색 없음), net 또는 tmpfs file-net, 보고서 `perf_runs/task060-s0-2026-12-21/report.md`)
 
@@ -170,6 +170,11 @@ TASK-053 S3에서 4 KiB 이상 ≥ 300 MB/s 내부 목표에 못 미쳤다. 크�
 - **내부 목표 ≥ 300 MB/s:** 64 KiB(959 MB/s)·1 MiB(786 MB/s) 충족, **4 KiB(160 MB/s) 미달**. 4 KiB 301 MB/s에서는 창 128칸이 0.09~0.16%, 256칸이 0.005~0.014%를 잃는다. 남은 것은 S2b에서 확인한 1~4 ms 멈춤과 시작 때 클럭 상승이다.
 - **파일 + 네트워크:** 256 B 47,500 · 4 KiB 35,943 건/s. 64 KiB는 60 s에서 확인된 값이 없다 — 보관 한도가 찬 뒤 오래된 파일을 지우는 시점마다 RT 거절(1,375건/s에서 0.4%). 어느 동작이 오래 걸리는지는 미확인.
 - 상세·원자료: `perf_runs/task060-s3/report.md`.
+
+## 장시간 시험과 락 줄이기 시제품 (2026-12-24)
+
+- **네트워크 전용 4시간**(h6 섞음 20,040건/s, 창 128칸): 288,576,000건, 유실·거절·중복 0. 로거 메모리 증가(첫 1시간 뒤로 시간당 675 KiB)는 하네스가 쌓는 표본 크기와 같다. `perf_runs/task060-soak-2026-12-23/report.md`.
+- **`ledger` 락을 기록당 5.0 → 2.1회로 줄인 시제품:** 첫 1초 뒤의 유실이 64 B 125,000건/s에서 약 1/3로 줄었다(20회 모두 적음). 4 KiB 73,500건/s에서는 1차 10회의 차이가 확인 10회에서 재현되지 않았고, 첫 1초 유실은 뚜렷한 차이가 없다. 4 KiB 목표에 닿는 방법이 아니어서 제품에 넣지 않았다. 패치와 원자료 `perf_runs/task060-lock-2026-12-24/`.
 
 ## 완료 기준
 

@@ -177,6 +177,23 @@ impl<F: FnMut() -> io::Result<u64>> OutputStore<F> {
             free_needed: retention.free_needed(),
         }
     }
+
+    /// Close a file whose deletion was interrupted by a panic. It counts as
+    /// open, and the store outlives its thread, so the other IO threads would
+    /// wait for it forever.
+    pub(crate) fn abandon_deletion(&mut self) {
+        if let Some(deleter) = &mut self.deleter {
+            deleter.unnamed = None;
+        }
+    }
+
+    /// Files another output would wait for on a full disk.
+    #[cfg(test)]
+    pub(crate) fn open_deletions(&self) -> usize {
+        self.deletions
+            .as_ref()
+            .map_or(0, |d| d.open.load(Ordering::Acquire))
+    }
 }
 
 impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
@@ -446,9 +463,11 @@ mod tests {
         let (a, b, (deletions, work)) = (Temp::new(), Temp::new(), Deletions::new());
         let free = AtomicU64::new(NEEDED - 1);
         let probes = AtomicU64::new(0);
+        // Counted after the value is read: the count releases the file.
         let probe = || {
+            let answer = free.load(Ordering::Acquire);
             probes.fetch_add(1, Ordering::AcqRel);
-            Ok(free.load(Ordering::Acquire))
+            Ok(answer)
         };
         let mut first = store(&a, Some(&deletions), enough);
         let mut second = store(&b, Some(&deletions), probe);
@@ -485,8 +504,9 @@ mod tests {
         let (free, probes) = (AtomicU64::new(NEEDED - 1), AtomicU64::new(0));
         let mut first = store(&a, Some(&deletions), enough);
         let mut second = store(&b, Some(&deletions), || {
+            let answer = free.load(Ordering::Acquire);
             probes.fetch_add(1, Ordering::AcqRel);
-            Ok(free.load(Ordering::Acquire))
+            Ok(answer)
         });
         file(&a, 0, 10);
         first.remove(0).unwrap();
@@ -499,6 +519,7 @@ mod tests {
             });
             assert_eq!(second.available_bytes().unwrap(), NEEDED);
         });
+        assert_eq!(probes.load(Ordering::Acquire), 2, "read again");
     }
 
     /// A file closed right after the space was read: the value read before is
@@ -547,7 +568,7 @@ mod tests {
     fn the_count_drops_only_after_the_close() {
         use std::io::Read;
         use std::os::unix::net::UnixStream;
-        let _no_copies = super::super::tests::STARTING_A_PROCESS.lock();
+        let _undisturbed = super::super::tests::OPEN_FILES.lock();
         let (deletions, work) = Deletions::new();
         let closer = std::thread::spawn(move || {
             while let Ok(Work::Close(file)) = work.recv() {
@@ -661,6 +682,8 @@ mod tests {
         use crate::logger::{Budget, Retention, WriterQuota, budget, output::Selection};
         use crate::storage::{SegmentLog, StorageChannel};
 
+        // The probe reads `/proc/self/fd`.
+        let _undisturbing = super::super::tests::OPEN_FILES.lock();
         let temp = Temp::new();
         let channel = ChannelConfig::new(1, 7, 1);
         let channels = vec![StorageChannel {

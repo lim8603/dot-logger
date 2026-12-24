@@ -1632,6 +1632,7 @@ fn drain_failed(
     // immediately instead of waiting for the full event response deadline.
     for target in targets.iter_mut() {
         target.marks = None;
+        target.log.store_mut().abandon_deletion();
     }
     loop {
         let now = Instant::now();
@@ -1708,7 +1709,8 @@ mod tests {
             let budget = router.writer_budget(1).unwrap();
             let probe: Probe = Box::new(|| Ok(u64::MAX));
             let store = FileStore::new(&temp.0, &budget, probe).unwrap();
-            let store = OutputStore::new(store, &d.retention[0], None);
+            let (deletions, _work) = Deletions::new();
+            let store = OutputStore::new(store, &d.retention[0], Some(&deletions));
             let mut log =
                 SegmentLog::new(budget, d.writer, channels, d.retention[0], store, 0).unwrap();
             let flags = Shared::new(1, false, Duration::from_secs(1));
@@ -1870,6 +1872,23 @@ mod tests {
                 "panic drain retained a queued event reply"
             );
             assert!(target.marks.is_none());
+        });
+    }
+
+    /// An IO thread that panicked between the two parts of a deletion still
+    /// holds the file, and its log outlives it. Nobody may wait for that file.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn panic_drain_closes_the_file_of_an_interrupted_deletion() {
+        use crate::storage::SegmentStore;
+        with_target(|target, tuning, flags| {
+            let oldest = target.log.segments()[0].sequence;
+            target.log.store_mut().remove(oldest).unwrap();
+            assert_eq!(target.log.store_mut().open_deletions(), 1);
+            let (_sync, work) = mpsc::channel();
+            flags.stop.store(true, Ordering::Release);
+            drain_failed(std::slice::from_mut(target), &work, tuning, flags);
+            assert_eq!(target.log.store_mut().open_deletions(), 0);
         });
     }
 

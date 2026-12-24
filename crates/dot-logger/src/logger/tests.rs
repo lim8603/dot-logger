@@ -12,10 +12,10 @@ use super::{
 
 const MIB: usize = 1024 * 1024;
 
-/// Held while a child process starts. Until it runs its program, the child
-/// has a copy of every open file of this process, which would then not be
-/// closed yet for a test that watches a close.
-pub(super) static STARTING_A_PROCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Held by tests that briefly keep other tests' files open, and by the one
+/// that watches a close: a child process has a copy of every open file until
+/// it runs its program, and reading `/proc/self/fd` refers to each of them.
+pub(super) static OPEN_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(super) struct Temp(pub(super) PathBuf);
 impl Temp {
@@ -2528,7 +2528,7 @@ fn a_process_killed_during_a_deletion_leaves_nothing_open() {
         std::process::exit(1);
     }
     let temp = Temp::new();
-    let starting = STARTING_A_PROCESS.lock();
+    let starting = OPEN_FILES.lock();
     let mut child = Kill(
         std::process::Command::new(std::env::current_exe().unwrap())
             .args([name, "--exact", "--nocapture"])

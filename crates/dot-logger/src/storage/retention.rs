@@ -608,6 +608,10 @@ impl<S: SegmentStore> SegmentLog<S> {
         self.next = next;
         Ok(())
     }
+    /// The owner's own store, for work outside the log's operations.
+    pub(crate) fn store_mut(&mut self) -> &mut S {
+        &mut self.store
+    }
     /// Published closed files only. Active/uncommitted files are never included.
     pub fn segments(&self) -> &[SegmentInfo] {
         &self.catalog.closed

@@ -290,16 +290,17 @@ fn logger(temp: &Temp) -> Logger {
         .unwrap()
 }
 
-/// Poll `Health` until `ok`, at most five seconds.
+/// Poll `Health` until a fresh reading is `ok`, at most five seconds.
 fn until(logger: &Logger, what: &str, ok: impl Fn(&NetworkHealth) -> bool) -> Health {
     let begun = Instant::now();
     loop {
         let health = logger.health();
         let network = health.network.as_ref().expect("network output declared");
-        assert!(network.ring.is_conserved(), "{network:?}");
+        // The ring adds up with L1 in a fresh reading only.
+        assert!(network.stale || network.ring.is_conserved(), "{network:?}");
         assert!(network.subscriptions.is_conserved(), "{network:?}");
         assert!(network.observed.is_conserved(), "{network:?}");
-        if ok(network) {
+        if !network.stale && ok(network) {
             return health;
         }
         assert!(

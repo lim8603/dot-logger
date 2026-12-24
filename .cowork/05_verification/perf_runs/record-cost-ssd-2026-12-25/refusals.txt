@@ -1,4 +1,10 @@
-# first set: sync period and fix
+# tmpfs, one writer of 256 B, harness built from the tree named below plus the
+# counters of refusals.patch; the last field counts refusals by place:
+#   small quota, record queue, byte queue, slot being updated, lost race for the slot
+# bin --mode file --profile size:256 --rate RATE --seconds N --dir /dev/shm/...   (DIAG_SYNC_MS=sync)
+# diag 46e655a20d3642b2 = f59dae0c (before the fix)
+#
+# first set, 2026-12-25 02:30 - 02:32 KST; diag-fix 743252c3bfb5f6ba = e0672651 with a 64-bit start field
 diag rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 11, 5]
 diag-fix rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
 diag rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 26, 8]
@@ -6,9 +12,17 @@ diag-fix rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 
 diag rate=1800000 sync=1000ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 1, 0]
 diag rate=1800000 sync=20ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 32, 32]
 diag-fix rate=1800000 sync=20ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
-# second set: final code
+#
+# second set, 03:09 - 03:11 KST; diag-fix 816fd7fc6bb7f97d = e0672651
 diag rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 12, 7]
 diag-fix  rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
 diag-fix  rate=1800000 sync=20ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
 diag rate=1000000 sync=100ms 20s: quota,records,bytes,phase,cas = [0, 0, 0, 3, 1]
 diag-fix  rate=1000000 sync=100ms 20s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
+#
+# third set; diag-fix e9443a6bf0ac90f4 = 2a58f62e (the start also skips the Important reserve)
+2026-12-25T03:52:36+0900 diag rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 34, 6]
+2026-12-25T03:52:46+0900 diag-fix rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
+2026-12-25T03:52:57+0900 diag-fix rate=1800000 sync=20ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
+2026-12-25T03:53:17+0900 diag rate=1000000 sync=100ms 20s: quota,records,bytes,phase,cas = [0, 0, 0, 7, 4]
+2026-12-25T03:53:38+0900 diag-fix rate=1000000 sync=100ms 20s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]

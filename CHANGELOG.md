@@ -240,7 +240,8 @@ design review.
   checks every record of the window for each one sent or acknowledged.
   Nothing waits for more records, and the memory reserved per subscription
   is unchanged.
-- Measured before and after on Linux: one writer of 256 B into a file on an
+- Measured before and after on one Linux PC (mean of three 2 s runs,
+  `profiling` off, loopback): one writer of 256 B into a file on an
   SSD 385,000 → 1,114,000 records/s, 4 KiB over the network output with 512
   records in flight 341 → 784 MB/s, both with more offered than that.
 
@@ -349,7 +350,8 @@ design review.
   writer that needed the tracking slot being marked was refused: one record at
   a time, about one in two million at 1 million records/s. It took more
   records per `sync_every` than twice the writer's slots. The marking now
-  starts ahead of the writer and stays there.
+  starts ahead of the writer, so it normally ends before the writer comes
+  around; a worker held up in the middle of it can still cause a refusal.
 - Deleting the oldest file of a `ring` output held the file thread for 43 to
   45 ms (256 MiB, ext4), and 64 KiB records at 100 MB/s with 64 raw slots were
   refused at each change to a new file. The file thread now only removes the

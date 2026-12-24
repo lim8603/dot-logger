@@ -27,13 +27,16 @@ def run(before, after, rounds):
                     b = before if side == "before" else after
                     started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
                     out = subprocess.run([b, "--mode", "net", "--profile", profile, "--rate", rate,
-                                          "--seconds", str(SECONDS)], capture_output=True, text=True).stdout
-                    r = json.loads(out)
+                                          "--seconds", str(SECONDS)], capture_output=True, text=True)
+                    if out.returncode != 0:
+                        sys.exit(f"{case}: exit {out.returncode}: {out.stderr[-500:]}")
+                    r = json.loads(out.stdout)
                     if "error" in r:
                         sys.exit(f"{case}: {r['error']}")
                     c = r["clients"][0]
                     f.write(json.dumps({"seq": seq, "case": case, "side": side, "sha256": sha[b], "started": started,
-                                        "seconds": SECONDS, "generated": r["rt"]["generated"],
+                                        "seconds": SECONDS, "profiling": r["conditions"]["profiling"],
+                                        "generated": r["rt"]["generated"],
                                         "refused": r["rt"]["refused"], "gap": c["gap_records"],
                                         "gap_events": c["gap_events"], "lossless": r["lossless"]}) + "\n")
                     f.flush()

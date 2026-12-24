@@ -51,15 +51,15 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-501 | P2 | [completion/mod.rs:780-787, 820-844](../../../crates/dot-logger/src/completion/mod.rs#L780-L787) | `sweep_start`가 ① `state.important_reserve` 활주로를 건너뛰지 않아 `PrioritizeImportant`(기본 `Logger`)에서 `important_slots >= window / 256`(기본 창 32,768에서는 `128` 이상)이면 매 동기화마다 일반 기록이 확인하는 활주로(`index + 1 ..= index + important_reserve`) 안쪽 칸을 잡아 즉시 `Busy` 거절을 유발하고, ② `1 < window < 256`에서 `window / 256 == 0`이 되어 바로 다음 칸 `(accepted + 1) % window`에서 시작한다 | `reserve = (state.important_reserve as u64).min(window - 1)`와 `lead = (window / 256).max(1).min(window.saturating_sub(1 + reserve))`를 함께 건너뛰어 `(accepted % window + 1 + reserve + lead) % window`에서 시작하도록 보강하고, `important_reserve > 0` 및 작은 창 경계 시험을 추가한다 | — | Open |
-| RV-502 | P2 | [control/tests.rs:435-505](../../../crates/dot-logger/src/control/tests.rs#L435-L505), [completion/mod.rs:522-527, 1202-1205](../../../crates/dot-logger/src/completion/mod.rs#L522-L527) | ① 새 시험이 `control.poll()` 루프 중 실제 기록을 쓰지 않아 `accepted`가 고정되어, 매 `poll`마다 `sweep_start`를 재계산해 슬롯을 건너뛰는 결함을 잡지 못한다. ② `WHILE_REPORTING` 훅 안에서 실제 `try_record_small`을 호출하지 않아 `reserve()`·`important_reserve` 충돌을 검증하지 않는다. ③ 다중 생산자(`producers > 1`)·`Busy` 재개 경로 시험이 없고, ④ `WHILE_REPORTING` 정리에 `Drop` 가드가 없어 패닉 시 후속 시험으로 누수된다 | `WHILE_REPORTING`에 `Drop` 가드를 도입하고, 훅·`poll` 사이에서 실제 생산자 쓰기(`try_record_small`)가 거절되지 않으며 모든 대상 기록이 1회씩 마킹됨을 검증한다. `important_reserve > 0`·다중 생산자·`Busy` 재개 케이스를 보강한다 | — | Open |
-| RV-503 | P2 | [README.md:343](../../../README.md#L343), [confirm.jsonl](../perf_runs/record-cost-readme-2026-12-25/confirm.jsonl) | `README.md:343`이 `"used at most 0.34 cores at the rates in the first column up to 4 KiB"`라고 적었으나, `confirm.jsonl` 원자료에서 첫 열 4 KiB 이하 무손실 3행의 `dot-logger-remo` CPU는 64 B `0.264`(#9), 256 B `0.326`(#3), 4 KiB `0.261`(#2)로 최대 **`0.33`코어**다. `0.34`는 1건 유실 실패 행인 `h6 k=14.57`(#7, `0.3435`)에서 온 값이며 표에 실린 `h6`는 2026-12-23 값(`k=8.75`, `0.36`코어)이다 | 실제 첫 열 4 KiB 이하 무손실 상한 **`0.33 cores`**로 정정한다(또는 `h6`까지 포함할 경우 2026-12-23 기준 `0.36 cores`와 시점 차이를 명시한다) | — | Open |
-| RV-504 | P2 | [verification_evidence.md:3116](../verification_evidence.md#L3116), [README.md:320, 329](../../../README.md#L320), [record-cost-readme/report.md:18](../perf_runs/record-cost-readme-2026-12-25/report.md#L18) | `EV-191` 미확인 줄이 `"파일과 함께 쓸 때의 4 KiB·64 KiB는 이전 값이다"`만 적어 **`256 B`**를 빠뜨렸다. 실제 README 표의 `file-net 256 B`(47,500 rec/s)도 2026-12-23 이전 값이며 2026-12-25 재측정은 51,562/s에서 25건 유실 후 쓰기 상한(5 GB)으로 중단됐다 | `EV-191` 미확인 줄에 `256 B`를 포함해 `"파일과 함께 쓸 때의 256 B·4 KiB·64 KiB는 이전 값이다"`(256 B는 쓰기 상한으로 미완료)로 정정한다 | — | Open |
-| RV-505 | P2 | [record-cost-ssd/report.md:42-48](../perf_runs/record-cost-ssd-2026-12-25/report.md#L42-L48), [refusals.txt](../perf_runs/record-cost-ssd-2026-12-25/refusals.txt) | ① SSD 보고서의 5분 안정성 2건(256 B 100만 건/s 300 s 거절 152건·RSS, h6 10만 건/s 300 s·RSS)을 뒷받침하는 원자료 파일이 저장소에 전혀 없고 미보존 표기도 없다. ② `refusals.txt`에 실행 시각, 커밋 해시(둘째 묶음 `e0672651` 등), 바이너리 SHA-256, 실행 명령줄이 빠져 재현 추적이 끊긴다 | 5분 원자료가 남아 있으면 커밋하고, 없으면 `report.md`·`EV-191`에 「당시 관찰값(원자료 미보존)」을 명시한다. `refusals.txt` 상단에 실행 시각·기준/수정 커밋·명령 요약(또는 원자료 미보관 경계)을 보강한다 | — | Open |
-| RV-506 | P3 | [CHANGELOG.md:347-352](../../../CHANGELOG.md#L347-L352), [completion/mod.rs:776-779](../../../crates/dot-logger/src/completion/mod.rs#L776-L779), [EV-190](../verification_evidence.md#ev-190) | `CHANGELOG.md:352`의 `"The marking now starts ahead of the writer and stays there."`와 `completion/mod.rs:778` 주석이 무조건적인 보장으로 읽힌다. ① host가 훑는 중 오래 멈추면 생산자가 따라잡아 부딪칠 수 있고(`EV-190`에 명시), ② `write.sequence`가 거절 시 증가하지 않아 선점 지속 시 연속 거절도 가능하며, ③ `sync_every`가 길어 한 동기화 구간에 창을 넘고 훑기 중 진행이 `window / 256` 미만인 특수 조건에서도 경계가 남는다 | `CHANGELOG.md`·`completion/mod.rs` 문구를 `"starts ahead of the writer so it normally finishes before the writer wraps around"` 수준으로 완화해 `EV-190`의 남는 제약과 일치시킨다 | — | Open |
-| RV-507 | P3 | [README.md:326, 348-349, 361-363](../../../README.md#L326), [CHANGELOG.md:243-245](../../../CHANGELOG.md#L243-L245), [release_note.md:101](../../07_delivery/release_note.md#L101) | 조건·출처 표기 축약이 흩어져 있다: ① `README.md:326` `ab.py` 비교(20 s × 5, `profiling` off; 4 KiB 38k/s는 전 5/5 vs 후 4/5 [16건 유실])의 `profiling` off 조건 생략, ② `:348-349` `15 to 25 %`는 기록 비용 개선 전 바이너리(2026-12-24) 기준임을 미표기, ③ `:361-363` 원자료 폴더 안내에 `task060-s4-max-2026-12-24`(64 KiB file-net) 및 `task060-goal-2026-12-24`(부하 PC) 누락, ④ `CHANGELOG.md:243-245`와 `release_note.md:101` K12 `512칸 332 MB/s`에 `profiling`·루프백·실행 시간 조건 축약 | 각 문장에 핵심 조건(2 s 평균·`profiling` off/on·2026-12-24 이전 바이너리·관련 `perf_runs/` 폴더명)을 한 구절씩 덧붙여 수치 해석 오해를 막는다 | — | Open |
-| RV-508 | P3 | [record-cost-readme-2026-12-25/stage-*.txt](../perf_runs/record-cost-readme-2026-12-25/), [device-writes.txt:23-28](../perf_runs/record-cost-readme-2026-12-25/device-writes.txt#L23-L28), [run-w512.sh:41](../perf_runs/record-cost-readme-2026-12-25/run-w512.sh#L41) | ① `stage-*.txt` 28개 중 **18개가 0바이트 빈 파일**로 커밋됐다(`REV-117 RV-468`과 같은 위생 문제). ② `run-w512.sh`가 라벨에 `w512-` 접두사를 붙이지 않아 `device-writes.txt:23-28`에 `net-256`, `net-4096`, `net-h6` 등 6개 이름이 앞 구간과 중복된다. ③ 스크립트에 측정 PC 로컬 경로 하드코딩 | 0바이트 `stage-*.txt` 18개를 정리하고(또는 원천 설명), `run-w512.sh` 라벨 접두사와 `device-writes.txt` 주석(또는 구분 표기)을 정리한다 | — | Open |
-| RV-509 | P3 | [run.sh](../perf_runs/record-cost-readme-2026-12-25/run.sh), [run-w512.sh](../perf_runs/record-cost-readme-2026-12-25/run-w512.sh), [ab.py](../perf_runs/record-cost-readme-2026-12-25/ab.py), [ssd.py](../perf_runs/record-cost-ssd-2026-12-25/ssd.py) | 측정 스크립트 방어 누락: ① `run.sh`·`run-w512.sh`에 `INT`/`TERM`/`EXIT` 정리 `trap`(`setsid` 자식·`/data/db`) 및 `$BIN` SHA-256 기록 누락, ② `run-w512.sh:6` 복붙 오기(`run.sh`), ③ `ab.py`에 `subprocess.run` 반환코드 검사 및 `profiling` 상태 메타데이터 누락, ④ `ssd.py`에 `SIGTERM` 시 `/data/db` 정리 및 NVMe 장치명 파싱(`.split("p")[0]`) 방어 누락 | 스크립트에 `trap` 정리·`returncode` 확인·오타 수정·바이너리 해시 로깅을 보강한다(재측정 불필요) | — | Open |
+| RV-501 | P2 | [completion/mod.rs:780-787, 820-844](../../../crates/dot-logger/src/completion/mod.rs#L780-L787) | `sweep_start`가 ① `state.important_reserve` 활주로를 건너뛰지 않아 `PrioritizeImportant`(기본 `Logger`)에서 `important_slots >= window / 256`(기본 창 32,768에서는 `128` 이상)이면 매 동기화마다 일반 기록이 확인하는 활주로(`index + 1 ..= index + important_reserve`) 안쪽 칸을 잡아 즉시 `Busy` 거절을 유발하고, ② `1 < window < 256`에서 `window / 256 == 0`이 되어 바로 다음 칸 `(accepted + 1) % window`에서 시작한다 | `reserve = (state.important_reserve as u64).min(window - 1)`와 `lead = (window / 256).max(1).min(window.saturating_sub(1 + reserve))`를 함께 건너뛰어 `(accepted % window + 1 + reserve + lead) % window`에서 시작하도록 보강하고, `important_reserve > 0` 및 작은 창 경계 시험을 추가한다 | 수용·처리 | 재확인 대기 |
+| RV-502 | P2 | [control/tests.rs:435-505](../../../crates/dot-logger/src/control/tests.rs#L435-L505), [completion/mod.rs:522-527, 1202-1205](../../../crates/dot-logger/src/completion/mod.rs#L522-L527) | ① 새 시험이 `control.poll()` 루프 중 실제 기록을 쓰지 않아 `accepted`가 고정되어, 매 `poll`마다 `sweep_start`를 재계산해 슬롯을 건너뛰는 결함을 잡지 못한다. ② `WHILE_REPORTING` 훅 안에서 실제 `try_record_small`을 호출하지 않아 `reserve()`·`important_reserve` 충돌을 검증하지 않는다. ③ 다중 생산자(`producers > 1`)·`Busy` 재개 경로 시험이 없고, ④ `WHILE_REPORTING` 정리에 `Drop` 가드가 없어 패닉 시 후속 시험으로 누수된다 | `WHILE_REPORTING`에 `Drop` 가드를 도입하고, 훅·`poll` 사이에서 실제 생산자 쓰기(`try_record_small`)가 거절되지 않으며 모든 대상 기록이 1회씩 마킹됨을 검증한다. `important_reserve > 0`·다중 생산자·`Busy` 재개 케이스를 보강한다 | 수용·처리 | 재확인 대기 |
+| RV-503 | P2 | [README.md:343](../../../README.md#L343), [confirm.jsonl](../perf_runs/record-cost-readme-2026-12-25/confirm.jsonl) | `README.md:343`이 `"used at most 0.34 cores at the rates in the first column up to 4 KiB"`라고 적었으나, `confirm.jsonl` 원자료에서 첫 열 4 KiB 이하 무손실 3행의 `dot-logger-remo` CPU는 64 B `0.264`(#9), 256 B `0.326`(#3), 4 KiB `0.261`(#2)로 최대 **`0.33`코어**다. `0.34`는 1건 유실 실패 행인 `h6 k=14.57`(#7, `0.3435`)에서 온 값이며 표에 실린 `h6`는 2026-12-23 값(`k=8.75`, `0.36`코어)이다 | 실제 첫 열 4 KiB 이하 무손실 상한 **`0.33 cores`**로 정정한다(또는 `h6`까지 포함할 경우 2026-12-23 기준 `0.36 cores`와 시점 차이를 명시한다) | 수용·처리 | 재확인 대기 |
+| RV-504 | P2 | [verification_evidence.md:3116](../verification_evidence.md#L3116), [README.md:320, 329](../../../README.md#L320), [record-cost-readme/report.md:18](../perf_runs/record-cost-readme-2026-12-25/report.md#L18) | `EV-191` 미확인 줄이 `"파일과 함께 쓸 때의 4 KiB·64 KiB는 이전 값이다"`만 적어 **`256 B`**를 빠뜨렸다. 실제 README 표의 `file-net 256 B`(47,500 rec/s)도 2026-12-23 이전 값이며 2026-12-25 재측정은 51,562/s에서 25건 유실 후 쓰기 상한(5 GB)으로 중단됐다 | `EV-191` 미확인 줄에 `256 B`를 포함해 `"파일과 함께 쓸 때의 256 B·4 KiB·64 KiB는 이전 값이다"`(256 B는 쓰기 상한으로 미완료)로 정정한다 | 수용·처리 | 재확인 대기 |
+| RV-505 | P2 | [record-cost-ssd/report.md:42-48](../perf_runs/record-cost-ssd-2026-12-25/report.md#L42-L48), [refusals.txt](../perf_runs/record-cost-ssd-2026-12-25/refusals.txt) | ① SSD 보고서의 5분 안정성 2건(256 B 100만 건/s 300 s 거절 152건·RSS, h6 10만 건/s 300 s·RSS)을 뒷받침하는 원자료 파일이 저장소에 전혀 없고 미보존 표기도 없다. ② `refusals.txt`에 실행 시각, 커밋 해시(둘째 묶음 `e0672651` 등), 바이너리 SHA-256, 실행 명령줄이 빠져 재현 추적이 끊긴다 | 5분 원자료가 남아 있으면 커밋하고, 없으면 `report.md`·`EV-191`에 「당시 관찰값(원자료 미보존)」을 명시한다. `refusals.txt` 상단에 실행 시각·기준/수정 커밋·명령 요약(또는 원자료 미보관 경계)을 보강한다 | 수용·처리 | 재확인 대기 |
+| RV-506 | P3 | [CHANGELOG.md:347-352](../../../CHANGELOG.md#L347-L352), [completion/mod.rs:776-779](../../../crates/dot-logger/src/completion/mod.rs#L776-L779), [EV-190](../verification_evidence.md#ev-190) | `CHANGELOG.md:352`의 `"The marking now starts ahead of the writer and stays there."`와 `completion/mod.rs:778` 주석이 무조건적인 보장으로 읽힌다. ① host가 훑는 중 오래 멈추면 생산자가 따라잡아 부딪칠 수 있고(`EV-190`에 명시), ② `write.sequence`가 거절 시 증가하지 않아 선점 지속 시 연속 거절도 가능하며, ③ `sync_every`가 길어 한 동기화 구간에 창을 넘고 훑기 중 진행이 `window / 256` 미만인 특수 조건에서도 경계가 남는다 | `CHANGELOG.md`·`completion/mod.rs` 문구를 `"starts ahead of the writer so it normally finishes before the writer wraps around"` 수준으로 완화해 `EV-190`의 남는 제약과 일치시킨다 | 수용·처리 | 재확인 대기 |
+| RV-507 | P3 | [README.md:326, 348-349, 361-363](../../../README.md#L326), [CHANGELOG.md:243-245](../../../CHANGELOG.md#L243-L245), [release_note.md:101](../../07_delivery/release_note.md#L101) | 조건·출처 표기 축약이 흩어져 있다: ① `README.md:326` `ab.py` 비교(20 s × 5, `profiling` off; 4 KiB 38k/s는 전 5/5 vs 후 4/5 [16건 유실])의 `profiling` off 조건 생략, ② `:348-349` `15 to 25 %`는 기록 비용 개선 전 바이너리(2026-12-24) 기준임을 미표기, ③ `:361-363` 원자료 폴더 안내에 `task060-s4-max-2026-12-24`(64 KiB file-net) 및 `task060-goal-2026-12-24`(부하 PC) 누락, ④ `CHANGELOG.md:243-245`와 `release_note.md:101` K12 `512칸 332 MB/s`에 `profiling`·루프백·실행 시간 조건 축약 | 각 문장에 핵심 조건(2 s 평균·`profiling` off/on·2026-12-24 이전 바이너리·관련 `perf_runs/` 폴더명)을 한 구절씩 덧붙여 수치 해석 오해를 막는다 | 수용·처리 | 재확인 대기 |
+| RV-508 | P3 | [record-cost-readme-2026-12-25/stage-*.txt](../perf_runs/record-cost-readme-2026-12-25/), [device-writes.txt:23-28](../perf_runs/record-cost-readme-2026-12-25/device-writes.txt#L23-L28), [run-w512.sh:41](../perf_runs/record-cost-readme-2026-12-25/run-w512.sh#L41) | ① `stage-*.txt` 28개 중 **18개가 0바이트 빈 파일**로 커밋됐다(`REV-117 RV-468`과 같은 위생 문제). ② `run-w512.sh`가 라벨에 `w512-` 접두사를 붙이지 않아 `device-writes.txt:23-28`에 `net-256`, `net-4096`, `net-h6` 등 6개 이름이 앞 구간과 중복된다. ③ 스크립트에 측정 PC 로컬 경로 하드코딩 | 0바이트 `stage-*.txt` 18개를 정리하고(또는 원천 설명), `run-w512.sh` 라벨 접두사와 `device-writes.txt` 주석(또는 구분 표기)을 정리한다 | 수용·처리 | 재확인 대기 |
+| RV-509 | P3 | [run.sh](../perf_runs/record-cost-readme-2026-12-25/run.sh), [run-w512.sh](../perf_runs/record-cost-readme-2026-12-25/run-w512.sh), [ab.py](../perf_runs/record-cost-readme-2026-12-25/ab.py), [ssd.py](../perf_runs/record-cost-ssd-2026-12-25/ssd.py) | 측정 스크립트 방어 누락: ① `run.sh`·`run-w512.sh`에 `INT`/`TERM`/`EXIT` 정리 `trap`(`setsid` 자식·`/data/db`) 및 `$BIN` SHA-256 기록 누락, ② `run-w512.sh:6` 복붙 오기(`run.sh`), ③ `ab.py`에 `subprocess.run` 반환코드 검사 및 `profiling` 상태 메타데이터 누락, ④ `ssd.py`에 `SIGTERM` 시 `/data/db` 정리 및 NVMe 장치명 파싱(`.split("p")[0]`) 방어 누락 | 스크립트에 `trap` 정리·`returncode` 확인·오타 수정·바이너리 해시 로깅을 보강한다(재측정 불필요) | 수용·처리 | 재확인 대기 |
 
 ### RV-501 — `Completion::sweep_start`의 `important_reserve` 활주로 및 작은 창(`window < 256`) 경계 미처리
 
@@ -71,7 +71,7 @@ u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
 2. **작은 창 경계(`1 < window < 256`):** 정수 나눗셈 `window / 256 == 0`이 되어 `(accepted % window + 1) % window`, 즉 생산자가 **바로 다음에 쓸 칸**부터 잠그기 시작한다.
 3. **수정 제안:** `let reserve = (state.important_reserve as u64).min(window - 1);`을 먼저 건너뛰고, 남는 여유 안에서 `let lead = (window / 256).max(1).min(window.saturating_sub(1 + reserve));`을 더해 `(accepted % window + 1 + reserve + lead) % window`를 반환하면 활주로와 작은 창 경계를 모두 안전하게 피한다(`window == 1` 또는 `reserve == window - 1`인 퇴화 경우에도 `saturating_sub`로 안전).
 
-**[처리담당]** (미처리)
+**[처리담당]** 수용. 다음 칸 + 중요 기록 예약 + 창의 1/256(최소 1칸)을 건너뛴 곳에서 시작한다(`2a58f62e`). 건너뛴 칸은 마지막에 보므로, 훑는 동안 생산자가 그만큼도 나아가지 못하면 만날 수 있다. EV-190 「남는 것」에 적었다.
 
 ### RV-502 — 회귀 시험의 동적 쓰기·실제 `reserve()`·다중 생산자·`Busy` 재개 검증 및 훅 정리 가드 부재
 
@@ -81,7 +81,7 @@ u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
 3. `producers == 1`·`Busy` 없는 경로만 다뤄 다중 생산자에서 생산자 1로 넘어갈 때 `offset == 0`으로 새 `start`가 설정되는지, `offset > 0`에서 `Busy` 반환 후 같은 `start`로 이어 완주하는지가 검증되지 않는다.
 4. `WHILE_REPORTING.with(|hook| *hook.borrow_mut() = None)`가 `Drop` 가드 없이 시험 끝에 놓여 있어 중간 단언이 패닉하면 같은 스레드의 후속 시험으로 훅이 남는다.
 
-**[처리담당]** (미처리)
+**[처리담당]** 수용. 칸을 잡고 있는 동안 실제로 `try_record_small`을 부르고, 예약 2칸·생산자 2·창 16칸·멈췄다 잇기를 넣고, 훅은 `Drop`으로 치운다(`2a58f62e`). 고치기 전 순서, 첫 고침, 작은 창의 여유 없음, 시작점 다시 읽기, 멈춘 기록 건너뛰기로 망가뜨려 모두 실패하는 것을 확인했다.
 
 ### RV-503 — `README.md:343` 서버 스레드 CPU `at most 0.34 cores` 원자료 불일치
 
@@ -93,13 +93,13 @@ u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
   - 따라서 첫 열 4 KiB 이하 상한은 **`0.326` → `0.33 cores`**다.
 - `0.34`에 해당하는 `0.3435`코어(`20,610 ms`)는 **1건 유실로 실패해 표에 들어가지 않은 행** `#7`(`h6 k=14.57`)에서 나왔다. 표에 실린 `h6`는 2026-12-23 값(`k=8.75`)이며 당시 `dot-logger-remo`는 `0.359` → `0.36`코어였다.
 
-**[처리담당]** (미처리)
+**[처리담당]** 수용. 0.33코어로 고치고 2026-12-25에 잰 값이라고 적었다.
 
 ### RV-504 — `EV-191` 미확인 항목에서 `file-net 256 B` 이전 값 누락
 
 **[리뷰어]** [verification_evidence.md:3116](../verification_evidence.md#L3116)은 `미확인: 파일과 함께 쓸 때의 4 KiB·64 KiB는 이전 값이다`라고 적었으나, [README.md:320, 329](../../../README.md#L320)과 [record-cost-readme/report.md:18](../perf_runs/record-cost-readme-2026-12-25/report.md#L18)에 따르면 `파일과 함께 쓸 때의 256 B`(47,500 rec/s) 역시 2026-12-23 이전 값이며 2026-12-25 재측정은 51,562/s에서 25건 유실 뒤 쓰기 상한(5 GB)에 걸려 확인을 마치지 못했다. `EV-191`만 읽으면 `256 B`는 이번에 새로 확인된 값으로 오독된다.
 
-**[처리담당]** (미처리)
+**[처리담당]** 수용. EV-191에 256 B·4 KiB·64 KiB 모두 이전 값이라고 적고, 256 B를 다시 잰 결과를 덧붙였다.
 
 ### RV-505 — 5분 안정성 원자료 미보존 표기 누락 및 `refusals.txt` 실행 메타데이터 부재
 
@@ -107,13 +107,13 @@ u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
 1. [record-cost-ssd/report.md:42-48](../perf_runs/record-cost-ssd-2026-12-25/report.md#L42-L48)은 5분 안정성 2건(256 B 100만 건/s 300 s, 거절 152건, 2억 9,999만 9,848건 완료, RSS 20~22 MB / h6 10만 건/s 300 s, 3,006만 건, RSS 63.1→63.7 MB, 구독자 6.3→10.0 MB)을 보고하지만 해당 원자료 JSON/로그가 저장소에 커밋되지 않았고 "원자료 미보존" 경계도 적혀 있지 않다(`REV-120 RV-494`와 동일 기준).
 2. [refusals.txt](../perf_runs/record-cost-ssd-2026-12-25/refusals.txt)에는 계수 12줄만 있고 실행 시각, 기준·수정 커밋 해시(특히 둘째 묶음의 `e0672651`), 바이너리 SHA-256, 실행 명령이 없어 어떤 빌드로 얻은 결과인지 원자료 자체로 추적할 수 없다.
 
-**[처리담당]** (미처리)
+**[처리담당]** 수용. 원자료가 남아 있어 `soak-*.json`·`soak-*.rss`·`soak.sh`를 넣었다. `refusals.txt`에 시각, 기준 커밋, 바이너리 해시, 명령을 적었다.
 
 ### RV-506 — `CHANGELOG.md`·`completion/mod.rs`의 `"and stays there"` 단정 표현 완화
 
 **[리뷰어]** [CHANGELOG.md:352](../../../CHANGELOG.md#L352)의 `"The marking now starts ahead of the writer and stays there."`와 [completion/mod.rs:778](../../../crates/dot-logger/src/completion/mod.rs#L778) 주석은 예외 없는 보장으로 읽힌다. [EV-190](../verification_evidence.md#ev-190) 자체가 밝히듯 host가 훑는 도중 오래 멈추면 생산자가 따라잡아 부딪칠 수 있으며, 거절 시 생산자의 `write.sequence`가 증가하지 않으므로 host가 같은 `UPDATING` 슬롯에서 선점된 채 멈추면 그 기간에 연속 거절도 일어날 수 있다. `EV-190`의 제약과 어긋나지 않게 표현을 완화하는 것이 정확하다.
 
-**[처리담당]** (미처리)
+**[처리담당]** 수용. CHANGELOG·주석·EV-190을 「보통 먼저 끝난다」로 낮추고, 멈추면 거절이 이어질 수 있다고 적었다.
 
 ### RV-507 — `README.md`·`CHANGELOG.md`·`release_note.md` K12 측정 조건·출처 표기 보강
 
@@ -122,7 +122,7 @@ u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
 2. [README.md:348-349](../../../README.md#L348-L349): `with every CPU busy 15 to 25 % was lost (2026-12-24)`가 기록 비용 개선 전 바이너리 기준임을 명시하지 않았고, `:361-363`의 `perf_runs/` 안내에 `task060-s4-max-2026-12-24`(64 KiB file-net 각주 4)와 `task060-goal-2026-12-24`(부하 PC)가 빠졌다.
 3. [CHANGELOG.md:243-245](../../../CHANGELOG.md#L243-L245)(385k→1,114k, 341→784 MB/s)에 2 s × 3 평균·`profiling` off 조건이 빠졌고, [release_note.md:101](../../07_delivery/release_note.md#L101) K12의 `512칸이면 332 MB/s`에 60 s·루프백·단일 구독자·유휴 CPU 조건이 생략돼 있다.
 
-**[처리담당]** (미처리)
+**[처리담당]** 수용. 네 곳에 조건과 자료 폴더를 적었고, `ab.py`의 무손실 횟수를 README 각주에 그대로 실었다.
 
 ### RV-508 — 0바이트 `stage-*.txt` 18개 커밋 및 `device-writes.txt` 라벨 중복
 
@@ -130,7 +130,7 @@ u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
 1. `.cowork/05_verification/perf_runs/record-cost-readme-2026-12-25/`의 `stage-*.txt` 28개 중 18개가 0바이트 빈 파일이다(`REV-117 RV-468`에서 같은 위생 문제를 정리한 선례).
 2. [run-w512.sh:41](../perf_runs/record-cost-readme-2026-12-25/run-w512.sh#L41)이 라벨에 `w512-` 접두사를 붙이지 않아 [device-writes.txt:23-28](../perf_runs/record-cost-readme-2026-12-25/device-writes.txt#L23-L28)에 `net-256`, `net-256-60s-1`, `net-4096`, `net-4096-60s-1`, `net-4096-60s-2`, `net-h6` 6개 이름이 앞의 128칸 구간과 중복된다.
 
-**[처리담당]** (미처리)
+**[처리담당]** 수용. 빈 `stage-*.txt` 18개를 지우고 `w512-` 라벨을 붙였다. 스크립트의 PC 경로는 측정 조건(`/data/db`)이라 두었다.
 
 ### RV-509 — 측정 스크립트 정리 `trap`·반환코드·오타·해시 기록 보강
 
@@ -139,7 +139,7 @@ u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
 2. [ab.py](../perf_runs/record-cost-readme-2026-12-25/ab.py): `subprocess.run` 반환코드 미검사 및 `profiling` 상태 메타데이터 미기록.
 3. [ssd.py](../perf_runs/record-cost-ssd-2026-12-25/ssd.py): `SIGTERM` 핸들러 없이 `/data/db`가 남을 수 있고, 블록 장치명 파싱이 `.split("p")[0]`에 의존한다.
 
-**[처리담당]** (미처리)
+**[처리담당]** 수용. 종료 정리, 바이너리 해시, 반환코드, 장치 이름 처리, 오타를 고쳤다. 다시 재지 않았고 보고서에 측정 뒤에 고쳤다고 적었다.
 
 ## 5. 다음 액션
 

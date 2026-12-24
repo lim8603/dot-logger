@@ -28,18 +28,23 @@ START=$(sectors)
 used() { echo $(( ($(sectors) - START) * 512 )); }
 clean() { comm -13 <(echo "$BEFORE") <(ls -A /data/db | sort) | while read -r x; do [ -n "$x" ] && log "removing leftover /data/db/$x" && rm -r "/data/db/$x"; done; }
 
+CHILD=
+# Stop a running stage and remove what it left on /data/db, however this ends.
+finish() { trap - EXIT INT TERM; [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" 2>/dev/null && sleep 2 && kill -KILL -- "-$CHILD" 2>/dev/null; clean; }
+trap finish EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+
 stage() { # name, expects-disk(0|1), command...
   local name=$1 disk=$2; shift 2
   if [ "$disk" = 1 ] && [ "$(used)" -ge "$CAP" ]; then log "stage $name skipped: disk budget used"; return 1; fi
   local before; before=$(sectors)
   log "stage $name start: load $(cut -d' ' -f1-3 /proc/loadavg), $(( $(used) / 1000000000 )) GB used"
   setsid "$@" > "$OUT/stage-$name.txt" 2>&1 9>&- &
-  local pid=$! rc cut=0
+  local pid=$! rc cut=0; CHILD=$pid
   while kill -0 $pid 2>/dev/null; do
     if [ "$(used)" -ge "$CAP" ]; then cut=1; kill -TERM -- -$pid; sleep 2; kill -KILL -- -$pid 2>/dev/null; break; fi
     sleep 1
   done
-  wait $pid; rc=$?; clean
+  wait $pid; rc=$?; CHILD=; clean
   log "stage $name end rc=$rc$([ $cut = 1 ] && echo ' CUT at the disk budget'): $(( ($(sectors) - before) * 512 / 100000000 ))e8 B"
   echo "$name $DEV $before $(sectors)" >> "$OUT/device-writes.txt"
   return $rc
@@ -51,7 +56,7 @@ export -f one; export BIN OUT
 sweep() { python3 scripts/throughput-sweep.py --bin "$BIN" --out "$OUT" --yes "$@"; }
 export -f sweep
 
-log "start at $(git rev-parse --short HEAD), $SRC ($DEV), budget $(( CAP / 1000000000 )) GB"
+log "start at $(git rev-parse --short HEAD), $SRC ($DEV), budget $(( CAP / 1000000000 )) GB, binary $(sha256sum "$BIN" | cut -c1-16)"
 cell() { # mode size max-rate disk(0|1)
   local mode=$1 size=$2 max=$3 disk=$4 name="$1-$2" dir="" load rate try
   [ "$disk" = 1 ] && dir="--dir /data/db"

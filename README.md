@@ -326,8 +326,9 @@ rounded down.
 
 1. The step next to the limit is noise: one pause can turn it. The table of
    2026-12-23 had 100,000 rec/s of 64 B, 39,056 of 4 KiB and 750 of 1 MiB.
-   Compared in turns, five 20 s runs each, the two versions lose about the
-   same near these limits.
+   Compared in turns near these limits, five 20 s runs of each version
+   (`profiling` off), no loss from the change shows: 64 B was lossless in 2 of
+   5 both before and after, 4 KiB in 5 and 4, 1 MiB in 2 and 4.
 2. Measured 2026-12-23.
 3. The first loss is at 15,250 rec/s: 191 records in 20 s.
 4. Measured 2026-12-24 on ext4. The first losses are real-time refusals:
@@ -340,15 +341,15 @@ rounded down.
    4.4 million.
 
 Up to 4 KiB, and in the mix, the first loss is a Gap, and CPU is not the limit
-(the busiest thread of the logger, its server's, used at most 0.34 cores at
-the rates in the first column up to 4 KiB). There 128 records last 1.9 to
-3.6 ms, and a longer pause of either side fills the window. A larger window
-rides out more: at 73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost
+(the busiest thread of the logger, its server's, used at most 0.33 cores at
+the 2026-12-25 rates in the first column up to 4 KiB). There 128 records last
+1.9 to 3.6 ms, and a longer pause of either side fills the window. A larger
+window rides out more: at 73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost
 0.004 to 0.007 % with 128 records and 0 to 0.003 % with 256, and with 512 the
 table's 332 MB/s held. That rate needs a quiet PC: with every CPU busy 15 to
-25 % was lost (2026-12-24). The most that arrived, with far more offered, was
-784 MB/s of 4 KiB and 418,000 rec/s of 256 B (mean of three 2 s runs, 512
-records, `profiling` off).
+25 % was lost (2026-12-24, before the record cost work). The most that
+arrived, with far more offered, was 784 MB/s of 4 KiB and 418,000 rec/s of
+256 B (mean of three 2 s runs, 512 records, `profiling` off).
 
 The network output does not slow the file side: at 200,400 rec/s (77 MB/s)
 with the network output on, no record was refused and every one reached the
@@ -360,8 +361,9 @@ Conditions: loopback, no TLS, one subscriber, one writer per record class
 (no CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime,
 files on a separate NVMe SSD (ext4), feature `profiling` on. Measured with
 `tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
-method are in `.cowork/05_verification/perf_runs/` (`record-cost-*`, and
-`task060-s3` for the rates of 2026-12-23).
+method are in `.cowork/05_verification/perf_runs/` (`record-cost-*`;
+`task060-s3` for the rates of 2026-12-23, `task060-s4-max-2026-12-24` for
+note 4 and `task060-goal-2026-12-24` for the busy PC).
 
 ## Live view and dashboard
 

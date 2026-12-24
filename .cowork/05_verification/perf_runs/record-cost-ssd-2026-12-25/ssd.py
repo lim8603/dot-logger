@@ -9,7 +9,7 @@ The bytes are read from the device's sector counter. A run that would pass CAP
 together with everything written since the first run does not start, and a
 watcher kills a run that passes it anyway.
 """
-import hashlib, json, os, pathlib, statistics, subprocess, sys, tempfile, time
+import hashlib, json, os, pathlib, re, signal, statistics, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 RUNS = HERE / "runs.jsonl"
@@ -38,7 +38,12 @@ def device():
     root = subprocess.run(["findmnt", "-no", "SOURCE", "/"], capture_output=True, text=True, check=True).stdout.strip()
     if not src or src == root:
         sys.exit(f"{MOUNT} is not a device of its own ({src})")
-    return os.path.basename(src).split("p")[0]
+    name = os.path.basename(src)
+    # nvme1n1p1 -> nvme1n1, sda1 -> sda
+    dev = re.sub(r"p\d+$", "", name) if name.startswith("nvme") else re.sub(r"\d+$", "", name)
+    if not os.path.exists(f"/sys/block/{dev}/stat"):
+        sys.exit(f"no sector counter for {src}")
+    return dev
 
 
 def written(dev):
@@ -58,12 +63,16 @@ def one(dev, start, binary, case, side):
         cmd = [binary, "--mode", "file", "--profile", profile, flag, str(load), "--seconds", str(seconds), "--dir", d]
         with tempfile.TemporaryFile("w+") as out:
             p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.DEVNULL)
-            while p.poll() is None:
-                if written(dev) - start > CAP:
-                    p.kill()
-                    p.wait()
-                    sys.exit("stop: the write budget is used")
-                time.sleep(0.1)
+            try:
+                while p.poll() is None:
+                    if written(dev) - start > CAP:
+                        sys.exit("stop: the write budget is used")
+                    time.sleep(0.1)
+            finally:
+                p.kill()
+                p.wait()
+            if p.returncode != 0:
+                sys.exit(f"{case}: exit {p.returncode}")
             out.seek(0)
             r = json.loads(out.read())
     if "error" in r:
@@ -79,6 +88,8 @@ def one(dev, start, binary, case, side):
 
 
 def run(before, after, n):
+    # An exception, so the running binary is stopped and its directory removed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     dev = device()
     sha = {b: hashlib.sha256(open(b, "rb").read()).hexdigest()[:16] for b in (before, after)}
     start, seq = written(dev), 0

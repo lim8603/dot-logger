@@ -1,0 +1,11 @@
+20:44:35 start on /dev/nvme1n1p1
+20:46:10 search 3050/s 20s lossless=False refused=532 gap=0 max_seq=lossy wrote=4.0 GB total=4.0
+20:46:51 search 2287/s 20s lossless=True refused=0 gap=0 max_seq=lossless wrote=3.0 GB total=7.0
+20:47:27 search 2668/s 20s lossless=False refused=141 gap=0 max_seq=lossy wrote=3.5 GB total=10.5
+20:47:47 search 2477/s 20s lossless=False refused=19 gap=0 max_seq=lossy wrote=3.3 GB total=13.8
+20:48:23 search 2382/s 20s lossless=False refused=33 gap=0 max_seq=lossy wrote=3.1 GB total=16.9
+20:48:23 search: lossless 2287, first loss 2382
+20:49:49 confirm 2287/s 60s lossless=False refused=9 gap=0 max_seq=lossy wrote=9.0 GB total=25.9
+20:51:04 confirm 2104/s 60s lossless=False refused=253 gap=0 max_seq=lossy wrote=8.3 GB total=34.2
+20:52:40 confirm 1935/s 60s lossless=True refused=0 gap=0 max_seq=lossless wrote=7.6 GB total=41.9
+20:52:40 result: 1935/s 60s confirmed=True used=41.9 GB

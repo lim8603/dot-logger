@@ -16,3 +16,4 @@
 {"tag": "o2", "start": "2026-12-24T22:46:13Z", "dir": "data-db", "seconds": 2, "rate": 2500000.0, "accepted": 3443309, "refused": 1556691, "complete": true, "cpu_ms": {"dot-logger-io": 2000, "dot-logger-host": 950, "dot-logger-del": 0}}
 {"tag": "n2", "start": "2026-12-24T22:46:16Z", "dir": "data-db", "seconds": 2, "rate": 2500000.0, "accepted": 2113536, "refused": 2886464, "complete": true, "cpu_ms": {"dot-logger-io": 1450, "dot-logger-host": 630, "dot-logger-del": 0}}
 {"tag": "k2", "start": "2026-12-24T22:46:20Z", "dir": "data-db", "seconds": 2, "rate": 2500000.0, "accepted": 3512098, "refused": 1487902, "complete": true, "cpu_ms": {"dot-logger-io": 2000, "dot-logger-host": 960, "dot-logger-del": 0}}
+{"tag": "e1", "start": "2026-12-24T23:26:27Z", "dir": "data-db", "seconds": 2, "rate": 2500000.0, "accepted": 2097664, "refused": 2902336, "complete": true, "cpu_ms": {"dot-logger-io": 1440, "dot-logger-host": 650, "dot-logger-del": 0}}

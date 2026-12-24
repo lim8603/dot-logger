@@ -21,7 +21,12 @@ static struct st *self(void) { if (!me) for (int i = 0; i < 64; i++) { int z = 0
 static void add(int k, long w, long c) { struct st *s = self(); s->n[k]++; s->wall[k] += w; s->cpu[k] += c; if (w > s->max[k]) s->max[k] = w; if (w > 1000000) s->over1ms[k]++; }
 #define T(k, call) long w = now(CLOCK_MONOTONIC), c = now(CLOCK_THREAD_CPUTIME_ID); __auto_type r = call; add(k, now(CLOCK_MONOTONIC) - w, now(CLOCK_THREAD_CPUTIME_ID) - c); return r
 #define R(name) static __typeof__(&name) f; if (!f) f = dlsym(RTLD_NEXT, #name)
-ssize_t write(int fd, const void *b, size_t n) { R(write); self()->bytes += n; T(0, f(fd, b, n)); }
+static atomic_int efd = -1; static atomic_long ebytes; static pthread_once_t eonce = PTHREAD_ONCE_INIT; static pthread_mutex_t em = PTHREAD_MUTEX_INITIALIZER; static int emode = -1; static long estep;
+static int (*efs)(int); static int (*ecl)(int);
+static void *early(void *x) { prctl(PR_SET_NAME, "syncer"); for (;;) { if (atomic_load(&ebytes) < estep) { usleep(200); continue; } pthread_mutex_lock(&em); int fd = efd >= 0 ? dup(efd) : -1; pthread_mutex_unlock(&em); atomic_store(&ebytes, 0); if (fd < 0) continue; long w = now(CLOCK_MONOTONIC), c = now(CLOCK_THREAD_CPUTIME_ID); efs(fd); add(1, now(CLOCK_MONOTONIC) - w, now(CLOCK_THREAD_CPUTIME_ID) - c); ecl(fd); } return x; }
+static void ego(void) { efs = dlsym(RTLD_NEXT, "fsync"); ecl = dlsym(RTLD_NEXT, "close"); pthread_t t; pthread_create(&t, 0, early, 0); }
+static void note(int fd, size_t n) { if (emode < 0) { const char *e = getenv("EARLY"); emode = e != 0; estep = e ? atol(e) : 0; } if (!emode || n < 1024) return; pthread_once(&eonce, ego); efd = fd; atomic_fetch_add(&ebytes, n); }
+ssize_t write(int fd, const void *b, size_t n) { R(write); self()->bytes += n; if (!strncmp(self()->th, "dot-logger-io", 13)) note(fd, n); T(0, f(fd, b, n)); }
 // SYNCMODE=skip: no fsync at all (upper bound). SYNCMODE=other: a second thread does it, the caller does not wait.
 static int q[4096]; static atomic_uint qh, qt; static sem_t qs; static pthread_once_t once = PTHREAD_ONCE_INIT; static int (*rf)(int); static int (*rc)(int);
 static void *syncer(void *x) { prctl(PR_SET_NAME, "syncer"); for (;;) { sem_wait(&qs); int fd = q[atomic_fetch_add(&qt, 1) % 4096]; long w = now(CLOCK_MONOTONIC), c = now(CLOCK_THREAD_CPUTIME_ID); rf(fd); add(1, now(CLOCK_MONOTONIC) - w, now(CLOCK_THREAD_CPUTIME_ID) - c); rc(fd); } return x; }
@@ -29,7 +34,7 @@ static void go(void) { rf = dlsym(RTLD_NEXT, "fsync"); rc = dlsym(RTLD_NEXT, "cl
 int fsync(int fd) { R(fsync); static int m = -1; if (m < 0) { const char *e = getenv("SYNCMODE"); m = !e ? 0 : *e == 's' ? 1 : 2; }
   if (m == 1) return 0; if (m == 2) { pthread_once(&once, go); q[atomic_fetch_add(&qh, 1) % 4096] = dup(fd); sem_post(&qs); return 0; } T(1, f(fd)); }
 int fdatasync(int fd) { R(fdatasync); T(2, f(fd)); }
-int close(int fd) { R(close); T(3, f(fd)); }
+int close(int fd) { R(close); if (emode > 0 && fd == efd) { pthread_mutex_lock(&em); efd = -1; pthread_mutex_unlock(&em); } T(3, f(fd)); }
 int rename(const char *a, const char *b) { R(rename); T(4, f(a, b)); }
 int unlink(const char *a) { R(unlink); T(5, f(a)); }
 static void out(void) __attribute__((destructor));

@@ -105,6 +105,10 @@ impl<F: FnMut() -> io::Result<u64>> FileStore<F> {
             free,
         }
     }
+    /// Path of a file that is still written.
+    pub(crate) fn active_path(&self, seq: u64) -> PathBuf {
+        self.directory.join(format!("{seq}.active"))
+    }
     /// Path of a published file.
     pub(crate) fn closed_path(&self, seq: u64) -> PathBuf {
         self.directory.join(format!("{seq}.mcap"))
@@ -123,7 +127,7 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for FileStore<F> {
             .read(true)
             .write(true)
             .create_new(true)
-            .open(self.directory.join(format!("{seq}.active")))
+            .open(self.active_path(seq))
     }
     fn finalize(&mut self, seq: u64) -> io::Result<()> {
         let dest = self.closed_path(seq);
@@ -132,7 +136,7 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for FileStore<F> {
         }
         // The namespace is exclusively owned by this adapter/host; external
         // mutation of generated filenames is outside the SegmentStore contract.
-        std::fs::rename(self.directory.join(format!("{seq}.active")), dest)
+        std::fs::rename(self.active_path(seq), dest)
     }
     fn sync_directory(&mut self) -> io::Result<()> {
         sync_dir(&self.directory)

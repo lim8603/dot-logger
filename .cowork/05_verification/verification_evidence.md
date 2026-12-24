@@ -3097,7 +3097,8 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사:** 로컬 시험 dot-logger 763개, clippy, Miri(routing) 통과. 새 시험은 코드를 망가뜨려 잡는지 확인했다. 나머지 크레이트 241개, rustdoc, Rust 1.85(라이브러리·보관 시험)도 통과했다.
 - **독립 리뷰:** [REV-120](reviews/REV-120_RECORD_COST_REVIEW.md).
 - **macOS·Windows(CI `51633148892`):** Linux·Windows는 모두 통과했다. macOS는 `tc_004_storage` 5개가 시험의 고정 예산에서 88 B 모자라 실패했다(이 변경의 잠금이 macOS에서 64 B 더 크다). 시험의 쓰기 버퍼를 1,024 → 512 B로 줄였다. macOS 잠금 크기를 흉내 낸 Linux 실행에서 같은 5개가 재현되고 고친 뒤 통과한다. 뒤에 가려진 실패는 찾지 못했다. 필요 메모리 골든의 Apple 값은 이전 값과 같은 차이로 맞는다.
-- **다음 CI(`51649223902`, `32baa152`):** macOS 1.85·1.96 통과. Linux 1.96에서 `a_network_only_logger_runs_and_closes_without_files`가 실패했다. 상태 조회가 쓰는 쪽과 세 번 겹치면 이전 값을 `stale`로 주는데(계약), 시험이 `stale`을 보지 않고 L1과 L2의 합을 단언했다. 같은 자리 세 곳을 고쳤다(`tc_015_network_output`, 클라이언트 `tc_015_network`의 `until`, `logger::tests`). 조회 세 번 중 두 번을 `stale`로 만든 임시 사본에서 고치기 전 9개 실패, 고친 뒤 모두 통과. 제품 코드는 바꾸지 않았다.
+- **다음 CI(`51649223902`, `32baa152`):** macOS 1.85·1.96 통과. Linux 1.96에서 `a_network_only_logger_runs_and_closes_without_files`가 실패했다. 상태 조회가 쓰는 쪽과 세 번 겹치면 이전 값을 `stale`로 주는데(계약), 시험이 `stale`을 보지 않고 L1과 L2의 합을 단언했다. 같은 자리 세 곳을 고쳤다(`tc_015_network_output`, 클라이언트 `tc_015_network`의 `until`, `logger::tests`). 조회 세 번 중 두 번을 `stale`로 만든 임시 사본에서 고치기 전 9개 실패, 고친 뒤 모두 통과. 실패 때의 조회는 `stale: true`였다.
+- **리뷰에서 찾은 같은 계열(RV-510~513, `7030d326`):** 기록을 링에 넣은 뒤에 세고 있어서, `stale`이 아닌 조회에서도 합이 1건 어긋날 수 있었다(이전부터 있던 순서). 넣기 전에 세도록 고치고 시험을 더했다. 손실 파일의 실패 표시도 손실을 센 뒤에 올린다. 남은 시험 두 곳(`network-heap`, `tc_015_wire_compat`)도 새 값을 기다린다. 로컬 contracts 전체(1.96·1.85) 통과. Miri에서는 EV-190의 새 시험 2개가 완료 이력 보관(실제 시계 60 s)을 넘겨 실패해, 시험의 보관 시간을 늘리고 Miri의 창을 64칸으로 줄였다(`control::tests` 시드 8개 통과).
 - **SSD와 5분 실행:** EV-191.
 
 ### EV-190 — 자리가 있는데 거절되던 기록

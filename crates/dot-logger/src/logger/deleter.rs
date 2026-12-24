@@ -10,6 +10,11 @@
 //! Each output has at most one file waiting to be closed, which bounds how
 //! far the disk can exceed the ring. Whatever cannot be handed over is
 //! deleted to the end by the caller.
+//!
+//! The name goes while the file is open. Where the system does not support
+//! that (Windows before version 1909, file systems other than NTFS there),
+//! it stays visible until the file is closed; sequences are never reused, so
+//! nothing collides with it.
 
 use std::fs::File;
 use std::io;
@@ -27,7 +32,7 @@ use crate::storage::{FileStore, RetentionConfig, SegmentStore};
 #[derive(Clone)]
 pub(crate) struct Deletions {
     queue: Sender<Work>,
-    /// Handed over and not yet closed, over all outputs.
+    /// Files being deleted and not yet closed, over all outputs.
     open: Arc<AtomicUsize>,
 }
 
@@ -36,22 +41,36 @@ pub(crate) enum Work {
     Stop,
 }
 
-/// A file without a name. The handle is declared first, so the mark reports
-/// the end only after the contents were released, wherever this is dropped:
-/// on the thread, or with a queue the thread left behind.
+/// A file without a name. The handle is declared first, so the two marks
+/// report the end only after the contents were released, wherever this is
+/// dropped: on the thread, with a queue the thread left behind, or by the
+/// caller.
 pub(crate) struct Unnamed {
     _file: File,
-    _mark: Mark,
+    bytes: u64,
+    _closing: Closing,
+    _open: Open,
 }
 
-struct Mark {
-    open: Arc<AtomicUsize>,
-    closing: Arc<AtomicBool>,
+/// One deletion counted in [`Deletions::open`], from before the name goes.
+struct Open(Arc<AtomicUsize>);
+impl Open {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(count))
+    }
 }
-impl Drop for Mark {
+impl Drop for Open {
     fn drop(&mut self) {
-        self.closing.store(false, Ordering::Release);
-        self.open.fetch_sub(1, Ordering::Release);
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
+/// Clears the output's `closing` flag, which only a handed-over file sets.
+struct Closing(Arc<AtomicBool>);
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -66,8 +85,9 @@ impl Deletions {
         self.open.load(Ordering::Acquire) > 0
     }
 
-    /// Wait until every file handed over is closed. Returns whether there was
-    /// one. Polls: only a full disk gets here.
+    /// Wait until every file being deleted is closed. Returns whether there
+    /// was one. The caller holds none itself. Polls: only a full disk gets
+    /// here.
     fn wait_closed(&self) -> bool {
         let waited = self.any_open();
         while self.any_open() {
@@ -80,16 +100,20 @@ impl Deletions {
 /// Deletes the files of one output.
 struct Deleter {
     deletions: Deletions,
-    /// This output's last file is not closed yet.
+    /// This output's last file was handed over and is not closed yet.
     closing: Arc<AtomicBool>,
-    /// Its name is removed; handed over once the directory is synchronized.
-    unnamed: Option<File>,
+    /// Its name is removed; handed over once the directory is synchronized,
+    /// which the retention does before it returns.
+    unnamed: Option<Unnamed>,
 }
 
 impl Deleter {
     /// Remove the name of `path` and keep the contents for `hand_over`. An
     /// error means nothing was removed.
     fn remove(&mut self, path: &Path) -> io::Result<()> {
+        // Counted until the end, also where the caller closes the file here:
+        // another IO thread may read the free space meanwhile.
+        let open = Open::new(&self.deletions.open);
         if self.closing.load(Ordering::Acquire) {
             return std::fs::remove_file(path);
         }
@@ -97,14 +121,16 @@ impl Deleter {
         let Ok(file) = File::open(path) else {
             return std::fs::remove_file(path);
         };
+        let bytes = file.metadata().map_or(0, |m| m.len());
         std::fs::remove_file(path)?;
+        let file = Unnamed {
+            _file: file,
+            bytes,
+            _closing: Closing(Arc::clone(&self.closing)),
+            _open: open,
+        };
         // Of several files deleted together only the largest is worth it.
-        let bytes = |f: &File| f.metadata().map_or(0, |m| m.len());
-        if self
-            .unnamed
-            .as_ref()
-            .is_none_or(|held| bytes(held) < bytes(&file))
-        {
+        if self.unnamed.as_ref().is_none_or(|held| held.bytes < bytes) {
             self.unnamed = Some(file);
         }
         Ok(())
@@ -115,16 +141,8 @@ impl Deleter {
             return;
         };
         self.closing.store(true, Ordering::Release);
-        self.deletions.open.fetch_add(1, Ordering::AcqRel);
-        let work = Work::Close(Unnamed {
-            _file: file,
-            _mark: Mark {
-                open: Arc::clone(&self.deletions.open),
-                closing: Arc::clone(&self.closing),
-            },
-        });
         // After the thread ended this drops, and so closes, the file here.
-        let _ = self.deletions.queue.send(work);
+        let _ = self.deletions.queue.send(Work::Close(file));
     }
 }
 
@@ -177,7 +195,8 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
         if free >= self.free_needed {
             return Ok(free);
         }
-        // Closed here, so that the caller's directory sync comes after it.
+        // Closed here, so that the caller's directory sync comes after it, and
+        // before the wait: two outputs never wait for each other's file.
         let own = self.deleter.as_mut().and_then(|d| d.unnamed.take());
         let closed = own.map(drop).is_some();
         let waited = self.deletions.as_ref().is_some_and(Deletions::wait_closed);
@@ -293,7 +312,6 @@ mod tests {
     use super::super::tests::Temp;
     use super::*;
     use crate::storage::RetentionMode;
-    use std::cell::Cell;
     use std::sync::atomic::AtomicU64;
 
     const NEEDED: u64 = 1_000;
@@ -333,6 +351,14 @@ mod tests {
     }
     fn enough() -> io::Result<u64> {
         Ok(NEEDED)
+    }
+    /// Poll `ready`; only a hang reaches the bound.
+    fn until(ready: impl Fn() -> bool) {
+        let begun = std::time::Instant::now();
+        while !ready() {
+            assert!(begun.elapsed() < Duration::from_secs(30), "never ready");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
     /// The next file the caller handed over, if any.
     fn handed(work: &Receiver<Work>) -> Option<Unnamed> {
@@ -406,6 +432,7 @@ mod tests {
         store.sync_directory().unwrap();
         assert_eq!(names(&temp), 0);
         let largest = handed(&work).unwrap();
+        assert_eq!(largest.bytes, 300);
         assert_eq!(largest._file.metadata().unwrap().len(), 300);
         assert!(handed(&work).is_none());
     }
@@ -418,32 +445,60 @@ mod tests {
     fn a_full_disk_waits_for_the_files_of_every_output() {
         let (a, b, (deletions, work)) = (Temp::new(), Temp::new(), Deletions::new());
         let free = AtomicU64::new(NEEDED - 1);
-        let probes = Cell::new(0);
+        let probes = AtomicU64::new(0);
         let probe = || {
-            probes.set(probes.get() + 1);
+            probes.fetch_add(1, Ordering::AcqRel);
             Ok(free.load(Ordering::Acquire))
         };
         let mut first = store(&a, Some(&deletions), enough);
         let mut second = store(&b, Some(&deletions), probe);
         assert_eq!(second.available_bytes().unwrap(), NEEDED - 1);
-        assert_eq!(probes.get(), 1, "nothing to wait for");
+        assert_eq!(probes.load(Ordering::Acquire), 1, "nothing to wait for");
         file(&a, 0, 10);
         first.remove(0).unwrap();
         first.sync_directory().unwrap();
-        let (open, free) = (handed(&work).unwrap(), &free);
+        let (open, free, probes) = (handed(&work).unwrap(), &free, &probes);
         std::thread::scope(|scope| {
             scope.spawn(move || {
-                std::thread::sleep(Duration::from_millis(20));
+                // Closed only after the short answer was given.
+                until(|| probes.load(Ordering::Acquire) == 2);
                 free.store(NEEDED, Ordering::Release);
                 drop(open);
             });
             assert_eq!(second.available_bytes().unwrap(), NEEDED);
         });
+        assert_eq!(probes.load(Ordering::Acquire), 3, "read again");
         // Enough space never waits, whatever is still open.
         file(&a, 1, 10);
         first.remove(1).unwrap();
         first.sync_directory().unwrap();
         assert_eq!(second.available_bytes().unwrap(), NEEDED);
+    }
+
+    /// With several IO threads, another output can ask while this one holds
+    /// a file it has not handed over yet, or closes one itself: that file
+    /// counts as open from before its name goes.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_file_not_yet_handed_over_is_waited_for() {
+        let (a, b, (deletions, _work)) = (Temp::new(), Temp::new(), Deletions::new());
+        let (free, probes) = (AtomicU64::new(NEEDED - 1), AtomicU64::new(0));
+        let mut first = store(&a, Some(&deletions), enough);
+        let mut second = store(&b, Some(&deletions), || {
+            probes.fetch_add(1, Ordering::AcqRel);
+            Ok(free.load(Ordering::Acquire))
+        });
+        file(&a, 0, 10);
+        first.remove(0).unwrap();
+        let (free, probes) = (&free, &probes);
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                until(|| probes.load(Ordering::Acquire) == 1);
+                free.store(NEEDED, Ordering::Release);
+                drop(first);
+            });
+            assert_eq!(second.available_bytes().unwrap(), NEEDED);
+        });
     }
 
     /// A file closed right after the space was read: the value read before is
@@ -481,6 +536,41 @@ mod tests {
         assert!(store.deleter.as_ref().unwrap().unnamed.is_none());
         store.sync_directory().unwrap();
         assert!(handed(&work).is_none());
+    }
+
+    /// Whoever sees no open file finds it closed: the count drops after the
+    /// close, never before. The other end of a socket shows the close; the
+    /// rounds make the short window of a wrong order visible.
+    #[test]
+    #[cfg(unix)]
+    #[cfg_attr(miri, ignore)]
+    fn the_count_drops_only_after_the_close() {
+        use std::io::Read;
+        use std::os::unix::net::UnixStream;
+        let _no_copies = super::super::tests::STARTING_A_PROCESS.lock();
+        let (deletions, work) = Deletions::new();
+        let closer = std::thread::spawn(move || {
+            while let Ok(Work::Close(file)) = work.recv() {
+                drop(file);
+            }
+        });
+        for round in 0..5_000 {
+            let (mut seen, held) = UnixStream::pair().unwrap();
+            seen.set_nonblocking(true).unwrap();
+            let file = Unnamed {
+                _file: File::from(std::os::fd::OwnedFd::from(held)),
+                bytes: 0,
+                _closing: Closing(Arc::default()),
+                _open: Open::new(&deletions.open),
+            };
+            assert!(deletions.queue.send(Work::Close(file)).is_ok());
+            while deletions.any_open() {
+                std::hint::spin_loop();
+            }
+            assert_eq!(seen.read(&mut [0]).ok(), Some(0), "open in round {round}");
+        }
+        drop(deletions);
+        closer.join().unwrap();
     }
 
     /// Without the thread the caller releases the contents, and nobody waits
@@ -563,6 +653,7 @@ mod tests {
             &Temp,
             &Deletions,
             &TestHooks,
+            &AtomicU64,
         ),
     ) {
         use crate::capture::{CaptureOwner, ChannelConfig};
@@ -605,6 +696,9 @@ mod tests {
             let needed = d.retention[0].free_needed();
             let (base, full) = (temp.0.clone(), Arc::new(AtomicBool::new(false)));
             let filled = Arc::clone(&full);
+            // Answers given on the full disk.
+            let probes = Arc::new(AtomicU64::new(0));
+            let answered = Arc::clone(&probes);
             let probe: Probe = Box::new(move || {
                 if !filled.load(Ordering::Acquire) {
                     return Ok(u64::MAX);
@@ -616,7 +710,9 @@ mod tests {
                     .count() as u64;
                 let created =
                     std::fs::read_dir(base.join(format!("{:032x}/1", 42)))?.count() as u64;
-                Ok(needed - short + (records - created.min(records)) - unnamed)
+                let free = needed - short + (records - created.min(records)) - unnamed;
+                answered.fetch_add(1, Ordering::AcqRel);
+                Ok(free)
             });
             let files = FileStore::new(&temp.0, &budget, probe).unwrap();
             let (deletions, work) = Deletions::new();
@@ -632,7 +728,7 @@ mod tests {
                 let _thread =
                     DeletionThread::spawn(scope, deletions.clone(), work, Arc::clone(&hooks))
                         .unwrap();
-                test(&mut log, &temp, &deletions, &hooks);
+                test(&mut log, &temp, &deletions, &hooks, &probes);
             });
         });
     }
@@ -668,7 +764,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[cfg_attr(miri, ignore)]
     fn a_full_disk_costs_exactly_the_files_it_needs() {
-        with_full_disk(5, 2, |log, _, _, _| {
+        with_full_disk(5, 2, |log, _, _, _, _| {
             log.append(record(6), &[1], 6).unwrap();
             let left: Vec<_> = log.segments().iter().map(|s| s.sequence).collect();
             assert_eq!(left, [2, 3, 4], "0 and 1 made room");
@@ -682,7 +778,7 @@ mod tests {
     #[cfg_attr(miri, ignore)]
     fn a_file_of_another_output_costs_neither_a_file_nor_a_record() {
         for records in [1, 5] {
-            with_full_disk(records, 0, |log, temp, deletions, hooks| {
+            with_full_disk(records, 0, |log, temp, deletions, hooks, probes| {
                 let other = temp.0.join("other");
                 std::fs::create_dir(&other).unwrap();
                 std::fs::write(other.join("0.mcap"), [1; 10]).unwrap();
@@ -694,7 +790,7 @@ mod tests {
                 other.sync_directory().unwrap();
                 std::thread::scope(|scope| {
                     scope.spawn(|| {
-                        std::thread::sleep(Duration::from_millis(20));
+                        until(|| probes.load(Ordering::Acquire) > 0);
                         hooks.hold.store(false, Ordering::Release);
                     });
                     log.append(record(records + 1), &[1], records + 1).unwrap();

@@ -49,6 +49,10 @@ const SEGMENT_FLOOR: u64 = 8 * 1024 * 1024;
 
 /// Fixed ingress slots of one writer. Slot counts bound how much a burst can
 /// queue before RT admission is rejected, so they are loss values.
+///
+/// They must last through the longest pause of the file output. A file
+/// synchronization is one, and it grows with the data written since the last
+/// one: a longer [`Budget::sync_every`] needs more slots.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WriterQuota {
     /// Small-record slots copied by `try_log`.
@@ -199,9 +203,9 @@ impl Budget {
     ///
     /// A longer period also makes each barrier longer: more unwritten data
     /// waits for it, and meanwhile the output returns no slots. Writers whose
-    /// slots last less than that are refused with `Capacity`. One SSD took 65
+    /// slots last less than that are refused with `Capacity`. One SSD took 64
     /// to 85 ms for 1 s of 64 KiB records at 100 MB/s; with 64 raw slots
-    /// (42 ms) 2 % of them were refused, and none at 100 ms. Shorten the
+    /// (42 ms) 2 % of them were refused, and none at 100 ms (9 s runs). Shorten the
     /// period or add slots ([`WriterQuota`]).
     /// Required with a file output; a network-only logger has no periodic
     /// sync and reports a given value as `PlanWarning::Unused`.
@@ -402,7 +406,8 @@ impl Retention {
     ///
     /// A deleted file leaves the directory at once; its space follows within
     /// tens of milliseconds, so the disk can hold up to one file more than
-    /// `bytes` for that long.
+    /// `bytes` for that long. On Windows before version 1909, or on a file
+    /// system other than NTFS there, its name goes with the space.
     ///
     /// `bytes` must hold two segments (at least 16 MiB); a smaller ring could
     /// never rotate, so start rejects it with [`StartError::Retention`].

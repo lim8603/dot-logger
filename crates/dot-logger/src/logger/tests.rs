@@ -12,6 +12,11 @@ use super::{
 
 const MIB: usize = 1024 * 1024;
 
+/// Held while a child process starts. Until it runs its program, the child
+/// has a copy of every open file of this process, which would then not be
+/// closed yet for a test that watches a close.
+pub(super) static STARTING_A_PROCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(super) struct Temp(pub(super) PathBuf);
 impl Temp {
     pub(super) fn new() -> Self {
@@ -2381,6 +2386,17 @@ fn log_frames(logger: &Logger, writer: &mut super::Writer, mut enough: impl FnMu
     }
 }
 
+/// Log past the ring's first deletion, then wait for the deletion thread to
+/// reach its hold, which the caller has set.
+fn log_until_a_deletion_is_held(logger: &Logger, writer: &mut super::Writer) {
+    log_frames(logger, writer, |n| n == 24);
+    let begun = Instant::now();
+    while !logger.shared.deletion.held.load(Ordering::Acquire) {
+        assert!(begun.elapsed() < BOUND, "the ring never deleted a file");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn segments(directory: &std::path::Path) -> Vec<u64> {
     let mut found: Vec<u64> = std::fs::read_dir(directory)
         .unwrap()
@@ -2404,10 +2420,7 @@ fn a_held_deletion_does_not_stop_the_file_thread() {
     let directories = logger.directories().to_vec();
     let mut writer = logger.take_writer("control").unwrap();
     shared.deletion.hold.store(true, Ordering::Release);
-    log_frames(&logger, &mut writer, |n| {
-        assert!(n < 40, "the ring never deleted a file");
-        shared.deletion.held.load(Ordering::Acquire)
-    });
+    log_until_a_deletion_is_held(&logger, &mut writer);
     // Three more segments, so further files are deleted meanwhile.
     log_frames(&logger, &mut writer, |n| n == 24);
     drop(writer);
@@ -2434,10 +2447,7 @@ fn a_held_deletion_delays_closed_but_not_the_file_verdict() {
     let shared = std::sync::Arc::clone(&logger.shared);
     let mut writer = logger.take_writer("control").unwrap();
     shared.deletion.hold.store(true, Ordering::Release);
-    log_frames(&logger, &mut writer, |n| {
-        assert!(n < 40, "the ring never deleted a file");
-        shared.deletion.held.load(Ordering::Acquire)
-    });
+    log_until_a_deletion_is_held(&logger, &mut writer);
     drop(writer);
     let expirer = expire_when(&shared, |s| bits(&s.io_published, 1));
     let first = logger.shutdown(LONG);
@@ -2495,6 +2505,14 @@ fn a_failed_io_start_returns_its_error_and_leaves_no_files() {
 #[cfg_attr(miri, ignore)]
 fn a_process_killed_during_a_deletion_leaves_nothing_open() {
     const CHILD: &str = "DOT_LOGGER_KILLED_DELETION_DIR";
+    /// Ends the child whichever way the parent leaves.
+    struct Kill(std::process::Child);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
     let name = "logger::tests::a_process_killed_during_a_deletion_leaves_nothing_open";
     if let Some(directory) = std::env::var_os(CHILD) {
         // The parent owns and removes the directory.
@@ -2503,34 +2521,34 @@ fn a_process_killed_during_a_deletion_leaves_nothing_open() {
         let shared = std::sync::Arc::clone(&logger.shared);
         let mut writer = logger.take_writer("control").unwrap();
         shared.deletion.hold.store(true, Ordering::Release);
-        log_frames(&logger, &mut writer, |n| {
-            assert!(n < 40, "the ring never deleted a file");
-            shared.deletion.held.load(Ordering::Acquire)
-        });
+        log_until_a_deletion_is_held(&logger, &mut writer);
         std::fs::write(temp.0.join("held"), []).unwrap();
         // Killed here; the bound only ends an orphan.
         std::thread::sleep(BOUND);
         std::process::exit(1);
     }
     let temp = Temp::new();
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture"])
-        .env(CHILD, &temp.0)
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let starting = STARTING_A_PROCESS.lock();
+    let mut child = Kill(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"])
+            .env(CHILD, &temp.0)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    drop(starting);
     let begun = Instant::now();
     let held = loop {
         if temp.0.join("held").exists() {
             break true;
         }
-        if child.try_wait().unwrap().is_some() || begun.elapsed() > BOUND {
+        if child.0.try_wait().unwrap().is_some() || begun.elapsed() > BOUND {
             break false;
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    let _ = child.kill();
-    child.wait().unwrap();
+    drop(child);
     assert!(held, "the child never reached a deletion");
     let session = std::fs::read_dir(&temp.0)
         .unwrap()

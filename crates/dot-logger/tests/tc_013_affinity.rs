@@ -50,6 +50,29 @@ fn worker_cpu_lists() -> Vec<(String, String)> {
     lists
 }
 
+/// Wait until the worker threads are exactly `names` (sorted). Until a thread
+/// has named itself it carries its parent's name, so an unexpected one shows
+/// as a second host thread and never matches.
+fn workers_named(names: &[&str]) -> Vec<(String, String)> {
+    let begun = std::time::Instant::now();
+    loop {
+        let mut workers = worker_cpu_lists();
+        workers.sort();
+        if workers
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .eq(names.iter().copied())
+        {
+            return workers;
+        }
+        assert!(
+            begun.elapsed() < Duration::from_secs(10),
+            "{names:?} expected, found {workers:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn f11_required_worker_cpus_pin_every_worker_thread() {
     use dot_logger::platform::Requirement;
@@ -73,20 +96,8 @@ fn f11_required_worker_cpus_pin_every_worker_thread() {
         .start()
         .unwrap();
     assert_eq!(logger.health().affinity, Some(true));
-    // A ring deletes files, so it has the deletion thread as well. A thread
-    // names itself, possibly after `start()` returned.
-    let begun = std::time::Instant::now();
-    let workers = loop {
-        let workers = worker_cpu_lists();
-        if ["dot-logger-host", "dot-logger-io", "dot-logger-del"]
-            .iter()
-            .all(|name| workers.iter().any(|(n, _)| n == name))
-        {
-            break workers;
-        }
-        assert!(begun.elapsed() < Duration::from_secs(10), "{workers:?}");
-        std::thread::sleep(Duration::from_millis(1));
-    };
+    // A ring deletes files, so it has the deletion thread as well.
+    let workers = workers_named(&["dot-logger-del", "dot-logger-host", "dot-logger-io"]);
     for (name, cpus) in &workers {
         assert_eq!(cpus, &cpu.to_string(), "{name} is not pinned");
     }
@@ -95,7 +106,8 @@ fn f11_required_worker_cpus_pin_every_worker_thread() {
     };
     assert!(report.is_success(), "{report:?}");
     // Same test, because the thread list is that of the whole process.
-    // A continuous output deletes nothing and has no such thread.
+    // Without a ring there is no such thread: a continuous output deletes
+    // nothing, and a network-only logger has no file at all.
     let logger = Logger::builder()
         .budget(budget())
         .file_output(&temp, Retention::continuous(256 * MIB as u64))
@@ -103,16 +115,30 @@ fn f11_required_worker_cpus_pin_every_worker_thread() {
         .writer("control")
         .start()
         .unwrap();
-    std::thread::sleep(Duration::from_millis(50));
-    let workers = worker_cpu_lists();
-    assert!(
-        workers.iter().any(|(n, _)| n == "dot-logger-io")
-            && workers.iter().all(|(n, _)| n != "dot-logger-del"),
-        "{workers:?}"
-    );
+    workers_named(&["dot-logger-host", "dot-logger-io"]);
     let Shutdown::Closed(_) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
         panic!("shutdown did not close");
     };
+    #[cfg(feature = "remote")]
+    {
+        use dot_logger::adapters::remote::ServerConfig;
+        let server = ServerConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let logger = Logger::builder()
+            .budget(budget())
+            .network_output("n", dot_logger::logger::NetworkOutput::new(server))
+            .channel::<Pose>("robot/pose")
+            .writer("control")
+            .start()
+            .unwrap();
+        // The kernel keeps 15 bytes of a thread's name.
+        workers_named(&["dot-logger-host", "dot-logger-netw", "dot-logger-remo"]);
+        let Shutdown::Closed(_) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+            panic!("shutdown did not close");
+        };
+    }
     std::fs::remove_dir_all(&temp).unwrap();
 }
 

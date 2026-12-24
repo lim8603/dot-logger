@@ -314,7 +314,8 @@ default limits (receive window 128 records, subscription up to 8 MiB, copy
 ring following it). Lossless means no real-time refusal, no Gap, nothing
 missing or duplicated, and a queue that does not grow over the 60 s window
 (slope within 3σ of 0). Every rate in the table, except 64 KiB with a file
-output, held for one 60 s run started on an idle CPU, and is rounded down.
+output (note 3), held for one 60 s run started on an idle CPU, and is
+rounded down.
 The step next to the limit is noise: one pause can turn it.
 
 | Record | Network only | File and network |
@@ -331,11 +332,11 @@ The step next to the limit is noise: one pause can turn it.
    of 2.5 million at 41,497.
 2. The first loss is 10 real-time refusals (`CaptureError::Capacity`) at
    15,250 rec/s.
-3. Measured 2026-12-24, after deleting old files stopped holding the file
-   thread: lossless in two runs of 38 s, each deleting 7 files of 256 MiB at
-   the retention limit (2 GiB). Higher rates were not tried. The files were
-   synchronized every 100 ms; a longer `sync_every` needs more than the 64 raw
-   slots used here.
+3. Measured 2026-12-24 on ext4, after deleting old files stopped holding the
+   file thread: lossless in two runs of 38 s, each deleting 7 files of 256 MiB
+   at the retention limit (2 GiB), started while the PC was still busy. Higher
+   rates were not tried. The files were synchronized every 100 ms; a longer
+   `sync_every` needs more than the 64 raw slots used here.
 4. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
 5. k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second.
 

@@ -329,8 +329,9 @@ design review.
   45 ms (256 MiB, ext4), and 64 KiB records at 100 MB/s with 64 raw slots were
   refused at each change to a new file. The file thread now only removes the
   name; another thread closes the file, which is what takes the time. In the
-  same two runs of 38 s nothing was refused, and the change took 3 to 10 ms
-  instead of 47 to 49. Measured on Linux only. When several files are deleted
+  same two runs of 38 s (files synchronized every 100 ms) nothing was refused,
+  and the change took 3.0 to 10.1 ms instead of 46.6 to 48.7. Measured on
+  Linux (ext4) only. When several files are deleted
   together, the directory is synchronized once instead of once per file.
 - `Producer::try_record_raw` refused raw originals with `Capacity` although
   their loan already held a raw slot: they also counted against the
@@ -410,7 +411,8 @@ design review.
 - A long `Budget::sync_every` refuses large records in real time: each
   synchronization then has more data to write out and holds the file thread
   longer than the slots last. With 64 raw slots, 64 KiB records at 100 MB/s
-  were refused at 1 s (2 %) and not at 100 ms or 20 ms. Shorten the period or
+  were refused at 1 s (2 %) and not at 100 ms or 20 ms (9 s runs on Linux,
+  no file deleted). Shorten the period or
   add raw slots.
 - Database outputs cannot be combined with the default `Logger`'s file and
   network outputs; use the advanced path for InfluxDB.

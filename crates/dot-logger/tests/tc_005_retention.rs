@@ -83,7 +83,7 @@ impl SegmentStore for Store {
     fn sync_directory(&mut self) -> io::Result<()> {
         let mut s = self.0.borrow_mut();
         s.ops.push("dir".into());
-        if s.fail == Some("dir") {
+        if matches!(s.fail, Some("dir" | "delete:1, dir")) {
             return Err(io::Error::other("dir"));
         }
         s.free = s.free.saturating_add(std::mem::take(&mut s.owed));
@@ -92,7 +92,7 @@ impl SegmentStore for Store {
     fn remove(&mut self, sequence: u64) -> io::Result<()> {
         let mut s = self.0.borrow_mut();
         s.ops.push(format!("delete:{sequence}"));
-        if s.fail == Some("delete") {
+        if s.fail == Some("delete") || (s.fail == Some("delete:1, dir") && sequence == 1) {
             return Err(io::Error::other("delete"));
         }
         s.files.remove(&sequence);
@@ -365,6 +365,29 @@ fn a_failed_sync_after_several_deletions_poisons_and_forgets_the_files() {
             Err(RetentionError::Io(_))
         ));
         assert!(log.segments().is_empty());
+        assert!(matches!(
+            log.append(record(12, 12), &[1], 5_001),
+            Err(RetentionError::Poisoned)
+        ));
+    });
+}
+/// A deletion that fails after another one keeps its own error, although the
+/// directory sync for the first one fails as well.
+#[test]
+fn a_failed_deletion_keeps_its_error_over_the_failed_sync() {
+    let mut cfg = retention(RetentionMode::Circular);
+    cfg.max_segment_ns = 1_000_000;
+    with_log(cfg, writer(), |mut log, state| {
+        five_closed_files(&mut log, 11);
+        let start = state.borrow().ops.len();
+        state.borrow_mut().fail = Some("delete:1, dir");
+        let error = log.append(record(12, 12), &[1], 5_000).unwrap_err();
+        assert!(
+            matches!(&error, RetentionError::Io(e) if e.to_string() == "delete"),
+            "{error:?}"
+        );
+        assert_eq!(ops_after(&state, start), ["delete:0", "delete:1", "dir"]);
+        assert_eq!(log.segments()[0].sequence, 1, "only file 0 is gone");
         assert!(matches!(
             log.append(record(12, 12), &[1], 5_001),
             Err(RetentionError::Poisoned)

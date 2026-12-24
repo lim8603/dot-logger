@@ -187,7 +187,8 @@ pub(crate) struct Shared {
     network_last: Mutex<crate::routing::ObserverCounts>,
     /// File outputs' sync interval.
     sync_every: Duration,
-    /// Test-only fault injection: 1 panics the host, 2 panics an IO thread.
+    /// Test-only fault injection: 1 panics the host, 2 panics an IO thread,
+    /// 3 panics its cleanup, 4 fails its start.
     #[cfg(test)]
     pub(crate) inject: AtomicU8,
     /// Test-only holds (MS-013 §5.9 deterministic hooks): an IO thread
@@ -209,6 +210,9 @@ pub(crate) struct Shared {
     pub(crate) hold_io_exit: AtomicBool,
     #[cfg(test)]
     pub(crate) hold_host: AtomicBool,
+    /// Test-only hold where a deleted file's contents are released.
+    #[cfg(test)]
+    pub(crate) deletion: std::sync::Arc<super::deleter::TestHooks>,
     /// Test-only: the network thread does not end after its work.
     #[cfg(all(test, feature = "remote"))]
     pub(crate) hold_network_exit: std::sync::Arc<AtomicBool>,
@@ -315,6 +319,8 @@ impl Shared {
             hold_io_exit: AtomicBool::new(false),
             #[cfg(test)]
             hold_host: AtomicBool::new(false),
+            #[cfg(test)]
+            deletion: std::sync::Arc::default(),
             #[cfg(all(test, feature = "remote"))]
             hold_network_exit: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(all(test, feature = "remote"))]

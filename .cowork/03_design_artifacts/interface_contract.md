@@ -434,7 +434,7 @@ RV-005 수정 — 2026-10-29: 일반 `request_sync`의 진입부터 슬롯 게�
 
 `SegmentLog<SegmentStore>`는 일반 경로의 단일 소유자다. 같은 대상의 delivery를 producer FIFO로 전달하며, 단일 writer와 공유하는 target lease를 회전 사이에도 유지한다. `RetentionConfig`는 세 보존 모드·disk/reserve·file bytes/age·index bytes·event/pre/post/quota·pin count/bytes/deadline을 명시한다. 파일 bytes와 index bytes는 pinned MCAP의 보수적 수량 상한으로 판정해 실제보다 일찍 회전할 수 있다. 설정이 최대 단일 record와 최소 인덱스를 수용하지 못하면 IO 전에 거절한다.
 
-`append(record,payload,now_ns)`는 session/revision/schema/producer sequence·길이/시각을 사전 검증하고 bytes/time/records/index 한도 전에 회전한다. `rotate`는 chunk/footer 마감→실제 file sync→시스템 생성 이름 확정→directory sync→closed catalog 공개→다음 active 파일 순서다. 연속 모드는 용량/기간 한계에서 멈추고, 순환/이벤트 모드는 오래된 비보호 closed 파일만 삭제한다. active/이벤트/실제 읽기 핀 때문에 확보가 불가능하면 Capacity다. 삭제 후 directory sync만 실패해도 unlink된 파일은 현재 catalog에서 제외하고 writer를 Poisoned로 멈춘다. 재기동의 durable namespace 판정은 TASK-009다.
+`append(record,payload,now_ns)`는 session/revision/schema/producer sequence·길이/시각을 사전 검증하고 bytes/time/records/index 한도 전에 회전한다. `rotate`는 chunk/footer 마감→실제 file sync→시스템 생성 이름 확정→directory sync→closed catalog 공개→다음 active 파일 순서다. 연속 모드는 용량/기간 한계에서 멈추고, 순환/이벤트 모드는 오래된 비보호 closed 파일만 삭제한다. 한 번에 여러 파일을 지우면 directory sync는 마지막에 한 번 하되, 여유 공간이 모자라면 공간을 다시 읽기 전에 먼저 한다. active/이벤트/실제 읽기 핀 때문에 확보가 불가능하면 Capacity다. 삭제 후 directory sync만 실패해도 unlink된 파일은 현재 catalog에서 제외하고 writer를 Poisoned로 멈춘다. 재기동의 durable namespace 판정은 TASK-009다.
 
 `protect_event(at,expires,now)`는 active chunk를 flush하고 retained 파일의 session mono min/max와 요청 pre/post 창을 대조한다. `EventReport.actual`은 파일별 레코드 min/max 범위와 요청 창의 교집합이며 개별 레코드의 연속 존재나 gap-free coverage를 뜻하지 않는다. 부족한 과거 창과 post 대기 상태를 별도 표시한다. 겹친 창은 unique segment bytes로 한 번만 차감하며, 겹친 active는 파일 상한 전량을 예약한다. 향후 post 범위의 append도 quota를 먼저 검사한다. `release_event`/`expire_events`만 보호를 해제하고 자동 만료로 삭제하지 않는다.
 
@@ -843,6 +843,7 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 
 - host thread(이름 `dot-logger-host`, management): dispatcher turn, raw reclaim, `Budget.sync_every` 주기의 `request_sync`/`next_sync`, completion feedback 적용, telemetry 표본(S3).
 - IO thread `Budget.io_threads`개(기본 1): file target을 round-robin으로 배정한다. `write_batch` 크기와 최대 보유 지연은 `Budget`에서 온다. 회전·보존·`SyncWork`는 기존 `SegmentLog` 계약을 따른다.
+- 삭제 스레드(이름 `dot-logger-del`, 스택 256 KiB): `ring` 출력이 있을 때만 로거마다 하나. 지운 파일의 이름은 IO thread가 지우고 결과를 바로 받으며, 이 스레드는 **마지막 핸들을 닫는 일만** 한다(256 MiB 파일에 약 40 ms). 출력마다 닫기를 기다리는 파일은 최대 1개이고, 앞의 것이 안 끝났으면 IO thread가 그 자리에서 끝까지 지운다. 그동안 실제 디스크 사용량은 보관 한도를 넘을 수 있다(상한은 출력마다 파일 하나). 여유 공간이 `reserve` + 파일 상한보다 적으면 지울 파일을 고르기 전에 로거의 밀린 닫기를 모두 기다린다(`continuous` 출력도 같다. 어느 출력이 같은 디스크인지는 가리지 않으며, 이 기다림에는 기한이 없다). 만들지 못하면 `start()` 오류다(TASK-060 S4).
 - CPU affinity는 `Budget.cpu_ids`에 지정한 경우에만 적용한다. 적용 실패는 기존 `Requirement` 규칙(Optional은 결과에 보존, Required는 `start()` 거절)을 따른다.
 - 대기: idle backoff로 재운다(상한 `Budget.idle_wait`, 기본 500 µs — 2026-12-22 Human, TASK-060 원인 2). RT writer는 worker를 깨우지 않는다(무대기).
 
@@ -850,7 +851,7 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 
 | API | 계약 |
 |---|---|
-| `Logger::shutdown(self, deadline) -> Result<Shutdown, ShutdownError>` | close → drain → (Synced 계약이면) 최종 file·directory sync → worker join. `Shutdown::Closed(FacadeReport)` 또는 `Incomplete { report, pending }`. |
+| `Logger::shutdown(self, deadline) -> Result<Shutdown, ShutdownError>` | close → drain → (Synced 계약이면) 최종 file·directory sync → worker join(삭제 스레드 포함 — 지운 파일이 모두 닫혀야 `Closed`). `Shutdown::Closed(FacadeReport)` 또는 `Incomplete { report, pending }`. |
 | `PendingShutdown::wait(self, deadline)` / Drop | 같은 정리를 계속 기다린다. Drop하면 detach한다. host가 정리를 끝낸 뒤 management thread에서 해제한다. IO·guard를 강제 해제하지 않는다. |
 | `FacadeReport` | core `ShutdownReport` + 미확인 producer 범위(유한 배열, 상한 = writer 수) + `writers_outstanding` + `worker_failed` + 파일 목록 요약(유한). `is_success()`는 core 판정에 `!worker_failed`를 더한다. `writers_outstanding`은 성공 판정을 바꾸지 않고 자원 잔여로만 보고한다. |
 | `Logger::drop` | `Budget.drop_deadline` 동안 `shutdown`과 같은 기한 있는 종료를 수행하고 보고서는 버린다. 기한을 넘기면 detach한다(ADR-012 §5). |

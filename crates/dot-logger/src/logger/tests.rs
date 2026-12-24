@@ -2334,3 +2334,212 @@ fn default_limits_admit_128_records_up_to_8_mib() {
     let huge = WriterQuota::small(usize::MAX, usize::MAX).with_raw(usize::MAX, usize::MAX);
     assert_eq!(window(&[huge, huge]), (usize::MAX, usize::MAX, usize::MAX));
 }
+
+/// `outputs` rings of two 8 MiB segments with one 1 MiB raw stream: the third
+/// segment deletes the first.
+fn ring(temp: &Temp, outputs: usize) -> Logger {
+    let mut builder = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_millis(20))
+                .drop_deadline(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(8, 64).with_raw(4, MIB)),
+        )
+        .channel::<[u8]>("blob")
+        .writer("control");
+    for _ in 0..outputs {
+        builder = builder.file_output(&temp.0, Retention::ring(16 * MIB as u64));
+    }
+    builder.start().unwrap()
+}
+
+/// Log 1 MiB raw records until `enough`; every record must get a slot within
+/// `BOUND`.
+fn log_frames(logger: &Logger, writer: &mut super::Writer, mut enough: impl FnMut(u64) -> bool) {
+    use crate::capture::{CaptureError, Importance};
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut logged = 0;
+    while !enough(logged) {
+        let metadata = blob.metadata(writer.now_ns(), 0);
+        let begun = Instant::now();
+        let mut producer = writer.producer();
+        let mut loan = loop {
+            match producer.try_acquire(MIB, Importance::Normal) {
+                Ok(loan) => break loan,
+                Err(CaptureError::Capacity) => assert!(
+                    begun.elapsed() < BOUND,
+                    "no raw slot came back for record {logged}"
+                ),
+                Err(e) => panic!("{e:?}"),
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        loan.payload_mut().fill(logged as u8);
+        producer.try_record_raw(metadata, loan).unwrap();
+        logged += 1;
+    }
+}
+
+fn segments(directory: &std::path::Path) -> Vec<u64> {
+    let mut found: Vec<u64> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "mcap"))
+        .map(|p| p.file_stem().unwrap().to_str().unwrap().parse().unwrap())
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// Releasing a deleted file's contents takes tens of milliseconds for a full
+/// segment. While that is held, the file thread goes on writing and returns
+/// raw slots, across further rotations and deletions of both outputs.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_held_deletion_does_not_stop_the_file_thread() {
+    let temp = Temp::new();
+    let logger = ring(&temp, 2);
+    let shared = std::sync::Arc::clone(&logger.shared);
+    let directories = logger.directories().to_vec();
+    let mut writer = logger.take_writer("control").unwrap();
+    shared.deletion.hold.store(true, Ordering::Release);
+    log_frames(&logger, &mut writer, |n| {
+        assert!(n < 40, "the ring never deleted a file");
+        shared.deletion.held.load(Ordering::Acquire)
+    });
+    // Three more segments, so further files are deleted meanwhile.
+    log_frames(&logger, &mut writer, |n| n == 24);
+    drop(writer);
+    shared.deletion.hold.store(false, Ordering::Release);
+    let Shutdown::Closed(report) = logger.shutdown(BOUND).unwrap() else {
+        panic!("closes");
+    };
+    assert!(report.is_success(), "{report:?}");
+    for directory in &directories {
+        let left = segments(directory);
+        assert!(left.len() <= 2, "the ring keeps two segments: {left:?}");
+        assert!(left[0] >= 3, "older files were deleted: {left:?}");
+    }
+}
+
+/// A deletion still running at the deadline keeps the shutdown `Incomplete`,
+/// with the files side already settled as a success; `Closed` comes once the
+/// deleted file is closed.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_held_deletion_delays_closed_but_not_the_file_verdict() {
+    let temp = Temp::new();
+    let logger = ring(&temp, 1);
+    let shared = std::sync::Arc::clone(&logger.shared);
+    let mut writer = logger.take_writer("control").unwrap();
+    shared.deletion.hold.store(true, Ordering::Release);
+    log_frames(&logger, &mut writer, |n| {
+        assert!(n < 40, "the ring never deleted a file");
+        shared.deletion.held.load(Ordering::Acquire)
+    });
+    drop(writer);
+    let expirer = expire_when(&shared, |s| bits(&s.io_published, 1));
+    let first = logger.shutdown(LONG);
+    let arrived = Instant::now();
+    let at = expirer.join().unwrap();
+    shared.deletion.hold.store(false, Ordering::Release);
+    let Ok(Shutdown::Incomplete { report, pending }) = first else {
+        panic!("an unfinished deletion is not Closed: {first:?}");
+    };
+    came_at_the_set_deadline(at, arrived);
+    assert!(report.files_complete(), "{report:?}");
+    assert_eq!(report.files_late, Some(false));
+    let Ok(Shutdown::Closed(last)) = pending.wait(BOUND) else {
+        panic!("released, the shutdown closes");
+    };
+    assert!(last.is_success(), "{last:?}");
+}
+
+/// A start that fails after the deletion thread was spawned returns its
+/// error: nothing else would end that thread, because the outputs keep their
+/// end of its queue.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_failed_io_start_returns_its_error_and_leaves_no_files() {
+    let temp = Temp::new();
+    let base = temp.0.clone();
+    let (done, started) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        super::host::FAIL_IO_START.set(true);
+        let result = Logger::builder()
+            .budget(
+                Budget::new()
+                    .memory_bytes(64 * MIB)
+                    .sync_every(Duration::from_millis(20))
+                    .drop_deadline(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(64, 64)),
+            )
+            .file_output(&base, Retention::ring(256 * MIB as u64))
+            .channel::<[u8]>("blob")
+            .writer("control")
+            .start();
+        done.send(result.map(|_| ())).unwrap();
+    });
+    let result = started.recv_timeout(BOUND).expect("start() never returned");
+    assert!(
+        matches!(result, Err(super::StartError::WorkerFailed)),
+        "{result:?}"
+    );
+    assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 0);
+}
+
+/// A process killed between the two parts of a deletion: the deleted name
+/// does not come back, and nothing keeps its directory from being removed.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_process_killed_during_a_deletion_leaves_nothing_open() {
+    const CHILD: &str = "DOT_LOGGER_KILLED_DELETION_DIR";
+    let name = "logger::tests::a_process_killed_during_a_deletion_leaves_nothing_open";
+    if let Some(directory) = std::env::var_os(CHILD) {
+        // The parent owns and removes the directory.
+        let temp = std::mem::ManuallyDrop::new(Temp(directory.into()));
+        let logger = ring(&temp, 1);
+        let shared = std::sync::Arc::clone(&logger.shared);
+        let mut writer = logger.take_writer("control").unwrap();
+        shared.deletion.hold.store(true, Ordering::Release);
+        log_frames(&logger, &mut writer, |n| {
+            assert!(n < 40, "the ring never deleted a file");
+            shared.deletion.held.load(Ordering::Acquire)
+        });
+        std::fs::write(temp.0.join("held"), []).unwrap();
+        // Killed here; the bound only ends an orphan.
+        std::thread::sleep(BOUND);
+        std::process::exit(1);
+    }
+    let temp = Temp::new();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--nocapture"])
+        .env(CHILD, &temp.0)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let begun = Instant::now();
+    let held = loop {
+        if temp.0.join("held").exists() {
+            break true;
+        }
+        if child.try_wait().unwrap().is_some() || begun.elapsed() > BOUND {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(held, "the child never reached a deletion");
+    let session = std::fs::read_dir(&temp.0)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    assert!(
+        !segments(&session.join("1")).contains(&0),
+        "the deleted name came back"
+    );
+    std::fs::remove_dir_all(&session).unwrap();
+}

@@ -322,7 +322,7 @@ The step next to the limit is noise: one pause can turn it.
 | 64 B | 100,000 rec/s (6.4 MB/s) | — |
 | 256 B | 48,437 rec/s (12.4 MB/s) | 47,500 rec/s (12.2 MB/s) |
 | 4 KiB | 39,056 rec/s (160 MB/s)¹ | 35,943 rec/s (147 MB/s) |
-| 64 KiB | 14,640 rec/s (959 MB/s)² | below 1,375 rec/s (90 MB/s)³ |
+| 64 KiB | 14,640 rec/s (959 MB/s)² | at least 1,525 rec/s (100 MB/s)³ |
 | 1 MiB | 750 rec/s (786 MB/s)⁴ | — |
 | mixed: 256 B + 64 KiB frames (h6) | 43,837 rec/s (16.9 MB/s)⁵ | — |
 
@@ -331,12 +331,11 @@ The step next to the limit is noise: one pause can turn it.
    of 2.5 million at 41,497.
 2. The first loss is 10 real-time refusals (`CaptureError::Capacity`) at
    15,250 rec/s.
-3. No rate passed the 60 s check: 1,375 rec/s had 0.4 % real-time refusals.
-   They start when the file output reaches its retention limit (2 GiB here)
-   and come back at every change to a new file (256 MiB each). The change
-   then takes 47 to 49 ms, 43 to 45 of them for deleting the oldest file
-   (ext4), longer than the 64 raw slots of the harness last. Up to 1,525 rec/s ran 20 s without loss, before the
-   limit was reached. 953 rec/s was lossless for 60 s on 2026-12-20.
+3. Measured 2026-12-24, after deleting old files stopped holding the file
+   thread: lossless in two runs of 38 s, each deleting 7 files of 256 MiB at
+   the retention limit (2 GiB). Higher rates were not tried. The files were
+   synchronized every 100 ms; a longer `sync_every` needs more than the 64 raw
+   slots used here.
 4. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
 5. k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second.
 

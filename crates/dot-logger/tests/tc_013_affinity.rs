@@ -73,12 +73,20 @@ fn f11_required_worker_cpus_pin_every_worker_thread() {
         .start()
         .unwrap();
     assert_eq!(logger.health().affinity, Some(true));
-    let workers = worker_cpu_lists();
-    assert!(
-        workers.iter().any(|(n, _)| n == "dot-logger-host")
-            && workers.iter().any(|(n, _)| n == "dot-logger-io"),
-        "{workers:?}"
-    );
+    // A ring deletes files, so it has the deletion thread as well. A thread
+    // names itself, possibly after `start()` returned.
+    let begun = std::time::Instant::now();
+    let workers = loop {
+        let workers = worker_cpu_lists();
+        if ["dot-logger-host", "dot-logger-io", "dot-logger-del"]
+            .iter()
+            .all(|name| workers.iter().any(|(n, _)| n == name))
+        {
+            break workers;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(10), "{workers:?}");
+        std::thread::sleep(Duration::from_millis(1));
+    };
     for (name, cpus) in &workers {
         assert_eq!(cpus, &cpu.to_string(), "{name} is not pinned");
     }
@@ -86,6 +94,25 @@ fn f11_required_worker_cpus_pin_every_worker_thread() {
         panic!("shutdown did not close");
     };
     assert!(report.is_success(), "{report:?}");
+    // Same test, because the thread list is that of the whole process.
+    // A continuous output deletes nothing and has no such thread.
+    let logger = Logger::builder()
+        .budget(budget())
+        .file_output(&temp, Retention::continuous(256 * MIB as u64))
+        .channel::<Pose>("robot/pose")
+        .writer("control")
+        .start()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let workers = worker_cpu_lists();
+    assert!(
+        workers.iter().any(|(n, _)| n == "dot-logger-io")
+            && workers.iter().all(|(n, _)| n != "dot-logger-del"),
+        "{workers:?}"
+    );
+    let Shutdown::Closed(_) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+        panic!("shutdown did not close");
+    };
     std::fs::remove_dir_all(&temp).unwrap();
 }
 

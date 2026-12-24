@@ -68,6 +68,16 @@ impl RetentionConfig {
         }
         Ok(())
     }
+    /// Whether this output ever deletes a file.
+    pub(crate) fn deletes(&self) -> bool {
+        self.mode != RetentionMode::Continuous
+    }
+    /// Free bytes the filesystem must have for a further segment. `validate`
+    /// checked the sum; saturating only keeps an unvalidated one large.
+    pub(crate) fn free_needed(&self) -> u64 {
+        self.disk_reserve_bytes
+            .saturating_add(self.max_segment_bytes)
+    }
 }
 /// A catalog entry published only after file and directory synchronization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

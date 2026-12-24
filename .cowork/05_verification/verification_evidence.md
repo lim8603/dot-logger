@@ -3096,4 +3096,21 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **원인:** 기록마다 여유 공간 조회(IO 스레드의 59%), 기록마다 소켓 쓰기(서버 스레드의 57%), 창 전체 훑기(네트워크 스레드의 44%), host와 IO 스레드의 할당기 잠금 경합.
 - **검사:** 로컬 시험 dot-logger 763개, clippy, Miri(routing) 통과. 새 시험은 코드를 망가뜨려 잡는지 확인했다. 나머지 크레이트 241개, rustdoc, Rust 1.85(라이브러리·보관 시험)도 통과했다.
 - **독립 리뷰:** [REV-120](reviews/REV-120_RECORD_COST_REVIEW.md).
-- **미확인:** SSD에서의 효과, macOS·Windows(필요 메모리 골든의 Apple 값은 계산값), 긴 실행.
+- **미확인:** macOS·Windows(필요 메모리 골든의 Apple 값은 계산값). SSD와 5분 실행은 EV-191.
+
+### EV-190 — 자리가 있는데 거절되던 기록
+
+- **대상:** 브랜치 `feature/sync-mark-collision`. 약 33만 건/s 위에서 가끔 1건씩 `Capacity`로 거절됐다(tmpfs 100만 건/s 300 s에서 3억 건 중 152건, 이전 코드에도 있음).
+- **원인:** 동기화 뒤 기록마다 `Synced`를 적는 훑기가 생산자가 다음에 쓸 칸을 잡고 있었다. 자리별 계수를 넣은 임시 빌드에서 거절은 모두 이 자리였고, 동기화 주기 1 s · 100 ms · 20 ms에서 1 · 16, 34 · 64건으로 주기를 따라간다. [보고서](perf_runs/record-cost-ssd-2026-12-25/report.md).
+- **고침:** 훑는 시작점을 생산자 바로 앞으로 옮겼다(`Completion::sweep_start`). 실시간 경로와 메모리 순서는 그대로다. 같은 조건에서 100 ms 0, 0 · 20 ms 0건, 최종 코드로 다시 세어도 180만·100만 건/s 모두 0건.
+- **시험:** `marking_synced_records_stays_clear_of_the_slot_the_producer_needs_next` — 고치기 전 `mark 342 holds the slot of record 854`(창 512칸일 때)로 실패, 고친 뒤 통과.
+- **검사:** CI contracts 단계를 로컬에서 1.96·1.85로 모두 통과(기능 조합 시험, 클라이언트·CLI·뷰어, 힙, clippy, rustdoc, 외부 소비자), Miri(seed 8개) 통과. 필요 메모리는 그대로다(골든 시험).
+- **남는 것:** host가 훑는 중에 생산자가 따라잡을 만큼 멈추면 다시 부딪칠 수 있다. 그때도 1건을 거절하고 센다.
+
+### EV-191 — 기록 비용 줄이기의 SSD·5분·README 확인
+
+- **대상:** `96668455`(EV-189와 같은 코드). [SSD와 5분](perf_runs/record-cost-ssd-2026-12-25/report.md), [README 표](perf_runs/record-cost-readme-2026-12-25/report.md).
+- **SSD(각 3회 평균):** 256 B 포화 38.5만 → 111.4만 건/s, h6 포화 34.9만 → 87.2만 건/s.
+- **5분:** 파일 + 네트워크 10만 건/s에서 거절·유실 0. 파일 100만 건/s에서 메모리가 늘지 않음, 거절 152건(EV-190).
+- **README:** 기본 창의 무손실 최고 속도는 대체로 그대로(4 KiB 147 MB/s). 창 512칸이면 4 KiB 332 MB/s, 256 B 168,750건/s. NFR-009는 기본 창에서 미달, 512칸에서 충족.
+- **미확인:** 파일과 함께 쓸 때의 4 KiB·64 KiB는 이전 값이다. SSD에서 5분 이상은 재지 않았다.

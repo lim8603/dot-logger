@@ -1,0 +1,19 @@
+plan: 1 cells x up to 14 runs x (20 s + 10 s)
+estimated total time (worst case): 7 min  (420 s)
+estimated bytes written to - (worst case, file modes, 300 MB/s cap): 0 GB
+  net            h6 rate 1            lossless
+  net            h6 rate 2            lossless
+  net            h6 rate 4            lossless
+  net            h6 rate 8            lossless
+  net            h6 rate 16           lossless
+  net            h6 rate 32           LOSSY: missing: subscriber 0 got 2764616 unique of 3206400 accepted; gap: subscriber 0 41637 Gap events
+  net            h6 rate 24           LOSSY: missing: subscriber 0 got 2397726 unique of 2404800 accepted; gap: subscriber 0 1696 Gap events
+  net            h6 rate 20           LOSSY: missing: subscriber 0 got 2003799 unique of 2004000 accepted; gap: subscriber 0 11 Gap events
+  net            h6 rate 18           LOSSY: missing: subscriber 0 got 1803526 unique of 1803600 accepted; gap: subscriber 0 2 Gap events
+  net            h6 rate 17           lossless
+  net            h6 rate 17.5         LOSSY: missing: subscriber 0 got 1753423 unique of 1753500 accepted; gap: subscriber 0 15 Gap events
+
+mode       profile  highest lossless                             first lossy / why
+net             h6  k=17 (85170 rec/s, 32.9 MB/s)                17.5  missing: subscriber 0 got 1753423 unique of 1753500 accepted
+
+log: .cowork/05_verification/perf_runs/record-cost-readme-2026-12-25/throughput-sweep-20261224T163821Z.jsonl

@@ -1,0 +1,14 @@
+# first set: sync period and fix
+diag rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 11, 5]
+diag-fix rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
+diag rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 26, 8]
+diag-fix rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
+diag rate=1800000 sync=1000ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 1, 0]
+diag rate=1800000 sync=20ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 32, 32]
+diag-fix rate=1800000 sync=20ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
+# second set: final code
+diag rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 12, 7]
+diag-fix  rate=1800000 sync=100ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
+diag-fix  rate=1800000 sync=20ms 10s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]
+diag rate=1000000 sync=100ms 20s: quota,records,bytes,phase,cas = [0, 0, 0, 3, 1]
+diag-fix  rate=1000000 sync=100ms 20s: quota,records,bytes,phase,cas = [0, 0, 0, 0, 0]

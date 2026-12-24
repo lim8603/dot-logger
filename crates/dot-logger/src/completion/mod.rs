@@ -771,19 +771,31 @@ impl<'owner> Completion<'owner> {
             && !confirmed.contains(Boundary::Synced)
     }
     /// Physical slot at which a sweep over `producer`'s window starts: the oldest
-    /// record, less a few the producer may reuse meanwhile.
+    /// record, less the few the producer needs next.
     ///
     /// Marking a record holds its slot for a moment, and a producer that needs
     /// the slot then is refused. A sweep in slot order overtook a busy producer
-    /// and met it there. From here the sweep runs ahead of the producer, which
-    /// is slower, and reaches the skipped records last, once they are reused.
+    /// and met it there. From here the sweep moves away from the producer and
+    /// normally ends before the producer comes around; it reaches the skipped
+    /// slots last. A Normal record also needs the slots of the Important
+    /// reserve behind its own (see `reserve`), so those are skipped as well.
     pub(crate) fn sweep_start(self, producer: usize) -> u32 {
         let window = self.registry.limits.window as u64;
-        let accepted = self.registry.producers[producer]
-            .accepted
-            .load(Ordering::Acquire);
+        let state = &self.registry.producers[producer];
+        let reserve = (state.important_reserve as u64).min(window - 1);
+        let lead = (window / 256).max(1).min(window - 1 - reserve);
+        let next = state.accepted.load(Ordering::Acquire) % window + 1;
         // Any start is correct; a window too large for it would start at slot 0.
-        u32::try_from((accepted % window + 1 + window / 256) % window).unwrap_or(0)
+        u32::try_from((next + reserve + lead) % window).unwrap_or(0)
+    }
+    /// Swap a record's phase, as an update that was preempted would leave it.
+    #[cfg(test)]
+    pub(crate) fn swap_phase(self, receipt: CaptureReceipt, phase: Option<u8>) -> u8 {
+        self.registry
+            .locate(receipt)
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .phase
+            .swap(phase.unwrap_or(UPDATING), Ordering::AcqRel)
     }
     pub(crate) fn receipt_at(self, index: usize) -> Option<CaptureReceipt> {
         let producer = self

@@ -125,10 +125,15 @@ pub(super) fn pause_sync_submission() {
 }
 
 fn setup() -> (CaptureOwner, ValidatedConfig, RoutingConfig) {
-    setup_window(2)
+    setup_with(2, 1, 8, 0)
 }
 
-fn setup_window(window_records: usize) -> (CaptureOwner, ValidatedConfig, RoutingConfig) {
+fn setup_with(
+    window_records: usize,
+    producers: usize,
+    slots: usize,
+    important_slots: usize,
+) -> (CaptureOwner, ValidatedConfig, RoutingConfig) {
     let plan = SessionBuilder::new(SessionConfig {
         memory: MemoryBudget {
             total_bytes: 1024 * 1024,
@@ -139,15 +144,21 @@ fn setup_window(window_records: usize) -> (CaptureOwner, ValidatedConfig, Routin
             control_bytes: 256 * 1024,
             worker_bytes: 256 * 1024,
         },
-        producers: vec![ProducerQuota {
-            small: PoolQuota {
-                slots: 8,
-                slot_bytes: 16,
-                important_slots: 0,
-            },
-            raw: None,
-        }],
-        importance: ImportancePolicy::TreatEqually,
+        producers: (0..producers)
+            .map(|_| ProducerQuota {
+                small: PoolQuota {
+                    slots,
+                    slot_bytes: 16,
+                    important_slots,
+                },
+                raw: None,
+            })
+            .collect(),
+        importance: if important_slots > 0 {
+            ImportancePolicy::PrioritizeImportant
+        } else {
+            ImportancePolicy::TreatEqually
+        },
         workers: WorkerThreadingConfig {
             count: 1,
             stack_bytes: 4096,
@@ -429,13 +440,28 @@ fn host_shutdown_poll_still_closes_with_counted_totals() {
     });
 }
 
+/// Removes the hook also when an assertion fails.
+struct ReportHook;
+impl ReportHook {
+    fn set(hook: impl FnMut(crate::capture::CaptureReceipt) + 'static) -> Self {
+        crate::completion::WHILE_REPORTING.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+        Self
+    }
+}
+impl Drop for ReportHook {
+    fn drop(&mut self) {
+        crate::completion::WHILE_REPORTING.with(|h| *h.borrow_mut() = None);
+    }
+}
+
 // EV-190: a producer is refused when it needs a slot whose old record is being
-// marked Synced. The sweep must not cross a producer that keeps writing.
-#[test]
-fn marking_synced_records_stays_clear_of_the_slot_the_producer_needs_next() {
-    const WINDOW: u64 = 256;
-    let (mut owner, plan, route) = setup_window(WINDOW as usize);
-    owner.scope(|mut scope| {
+// marked Synced. Here every producer writes one record at every fourth mark,
+// while the slot is held, and none may be refused. `busy` leaves one record
+// under another update for a while, so the sweep stops there and resumes.
+fn mark_while_writing(window: u64, producers: usize, important_slots: usize, busy: bool) {
+    let case = format!("window {window}, producers {producers}, important {important_slots}");
+    let (mut owner, plan, route) = setup_with(window as usize, producers, 256, important_slots);
+    owner.scope(|scope| {
         let completion = scope.completion().unwrap();
         let now = Instant::now();
         let control = ControlOwner::new(
@@ -443,31 +469,33 @@ fn marking_synced_records_stays_clear_of_the_slot_the_producer_needs_next() {
             scope.control(),
             ControlConfig {
                 sync_slots: 1,
-                work_per_poll: 64,
+                work_per_poll: 7,
             },
             now,
         )
         .unwrap();
-        let (mut producer, reader) = scope.next().unwrap();
-        let mut router = Router::new(&plan, vec![reader], route).unwrap();
-        // The window is full of written records and wraps in its middle.
-        let accepted = WINDOW + WINDOW / 2;
+        let (mut writers, readers): (Vec<_>, Vec<_>) = scope.unzip();
+        let mut router = Router::new(&plan, readers, route).unwrap();
+        // Every window is full of written records and wraps in its middle.
+        let accepted = window + window / 2;
         let token = router.scope(|mut d, mut outputs| {
             for _ in 0..accepted {
-                producer.try_record_small(small_metadata(), &[1]).unwrap();
-                d.turn(now, &mut [None; 4]).unwrap();
-                let delivery = outputs[0].try_next(now).unwrap().unwrap();
-                delivery
-                    .report(Update::Confirmed(Boundary::Written))
-                    .unwrap();
+                for writer in &mut writers {
+                    writer.try_record_small(small_metadata(), &[1]).unwrap();
+                    d.turn(now, &mut [None; 4]).unwrap();
+                    let delivery = outputs[0].try_next(now).unwrap().unwrap();
+                    delivery
+                        .report(Update::Confirmed(Boundary::Written))
+                        .unwrap();
+                }
             }
             d.turn(now, &mut [None; 4]).unwrap();
-            let mut ranges = [ProducerRange::default(); 1];
+            let mut ranges = vec![ProducerRange::default(); producers];
             let frozen = completion.capture_scope(&mut ranges).unwrap();
             let token = control
                 .request_sync(frozen, &[10], now, now + Duration::from_secs(1))
                 .unwrap();
-            let mut cutoffs = [ProducerRange::default(); 1];
+            let mut cutoffs = vec![ProducerRange::default(); producers];
             control
                 .next_sync(token, 10, now, &mut d, &mut cutoffs)
                 .unwrap()
@@ -475,31 +503,90 @@ fn marking_synced_records_stays_clear_of_the_slot_the_producer_needs_next() {
                 .complete(SyncResult::Synced);
             token
         });
+        let finished = || control.sync_snapshot(token, now).unwrap().finished;
         let marked = std::rc::Rc::new(RefCell::new(Vec::new()));
-        let seen = std::rc::Rc::clone(&marked);
-        crate::completion::WHILE_REPORTING.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move |receipt| {
-                seen.borrow_mut().push(receipt.accepted_seq);
-            }));
+        let mut written = 0;
+        std::thread::scope(|threads| {
+            let (ask, asked) = std::sync::mpsc::channel::<()>();
+            let (tell, told) = std::sync::mpsc::channel();
+            threads.spawn(move || {
+                while asked.recv().is_ok() {
+                    let results: Vec<_> = writers
+                        .iter_mut()
+                        .map(|w| w.try_record_small(small_metadata(), &[1]).map(|_| ()))
+                        .collect();
+                    tell.send(results).unwrap();
+                }
+            });
+            let seen = std::rc::Rc::clone(&marked);
+            let writes = std::rc::Rc::new(std::cell::Cell::new(0));
+            let counted = std::rc::Rc::clone(&writes);
+            let name = case.clone();
+            let hook = ReportHook::set(move |receipt| {
+                let mark = seen.borrow().len();
+                seen.borrow_mut()
+                    .push((receipt.producer_id, receipt.accepted_seq));
+                if mark % 4 == 0 {
+                    ask.send(()).unwrap();
+                    for (writer, result) in told.recv().unwrap().into_iter().enumerate() {
+                        assert_eq!(result, Ok(()), "{name}: writer {writer} at mark {mark}");
+                    }
+                    counted.set(counted.get() + 1);
+                }
+            });
+            let held = busy.then(|| crate::capture::CaptureReceipt {
+                session_id: 42,
+                producer_id: producers as u32 - 1,
+                accepted_seq: accepted - 1,
+            });
+            if let Some(held) = held {
+                let phase = completion.swap_phase(held, None);
+                for _ in 0..window {
+                    control.poll(now).unwrap();
+                }
+                assert!(!finished(), "{case}: the held record is not skipped");
+                completion.swap_phase(held, Some(phase));
+            }
+            while !finished() {
+                control.poll(now).unwrap();
+            }
+            drop(hook);
+            written = writes.get();
         });
-        while !control.sync_snapshot(token, now).unwrap().finished {
-            control.poll(now).unwrap();
+        // Each record of the barrier is marked once, unless it was overwritten.
+        let mut marked = marked.borrow().clone();
+        marked.sort_unstable();
+        let mut unique = marked.clone();
+        unique.dedup();
+        assert_eq!(marked, unique, "{case}: marked twice");
+        let kept = accepted + written - window;
+        for producer in 0..producers as u32 {
+            for seq in kept + 1..=accepted {
+                assert!(
+                    marked.binary_search(&(producer, seq)).is_ok(),
+                    "{case}: record {seq} of {producer} not marked"
+                );
+            }
         }
-        crate::completion::WHILE_REPORTING.with(|hook| *hook.borrow_mut() = None);
-        let marked = marked.borrow();
-        // Every record is marked, each once.
-        let mut all = marked.clone();
-        all.sort_unstable();
-        assert_eq!(all, (accepted - WINDOW + 1..=accepted).collect::<Vec<_>>());
-        // A producer that writes one record per four marks never needs the slot
-        // that is held.
-        for (i, held) in marked.iter().enumerate() {
-            let next = accepted + 1 + i as u64 / 4;
-            assert_ne!(
-                held % WINDOW,
-                next % WINDOW,
-                "mark {i} holds the slot of record {next}"
-            );
-        }
+        assert!(marked.iter().all(|(_, seq)| *seq <= accepted));
     });
+}
+
+#[test]
+fn marking_synced_records_never_refuses_a_writer_that_keeps_writing() {
+    for (window, producers, important) in [
+        (256, 1, 0),
+        (256, 1, 2),
+        (256, 2, 2),
+        (16, 1, 0),
+        (16, 1, 2),
+    ] {
+        mark_while_writing(window, producers, important, false);
+    }
+}
+
+#[test]
+fn marking_resumes_where_a_busy_record_stopped_it() {
+    mark_while_writing(256, 2, 0, true);
+    mark_while_writing(16, 1, 2, true);
 }

@@ -137,6 +137,15 @@ fn get(path: &str, host: &str, extra: &str) -> Vec<u8> {
     format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{extra}\r\n").into_bytes()
 }
 
+/// An upstream that refuses connections, while the socket is held: it is bound
+/// and does not listen. A port that was released could go to the server of
+/// another test, which would then get this test's requests.
+fn refused() -> (String, tokio::net::TcpSocket) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    (format!("http://{}", socket.local_addr().unwrap()), socket)
+}
+
 async fn status_json(address: SocketAddr) -> Value {
     let (head, body) = exchange(address, &get("/api/status", &address.to_string(), "")).await;
     assert!(head.starts_with("http/1.1 200"), "{head}");
@@ -171,9 +180,7 @@ async fn start(upstream: RemoteConfig) -> (SocketAddr, oneshot::Sender<()>) {
 
 #[tokio::test]
 async fn http_serves_only_loopback_get_requests_with_a_restrictive_policy() {
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let unreachable = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
+    let (unreachable, _reserved) = refused();
     let (address, stop) = start(RemoteConfig::new(unreachable.clone())).await;
     let host = address.to_string();
 
@@ -389,9 +396,7 @@ fn lookups_pass_reports_through_and_name_every_failure() {
 
 #[tokio::test]
 async fn lookup_paths_reject_malformed_ids_before_asking_the_upstream() {
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let unreachable = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
+    let (unreachable, _reserved) = refused();
     let (address, stop) = start(RemoteConfig::new(unreachable)).await;
     let host = address.to_string();
     for path in [

@@ -345,7 +345,10 @@ the rates in the table). There 128 records last 1.3 to 3.6 ms, and a longer
 pause of either side fills the window. A larger window rides out more: at
 73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost 0.09 to 0.16 %
 with 128 records, spread over the run, and 0.005 to 0.014 % with 256, at least
-40 % of it in the first second.
+40 % of it in the first second. With 512 or 1,024 records (three runs each,
+2026-12-24) the only loss was one gap of up to 953 records within 0.03 s of the
+start, and one run had none. That rate needs a quiet PC: about 384 MB/s was the
+most that arrived, and with every CPU busy 15 to 25 % was lost.
 
 The network output does not slow the file side: at 200,400 rec/s (77 MB/s,
 0.8 of the file-only rate of 250,500 rec/s) with the network output on, no

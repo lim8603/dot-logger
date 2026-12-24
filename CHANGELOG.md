@@ -352,6 +352,9 @@ design review.
   records per `sync_every` than twice the writer's slots. The marking now
   starts ahead of the writer, so it normally ends before the writer comes
   around; a worker held up in the middle of it can still cause a refusal.
+- `Health::network` could show `ring` one record short of adding up in a
+  reading with `stale == false`: a record was counted as copied just after
+  the network thread could already take it. It is counted first now.
 - Deleting the oldest file of a `ring` output held the file thread for 43 to
   45 ms (256 MiB, ext4), and 64 KiB records at 100 MB/s with 64 raw slots were
   refused at each change to a new file. The file thread now only removes the

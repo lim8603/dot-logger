@@ -11,6 +11,8 @@ use crate::adapters::remote::ledger::{Copies, Snapshot};
 ///
 /// `copied = dispatched + no_subscriber + abandoned + ring_pending`.
 /// `ring_pending` is what is still in the ring (zero in a final report).
+/// `copied` comes from L1 and the rest from L2, so in a reading marked
+/// [`stale`](NetworkHealth::stale) this need not hold.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct RingCounts {
@@ -127,7 +129,8 @@ pub struct SubscriptionReport {
 /// The totals of each stage and each subscription's counts are separate
 /// consistent snapshots, read without locking the writers; a reader that
 /// meets a writer three times gets the last consistent one with `stale`
-/// set. Each identity holds within its snapshot. Across stages, and between
+/// set. Each identity holds within its snapshot; [`ring`](Self::ring) spans
+/// two, L1 and L2, and holds when `stale` is false. Across stages, and between
 /// the L3 totals and a subscription's counts, values can differ momentarily
 /// (a record counted in L1 may not be in L2 yet). The shutdown report's
 /// final counts agree across all of them.

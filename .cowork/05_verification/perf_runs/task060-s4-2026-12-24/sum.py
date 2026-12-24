@@ -1,6 +1,6 @@
-# sum.py <run.json> <steps.txt>: rotation step times and which refusals overlap a deletion.
-import json,re,sys
-d=json.load(open(sys.argv[1])); c=d['conditions']; rate=c['rate_per_s']; t0=d['clients'][0]['first_rx_unix_ns']/1e6
+# sum.py <run.json[.gz]> <steps.txt>: rotation step times and which refusals overlap a deletion.
+import gzip,json,re,sys
+d=json.load((gzip.open if sys.argv[1].endswith('.gz') else open)(sys.argv[1],'rt')); c=d['conditions']; rate=c['rate_per_s']; t0=d['clients'][0]['first_rx_unix_ns']/1e6
 rot=[]; close=[]
 for l in open(sys.argv[2]):
     m=re.match(r'ROT (\d+) total_us=(\d+) (.*)',l)
@@ -19,4 +19,4 @@ for a,b in holes:
     ta,tb=t0+a/rate*1e3,t0+b/rate*1e3
     hit=any(e-ms-20<=tb and ta<=e+60 for e,ms,_ in D); near+=(b-a+1)*hit
     print(f"  hole {a}..{b} at {(ta-t0)/1e3:.2f}s overlaps a deletion: {hit}")
-print(f"missing {total}, of them at a deletion {near}; lossless={d['lossless']} input={json.dumps(d['input'])[:260]} rt={json.dumps(d['rt'])[:300]}")
+print(f"missing {total}, of them at a deletion {near}; lossless={d['lossless']} input={json.dumps(d['input'])} rt={json.dumps(d['rt'])}")

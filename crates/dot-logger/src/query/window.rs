@@ -195,7 +195,16 @@ mod tests {
     }
     /// Read every row in `order` and compare it with the file.
     fn read_all(windows: &mut Windows, files: &mut [Source], rows: &[Row], order: &[usize]) {
-        for at in 0..order.len() {
+        read_first(order.len(), windows, files, rows, order);
+    }
+    fn read_first(
+        count: usize,
+        windows: &mut Windows,
+        files: &mut [Source],
+        rows: &[Row],
+        order: &[usize],
+    ) {
+        for at in 0..count {
             let row = &rows[order[at]];
             let mut out = vec![0; row.record.payload_len];
             let file = &mut files[row.source];
@@ -231,15 +240,14 @@ mod tests {
 
     #[test]
     fn a_record_with_no_near_neighbour_is_read_alone() {
-        let (mut files, rows) = files(1, 50, 64, 100_000);
-        let order: Vec<usize> = (0..rows.len()).collect();
-        read_all(
-            &mut Windows::new(vec![0; 1 << 20]),
-            &mut files,
-            &rows,
-            &order,
-        );
-        assert_eq!(totals(&files), (50, 50 * 64));
+        // None within a window, and too few to be worth copying what lies between.
+        for gap in [100_000, 20_000] {
+            let (mut files, rows) = files(1, 50, 64, gap);
+            let order: Vec<usize> = (0..rows.len()).collect();
+            let mut windows = Windows::new(vec![0; 1 << 20]);
+            read_all(&mut windows, &mut files, &rows, &order);
+            assert_eq!(totals(&files), (50, 50 * 64), "{gap}");
+        }
     }
 
     /// More interleaved ranges than windows: most windows would be replaced
@@ -288,7 +296,7 @@ mod tests {
         files[0].bad = 50 * 377;
         let order: Vec<usize> = (0..rows.len()).collect();
         let mut windows = Windows::new(vec![0; 1 << 20]);
-        read_all(&mut windows, &mut files, &rows, &order[..50]);
+        read_first(50, &mut windows, &mut files, &rows, &order);
         let mut out = [0; 256];
         let e = windows.read(&mut files[0], &rows, &order, 50, &mut out);
         assert_eq!(e.unwrap_err().to_string(), "bad sector");

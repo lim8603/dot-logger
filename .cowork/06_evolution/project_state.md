@@ -215,11 +215,12 @@ Human 요구 R1~R3, 결정 C1~C11, 설계와 회차별 반영 이력은 [MS-013]
 
 ## 이월 백로그
 
-다음 T = T9 / 다음 B = B4. 트리거 감시는 AI 책임이다.
+다음 T = T10 / 다음 B = B4. 트리거 감시는 AI 책임이다.
 
 | ID | 항목 | 트리거 | 관련 | 출처 |
 |---|---|---|---|---|
 | T1 | ROS 2 파일 호환·토픽 연동 필요/범위 검토 | dot-probe 첫 적용 완료가 확인된 때 | INT-001 / OQ-008 / TASK-026 | 2026-10-25 Human Q5 |
+| T9 | CLI `recover`가 끊긴 파일을 복구하면 「복구됨」을 그 자체의 결과(전용 outcome · 종료 코드)로 알린다. 정상(0)도 실패도 아니다(Human 「복구됨 자체가 결과인거지」). 종료 코드 번호와 끊긴 파일 뒤의 파일을 이어서 복구할지는 안을 만들어 Human에게 묻는다 | v0.2.0 다음 버전 착수 | 릴리즈 노트 K16 / EV-193 / CLI README 「Recovery」 | 2026-12-25 Human 「기억했다가 다음 버전에 넣자」 |
 | T8 | 1.0.0 직전 재검증 — 후보 revision으로 24h soak(TASK-040 혼합 경로 포함)·멀티 OS CI(3 OS × 2 Rust·exchange)·Gate 4/5 재판정([MS-010](../04_implementation/milestones/MS-010.md) 3a) | MS-010 4단계(v1.0.0) 착수 또는 1.0.0 후보 revision 확정 시 | MS-010 / TASK-024 / quality_gate | 2026-11-24 Human 「모두 승인, 그러나 24시간 테스트와 멀티OS CI, 게이트는 최종 릴리즈 1.0.0 직전 다시 할 수있게」 |
 | T4 | facade 소형 기록 slot 직접 encode 별도 설계(scratch encode + byte ring 복사 대체) | TASK-023 S2 P1(256B) 측정에서 encode·복사 비용이 의미 있게 나온 때 | NFR-001 / API §18.3 / TASK-027 S3d / TASK-023 S2 | 2026-11-07 Human 「승인」·백로그 기록 요청 |
 

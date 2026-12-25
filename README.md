@@ -337,7 +337,7 @@ rounded down.
    5 both before and after, 4 KiB in 5 and 4, 1 MiB in 2 and 4.
 2. Measured 2026-12-23.
 3. The first loss is at 15,250 rec/s: 191 records in 20 s.
-4. Measured 2026-12-24 on ext4. The first losses are real-time refusals:
+4. Measured 2026-12-24 on ext4, `profiling` off. The first losses are real-time refusals:
    0.2 % at 2,104 rec/s and 0.007 % at 2,287 rec/s, one 60 s run each. The
    files were synchronized every 100 ms; a longer `sync_every` needs more than
    the 64 raw slots used here.
@@ -364,14 +364,14 @@ it (2026-12-23). A file alone, one writer of 256 B, took 1.63 million rec/s on
 the SSD with more offered (2026-12-25, mean of three 2 s runs, `profiling`
 off).
 
-Conditions: loopback, no TLS, one subscriber, one writer per record class
-(no CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime,
-files on a separate NVMe SSD (ext4), feature `profiling` on. Measured with
-`tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
+Conditions: loopback, no TLS, one subscriber, one writer per record class (no
+CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime, files
+on a separate NVMe SSD (ext4), feature `profiling` on unless noted. Measured
+with `tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
 method are in `.cowork/05_verification/perf_runs/` (`record-cost-*`;
-`task060-s3` for the rates of 2026-12-23, `task061-ssd-2026-12-25` for the
-file alone, `task060-s4-max-2026-12-24` for note 4 and
-`task060-goal-2026-12-24` for the busy PC).
+`task060-s3` for the rates of 2026-12-23, `task061-ssd-2026-12-25` for the file
+alone, `task060-s4-max-2026-12-24` for note 4 and `task060-goal-2026-12-24` for
+the busy PC).
 
 ## Live view and dashboard
 
@@ -493,7 +493,8 @@ No feature is enabled by default.
 - **Killed writers** (on 0.2, Linux): after `SIGKILL` under load, with normal
   and with slowed synchronization, `recover` restored every unfinished file up
   to its last complete chunk, and the records of a logger continued without a
-  gap across its files.
+  gap across its files. `recover` ends with `limit` (exit 3) when the crash cut
+  a chunk short; see [Recovery](crates/dot-logger-cli/README.md#recovery).
 - **Not yet done:** a production integration, and on 0.2 the 24-hour soak, the
   mixed run and the other fault injections. The network output alone ran for
   4 hours without a loss.

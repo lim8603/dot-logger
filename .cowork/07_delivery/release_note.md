@@ -10,7 +10,7 @@
 | --- | --- |
 | 프로젝트 | dot-logger |
 | 버전 | 0.2.0 (준비 중 — 태그 전). 이전 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
-| 릴리즈 일자 | 0.2.0: 태그 전([TASK-059](../04_implementation/tasks/TASK-059.md), TASK-060 처리량 개선 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
+| 릴리즈 일자 | 0.2.0: 2026-12-25([TASK-059](../04_implementation/tasks/TASK-059.md), TASK-060 · 061 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
 | 상태 | **초안.** 2026-11-22 TASK-036·T3 결과로 배포 대상·알려진 이슈를 갱신했다. 외부 공개본은 저장소의 `CHANGELOG.md`(영어, FR 번호 없음) |
 
 ---
@@ -75,8 +75,11 @@
 
 | ID | 내용 | 기대 효과 | 관련 근거 |
 | --- | --- | --- | --- |
-| I7 | 구독 송신을 frame마다 HTTP/2에 넘기고 송신 몫을 예약 산식에 포함(`5 × message_bytes + 20`) | 인코딩 버퍼가 커지지 않고 예약이 실제를 덮는다 | TASK-052 S3 / REV-095 RV-378 |
+| I7 | 구독 송신이 frame 길이를 먼저 예약하고 조각마다 복사해 넘기며, 송신 몫을 예약 산식에 포함(`5 × message_bytes + 20`) | 인코딩 버퍼가 커지지 않고 예약이 실제를 덮는다 | TASK-052 S3 / REV-095 RV-378 |
 | I8 | 프로토콜 검사가 wire 코드표·중첩 타입까지 비교 | 스키마 회귀 검출 | TASK-052 S3 |
+| I9 | 기록 비용 줄이기: 여유 공간을 묶음마다 한 번 조회, MCAP 기록 머리를 한 번에 쓰기, 끝난 기록의 메모리를 dispatcher로 반환 | SSD에서 256 B 포화 38.5만 → 111.4만 건/s(2 s × 3회) | EV-189·191 / REV-120 |
+| I10 | 네트워크 출력이 이미 기다리는 frame을 32 KiB까지 한 번에 쓰고, 64 KiB마다 연결에 양보한다. 창 전체를 기록마다 훑지 않는다 | 4 KiB · 창 512칸에서 341 → 784 MB/s(루프백, 2 s × 3회) | EV-189 / REV-120 |
+| I11 | `Budget::idle_wait` 기본값 1 ms → 500 µs | 새 기록 처리와 raw 슬롯 반환이 빨라진다. 쉴 때 CPU 2.0 → 3.4%(코어 하나 기준) | EV-179 |
 
 #### 버그 수정 (Bug Fixes)
 
@@ -85,10 +88,17 @@
 | S2 | 보안: `Cargo.lock` `serde_json` 1.0.157(RUSTSEC-2026-0649·0650, `6c33e33`). 의존성은 범위라 자체 lock이 있는 사용자는 `cargo update -p serde_json` | `serde_json` 경유 전부 | `6c33e33` / main CI `47851855730` audit |
 | F5 | `remote()` tap이 느린 구독자 Gap·종료 때 꼬리 잘림을 어디에도 세지 않던 것(동작은 그대로, 세고 드러냄) | `remote()` 구독 | TASK-057 / EV-171 |
 | F4 | 기본 `Logger` `remote()` 구독자가 연속 보존이 꽉 차 묶음 일부가 실패할 때 그 뒤 파일에 들어간 기록을 못 받고 Gap도 없던 것 | `remote()` 구독 | TASK-048 S1 / EV-138 |
+| F6 | raw 원본이 작성자의 small 슬롯 수에 묶여 raw 슬롯이 남아도 `Capacity`로 거절되던 것 | raw 기록 | TASK-060 / `3b437a05` |
+| F7 | 파일 쓰기 묶음이 작성자의 raw 슬롯을 모두 쥐던 것, 종료가 묶음 대기 시간을 기다리던 것 | raw 기록 · 종료 | TASK-060 / `1e1d851d` |
+| F8 | 원격 구독이 ACK를 늦게 읽어 감당할 수 있는 속도에서도 Gap이 나던 것(서버 · client 양쪽) | 원격 구독 | TASK-060 / EV-180·181 |
+| F9 | 동기화 표시와 작성자의 추적 슬롯이 부딪혀 자리가 있는데 `Capacity`로 거절되던 것(초당 100만 건에서 약 200만 건에 하나) | 작은 기록 고속 수집 | EV-190 / REV-121 |
+| F10 | `Health::network`의 `ring`이 최신 값에서도 한 건 모자라 보이던 것 | 상태 조회 | `7030d326` |
 
 #### Breaking Changes
 
 - client: `RemoteEvent`·`ClientError` `#[non_exhaustive]`.
+- 필요 메모리(`plan().required_bytes`) 증가: raw 접수 큐(작성자당 40 B, raw 슬롯당 160 B, raw가 있으면 작성자 × 파일 출력마다 16 B — `CaptureOwner::input_reserved_bytes()`도 는다), 끝난 기록의 반환(32 B + 출력당 8 B, macOS 64 B 더), `ring` 로거의 스레드 하나(256 KiB). 딱 맞춘 `memory_bytes`는 `StartError::Budget`이 될 수 있다.
+- 동작: `Budget::idle_wait` 기본값 500 µs. `ring` 로거의 `Closed`는 지운 파일이 모두 닫힐 때까지 기다린다.
 - core routing: `Route.observe`·`RoutingConfig.observer` 필드, `config::Resource::External`. (`QueryBudget`의 `Clone`·`Debug`와 0.2 새 타입 `ObserverCounts`의 `#[non_exhaustive]`는 깨지지 않는 추가라 Breaking이 아니다 — REV-098 RV-393)
 - facade: `is_success()` 의미 강화(파일 게시 기한), `budget()` 병합, 시작 오류 순서(이름 먼저), `Missing::Output`·`StartError::Conflict`·`Undeclared`, `Health` 새 필드(`durability`·`network`·`tap`)·`Degradation::OutputLosing`·`PlanWarning::Unused`, 보고·오류 타입 15개 `#[non_exhaustive]`. 목록은 `CHANGELOG.md` 세 Changed 절.
 - 원격 예약 증가: `RemoteLimits::reservation()` 구독당 송신 몫 `2 × message_bytes` → `5 × message_bytes + 20`. 0.1부터 있던 `remote()` tap·고급 경로 `RemoteHub`에도 적용되어 기본 한도(구독 4 × 32 KiB)에서 +393,296 B — 0.1.1 예약에 딱 맞춘 예산은 `StartError::Budget`이 될 수 있다(REV-095 RV-378, REV-098 RV-394).
@@ -108,7 +118,7 @@
 
 #### 업그레이드 / 배포 메모
 
-- `tag = "v0.1.1"` → `tag = "v0.2.0"`(`version = "0.2"`를 함께 써도 맞는다). 0.1 코드는 Breaking Changes에 따라 고쳐야 할 수 있다(와일드카드 팔, 구조체 리터럴, `is_success()`·`budget()` 의미, `remote()` 예약 +393,296 B, 기본 창 128칸 예약 증가).
+- `tag = "v0.1.1"` → `tag = "v0.2.0"`(`version = "0.2"`를 함께 써도 맞는다). 0.1 코드는 Breaking Changes에 따라 고쳐야 할 수 있다(와일드카드 팔, 구조체 리터럴, `is_success()`·`budget()` 의미, `remote()` 예약 +393,296 B, 기본 창 128칸 예약 증가, 위 필요 메모리 증가 · `idle_wait` 기본값).
 - 자체 `Cargo.lock`이 있으면 `cargo update -p serde_json`(S2).
 - v0.1.1 client·서버와 섞어 써도 된다(표시 없이 동작, Required만 거절).
 

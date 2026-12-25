@@ -1,6 +1,6 @@
 # 로거 비교 — SSD와 메모리 디스크 (TASK-061 S4)
 
-**모두 100 ms마다 동기화하면 SSD에서 dot-logger는 181만 건/s로, Quill(254만) · rosbag2 저장부(255만)의 약 70%, fmtlog(224만)의 약 80%이고 spdlog(168만) · tracing(89만)보다 빠르다.** NanoLog(쓸 때마다 동기화)는 305만이다. 메모리 디스크에서도 순서가 비슷하다. 기록당 CPU는 Quill · rosbag2의 3 ~ 4배이고, 최대 메모리는 26 MiB로 Quill(약 340 MiB)보다 훨씬 적다.
+**모두 100 ms마다 동기화하면 SSD에서 dot-logger는 181만 건/s로, Quill(254만) · rosbag2 저장부(255만)의 약 70%, fmtlog(225만)의 약 80%이고 spdlog(168만) · tracing(89만)보다 빠르다.** NanoLog(쓸 때마다 동기화)는 305만이다. 메모리 디스크에서도 순서가 비슷하다. 기록당 CPU는 Quill · rosbag2의 3 ~ 4배이고, 최대 메모리는 26 MiB로 Quill(약 340 MiB)보다 훨씬 적다.
 
 ## 결과
 

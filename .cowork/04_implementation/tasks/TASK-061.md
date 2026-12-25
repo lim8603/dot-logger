@@ -60,4 +60,4 @@
 
 ## S4 결과 (2026-12-25)
 
-[보고서](../../05_verification/perf_runs/task061-compare-2026-12-25/report.md). 모두 100 ms마다 동기화하면 SSD에서 dot-logger 181만 건/s, Quill 254, rosbag2 저장부 255(CRC 209), fmtlog 224, spdlog 168, tracing 89다. NanoLog는 쓸 때마다 동기화해 305다. 메모리 디스크에서는 dot-logger 229, rosbag2 저장부 363(CRC 274). 최대 메모리는 dot-logger 26 MiB, Quill 약 340 MiB. 유실 0. README에 실을 표는 Human이 정한다(S5).
+[보고서](../../05_verification/perf_runs/task061-compare-2026-12-25/report.md). 모두 100 ms마다 동기화하면 SSD에서 dot-logger 181만 건/s, Quill 254, rosbag2 저장부 255(CRC 209), fmtlog 225, spdlog 168, tracing 89다. NanoLog는 쓸 때마다 동기화해 305다. 메모리 디스크에서는 dot-logger 229, rosbag2 저장부 363(CRC 274). 최대 메모리는 dot-logger 26 MiB, Quill 약 340 MiB. 유실 0. README에 실을 표는 Human이 정한다(S5).

@@ -5,6 +5,20 @@ All notable changes to this project are documented here. The project follows
 bumps the minor version (0.1 → 0.2) and every workspace crate shares one
 version.
 
+## [Unreleased]
+
+### Performance
+
+- Query pages and replay read neighbouring records together instead of one by
+  one. On the test machine a full scan of 256 B records takes 2 to 9 times less
+  time, depending on how many producers and files interleave, and replay as
+  fast as it goes about 2 to 5 times less. The buffer is the one the initial scan already
+  reserved, so `QueryConfig::reservation` does not change.
+- The network output sends a backlog in whole HTTP/2 frames. Records of about
+  1 to 16 KiB no longer cost a second socket write for a few hundred bytes:
+  on loopback the highest 4 KiB rate went up by about 40% with a 512-record
+  window and 16% with the default one. Nothing waits for a frame to fill.
+
 ## [0.2.0] — 2026-12-25 (preview)
 
 A logger can now pick its outputs: files, one network output, or both,

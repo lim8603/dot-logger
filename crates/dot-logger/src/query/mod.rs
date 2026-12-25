@@ -50,7 +50,9 @@ pub struct QueryConfig {
     pub max_segments: usize,
     /// Maximum indexed messages across all frozen segments.
     pub max_records: usize,
-    /// Maximum container body/chunk bytes, checked before reading.
+    /// Maximum container body/chunk bytes, checked before reading. The buffer of
+    /// this size serves the initial scan; up to 512 KiB of it then hold several
+    /// neighbouring payloads per read, so a small value makes pages slower.
     pub max_record_bytes: usize,
     /// Maximum frozen length per source, checked before scanning.
     pub max_source_bytes: u64,
@@ -71,7 +73,9 @@ pub struct QueryConfig {
     /// Cumulative read allowance: the sum of all frozen source safe offsets for
     /// the initial scan, plus every subsequent page inline and blob reread.
     /// A budget equal to the scanned prefixes leaves no allowance for payload
-    /// rereads; repeated pages/blob ranges consume allowance again.
+    /// rereads; repeated pages/blob ranges consume allowance again. Only the
+    /// payload of returned records counts, not what lies between them when
+    /// several are read at once.
     pub read_bytes: u64,
 }
 /// Structured query failure; IO causes retain the original OS error.
@@ -527,7 +531,9 @@ impl<R: Read + Seek> Snapshot<R> {
             return Err(QueryError::CorruptData);
         }
         snapshot.order.clear();
-        snapshot.windows = Windows::new(buffer);
+        if !loss_only {
+            snapshot.windows = Windows::new(buffer);
+        }
         check(now, deadline, cancel)?;
         Ok(snapshot)
     }

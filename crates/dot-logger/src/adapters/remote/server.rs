@@ -490,10 +490,12 @@ impl<B: tonic::codegen::Body> CopyData<B> {
             self.piece.reserve_exact(self.frame);
         }
         let count = self.data.len().min(self.frame - self.piece.len());
-        self.piece.extend_from_slice(&self.data.split_to(count));
-        if self.data.is_empty() {
-            self.data = tonic::codegen::Bytes::new();
-        }
+        let now = if count == self.data.len() {
+            std::mem::take(&mut self.data)
+        } else {
+            self.data.split_to(count)
+        };
+        self.piece.extend_from_slice(&now);
     }
 }
 /// Bytes a Subscribe body gives in one go before it lets the connection run.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """run.py ROOT ROUNDS OUT [CAP_GB] [JOB...]: every logger in turn below ROOT, order rotated each round.
-JOB is thr, lat or sync (thr while another process syncs the file every 100 ms; not for dot-logger and
-nanolog, which sync while they write); thr and lat without one.
+JOB is thr, lat or sync (thr while another process syncs the file every 100 ms; dot-logger does
+that itself, and nanolog is left out because it syncs every write); thr and lat without one.
 file_s ends when the logger says every record is in the file, durable_s after an fsync of it.
 The records in the file are counted after every run. Stops before CAP_GB of device writes."""
 import json, os, pathlib, subprocess, sys, tempfile, time
@@ -32,11 +32,12 @@ def one(name, job):
         f = f"{d}/log"
         if name == "dot-logger": os.mkdir(f)
         os.sync(); time.sleep(4 if device() is not None else 0.5); before = device()  # an SSD slows down after a burst
-        if job == "sync": open(f"{d}/go", "w").close(); syncer = subprocess.Popen([sys.executable, "-c", SYNC, d], stdout=subprocess.PIPE, text=True)
+        beside = job == "sync" and name != "dot-logger"
+        if beside: open(f"{d}/go", "w").close(); syncer = subprocess.Popen([sys.executable, "-c", SYNC, d], stdout=subprocess.PIPE, text=True)
         r = subprocess.run(command(name, mode, arg, d), capture_output=True, text=True, timeout=100)
         if r.returncode: sys.exit(f"{name}: {r.returncode} {r.stderr[-300:]}")
         out = {}
-        if job == "sync": os.remove(f"{d}/go"); out["syncs"] = int(syncer.communicate()[0])
+        if beside: os.remove(f"{d}/go"); out["syncs"] = int(syncer.communicate()[0])
         for l in r.stdout.splitlines():
             if l.startswith("{"): out |= json.loads(l)
         if name == "nanolog":
@@ -53,7 +54,7 @@ with open(OUT, "a") as o:
     for i in range(ROUNDS):
         for n in names[i % 8:] + names[:i % 8]:
             for job in JOBS:
-                if job == "sync" and n in ("dot-logger", "nanolog"): continue
+                if job == "sync" and n == "nanolog": continue
                 if CAP and device() - start > CAP - 1e9: sys.exit("write cap reached")
                 o.write(json.dumps({"round": i, "name": n, **one(n, job)}) + "\n"); o.flush()
 if start is not None: print(f"device writes {(device() - start) / 1e9:.1f} GB")

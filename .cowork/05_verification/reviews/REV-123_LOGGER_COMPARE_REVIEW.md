@@ -2,11 +2,11 @@
 
 | 항목 | 내용 |
 |---|---|
-| 일자 / 리뷰어 | 2026-12-25 / Claude Opus 5.6 (독립 리뷰 전용 세션 `20fd2703`). [REV-122](REV-122_PUBLISH_THREAD_REVIEW.md)와 같은 Human 예외 허락에 따른다 |
-| 요청 | 개발 세션 `90d9eaed`의 메시지(요청서 파일 없음) |
-| 대상 | **(1)** `0e5fa805`, `42c1aecd`: 문구 두 곳, 시험 `a_failed_publication_shows_in_a_quiet_logger`의 경합 수정. **(2)** `9c309137`: [비교 보고서](../perf_runs/task061-compare-2026-12-25/report.md), `s4/`의 벤치와 원자료, TASK-061의 단위 수정, README의 파일 처리량 |
-| 종합 판정 | **(1) Pass. (2) Conditional** (P1 0, P2 3, P3 2) |
-| 상태 | **Open** (2026-12-25) |
+| 일자 / 리뷰어 | 최초: 2026-12-25 / Claude Opus 5.6 (독립 리뷰 전용 세션 `20fd2703`, [REV-122](REV-122_PUBLISH_THREAD_REVIEW.md)와 같은 Human 예외 허락). 1차 재확인: 2026-12-25 / Gemini Neon (High) (독립 리뷰 전용 세션 `7953b2f3`, `orca_session_id:7953b2f3-4ad9-4d88-a152-e04cefda4b85`) |
+| 요청 | 최초: 개발 세션 `90d9eaed` 메시지. 1차 재확인: 개발 세션 `90d9eaed` 메시지(`b13d05d4..4fb69b96`) |
+| 대상 | **(1)** `0e5fa805`, `42c1aecd`: 문구 두 곳, 시험 `a_failed_publication_shows_in_a_quiet_logger`의 경합 수정. **(2)** `9c309137` 및 1차 재확인 `b13d05d4..4fb69b96`: [비교 보고서](../perf_runs/task061-compare-2026-12-25/report.md), `s4/`의 벤치와 원자료(`ssd-sync.jsonl` · `use.jsonl` 포함), [TASK-061](../../04_implementation/tasks/TASK-061.md), README |
+| 종합 판정 | **(1) Pass. (2) 최초 Conditional** (P1 0, P2 3, P3 2) → **1차 재확인 Pass** (`b13d05d4..4fb69b96`, 잔여 · 신규 0건, S5 공개 전 후속 의견 4건) |
+| 상태 | **Resolved** (2026-12-25, 1차 재확인 Pass. S5 공개 여부 및 Human 확인 대기) |
 
 ## 1. 요약정리
 
@@ -44,11 +44,11 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-521 | P2 | [report.md:3, 9-18](../perf_runs/task061-compare-2026-12-25/report.md#L3), TASK-061 「S4 결과」 | 첫 문장의 순위가 재는 방식에 달려 있다. dot-logger는 쓰면서 동기화하고 다른 로거는 다 쓴 뒤 한꺼번에 해서, 그 시간이 통째로 더해진다 | 다른 로거도 100 ms마다 동기화한 열을 더하고, 결론을 그 값으로 다시 쓴다 | 수용 | 재확인 대기 |
-| RV-522 | P2 | [build.sh](../perf_runs/task061-compare-2026-12-25/s4/build.sh), [ros/CMakeLists.txt:11-12](../perf_runs/task061-compare-2026-12-25/s4/ros/CMakeLists.txt#L11-L12) | 저장소에서 받은 그대로는 빌드되지 않는다. `bin/`이 없고, `s4/ros/`에 없는 `pub.cpp`를 빌드하려 한다 | `mkdir -p bin`을 넣고 `pub`을 뺀다. 소스를 받는 명령과 커밋도 적는다 | 수용 | 재확인 대기 |
-| RV-523 | P2 | [report.md:36](../perf_runs/task061-compare-2026-12-25/report.md#L36) | 「다른 로거는 호출이 기다리고」가 Quill에는 틀렸다. 큐가 2 GiB까지 늘어나 이 시험에서는 기다리지 않는다. 메모리와 CPU 사용량도 적지 않았다 | Quill을 따로 적고 최대 메모리와 CPU를 표에 넣는다 | 수용 | 재확인 대기 |
-| RV-524 | P3 | [report.md:9-18, 43-45](../perf_runs/task061-compare-2026-12-25/report.md#L43-L45) | 로거마다 다른 설정이 보고서에 없고, 「rosbag2(기본)」은 `ros2 bag record`의 기본과 다르다 | 설정표를 넣고 이름을 「기본 저장 형식, 버퍼 없음」으로 바꾼다 | 수용 | 재확인 대기 |
-| RV-525 | P3 | [report.md:14, 44](../perf_runs/task061-compare-2026-12-25/report.md#L44), README, [project_state.md](../../06_evolution/project_state.md) | 같은 SSD의 같은 코드가 README에는 163만, 여기에는 181만인데 이유가 없다. 측정 시각의 끝도 원자료와 다르다 | 재는 방식이 다르다는 한 줄을 넣고 시각을 고친다 | 수용 | 재확인 대기 |
+| RV-521 | P2 | [report.md:3, 9-18](../perf_runs/task061-compare-2026-12-25/report.md#L3), TASK-061 「S4 결과」 | 첫 문장의 순위가 재는 방식에 달려 있다. dot-logger는 쓰면서 동기화하고 다른 로거는 다 쓴 뒤 한꺼번에 해서, 그 시간이 통째로 더해진다 | 다른 로거도 100 ms마다 동기화한 열을 더하고, 결론을 그 값으로 다시 쓴다 | 수용 | Resolved |
+| RV-522 | P2 | [build.sh](../perf_runs/task061-compare-2026-12-25/s4/build.sh), [ros/CMakeLists.txt:11-12](../perf_runs/task061-compare-2026-12-25/s4/ros/CMakeLists.txt#L11-L12) | 저장소에서 받은 그대로는 빌드되지 않는다. `bin/`이 없고, `s4/ros/`에 없는 `pub.cpp`를 빌드하려 한다 | `mkdir -p bin`을 넣고 `pub`을 뺀다. 소스를 받는 명령과 커밋도 적는다 | 수용 | Resolved |
+| RV-523 | P2 | [report.md:36](../perf_runs/task061-compare-2026-12-25/report.md#L36) | 「다른 로거는 호출이 기다리고」가 Quill에는 틀렸다. 큐가 2 GiB까지 늘어나 이 시험에서는 기다리지 않는다. 메모리와 CPU 사용량도 적지 않았다 | Quill을 따로 적고 최대 메모리와 CPU를 표에 넣는다 | 수용 | Resolved |
+| RV-524 | P3 | [report.md:9-18, 43-45](../perf_runs/task061-compare-2026-12-25/report.md#L43-L45) | 로거마다 다른 설정이 보고서에 없고, 「rosbag2(기본)」은 `ros2 bag record`의 기본과 다르다 | 설정표를 넣고 이름을 「기본 저장 형식, 버퍼 없음」으로 바꾼다 | 수용 | Resolved |
+| RV-525 | P3 | [report.md:14, 44](../perf_runs/task061-compare-2026-12-25/report.md#L44), README, [project_state.md](../../06_evolution/project_state.md) | 같은 SSD의 같은 코드가 README에는 163만, 여기에는 181만인데 이유가 없다. 측정 시각의 끝도 원자료와 다르다 | 재는 방식이 다르다는 한 줄을 넣고 시각을 고친다 | 수용 | Resolved |
 
 ## 4. 상세
 
@@ -122,3 +122,31 @@ CPU에는 큐가 찼을 때 다시 부르거나 기다리는 생산자의 몫이
 1. (1)은 브랜치 CI 통과와 Human 확인 뒤 머지할 수 있다. (2)의 지적은 제품 코드와 무관하다.
 2. `RV-521`의 열을 `/data/db`에서 다시 재고 결론을 고친다. `RV-522` · `RV-523`과 함께 공개(S5) 전에 끝낸다.
 3. 재확인은 고친 커밋 범위만 본다.
+
+## 6. 1차 재확인 (2026-12-25, `b13d05d4..4fb69b96`)
+
+**Pass (Resolved).** `RV-521` ~ `RV-525` 5건이 모두 해소됐고, 잔여 · 신규 지적은 0건이다. 제품 코드 변경은 없다(문서 · 벤치 · 원자료 12개 파일만).
+
+| 지적 | 확인 결과 |
+|---|---|
+| RV-521 | `s4/ssd-sync.jsonl`(21행, 7개 로거 × 3회, 누락 0건, SSD 쓰기 합계 13.412 GB)을 독립 재집계해 `report.md` 표 · 결론과 [TASK-061](../../04_implementation/tasks/TASK-061.md) 「S4 결과」의 모든 숫자 일치 확인(`rosbag2-default` 254.68→255, `Quill` 253.78→254, `fmtlog` 224.52→225, `rosbag2-crc` 209.11→209, `dot-logger` 180.87→181, `spdlog` 168.32→168, `tracing` 88.74→89; 비율 71.0% · 71.3% · 80.6% · 107.5% · 203.8%). `s4/run.py`의 `sync` 모드(100 ms마다 `fdatasync` + 끝의 `fsync`, 4 s 휴지, 라운드별 순서 회전) 확인 |
+| RV-522 | `s4/build.sh`에 `mkdir -p bin`과 4개 C++ 로거 저장소 · 태그/커밋(`quill v14.1.0`, `spdlog v1.17.0`, `fmtlog v2.3.0` + `fmt` 서브모듈, `nanolog 2a94d70`) 자동 clone/checkout 추가, `s4/ros/CMakeLists.txt`에서 없는 `pub.cpp` 및 `rclcpp` · `std_msgs` 제거, `s4/rs/Cargo.lock` 동봉(`--locked` 및 `tracing 0.1.45` · `tracing-appender 0.2.6` 일치)을 정적 확인 |
+| RV-523 | `s4/use.jsonl`(24행, 8개 로거 × 3회, 메모리 디스크)을 독립 재집계해 `report.md` 「메모리와 CPU」 표의 최대 메모리 · 기록당 CPU · 쓴 코어 전 항목 일치 확인(`Quill` 338~346 MiB · 374.6 ns · 1.58코어, `NanoLog` 133 MiB · 248.1 ns · 2.47, `dot-logger` 26 MiB · 1177.2 ns · 2.69, `rosbag2` 11 MiB · 303.0/402.9 ns · 1.09/1.07, `spdlog` 10 MiB · 1005.7 ns · 1.85, `tracing` 6~7 MiB · 1919.7 ns · 1.99, `fmtlog` 5 MiB · 672.7 ns · 2.02). `common.h`(`getrusage` + `VmHWM`)와 `rs/src/main.rs`(`/proc/self/stat` `utime+stime` ÷ 100 Hz + `VmHWM`, `getconf CLK_TCK == 100`) 산식 및 측정 지점(`done()` 직후) 일치 확인. 가득 찼을 때 로거별 동작과 dot-logger 재시도 횟수(약 740만 번: `ssd.jsonl` 평균 741만, `ssd-sync.jsonl` 평균 743만) 일치 |
+| RV-524 | `report.md` 「로거별 설정」 표 신설(각 `*.cpp` · `rb.cpp` · `main.rs`와 일치), rosbag2 표기 수정(`기본 저장 형식, 버퍼 없음` / `CRC, 버퍼 없음`), Docker 실행과 `ros2 bag record` 기본 100 MiB 버퍼(S3 유실 12.8 ~ 14.6%) 대비 차이 명시 확인 |
+| RV-525 | `report.md` 「읽을 때 주의할 것」에 README 163만 건/s와의 측정 방식 차이 명시, `ssd.jsonl`(`10:16 ~ 10:18`) · `tmpfs.jsonl`(`10:18 ~ 10:20`) · `use.jsonl`(`10:35 무렵`) · `ssd-sync.jsonl`(`10:40 ~ 10:43`) 시각 반영, `project_state.md` 모순 문구 정리 확인 |
+
+### README 공개 적합성 판정
+
+**이 비교 결과와 공정성 수준이면 S5에서 README에 공개해도 된다.** 같은 100 ms 동기화 기준으로 순위 왜곡이 해소됐고, 불리한 사실(Quill · rosbag2 저장부 대비 약 70% 처리량, CPU 3 ~ 4배)과 유리한 사실(최대 메모리 26 MiB, 유실 0, 최대 지연 1.7 ~ 9.5 µs vs rosbag2 500 ~ 705 µs, CRC · 색인 · 손실 계수 · 완료 통지) 및 비기본 설정 · 측정 한계가 균형 있게 기술됐다.
+
+### 검증 경계 (1차 재확인)
+
+- **직접 실행 확인:** `s4/ssd-sync.jsonl` · `s4/ssd.jsonl` · `s4/tmpfs.jsonl` · `s4/use.jsonl` Python 독립 재집계, `s4/sum.py` 실행(`ssd.jsonl` · `tmpfs.jsonl` 정상, `ssd-sync.jsonl` 예외 확인 — 아래 후속 의견 1), `getconf CLK_TCK`(100), `s4/rs/Cargo.lock` 의존성 버전 대조, `b13d05d4..4fb69b96` 전체 diff 및 벤치 소스 · 문서 정적 대조.
+- **확인하지 않은 것(미실행):** 새 클론에서의 `s4/build.sh` 실제 빌드 · Docker 실행, `/data/db` · tmpfs 재측정(요청 제약에 따라 미실행), 진행 중인 브랜치 CI.
+
+### 후속 의견 (S5 공개 전 보완 권고 — 이번 S4 재확인 통과를 막지 않음)
+
+1. **`s4/sum.py`가 `mode == "lat"` 행이 없는 파일(`s4/ssd-sync.jsonl` · `s4/use.jsonl`)에서 크래시한다:** 직접 실행 결과 `python3 s4/sum.py s4/ssd-sync.jsonl`이 `statistics.StatisticsError: no median for empty data`(종료 코드 1)로 실패한다. `report.md`가 `run.py ... sync` 뒤 `sum.py`로 집계한다고 안내하므로, S5에서 벤치를 공개하기 전에 `l`이 비어 있을 때 지연 열을 생략하고(`cpu_s` · `peak_mib`도 함께 요약하면 더 좋다) 안전하게 집계되도록 고친다.
+2. **SSD 실행에서의 최대 메모리 차이 병기:** 보고서의 메모리 표는 메모리 디스크(`use.jsonl`: Quill 338 ~ 346 MiB, tracing 6 ~ 7 MiB) 기준이며, SSD(`ssd-sync.jsonl`)에서는 백엔드 쓰기 지연으로 Quill 446 ~ 447 MiB, tracing 45 MiB까지 올라간다(dot-logger는 25 ~ 26 MiB 유지). README에 메모리 수치를 실을 때 「메모리 디스크 기준(SSD에서는 Quill 약 446 MiB, tracing 45 MiB)」처럼 기준을 함께 적으면 원자료와 어긋나 보이지 않는다.
+3. **예열 2,000건 포함 산식 및 미세 재현 세부 정리:** `common.h` · `rs/src/main.rs`는 타이머 시작 전에 2,000건을 예열하지만 `sum.py`는 `records`(2,002,000건)를 경과 시간으로 나눠 모든 로거가 약 +0.1% 높게 집계된다(`n = 2,000,000` 기준이면 `rosbag2-default` 254.4→254, `fmtlog` 224.3→224; 순위 · 비율 결론은 불변). S5 공개 시 계산 기준을 짧게 적거나 `n`으로 통일한다. 함께 `s4/sha.txt` 두 번째 해시 묶음에 `ssd-sync.jsonl`도 동일 바이너리임을 병기하고, `report.md`의 `ssd-sync` 끝 시각(`10:42:32`, 현 표기 `10:43`)과 `build.sh`의 `set -e` · 인자 검사(`$1`)를 다듬으면 재현성이 더 깔끔해진다.
+4. **README 게재 시 표 구성:** 오해 소지가 있는 「끝에 한 번 동기화」 열은 제외하고 「100 ms마다 동기화」 열 · 호출 지연(p50/p99/최대) · 메모리/CPU · 하는 일과 설정의 차이 · 한계(1 ~ 3 s 단기, 단일 생산자, 단일 SSD, rosbag2는 저장부 단독 · 버퍼 0 · 토픽 제외)를 나란히 싣는다.

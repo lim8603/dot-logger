@@ -1,0 +1,14 @@
+4k        base rx/s    180384 [171475..194792]  gap [249111, 255970, 210016]  server ns    4199  network ns   1465
+4k        cut  rx/s    255380 [242852..268296]  gap [61917, 88989, 113290]  server ns    3150  network ns   1074
+1k        base rx/s    436920 [432475..439816]  gap [120368, 135050, 123064]  server ns    1892  network ns    664
+1k        cut  rx/s    472140 [466354..480296]  gap [67293, 60458, 39407]  server ns    1755  network ns    689
+4k-w128-full base rx/s    148203 [142394..155078]  gap [315212, 289843, 305728]  server ns    4580  network ns   1545
+4k-w128-full cut  rx/s    162542 [160538..164542]  gap [278925, 274348, 270916]  server ns    4348  network ns   2174
+256       base rx/s    418664 [407232..434244]  gap [570968, 585536, 531511]  server ns    1693  network ns    992
+256       cut  rx/s    428559 [426000..430283]  gap [547999, 541211, 539434]  server ns    1707  network ns   1023
+64k       base rx/s     14374 [13947..14609]  gap [30700, 30766, 32048]  server ns   46050  network ns  29943
+64k       cut  rx/s     14502 [13926..15086]  gap [30938, 29747, 32084]  server ns   44515  network ns  30737
+4k-301MB  base rx/s     73479 [73438..73500]  gap [248, 0, 0]  server ns    5863  network ns   2019
+4k-301MB  cut  rx/s     73500 [73500..73500]  gap [0, 0, 0]  server ns    5261  network ns   2063
+256-80k   base rx/s     79998 [79995..80000]  gap [0, 0, 14]  server ns    3500  network ns   1306
+256-80k   cut  rx/s     79996 [79993..80000]  gap [17, 22, 0]  server ns    2972  network ns   1250

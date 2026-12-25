@@ -3144,3 +3144,11 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **태그·pre-release:** 주석 태그 `v0.2.0`(태그 객체 `2224bf72`, 커밋 `22cb299c` — CI를 통과한 커밋 그대로), [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0), 본문 = CHANGELOG `[0.2.0]` 절. Human 「정리하고, 릴리즈하자」(2026-12-25).
 - **태그 소비자:** 저장소 밖 임시 프로젝트(edition 2024, lock 없음)가 `dot-logger = { git = …, tag = "v0.2.0", default-features = false }`로 `tests/api-consumer`를 Linux의 Rust 1.96.0과 1.85.0에서 `run`·`run --features remote` 모두 통과(lock 출처 `?tag=v0.2.0#22cb299c`, `dot-logger`·`dot-logger-mcap` 0.2.0). 임시 폴더는 지웠다.
 - **범위:** 성능·장시간은 새로 재지 않았다.
+
+<a id="ev-195"></a>
+### EV-195 — 조회 · 재생 묶어 읽기와 네트워크 조각 맞추기(TASK-062 S4)
+
+- **대상:** `feature/task-062-s4` `0e472530`. 파일 형식 · 프로토콜 · 저장 보장 · 예약 메모리는 그대로다.
+- **효과:** 전체 조회 1.9~9배, 재생 1.9~5.5배(본문 해시 같음). 루프백 4 KiB 최대 속도 +42%(창 512) · +10%(기본 창). 기록 속도는 바뀌지 않는다. [보고서](perf_runs/task062-s4-2026-12-25/report.md).
+- **시험:** `query::window` 5개, `a_backlog_leaves_in_whole_http2_frames`, 스트림당 메모리 상한 시험을 새 조각 크기로 엄격하게. 고치기 전 동작에서 실패하는 것을 봤고, 일부러 망가뜨린 변형 9개를 잡는다.
+- **미확인:** 실제 네트워크, TLS, 긴 실행. 독립 리뷰와 CI 전.

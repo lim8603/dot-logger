@@ -4,9 +4,9 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-25 / Gemini Neon (High) (독립 리뷰 전용 세션 `7953b2f3`, `orca_session_id:7953b2f3-4ad9-4d88-a152-e04cefda4b85`) |
 | 요청 | 개발 세션 `90d9eaed`의 메시지(요청서 파일 없음) |
-| 대상 | 작업 트리 `/data/build/wt-recover`, 브랜치 `feature/recover-result`, `git diff ee0fe33b..5a970527` ([TASK-063.md](../../04_implementation/tasks/TASK-063.md), [commands.rs](../../../crates/dot-logger-cli/src/commands.rs), [output.rs](../../../crates/dot-logger-cli/src/output.rs), [cli.rs](../../../crates/dot-logger-cli/tests/cli.rs), [CLI README](../../../crates/dot-logger-cli/README.md), [CHANGELOG.md](../../../CHANGELOG.md), [README.md](../../../README.md), [user_manual.md](../../07_delivery/user_manual.md), [runs.jsonl](../perf_runs/task063-recover-2026-12-25/runs.jsonl)) |
-| 종합 판정 | **Conditional** (P1 0, P2 3, P3 2 — `RV-531` ~ `RV-535`) |
-| 상태 | **Open** (2026-12-25) |
+| 대상 | 작업 트리 `/data/build/wt-recover`, 브랜치 `feature/recover-result`, `git diff ee0fe33b..5a970527` 및 1차 재확인 `2af68bd2..f98cf150` ([TASK-063.md](../../04_implementation/tasks/TASK-063.md), [commands.rs](../../../crates/dot-logger-cli/src/commands.rs), [output.rs](../../../crates/dot-logger-cli/src/output.rs), [cli.rs](../../../crates/dot-logger-cli/tests/cli.rs), [CLI README](../../../crates/dot-logger-cli/README.md), [CHANGELOG.md](../../../CHANGELOG.md), [README.md](../../../README.md), [user_manual.md](../../07_delivery/user_manual.md), [ui_spec.md](../../03_design_artifacts/ui_spec.md), [runs.jsonl](../perf_runs/task063-recover-2026-12-25/runs.jsonl)) |
+| 종합 판정 | 최초 Conditional (P1 0, P2 3, P3 2) → **1차 재확인 Pass** (`2af68bd2..f98cf150`, 잔여 · 신규 0건) |
+| 상태 | **Resolved** (2026-12-25, 1차 재확인 Pass. 브랜치 CI 및 `develop` 반영 시 `project_state.md` 동기화 대기) |
 
 ## 1. 요약정리
 
@@ -57,11 +57,11 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-531 | P2 | [commands.rs:593-597, 719-728](../../../crates/dot-logger-cli/src/commands.rs#L593-L597), [CLI README:170-177](../../../crates/dot-logger-cli/README.md#L170-L177) | (1) 0바이트 `.active` 파일이나 magic/MCAP Header 손상 파일은 `recover_segment`가 `Err(RecoveryError)`를 돌려줘 `result: "failed"` + `io_or_transport`(4)로 즉시 멈춰 뒤 파일을 복구하지 않는다. (2) 여러 `nothing_recovered` 파일에서 `unusable = Some(...)`이 앞 실패(`UnsupportedCompression`, 2)를 뒤 실패(`Corrupt`, 4)로 덮어쓰며, 문서 표에 `unsupported`(2)가 빠져 있다 | (1) 헤더 전 절단/손상의 동작 경계를 정해(계속 진행으로 바꿀지, `failed`로 멈춘다고 문서에 명시할지) 코드와 문서를 맞춘다. (2) `unusable` 우선순위를 고정하고(예: 첫 실패 유지 또는 명시적 우선순위) 문서 표에 `UnsupportedCompression` 시 `unsupported`(2)를 적는다 | 수용 | 재확인 대기 |
-| RV-532 | P2 | [cli.rs:2560-2642](../../../crates/dot-logger-cli/tests/cli.rs#L2560-L2642), [commands.rs:584, 599-627, 724, 736](../../../crates/dot-logger-cli/src/commands.rs#L584) | 임시 복제본 변형 시험 10개 중 6개가 살아남았다: `stopped` 라벨(`M1`), `failed` 라벨(`M2`), `UnsupportedCompression` 분기(`M3`), `unusable` vs `recovered` 우선순위(`M4`), chunk 0개 `EndOfInput`(`M5`), 다중 파일 `read_bytes` 차감(`M9`) | 위 6개 변형이 모두 실패하도록 시험 케이스와 단언을 추가한다(아래 상세) | 수용 | 재확인 대기 |
-| RV-533 | P2 | [user_manual.md:207](../../07_delivery/user_manual.md#L207), [ui_spec.md:35](../../03_design_artifacts/ui_spec.md#L35), [cli.rs:1755-1756](../../../crates/dot-logger-cli/tests/cli.rs#L1755-L1756) | `user_manual.md:207`의 CLI 공통 종료 코드 요약과 `ui_spec.md:35`에 종료 코드 5(및 4의 잘못된 데이터)가 빠졌다. `cli.rs:1755-1756` 주석에 옛 동작(exit 3)이 남아 있다 | 세 곳을 현재 종료 코드 표와 동작에 맞게 갱신한다 | 수용 | 재확인 대기 |
-| RV-534 | P3 | [CHANGELOG.md:16-17](../../../CHANGELOG.md#L16-L17), [CLI README:167-188](../../../crates/dot-logger-cli/README.md#L167-L188) | `CHANGELOG.md:16-17`의 *"Every source's row has a `result`, and the summary counts them in `recovered_files`"*가 `recovered_files`를 전체 파일 수로 읽히게 한다. `CLI README`에도 `summary.recovered_files` 설명이 없다 | `CHANGELOG.md`에서 `recovered_files`가 `result == "recovered"`인 파일 수(전체는 `files`)임을 분명히 하고, `CLI README`에도 한 줄 적는다 | 수용 | 재확인 대기 |
-| RV-535 | P3 | [commands.rs:731-741](../../../crates/dot-logger-cli/src/commands.rs#L731-L741) | `limited` 방어 분기가 `RecoveryStop::Cancelled` · `Failed`도 `Failure::Limit`(exit 3)으로 매핑한다. 현재 `Ok` 경로에선 미도달이나 향후 라이브러리 변경 시 취소/실패를 한도로 오분류한다 | `RecoveryStop::Limit`만 `Failure::Limit`으로, `Cancelled` → `Failure::Cancelled`, `Failed` → `Failure::Io`로 분리한다 | 수용 | 재확인 대기 |
+| RV-531 | P2 | [commands.rs:593-597, 719-728](../../../crates/dot-logger-cli/src/commands.rs#L593-L597), [CLI README:170-177](../../../crates/dot-logger-cli/README.md#L170-L177) | (1) 0바이트 `.active` 파일이나 magic/MCAP Header 손상 파일은 `recover_segment`가 `Err(RecoveryError)`를 돌려줘 `result: "failed"` + `io_or_transport`(4)로 즉시 멈춰 뒤 파일을 복구하지 않는다. (2) 여러 `nothing_recovered` 파일에서 `unusable = Some(...)`이 앞 실패(`UnsupportedCompression`, 2)를 뒤 실패(`Corrupt`, 4)로 덮어쓰며, 문서 표에 `unsupported`(2)가 빠져 있다 | (1) 헤더 전 절단/손상의 동작 경계를 정해(계속 진행으로 바꿀지, `failed`로 멈춘다고 문서에 명시할지) 코드와 문서를 맞춘다. (2) `unusable` 우선순위를 고정하고(예: 첫 실패 유지 또는 명시적 우선순위) 문서 표에 `UnsupportedCompression` 시 `unsupported`(2)를 적는다 | 수용 | Resolved |
+| RV-532 | P2 | [cli.rs:2560-2642](../../../crates/dot-logger-cli/tests/cli.rs#L2560-L2642), [commands.rs:584, 599-627, 724, 736](../../../crates/dot-logger-cli/src/commands.rs#L584) | 임시 복제본 변형 시험 10개 중 6개가 살아남았다: `stopped` 라벨(`M1`), `failed` 라벨(`M2`), `UnsupportedCompression` 분기(`M3`), `unusable` vs `recovered` 우선순위(`M4`), chunk 0개 `EndOfInput`(`M5`), 다중 파일 `read_bytes` 차감(`M9`) | 위 6개 변형이 모두 실패하도록 시험 케이스와 단언을 추가한다(아래 상세) | 수용 | Resolved |
+| RV-533 | P2 | [user_manual.md:207](../../07_delivery/user_manual.md#L207), [ui_spec.md:35](../../03_design_artifacts/ui_spec.md#L35), [cli.rs:1755-1756](../../../crates/dot-logger-cli/tests/cli.rs#L1755-L1756) | `user_manual.md:207`의 CLI 공통 종료 코드 요약과 `ui_spec.md:35`에 종료 코드 5(및 4의 잘못된 데이터)가 빠졌다. `cli.rs:1755-1756` 주석에 옛 동작(exit 3)이 남아 있다 | 세 곳을 현재 종료 코드 표와 동작에 맞게 갱신한다 | 수용 | Resolved |
+| RV-534 | P3 | [CHANGELOG.md:16-17](../../../CHANGELOG.md#L16-L17), [CLI README:167-188](../../../crates/dot-logger-cli/README.md#L167-L188) | `CHANGELOG.md:16-17`의 *"Every source's row has a `result`, and the summary counts them in `recovered_files`"*가 `recovered_files`를 전체 파일 수로 읽히게 한다. `CLI README`에도 `summary.recovered_files` 설명이 없다 | `CHANGELOG.md`에서 `recovered_files`가 `result == "recovered"`인 파일 수(전체는 `files`)임을 분명히 하고, `CLI README`에도 한 줄 적는다 | 수용 | Resolved |
+| RV-535 | P3 | [commands.rs:731-741](../../../crates/dot-logger-cli/src/commands.rs#L731-L741) | `limited` 방어 분기가 `RecoveryStop::Cancelled` · `Failed`도 `Failure::Limit`(exit 3)으로 매핑한다. 현재 `Ok` 경로에선 미도달이나 향후 라이브러리 변경 시 취소/실패를 한도로 오분류한다 | `RecoveryStop::Limit`만 `Failure::Limit`으로, `Cancelled` → `Failure::Cancelled`, `Failed` → `Failure::Io`로 분리한다 | 수용 | Resolved |
 
 ## 5. 상세
 
@@ -124,3 +124,33 @@
 
 1. `RV-531` ~ `RV-535`를 `wt-recover`(`feature/recover-result`)에서 조치한다.
 2. 조치 후 고친 커밋 범위로 1차 재확인을 요청한다.
+
+## 7. 1차 재확인 (2026-12-25, `2af68bd2..f98cf150`)
+
+**Pass (Resolved).** `RV-531` ~ `RV-535` 5건이 모두 해소됐고, 잔여 · 신규 지적은 0건이다.
+
+| 지적 | 확인 결과 |
+|---|---|
+| RV-531 | `unreadable()`로 빈 파일(0바이트, `UnexpectedEof`)과 앞부분/헤더 손상(`CorruptData`)도 `chunks == 0`일 때 `nothing_recovered`(`published: false`, `file_synced: false`)로 보고하고 뒤 소스를 계속 복구한다. `unusable = unusable.or(Some(unusable_source(&report)))`로 첫 실패 이유가 유지되며, `CLI README` · `TASK-063` · `user_manual.md` · `CHANGELOG.md`에 빈/헤더 손상 파일과 `unsupported`(2)가 일치하게 반영됐다 |
+| RV-532 | 임시 사본(`/data/build/rev125-mut2`, 실행 후 삭제)에서 이전 생존 변형 5개(`M1_stopped_label`, `M2_failed_label`, `M3_unsupported_compression`, `M4_unusable_after_recovered`, `M5_end_of_input_empty`)와 새 규칙 변형 3개(`N1_unusable_overwrite`, `N2_unreadable_corrupt`, `N3_unreadable_eof`) **총 8개 모두 `CAUGHT`** 확인. `M9`(`read_bytes` 차감)는 `commands.rs:515-525`의 작업 시작 전 총합 사전 검사를 직접 확인해 동등 판단에 동의 |
+| RV-533 | `user_manual.md:207`, `ui_spec.md:35`, `cli.rs:1755-1756` 모두 종료 코드 5 및 현재 동작과 일치 확인 |
+| RV-534 | `CHANGELOG.md:16-17` 및 `CLI README:179-182`에 `files`와 `recovered_files`의 의미가 분명히 적힘 확인 |
+| RV-535 | `commands.rs:738-743`에서 `RecoveryStop::Limit` → `Failure::Limit`, `Cancelled` → `Failure::Cancelled`, `Failed if published` → `Failure::Io`로 분리 확인 |
+
+### `unreadable()` 출력 쪽 오류 오분류 여부 감사
+
+**출력 쪽 오류를 원본 탓(`nothing_recovered`)으로 잘못 보는 경우는 없다.** `crates/dot-logger/src/storage/` 전체를 전수 검색해 확인했다.
+
+- `StorageError::CorruptData`는 원본 메타데이터·헤더·chunk 파싱(`codec.rs`, `writer.rs::recovery_chunk_fits`, `recovery.rs`, `read.rs`)에서만 반환되며 출력 쓰기·동기화 경로에서는 반환되지 않는다.
+- `ErrorKind::UnexpectedEof`를 낼 수 있는 `read_exact` 호출은 `recovery.rs:280, 520, 537`의 원본 `source` 읽기 세 곳뿐이다. 출력 `File` 쓰기·`seek`·`sync_all` 오류(`StorageFull`/`ENOSPC`, `PermissionDenied`, `WriteZero`, `EIO` 등)는 `UnexpectedEof`가 아니므로 `unreadable()`이 `false`를 반환하고 기존대로 `result: "failed"` + `Failure::Io`로 즉시 중단된다.
+- 원본이 복구 도중 외부에서 잘려 `chunks > 0` 상태에서 `UnexpectedEof`가 나더라도 `error.report.chunks == 0` 조건으로 걸러져 `failed` + `Failure::Io`로 중단된다.
+
+### 검증 경계 (1차 재확인)
+
+- **직접 실행 확인**(`/data/build/wt-recover`, `flock /tmp/dot-logger-measure.lock`, `CARGO_TARGET_DIR=/data/build/target-rev125`, Linux x86-64, Rust 1.96.0):
+  - `cargo +1.96.0 fmt --check` — 통과
+  - `cargo +1.96.0 clippy -p dot-logger-cli --all-targets --all-features -- -D warnings` — 경고 0
+  - `cargo +1.96.0 test -p dot-logger-cli --all-features` — **53 Pass, 0 failed, 0 ignored**(단위 2, `check_host` 5, `cli` 42, `operations_host` 1, `routed_check_host` 3)
+  - 임시 사본 8개 변형(`M1`~`M5`, `N1`~`N3`) 실행 — **8/8 CAUGHT**
+  - `storage/` 전체 `CorruptData`·`UnexpectedEof`·`read_exact` 전수 감사 및 `2af68bd2..f98cf150` 전체 diff 대조
+- **확인하지 않은 것(미실행):** Rust 1.85.0 빌드·시험, 전체 워크스페이스 시험, macOS · Windows 실행, 브랜치 CI. (`project_state.md`는 요청 제약에 따라 미수정.)

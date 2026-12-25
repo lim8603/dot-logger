@@ -354,16 +354,17 @@ arrived, with far more offered, was 784 MB/s of 4 KiB and 418,000 rec/s of
 The network output does not slow the file side: at 200,400 rec/s (77 MB/s)
 with the network output on, no record was refused and every one reached the
 file, while the network output, far over its own limit, lost 51 % and counted
-it (2026-12-23). A file alone, one writer of 256 B, took 1.11 million rec/s on
-the SSD with more offered (mean of three 2 s runs, `profiling` off).
+it (2026-12-23). A file alone, one writer of 256 B, took 1.63 million rec/s on
+the SSD with more offered (2026-12-25, mean of three 2 s runs, `profiling`
+off).
 
 Conditions: loopback, no TLS, one subscriber, one writer per record class
 (no CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime,
 files on a separate NVMe SSD (ext4), feature `profiling` on. Measured with
 `tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
 method are in `.cowork/05_verification/perf_runs/` (`record-cost-*`;
-`task060-s3` for the rates of 2026-12-23, `task060-s4-max-2026-12-24` for
-note 4 and `task060-goal-2026-12-24` for the busy PC).
+`task060-s3` for the rates of 2026-12-23, `task061-ssd-2026-12-25` for the
+file alone, `task060-s4-max-2026-12-24` for note 4 and `task060-goal-2026-12-24` for the busy PC).
 
 ## Live view and dashboard
 

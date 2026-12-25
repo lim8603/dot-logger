@@ -1,0 +1,12 @@
+[package]
+name = "rsbench"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+dot-logger = { path = "../../../../../../crates/dot-logger" }
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = "0.3"
+[profile.release]
+opt-level = 3
+[workspace]

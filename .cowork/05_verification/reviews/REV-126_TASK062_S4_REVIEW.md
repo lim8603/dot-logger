@@ -62,11 +62,11 @@
 
 | ID | 중요도 | 위치·계약 | 문제 요약 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-536 | P2 | [query/mod.rs:73-78](../../../crates/dot-logger/src/query/mod.rs#L73-L78), [837-851](../../../crates/dot-logger/src/query/mod.rs#L837-L851), [query/window.rs:64-116](../../../crates/dot-logger/src/query/window.rs#L64-L116), [interface_contract.md:483](../../03_design_artifacts/interface_contract.md#L483) | `charge`는 현재 레코드 1건의 `payload_len`만 차감하지만 `windows.read`는 미반환 미래 레코드와 사이 바이트까지 최대 64 KiB를 선읽기한다. 남은 `read_bytes`/`ReadPermit` 한도를 넘거나 조기 중단/취소/만료 시에도 물리 읽기가 발생하며, 새로 추가된 `QueryConfig::read_bytes` 주석도 실제 동작과 어긋난다 | `choose`의 선읽기 범위를 남은 `read_bytes`/`ReadPermit` 잔량 안쪽으로 제한(계약 유지)하거나, 논리적 반환 바이트만 제한하는 새 계약으로 삼을 경우 `QueryConfig::read_bytes`·`ReadPermit`·`interface_contract.md`에 미반환 선읽기(최대 64 KiB/창) 한계를 정확히 명시한다 | | Open |
-| RV-537 | P2 | [query/window.rs:101-116](../../../crates/dot-logger/src/query/window.rs#L101-L116), [query/mod.rs:826-857](../../../crates/dot-logger/src/query/mod.rs#L826-L857) | `choose`가 `self.order`의 `Blob` 레코드(`payload_len > inline_bytes` 또는 페이지 한도 초과)를 건너뛰지 않아 `windows.read`가 서빙하지 않는 Blob 바이트까지 창에 읽어 들이고 `expected`를 부풀려 `self.ahead`를 불필요하게 줄인다 | `Windows`에 인라인 상한(`inline_bytes.min(page_bytes - size_of::<QueryRecord>())`)을 전달해 `choose`에서 Blob 레코드를 제외하고 회귀 시험을 추가한다 | | Open |
-| RV-538 | P2 | [CHANGELOG.md:8-21](../../../CHANGELOG.md#L8-L21), [verification_evidence.md:3148-3154](../verification_evidence.md#ev-195), [s4/report.md](../perf_runs/task062-s4-2026-12-25/report.md) | `CHANGELOG.md`의 네트워크 기본 창 `"10 to 16%"`에 폐기된 S3 시제품(`frame-cut.patch`) 값(`16%`)이 섞였다(S4 제품 실측은 `+9.7%`). 조회 `"full scan of 256 B records takes 2 to 9 times less time"`도 `open` 제외(포함 시 1.4~3.4배)·메모리 디스크 기준(SSD cold cache S3 1.7~3.7배, S4 미재측정)·1 ms 좁은 조회(1.13배)·`k4`(4 KiB 1.9배) 구분이 빠져 오해 소지가 크다 | `CHANGELOG.md` 기본 창 수치를 `about 10%`로 맞추고, `CHANGELOG.md`·`EV-195`에 `open` 제외·메모리 디스크 기준·좁은 조회/SSD 차이를 명시한다. `S4 report.md`에 `replay` p99 증가(`1.3 → 4.5 µs`, 4 KiB `1.7 → 8.6 µs`)도 함께 적는다 | | Open |
-| RV-539 | P3 | [query/window.rs:13, 57-58, 115](../../../crates/dot-logger/src/query/window.rs#L13) | `choose`의 `hi - lo <= (count - 1) * BYTES_PER_READ` 식이 원래 읽어야 할 페이로드 크기 합까지 복사 오버헤드로 계산해 4 KiB 2건 연속이나 `payload_len > 8 KiB` 인라인 레코드를 전혀 묶지 못한다. 또한 `Window::default()`(`length = 0`)는 `w.length > 0` 검사 없이 `(source = 0, offset = 0, len = 0)`에 히트한다 | 추가 바이트 `(hi - lo).saturating_sub(payload_sum) <= (count - 1) * BYTES_PER_READ`로 비교하고 `out.is_empty()` 조기 반환(또는 `w.length > 0`)을 둔다 | | Open |
-| RV-540 | P3 | [remote/server.rs:488-555](../../../crates/dot-logger/src/adapters/remote/server.rs#L488-L555), [remote/types.rs:95-103](../../../crates/dot-logger/src/adapters/remote/types.rs#L95-L103), [ledger_tests.rs:1422](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1422) | ① `CopyData`가 `piece` 배출 전 `body.poll_frame`의 `Poll::Ready(None)`을 받으면 다음 poll에서 종료된 `body`를 1회 더 호출한다(`done` 플래그 부재). ② `fill`이 단건/저부하 조각에도 `reserve_exact(frame)`(16 KiB)을 할당해 `Bytes::from(Vec<u8>)`로 넘긴다. ③ `types.rs:101` 주석 합계가 `3 M + 4 J + 5 B`(10 B 누락, 실제는 `+ 15 B`). ④ `ledger_tests.rs:1422` yield 상한 단언이 구식(`join_limit + max + 5`)이다 | `CopyData`에 `done: bool` 추가(및 빈 DATA 무시), `types.rs:101` 주석(`+ 15 B`) 및 `ledger_tests.rs:1422` 상한(`YIELD_BYTES + frame_bytes(max)`)을 정리한다. 단건 저부하의 16 KiB 할당은 장기 측정 시 allocator 영향을 확인해 필요 시 축소 경로를 검토한다 | | Open |
+| RV-536 | P2 | [query/mod.rs:73-78](../../../crates/dot-logger/src/query/mod.rs#L73-L78), [837-851](../../../crates/dot-logger/src/query/mod.rs#L837-L851), [query/window.rs:64-116](../../../crates/dot-logger/src/query/window.rs#L64-L116), [interface_contract.md:483](../../03_design_artifacts/interface_contract.md#L483) | `charge`는 현재 레코드 1건의 `payload_len`만 차감하지만 `windows.read`는 미반환 미래 레코드와 사이 바이트까지 최대 64 KiB를 선읽기한다. 남은 `read_bytes`/`ReadPermit` 한도를 넘거나 조기 중단/취소/만료 시에도 물리 읽기가 발생하며, 새로 추가된 `QueryConfig::read_bytes` 주석도 실제 동작과 어긋난다 | `choose`의 선읽기 범위를 남은 `read_bytes`/`ReadPermit` 잔량 안쪽으로 제한(계약 유지)하거나, 논리적 반환 바이트만 제한하는 새 계약으로 삼을 경우 `QueryConfig::read_bytes`·`ReadPermit`·`interface_contract.md`에 미반환 선읽기(최대 64 KiB/창) 한계를 정확히 명시한다 | 수용(`3477ea66`) | 재확인 대기 |
+| RV-537 | P2 | [query/window.rs:101-116](../../../crates/dot-logger/src/query/window.rs#L101-L116), [query/mod.rs:826-857](../../../crates/dot-logger/src/query/mod.rs#L826-L857) | `choose`가 `self.order`의 `Blob` 레코드(`payload_len > inline_bytes` 또는 페이지 한도 초과)를 건너뛰지 않아 `windows.read`가 서빙하지 않는 Blob 바이트까지 창에 읽어 들이고 `expected`를 부풀려 `self.ahead`를 불필요하게 줄인다 | `Windows`에 인라인 상한(`inline_bytes.min(page_bytes - size_of::<QueryRecord>())`)을 전달해 `choose`에서 Blob 레코드를 제외하고 회귀 시험을 추가한다 | 수용(`3477ea66`) | 재확인 대기 |
+| RV-538 | P2 | [CHANGELOG.md:8-21](../../../CHANGELOG.md#L8-L21), [verification_evidence.md:3148-3154](../verification_evidence.md#ev-195), [s4/report.md](../perf_runs/task062-s4-2026-12-25/report.md) | `CHANGELOG.md`의 네트워크 기본 창 `"10 to 16%"`에 폐기된 S3 시제품(`frame-cut.patch`) 값(`16%`)이 섞였다(S4 제품 실측은 `+9.7%`). 조회 `"full scan of 256 B records takes 2 to 9 times less time"`도 `open` 제외(포함 시 1.4~3.4배)·메모리 디스크 기준(SSD cold cache S3 1.7~3.7배, S4 미재측정)·1 ms 좁은 조회(1.13배)·`k4`(4 KiB 1.9배) 구분이 빠져 오해 소지가 크다 | `CHANGELOG.md` 기본 창 수치를 `about 10%`로 맞추고, `CHANGELOG.md`·`EV-195`에 `open` 제외·메모리 디스크 기준·좁은 조회/SSD 차이를 명시한다. `S4 report.md`에 `replay` p99 증가(`1.3 → 4.5 µs`, 4 KiB `1.7 → 8.6 µs`)도 함께 적는다 | 수용(`3477ea66`) | 재확인 대기 |
+| RV-539 | P3 | [query/window.rs:13, 57-58, 115](../../../crates/dot-logger/src/query/window.rs#L13) | `choose`의 `hi - lo <= (count - 1) * BYTES_PER_READ` 식이 원래 읽어야 할 페이로드 크기 합까지 복사 오버헤드로 계산해 4 KiB 2건 연속이나 `payload_len > 8 KiB` 인라인 레코드를 전혀 묶지 못한다. 또한 `Window::default()`(`length = 0`)는 `w.length > 0` 검사 없이 `(source = 0, offset = 0, len = 0)`에 히트한다 | 추가 바이트 `(hi - lo).saturating_sub(payload_sum) <= (count - 1) * BYTES_PER_READ`로 비교하고 `out.is_empty()` 조기 반환(또는 `w.length > 0`)을 둔다 | 수용(`3477ea66`) | 재확인 대기 |
+| RV-540 | P3 | [remote/server.rs:488-555](../../../crates/dot-logger/src/adapters/remote/server.rs#L488-L555), [remote/types.rs:95-103](../../../crates/dot-logger/src/adapters/remote/types.rs#L95-L103), [ledger_tests.rs:1422](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1422) | ① `CopyData`가 `piece` 배출 전 `body.poll_frame`의 `Poll::Ready(None)`을 받으면 다음 poll에서 종료된 `body`를 1회 더 호출한다(`done` 플래그 부재). ② `fill`이 단건/저부하 조각에도 `reserve_exact(frame)`(16 KiB)을 할당해 `Bytes::from(Vec<u8>)`로 넘긴다. ③ `types.rs:101` 주석 합계가 `3 M + 4 J + 5 B`(10 B 누락, 실제는 `+ 15 B`). ④ `ledger_tests.rs:1422` yield 상한 단언이 구식(`join_limit + max + 5`)이다 | `CopyData`에 `done: bool` 추가(및 빈 DATA 무시), `types.rs:101` 주석(`+ 15 B`) 및 `ledger_tests.rs:1422` 상한(`YIELD_BYTES + frame_bytes(max)`)을 정리한다. 단건 저부하의 16 KiB 할당은 장기 측정 시 allocator 영향을 확인해 필요 시 축소 경로를 검토한다 | 수용(`3477ea66`) | 재확인 대기 |
 
 ## 5. 상세 내역
 
@@ -83,7 +83,7 @@
    - **방안 1(권장, 기존 계약 유지):** `choose()`가 묶는 창 크기(`hi - lo`) 또는 창에 포함할 후속 레코드를 `self.remaining` 및 해당 `source`의 `ReadPermit` 잔여 바이트(필요 시 `ReadPermit::remaining()` 내부 헬퍼 노출) 안쪽으로 제한해, 허용되지 않은 바이트까지 물리적으로 선읽기하지 않도록 한다. (참고: `safe_offset` 바깥은 `scan` 불변식으로 이미 읽지 않으므로 안전하다.)
    - **방안 2(계약 명문화):** `read_bytes`와 `ReadPermit`을 "논리적 반환 페이로드 상한"으로 재정의한다면(Human 확인 필요 여부 판단 포함), `QueryConfig::read_bytes`·`ReadPermit`·`interface_contract.md`에 미반환 후속 레코드와 사이 바이트를 창당 최대 64 KiB 선읽기할 수 있음을 분명히 적는다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용(방안 1). 한 번에 읽는 범위를 남은 `read_bytes`와 파일 고정(`ReadPermit`)의 남은 한도 안으로 제한했다(`3477ea66`). 고치기 전 코드에서 8바이트를 허락했는데 1,872바이트를 읽는 것을 시험으로 재현했다. `reading_ahead_stays_within_the_allowance_and_skips_blobs`, `reading_ahead_stays_within_the_pin_of_its_file`. 차감은 지금처럼 돌려준 본문만 하고, 돌려주지 않은 선읽기와 사이 바이트를 차감하지 않는다는 것을 `QueryConfig::read_bytes`와 `interface_contract.md`에 적었다.
 
 ### RV-537 (P2) — `window.rs::choose`가 `Blob` 레코드를 창 후보에 포함
 
@@ -93,7 +93,7 @@
 - 그러나 `window.rs::choose`([query/window.rs:101-116](../../../crates/dot-logger/src/query/window.rs#L101-L116))는 `self.order[at + 1..]`을 순회할 때 `row.record.payload_len`이 인라인 대상인지 확인하지 않는다. `inline_bytes`보다 크고 `self.size`(64 KiB)보다 작은 Blob 레코드(예: `inline_bytes = 256`, Blob 4 KiB)가 인라인 레코드 뒤에 오면 `choose`가 그 Blob까지 `count += 1`과 `[lo, hi]`에 포함해 읽지 않을 바이트를 디스크에서 가져오고, `served`는 절대 올라가지 않아 `old.served * 2 < old.expected`로 `self.ahead`만 깎는다.
 - **처리 제안:** `Windows`에 `inline_limit = config.inline_bytes.min(config.page_bytes.saturating_sub(size_of::<QueryRecord>()))`를 전달해 `row.record.payload_len > self.inline_limit`인 행을 `choose`에서 건너뛰고, 인라인과 Blob이 섞인 회귀 시험을 추가한다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. blob으로 줄 본문은 창 후보에서 뺀다. 같은 시험이 blob 사이의 inline 8바이트만 읽는 것을 확인한다.
 
 ### RV-538 (P2) — `CHANGELOG.md`·`EV-195`·`S4 report.md`의 수치 혼입 및 측정 조건 누락
 
@@ -107,7 +107,7 @@
    - 또한 `query.txt`에서 `replay` p99 지연이 `1.26 → 4.54 µs`(`p8`/`p12`), `1.68 → 8.57 µs`(`k4`)로 늘어난 트레이드오프가 S3 보고서에만 있고 `S4 report.md`·`EV-195`에서 빠졌다.
 3. **처리 제안:** `CHANGELOG.md`의 `"10 to 16%"`를 `"about 10%"`로 정정하고, `CHANGELOG.md`·`EV-195`에 `open` 제외(이미 열린 스냅샷의 전체 페이지 순회), 메모리 디스크 기준, 좁은 조회·SSD cold cache·2초 포화 루프백(유실 발생 중 수신율) 조건을 투명하게 적는다. `S4 report.md`에 `replay` p99 변화도 추가한다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 최종 코드로 SSD(캐시 비움)와 파일 16개를 포함해 다시 재고, `CHANGELOG.md` · `EV-195` · S4 보고서에 이미 연 snapshot 기준, 여는 시간과 좁은 조회는 그대로임, 재생 p99 증가, 과포화 조건을 적었다. 기본 창은 제품 코드 두 판의 값 +10%와 +17%로 적었다.
 
 ### RV-539 (P3) — `window.rs::choose`의 `BYTES_PER_READ` 식과 빈 슬롯 히트 경계
 
@@ -117,7 +117,7 @@
 - [query/window.rs:58](../../../crates/dot-logger/src/query/window.rs#L58): `Window::default()`는 `source = 0, start = 0, length = 0`이므로 `w.length > 0` 조건이 없으면 `(source = 0, offset = 0, out.len() = 0)` 조회 시 빈 슬롯이 히트된다(실제 MCAP은 `offset >= 8`이라 무해하나 `out.is_empty()` 조기 반환 또는 `w.length > 0`이 명확하다).
 - **처리 제안:** `payload_sum`을 누적해 `(hi - lo).saturating_sub(payload_sum) <= (count as u64 - 1) * BYTES_PER_READ`로 비교하고, `out.is_empty()` 조기 반환(또는 `w.length > 0`) 및 `old.served.saturating_mul(2)`를 적용한다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 재 보니 제안한 식이 12 KiB에서 약 30%, 24 KiB에서 4% 빨라 바꿨다. `large_neighbours_share_a_read_too` 추가, 빈 본문은 바로 돌아간다. `served * 2`는 한 창의 기록 수(최대 257)라 넘칠 수 없어 두었다.
 
 ### RV-540 (P3) — `CopyData` 종료 후 재호출, 저부하 16 KiB 할당, 주석·시험 상한 정리
 
@@ -129,7 +129,7 @@
    - [types.rs:101](../../../crates/dot-logger/src/adapters/remote/types.rs#L101): `(2J + M + 10) + (M + 5) + 2(J + M/2) = 3M + 4J + 15 B`인데 `3 M + 4 J + 5 B + 1 KiB`로 10 B가 빠졌다([marker_wire_tests.rs:438](../../../crates/dot-logger/src/adapters/remote/marker_wire_tests.rs#L438)은 `+ 15`로 정확).
    - [ledger_tests.rs:1422](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1422): `given < YIELD_BYTES + join_limit(max) + max + 5`는 구 구현 기준이므로 `YIELD_BYTES + frame_bytes(max)`로 조여 새 동작을 검증할 수 있다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. ① `done`을 두고 빈 DATA를 넘긴다 ② 한 건뿐인 작은 조각은 자기 크기만 잡는다(절반을 넘거나 이어지면 16 KiB) ③ 주석 `+ 15 B` ④ 시험 상한 `YIELD_BYTES + frame_bytes(max)`. 저부하 유실은 최종 코드로 11회씩 다시 쟀고 빈도가 같다(5/11, 6/11).
 
 ## 6. 요청 추가 질문 3건에 대한 독립 진단
 

@@ -3148,7 +3148,9 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 <a id="ev-195"></a>
 ### EV-195 — 조회 · 재생 묶어 읽기와 네트워크 조각 맞추기(TASK-062 S4)
 
-- **대상:** `feature/task-062-s4` `0e472530`. 파일 형식 · 프로토콜 · 저장 보장 · 예약 메모리는 그대로다.
-- **효과:** 전체 조회 1.9~9배, 재생 1.9~5.5배(본문 해시 같음). 루프백 4 KiB 최대 속도 +42%(창 512) · +10%(기본 창). 기록 속도는 바뀌지 않는다. [보고서](perf_runs/task062-s4-2026-12-25/report.md).
-- **시험:** `query::window` 5개, `a_backlog_leaves_in_whole_http2_frames`, 스트림당 메모리 상한 시험을 새 조각 크기로 엄격하게. 고치기 전 동작에서 실패하는 것을 봤고, 일부러 망가뜨린 변형 9개를 잡는다.
-- **미확인:** 실제 네트워크, TLS, 긴 실행. 독립 리뷰와 CI 전.
+- **대상:** `feature/task-062-s4` `3477ea66`. 파일 형식 · 프로토콜 · 저장 보장 · 예약 메모리는 그대로다.
+- **효과:** 이미 연 파일의 전체 조회가 메모리 디스크에서 1.9~9배, SSD(캐시 비움)에서 1.8~3.7배(본문 해시 같음). 여는 것까지 합치면 1.4~3.4배다. 1 ms 범위 조회와 여는 시간은 거의 그대로다. 루프백 4 KiB 최대 속도 +40%(창 512) · +10~17%(기본 창). 기록 속도는 바뀌지 않는다. 재생 호출의 p99는 최대 1.7 → 8.6 µs로 늘 수 있다. [보고서](perf_runs/task062-s4-2026-12-25/report.md).
+- **한도:** 한 번에 읽는 양은 64 KiB, 남은 `read_bytes`, 파일 고정의 남은 한도를 넘지 않는다. blob으로 줄 본문은 미리 읽지 않는다.
+- **시험:** `query::window` 6개, `reading_ahead_stays_within_the_allowance_and_skips_blobs`, `reading_ahead_stays_within_the_pin_of_its_file`, `a_backlog_leaves_in_whole_http2_frames`, 스트림당 메모리 상한 시험을 새 조각 크기로 엄격하게.
+- **리뷰:** [REV-126](reviews/REV-126_TASK062_S4_REVIEW.md) 최초 Conditional(P2 3 · P3 2), 모두 반영.
+- **미확인:** 실제 네트워크, TLS, 긴 실행.

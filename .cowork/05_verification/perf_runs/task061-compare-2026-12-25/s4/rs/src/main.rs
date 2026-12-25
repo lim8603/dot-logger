@@ -7,6 +7,14 @@ impl Payload {
     fn new() -> Self { let mut b = [0; 256]; for (i, x) in b.iter_mut().enumerate() { *x = b'a' + (i % 26) as u8; } Self(Msg(b)) }
     fn next(&mut self, mut i: u64) -> &Msg { for k in (0..8).rev() { self.0.0[k] = b'0' + (i % 10) as u8; i /= 10; } &self.0 }
 }
+/// CPU time in seconds (100 Hz ticks) and peak memory in MiB of this process.
+fn used() -> (f64, u64) {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let ticks: u64 = stat.rsplit(')').next().unwrap().split_whitespace().skip(11).take(2).map(|t| t.parse::<u64>().unwrap()).sum();
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let peak = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap();
+    (ticks as f64 / 100.0, peak.split_whitespace().next().unwrap().parse::<u64>().unwrap() / 1024)
+}
 /// fsync the log (a file, or a folder's files) and the folder that names it.
 fn durable(path: &std::path::Path) {
     if path.is_dir() { for e in std::fs::read_dir(path).unwrap() { durable(&e.unwrap().path()); } }
@@ -27,8 +35,8 @@ fn bench(name: &str, a: &[String], mut log: impl FnMut(&Msg) -> u64, done: impl 
     } else {
         let t = Instant::now();
         for i in 0..arg { retries += log(p.next(i)); }
-        let c = t.elapsed(); done(arg + 2000); let f = t.elapsed(); let p = std::path::Path::new(&a[3]); durable(p); durable_dir(p.parent().unwrap()); let s = t.elapsed();
-        println!("{{\"logger\":\"{name}\",\"mode\":\"thr\",\"n\":{arg},\"calls_s\":{:.4},\"file_s\":{:.4},\"durable_s\":{:.4},\"records\":{},\"retries\":{retries}}}", c.as_secs_f64(), f.as_secs_f64(), s.as_secs_f64(), arg + 2000);
+        let c = t.elapsed(); done(arg + 2000); let f = t.elapsed(); let (cpu, peak) = used(); let p = std::path::Path::new(&a[3]); durable(p); durable_dir(p.parent().unwrap()); let s = t.elapsed();
+        println!("{{\"logger\":\"{name}\",\"mode\":\"thr\",\"n\":{arg},\"calls_s\":{:.4},\"file_s\":{:.4},\"durable_s\":{:.4},\"cpu_s\":{cpu:.2},\"peak_mib\":{peak},\"records\":{},\"retries\":{retries}}}", c.as_secs_f64(), f.as_secs_f64(), s.as_secs_f64(), arg + 2000);
     }
 }
 fn durable_dir(p: &std::path::Path) { std::fs::File::open(p).unwrap().sync_all().unwrap(); }

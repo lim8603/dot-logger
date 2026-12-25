@@ -11,6 +11,7 @@
 #include <vector>
 #include <fcntl.h>
 #include <filesystem>
+#include <sys/resource.h>
 #include <unistd.h>
 using Clock = std::chrono::steady_clock;
 inline uint64_t ns(Clock::duration d) { return std::chrono::duration_cast<std::chrono::nanoseconds>(d).count(); }
@@ -24,6 +25,12 @@ inline void durable(const std::string& path) {
   auto sync = [](const std::filesystem::path& p) { int f = open(p.c_str(), O_RDONLY); if (f < 0 || fsync(f)) { perror(p.c_str()); exit(9); } close(f); };
   if (std::filesystem::is_directory(path)) for (auto& e : std::filesystem::recursive_directory_iterator(path)) sync(e.path());
   sync(path); sync(std::filesystem::path(path).parent_path());
+}
+// ru_maxrss would start at the peak of the process that started this one.
+inline long peak_mib() {
+  FILE* f = fopen("/proc/self/status", "r"); char l[256]; long kib = 0;
+  while (f && fgets(l, sizeof l, f)) if (sscanf(l, "VmHWM: %ld", &kib) == 1) break;
+  if (f) fclose(f); return kib / 1024;
 }
 // log(sv): one call. done(): return once every record is in the file.
 template <class Log, class Done> int bench(const char* name, int argc, char** argv, Log log, Done done) {
@@ -41,8 +48,8 @@ template <class Log, class Done> int bench(const char* name, int argc, char** ar
   } else {
     uint64_t n = atoll(argv[2]); auto t = Clock::now();
     for (uint64_t i = 0; i < n; i++) log(p.next(i));
-    auto a = Clock::now(); done(); auto b = Clock::now(); durable(argv[3]); auto s = Clock::now();
-    printf("{\"logger\":\"%s\",\"mode\":\"thr\",\"n\":%lu,\"calls_s\":%.4f,\"file_s\":%.4f,\"durable_s\":%.4f,\"records\":%lu}\n", name, n, ns(a - t) / 1e9, ns(b - t) / 1e9, ns(s - t) / 1e9, n + 2000);
+    auto a = Clock::now(); done(); auto b = Clock::now(); rusage u; getrusage(RUSAGE_SELF, &u); durable(argv[3]); auto s = Clock::now();
+    printf("{\"logger\":\"%s\",\"mode\":\"thr\",\"n\":%lu,\"calls_s\":%.4f,\"file_s\":%.4f,\"durable_s\":%.4f,\"cpu_s\":%.2f,\"peak_mib\":%ld,\"records\":%lu}\n", name, n, ns(a - t) / 1e9, ns(b - t) / 1e9, ns(s - t) / 1e9, u.ru_utime.tv_sec + u.ru_stime.tv_sec + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6, peak_mib(), n + 2000);
   }
   return 0;
 }

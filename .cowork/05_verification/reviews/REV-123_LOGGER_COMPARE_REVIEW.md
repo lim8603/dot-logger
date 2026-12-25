@@ -44,11 +44,11 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-521 | P2 | [report.md:3, 9-18](../perf_runs/task061-compare-2026-12-25/report.md#L3), TASK-061 「S4 결과」 | 첫 문장의 순위가 재는 방식에 달려 있다. dot-logger는 쓰면서 동기화하고 다른 로거는 다 쓴 뒤 한꺼번에 해서, 그 시간이 통째로 더해진다 | 다른 로거도 100 ms마다 동기화한 열을 더하고, 결론을 그 값으로 다시 쓴다 | | Open |
-| RV-522 | P2 | [build.sh](../perf_runs/task061-compare-2026-12-25/s4/build.sh), [ros/CMakeLists.txt:11-12](../perf_runs/task061-compare-2026-12-25/s4/ros/CMakeLists.txt#L11-L12) | 저장소에서 받은 그대로는 빌드되지 않는다. `bin/`이 없고, `s4/ros/`에 없는 `pub.cpp`를 빌드하려 한다 | `mkdir -p bin`을 넣고 `pub`을 뺀다. 소스를 받는 명령과 커밋도 적는다 | | Open |
-| RV-523 | P2 | [report.md:36](../perf_runs/task061-compare-2026-12-25/report.md#L36) | 「다른 로거는 호출이 기다리고」가 Quill에는 틀렸다. 큐가 2 GiB까지 늘어나 이 시험에서는 기다리지 않는다. 메모리와 CPU 사용량도 적지 않았다 | Quill을 따로 적고 최대 메모리와 CPU를 표에 넣는다 | | Open |
-| RV-524 | P3 | [report.md:9-18, 43-45](../perf_runs/task061-compare-2026-12-25/report.md#L43-L45) | 로거마다 다른 설정이 보고서에 없고, 「rosbag2(기본)」은 `ros2 bag record`의 기본과 다르다 | 설정표를 넣고 이름을 「기본 저장 형식, 버퍼 없음」으로 바꾼다 | | Open |
-| RV-525 | P3 | [report.md:14, 44](../perf_runs/task061-compare-2026-12-25/report.md#L44), README, [project_state.md](../../06_evolution/project_state.md) | 같은 SSD의 같은 코드가 README에는 163만, 여기에는 181만인데 이유가 없다. 측정 시각의 끝도 원자료와 다르다 | 재는 방식이 다르다는 한 줄을 넣고 시각을 고친다 | | Open |
+| RV-521 | P2 | [report.md:3, 9-18](../perf_runs/task061-compare-2026-12-25/report.md#L3), TASK-061 「S4 결과」 | 첫 문장의 순위가 재는 방식에 달려 있다. dot-logger는 쓰면서 동기화하고 다른 로거는 다 쓴 뒤 한꺼번에 해서, 그 시간이 통째로 더해진다 | 다른 로거도 100 ms마다 동기화한 열을 더하고, 결론을 그 값으로 다시 쓴다 | 수용 | Open(재측정 남음) |
+| RV-522 | P2 | [build.sh](../perf_runs/task061-compare-2026-12-25/s4/build.sh), [ros/CMakeLists.txt:11-12](../perf_runs/task061-compare-2026-12-25/s4/ros/CMakeLists.txt#L11-L12) | 저장소에서 받은 그대로는 빌드되지 않는다. `bin/`이 없고, `s4/ros/`에 없는 `pub.cpp`를 빌드하려 한다 | `mkdir -p bin`을 넣고 `pub`을 뺀다. 소스를 받는 명령과 커밋도 적는다 | 수용 | 재확인 대기 |
+| RV-523 | P2 | [report.md:36](../perf_runs/task061-compare-2026-12-25/report.md#L36) | 「다른 로거는 호출이 기다리고」가 Quill에는 틀렸다. 큐가 2 GiB까지 늘어나 이 시험에서는 기다리지 않는다. 메모리와 CPU 사용량도 적지 않았다 | Quill을 따로 적고 최대 메모리와 CPU를 표에 넣는다 | 수용 | 재확인 대기 |
+| RV-524 | P3 | [report.md:9-18, 43-45](../perf_runs/task061-compare-2026-12-25/report.md#L43-L45) | 로거마다 다른 설정이 보고서에 없고, 「rosbag2(기본)」은 `ros2 bag record`의 기본과 다르다 | 설정표를 넣고 이름을 「기본 저장 형식, 버퍼 없음」으로 바꾼다 | 수용 | 재확인 대기 |
+| RV-525 | P3 | [report.md:14, 44](../perf_runs/task061-compare-2026-12-25/report.md#L44), README, [project_state.md](../../06_evolution/project_state.md) | 같은 SSD의 같은 코드가 README에는 163만, 여기에는 181만인데 이유가 없다. 측정 시각의 끝도 원자료와 다르다 | 재는 방식이 다르다는 한 줄을 넣고 시각을 고친다 | 수용 | 재확인 대기 |
 
 ## 4. 상세
 
@@ -70,13 +70,13 @@ Quill 값은 실행 사이에 4 s씩 쉰 네 번이다. 0.5 s만 쉰 앞의 다�
 
 즉 같은 간격으로 동기화하면 dot-logger는 Quill · rosbag2의 약 70%, fmtlog의 약 80%이고 spdlog와 비슷하다. 「끝에 한 번」 열도 틀린 값은 아니다. 다만 그 열만으로 「비슷하다」고 하면 공개한 뒤 반박당할 수 있다. dot-logger가 완료를 알리고 손실을 세는 등 더 하는 일은 그 옆에 적으면 된다. TASK-061과 `project_state.md`의 요약도 함께 고친다.
 
-**[처리담당]**
+**[처리담당]** 수용. 결론을 고쳤고, 재는 도구(`run.py`의 `sync`)를 넣었다. 표의 열은 SSD 쓰기 상한을 Human에게 확인한 뒤 `/data/db`에서 다시 재서 넣는다.
 
 ### RV-522 — 저장소의 벤치가 빌드되지 않는다
 
 **[리뷰어]** 새로 받은 `42c1aecd`에서 돌려 확인했다. `g++`는 `cannot open output file bin/spdlog`, CMake는 `Cannot find source file: pub.cpp`로 끝난다. 원래 폴더(`/data/build/logcmp/s4`)에는 둘 다 있어서 드러나지 않았다. `bin/`을 만들고 `pub` 두 줄을 빼면 일곱 개 모두 빌드된다. TASK-061 S5는 「벤치를 누구나 다시 돌릴 수 있게」를 요구한다. 지금은 Quill · fmtlog · spdlog · NanoLog 소스를 어디서 어떤 커밋으로 받는지도 `build.sh`에 없다.
 
-**[처리담당]**
+**[처리담당]** 수용. `bin/` 생성, `pub` 제거, 소스를 받는 주소와 태그 · 커밋을 `build.sh`에 넣었다. 저장소 밖의 새 사본에서 소스를 새로 받아 모두 빌드했다.
 
 ### RV-523 — 가득 찼을 때의 설명과 자원 사용
 
@@ -93,7 +93,7 @@ Quill 값은 실행 사이에 4 s씩 쉰 네 번이다. 0.5 s만 쉰 앞의 다�
 
 CPU에는 큐가 찼을 때 다시 부르거나 기다리는 생산자의 몫이 들어 있다. 메모리는 dot-logger에 유리하고 CPU는 불리한 사실이니 둘 다 적어야 공정하다. rosbag2는 컨테이너 안이라 재지 않았다.
 
-**[처리담당]**
+**[처리담당]** 수용. 가득 찼을 때의 설명을 로거별로 고치고 최대 메모리 · CPU 표를 넣었다(rosbag2 포함, 프로세스 안에서 잼).
 
 ### RV-524 — 설정이 보고서에 없다
 
@@ -105,7 +105,7 @@ CPU에는 큐가 찼을 때 다시 부르거나 기다리는 생산자의 몫이
 - **spdlog:** 큐 8,192칸, 기다림(둘 다 기본).
 - **dot-logger:** 슬롯 16,384와 메모리 512 MiB는 공개 수치를 잴 때 쓰는 설정이다.
 
-**[처리담당]**
+**[처리담당]** 수용. 설정표를 넣고 rosbag2의 이름을 고쳤다.
 
 ### RV-525 — 다른 문서와 맞추기
 
@@ -115,7 +115,7 @@ CPU에는 큐가 찼을 때 다시 부르거나 기다리는 생산자의 몫이
 - 보고서의 「10:16 ~ 10:22」는 원자료로는 10:16 ~ 10:20:33이고, 커밋이 10:21:21이다.
 - `project_state.md`의 다음 시작점에 「로컬만, 푸시 안 함」과 「푸시함」이 함께 있다.
 
-**[처리담당]**
+**[처리담당]** 수용. 보고서에 이유를 적고 시각과 `project_state.md`를 고쳤다.
 
 ## 5. 다음 액션
 

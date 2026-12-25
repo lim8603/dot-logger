@@ -1367,6 +1367,11 @@ fn io_loop(
         }
         syncs.append(&mut retry);
         for target in targets.iter_mut() {
+            // A file published by the other thread; its records were Written.
+            if target.log.poll_published().is_err() {
+                flags.io_failed.store(true, Ordering::Release);
+                target.status.fail();
+            }
             busy |= serve_events(target, origin, flags);
         }
         // Read `stop` before `finish`: the host stores `finish` before it
@@ -1882,6 +1887,7 @@ mod tests {
     fn panic_drain_closes_the_file_of_an_interrupted_deletion() {
         use crate::storage::SegmentStore;
         with_target(|target, tuning, flags| {
+            target.log.wait_published().unwrap();
             let oldest = target.log.segments()[0].sequence;
             target.log.store_mut().remove(oldest).unwrap();
             assert_eq!(target.log.store_mut().open_deletions(), 1);

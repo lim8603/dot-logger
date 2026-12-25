@@ -13,10 +13,11 @@ version.
   interrupted or damaged and everything before that point was recovered.
   Before, it ended with `complete` (0) when the file stopped between two chunks
   and with `limit` (3) otherwise. Such a file no longer ends the job: later
-  sources are recovered too. Every source's row has a `result`, and the summary
-  counts them in `recovered_files`.
-- A source of which nothing could be recovered makes the job `invalid_data`
-  (exit 4) instead of `limit` (exit 3), after the other sources were recovered.
+  sources are recovered too. Every source's row has a `result`, and
+  `recovered_files` in the summary is the number of `recovered` sources.
+- A source of which nothing could be recovered, such as an empty file, makes
+  the job `invalid_data` (exit 4) instead of `limit` (exit 3) or
+  `io_or_transport`, after the other sources were recovered.
   `limit` now only means a limit.
 
 ## [0.2.0] — 2026-12-25 (preview)

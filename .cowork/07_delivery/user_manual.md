@@ -204,7 +204,7 @@ cargo run -p dot-logger-cli -- loss    --manifest .logger/session.json --json
 
 #### 주의사항
 
-- `--json` 출력은 NDJSON이고, 마지막 줄이 `summary` 또는 `error`다. 종료 코드는 0(완료), 2(입력·설정·권한·미지원), 3(부분 결과·취소·기한·한도·알 수 없는 ACK), 4(IO·전송·잘못된 응답)다.
+- `--json` 출력은 NDJSON이고, 마지막 줄이 `summary` 또는 `error`다. 종료 코드는 0(완료), 2(입력·설정·권한·미지원), 3(부분 결과·취소·기한·한도·알 수 없는 ACK), 4(IO·전송·잘못된 응답이나 데이터), 5(`recover`가 끊긴 파일을 복구함)다.
 - `tail --record-bytes` 기본값은 8 MiB다. 호스트 한도보다 크면 `invalid_input`이 된다(데모 호스트는 64 KiB).
 - loopback이 아닌 주소는 HTTPS, CA(`--ca`), 토큰(`DOT_LOGGER_TOKEN`)이 필요하다. 토큰은 인자로 받지 않고 출력하지도 않는다.
 - 실패 뒤 CLI는 다시 연결하거나 재전송하지 않는다.
@@ -277,7 +277,7 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
 - 기존 경로는 덮어쓰지 않는다. 원본은 읽기 전용으로만 연다.
 - 제외 꼬리에는 교체된 index·summary가 포함되므로 그 길이를 손실 메시지 수로 읽으면 안 된다.
 - 복구는 원래 프로세스가 그 기록을 썼거나 동기화했다는 증명이 아니다.
-- 결과 행의 `result`: `complete`(온전한 파일을 모두 옮김), `recovered`(끊기거나 손상된 파일에서 그 앞까지 모두 복구), `nothing_recovered`(살린 것이 없음), `stopped`(manifest 한도에 걸림). 전체 종료 코드는 모두 `complete`면 0, `recovered`가 있으면 5, 살린 것이 없는 파일이 있으면 4(`invalid_data`), 한도면 3이다. 끊긴 파일이 있어도 뒤의 파일을 계속 복구한다. 정전 뒤에는 `.active` 파일 사이에 빠진 기록이 있을 수 있다(동기화 확인을 받은 적이 없는 기록이다).
+- 결과 행의 `result`: `complete`(온전한 파일을 모두 옮김), `recovered`(끊기거나 손상된 파일에서 그 앞까지 모두 복구), `nothing_recovered`(살린 것이 없음), `stopped`(manifest 한도에 걸림). 전체 종료 코드는 모두 `complete`면 0, `recovered`가 있으면 5, 살린 것이 없는 파일이 있으면 4(`invalid_data`, 압축 파일이면 2), 한도면 3이다. 끊긴 파일이 있어도 뒤의 파일을 계속 복구한다. 정전 뒤에는 `.active` 파일 사이에 빠진 기록이 있을 수 있다(동기화 확인을 받은 적이 없는 기록이다).
 - 손실 기록이 있는 파일(facade 출력)은 `limits.max_loss_reports`가 0이면(생략 시 기본값) `limit`으로 끝난다. 양수로 준다.
 
 ### 3.8 고급 경로 (advanced path)

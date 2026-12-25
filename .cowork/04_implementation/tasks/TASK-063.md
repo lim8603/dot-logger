@@ -7,7 +7,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-12-25 |
-| 다음 액션 | 독립 리뷰(REV-125) → 브랜치 CI → develop(v0.2.0 역머지 뒤) |
+| 다음 액션 | REV-125 재확인 → 브랜치 CI → develop(v0.2.0 역머지 뒤) |
 | 의존 | v0.2.0 릴리즈(TASK-059) |
 | 브랜치 | `feature/recover-result`(`release/0.2.0` `ee0fe33b`에서) |
 
@@ -21,7 +21,7 @@
 |---|---|---|
 | 작성자가 닫은 파일(`DataEnd`) | `complete` | 모두 그러면 `complete` (0) |
 | 끊기거나 손상됐고 chunk를 하나라도 살림, 또는 기록 경계에서 끝남(`EndOfInput`) | `recovered` | `recovered` (**5**, 새 번호) |
-| 살린 chunk가 없음(손상, manifest 불일치) | `nothing_recovered` | `invalid_data` (4, 전에는 `limit` 3) |
+| 살린 chunk가 없음(빈 파일, 앞부분 손상, manifest 불일치) | `nothing_recovered` | `invalid_data` (4, 전에는 `limit` 3이나 `io_or_transport` 4). 압축 파일은 `unsupported` (2). 처음 나온 이유가 전체 결과이고 `recovered`보다 앞선다 |
 | manifest 한도 | `stopped` | `limit` (3), 거기서 멈춤 |
 
 - `recovered`와 `nothing_recovered`는 작업을 멈추지 않는다. 뒤의 파일도 복구한다.
@@ -30,6 +30,6 @@
 
 ## 확인
 
-- 시험: `an_interrupted_file_is_reported_as_recovered_and_the_rest_goes_on`(원본의 끝 모양 6가지 × 뒤 파일), 기존 시험 3개의 기대값 변경. 고치기 전 셋이 실패하는 것을 봤다.
+- 시험: `an_interrupted_file_is_reported_as_recovered_and_the_rest_goes_on`(원본의 끝 모양 10가지 × 뒤 파일이 온전하거나 끊긴 경우), 기존 시험 4개의 기대값 변경. 고치기 전 셋이 실패하는 것을 봤다.
 - 실제 강제 종료 12회([runs.jsonl](../../05_verification/perf_runs/task063-recover-2026-12-25/runs.jsonl), 도구는 `task061-ssd-2026-12-25/crash/crash.py`): 모두 종료 코드 5, 기록 번호 빈칸 0. `EndOfInput`과 `InvalidRecord`가 섞여도 같다. 앞 파일을 망가뜨려도 뒤 파일까지 복구했다.
 - 미확인: 독립 리뷰, 전체 로컬 검사, CI.

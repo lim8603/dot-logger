@@ -57,11 +57,11 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-531 | P2 | [commands.rs:593-597, 719-728](../../../crates/dot-logger-cli/src/commands.rs#L593-L597), [CLI README:170-177](../../../crates/dot-logger-cli/README.md#L170-L177) | (1) 0바이트 `.active` 파일이나 magic/MCAP Header 손상 파일은 `recover_segment`가 `Err(RecoveryError)`를 돌려줘 `result: "failed"` + `io_or_transport`(4)로 즉시 멈춰 뒤 파일을 복구하지 않는다. (2) 여러 `nothing_recovered` 파일에서 `unusable = Some(...)`이 앞 실패(`UnsupportedCompression`, 2)를 뒤 실패(`Corrupt`, 4)로 덮어쓰며, 문서 표에 `unsupported`(2)가 빠져 있다 | (1) 헤더 전 절단/손상의 동작 경계를 정해(계속 진행으로 바꿀지, `failed`로 멈춘다고 문서에 명시할지) 코드와 문서를 맞춘다. (2) `unusable` 우선순위를 고정하고(예: 첫 실패 유지 또는 명시적 우선순위) 문서 표에 `UnsupportedCompression` 시 `unsupported`(2)를 적는다 | 미검토 | Open |
-| RV-532 | P2 | [cli.rs:2560-2642](../../../crates/dot-logger-cli/tests/cli.rs#L2560-L2642), [commands.rs:584, 599-627, 724, 736](../../../crates/dot-logger-cli/src/commands.rs#L584) | 임시 복제본 변형 시험 10개 중 6개가 살아남았다: `stopped` 라벨(`M1`), `failed` 라벨(`M2`), `UnsupportedCompression` 분기(`M3`), `unusable` vs `recovered` 우선순위(`M4`), chunk 0개 `EndOfInput`(`M5`), 다중 파일 `read_bytes` 차감(`M9`) | 위 6개 변형이 모두 실패하도록 시험 케이스와 단언을 추가한다(아래 상세) | 미검토 | Open |
-| RV-533 | P2 | [user_manual.md:207](../../07_delivery/user_manual.md#L207), [ui_spec.md:35](../../03_design_artifacts/ui_spec.md#L35), [cli.rs:1755-1756](../../../crates/dot-logger-cli/tests/cli.rs#L1755-L1756) | `user_manual.md:207`의 CLI 공통 종료 코드 요약과 `ui_spec.md:35`에 종료 코드 5(및 4의 잘못된 데이터)가 빠졌다. `cli.rs:1755-1756` 주석에 옛 동작(exit 3)이 남아 있다 | 세 곳을 현재 종료 코드 표와 동작에 맞게 갱신한다 | 미검토 | Open |
-| RV-534 | P3 | [CHANGELOG.md:16-17](../../../CHANGELOG.md#L16-L17), [CLI README:167-188](../../../crates/dot-logger-cli/README.md#L167-L188) | `CHANGELOG.md:16-17`의 *"Every source's row has a `result`, and the summary counts them in `recovered_files`"*가 `recovered_files`를 전체 파일 수로 읽히게 한다. `CLI README`에도 `summary.recovered_files` 설명이 없다 | `CHANGELOG.md`에서 `recovered_files`가 `result == "recovered"`인 파일 수(전체는 `files`)임을 분명히 하고, `CLI README`에도 한 줄 적는다 | 미검토 | Open |
-| RV-535 | P3 | [commands.rs:731-741](../../../crates/dot-logger-cli/src/commands.rs#L731-L741) | `limited` 방어 분기가 `RecoveryStop::Cancelled` · `Failed`도 `Failure::Limit`(exit 3)으로 매핑한다. 현재 `Ok` 경로에선 미도달이나 향후 라이브러리 변경 시 취소/실패를 한도로 오분류한다 | `RecoveryStop::Limit`만 `Failure::Limit`으로, `Cancelled` → `Failure::Cancelled`, `Failed` → `Failure::Io`로 분리한다 | 미검토 | Open |
+| RV-531 | P2 | [commands.rs:593-597, 719-728](../../../crates/dot-logger-cli/src/commands.rs#L593-L597), [CLI README:170-177](../../../crates/dot-logger-cli/README.md#L170-L177) | (1) 0바이트 `.active` 파일이나 magic/MCAP Header 손상 파일은 `recover_segment`가 `Err(RecoveryError)`를 돌려줘 `result: "failed"` + `io_or_transport`(4)로 즉시 멈춰 뒤 파일을 복구하지 않는다. (2) 여러 `nothing_recovered` 파일에서 `unusable = Some(...)`이 앞 실패(`UnsupportedCompression`, 2)를 뒤 실패(`Corrupt`, 4)로 덮어쓰며, 문서 표에 `unsupported`(2)가 빠져 있다 | (1) 헤더 전 절단/손상의 동작 경계를 정해(계속 진행으로 바꿀지, `failed`로 멈춘다고 문서에 명시할지) 코드와 문서를 맞춘다. (2) `unusable` 우선순위를 고정하고(예: 첫 실패 유지 또는 명시적 우선순위) 문서 표에 `UnsupportedCompression` 시 `unsupported`(2)를 적는다 | 수용 | 재확인 대기 |
+| RV-532 | P2 | [cli.rs:2560-2642](../../../crates/dot-logger-cli/tests/cli.rs#L2560-L2642), [commands.rs:584, 599-627, 724, 736](../../../crates/dot-logger-cli/src/commands.rs#L584) | 임시 복제본 변형 시험 10개 중 6개가 살아남았다: `stopped` 라벨(`M1`), `failed` 라벨(`M2`), `UnsupportedCompression` 분기(`M3`), `unusable` vs `recovered` 우선순위(`M4`), chunk 0개 `EndOfInput`(`M5`), 다중 파일 `read_bytes` 차감(`M9`) | 위 6개 변형이 모두 실패하도록 시험 케이스와 단언을 추가한다(아래 상세) | 수용 | 재확인 대기 |
+| RV-533 | P2 | [user_manual.md:207](../../07_delivery/user_manual.md#L207), [ui_spec.md:35](../../03_design_artifacts/ui_spec.md#L35), [cli.rs:1755-1756](../../../crates/dot-logger-cli/tests/cli.rs#L1755-L1756) | `user_manual.md:207`의 CLI 공통 종료 코드 요약과 `ui_spec.md:35`에 종료 코드 5(및 4의 잘못된 데이터)가 빠졌다. `cli.rs:1755-1756` 주석에 옛 동작(exit 3)이 남아 있다 | 세 곳을 현재 종료 코드 표와 동작에 맞게 갱신한다 | 수용 | 재확인 대기 |
+| RV-534 | P3 | [CHANGELOG.md:16-17](../../../CHANGELOG.md#L16-L17), [CLI README:167-188](../../../crates/dot-logger-cli/README.md#L167-L188) | `CHANGELOG.md:16-17`의 *"Every source's row has a `result`, and the summary counts them in `recovered_files`"*가 `recovered_files`를 전체 파일 수로 읽히게 한다. `CLI README`에도 `summary.recovered_files` 설명이 없다 | `CHANGELOG.md`에서 `recovered_files`가 `result == "recovered"`인 파일 수(전체는 `files`)임을 분명히 하고, `CLI README`에도 한 줄 적는다 | 수용 | 재확인 대기 |
+| RV-535 | P3 | [commands.rs:731-741](../../../crates/dot-logger-cli/src/commands.rs#L731-L741) | `limited` 방어 분기가 `RecoveryStop::Cancelled` · `Failed`도 `Failure::Limit`(exit 3)으로 매핑한다. 현재 `Ok` 경로에선 미도달이나 향후 라이브러리 변경 시 취소/실패를 한도로 오분류한다 | `RecoveryStop::Limit`만 `Failure::Limit`으로, `Cancelled` → `Failure::Cancelled`, `Failed` → `Failure::Io`로 분리한다 | 수용 | 재확인 대기 |
 
 ## 5. 상세
 
@@ -74,6 +74,8 @@
    - 반면 헤더 뒤에 잘린 파일은 `nothing_recovered` + `invalid_data`(4)로 뒤 파일을 계속 복구한다.
    - 기존 시험 `cli.rs:1786`(`bytes[0] = 0` → `io_or_transport`, `published: false`, `stop: "Failed"`)이 이 동작을 고정하고 있으므로, ① 헤더 전 손상/0바이트 파일도 `nothing_recovered`로 뒤를 이어 갈지, ② 기존처럼 `failed`로 멈추는 경계를 유지한다면 `CLI README:175-177`의 `nothing_recovered`/`failed` 설명에 *"MCAP 헤더가 없거나 깨진 파일은 `failed`로 여기서 멈춘다"*를 명시해야 한다.
 2. `commands.rs:596`: `Recovered::Nothing => unusable = Some(unusable_source(&report))`은 뒤의 `Nothing` 파일이 앞의 `unusable`을 덮어쓴다. 첫 파일이 `UnsupportedCompression`(exit 2)이고 둘째 파일이 `Truncated`(exit 4)이면 exit 4가 되고, 반대 순서면 exit 2가 된다. 또한 `CLI README:175` · `TASK-063.md:21` · `CHANGELOG.md:18` · `user_manual.md:280` 모두 `nothing_recovered`의 전체 outcome을 `invalid_data`(4) 하나만 적어 실제 코드(`unusable_source` → `unsupported`, 2)와 어긋난다.
+
+**[처리담당]** 수용. 빈 파일과 앞부분이 깨진 파일도 `nothing_recovered`로 두고 뒤를 계속한다(`unreadable`: 살린 chunk 0개이고 원인이 `CorruptData`이거나 `UnexpectedEof`). 기존 시험의 `io_or_transport`는 `invalid_data`로 바꿨다. 여러 파일이면 처음 나온 이유가 남고, `unsupported`(2)를 문서에 적었다.
 
 ### RV-532 — 변형 시험 10개 중 6개 생존
 
@@ -94,6 +96,8 @@
 
 특히 `M4`(살린 것 없는 파일과 끊긴 파일이 함께 있을 때 exit 4가 아닌 5로 내려앉는 결함), `M5`(chunk 0개 `EndOfInput` 전용 분기), `M9`(다중 파일 `read_bytes` 예산 누적)는 이번 변경의 핵심 규칙이므로 시험으로 직접 잠가야 한다.
 
+**[처리담당]** 수용. M1~M5를 시험으로 잠갔다(`stopped`, `failed`, 압축 chunk, 살린 것 없는 파일 + 끊긴 파일, chunk 없이 경계에서 끝난 파일). M9는 같은 동작이다: 작업을 시작하기 전에 모든 원본 길이의 합을 `read_bytes`와 비교하므로 뒤의 차감은 파일이 그 사이 커진 경우만 막는다.
+
 ### RV-533 — 종료 코드 5 문서 누락 및 옛 주석 잔존
 
 **[리뷰어]**
@@ -102,13 +106,19 @@
 - [ui_spec.md:35](../../03_design_artifacts/ui_spec.md#L35): *"종료 코드는 0 성공, 2 입력/설정 오류, 3 부분 완료/기한 초과, 4 통신/IO 실패다."* — 종료 코드 5 누락.
 - [cli.rs:1755-1756](../../../crates/dot-logger-cli/tests/cli.rs#L1755-L1756): *"a truncated source recovers its verified prefix but is partial (exit 3)."* — 1806줄이 `invalid_data`(4)로 바뀌었는데 주석이 옛 동작 그대로 남아 있다.
 
+**[처리담당]** 수용. 세 곳을 고쳤다.
+
 ### RV-534 — `CHANGELOG.md`의 `recovered_files` 표현 및 `CLI README` 요약 필드
 
 **[리뷰어]** `CHANGELOG.md:16-17`은 *"Every source's row has a `result`, and the summary counts them in `recovered_files`"*로, 대명사 `them`이 `Every source's row`를 가리키는 것처럼 읽힌다. 실제로는 `summary.files`가 전체 소스 수이고 `summary.recovered_files`가 `result == "recovered"`인 소스 수다. `CLI README`의 `Recovery` 절에도 `summary.recovered_files`의 의미를 한 줄 덧붙이면 스크립트 작성자가 혼동하지 않는다.
 
+**[처리담당]** 수용. CHANGELOG 문장을 고치고 CLI README에 `files`와 `recovered_files`를 적었다.
+
 ### RV-535 — `commands.rs:731-741` 방어 분기의 오분류
 
 **[리뷰어]** `commands.rs:731-741`은 `RecoveryStop::Limit | RecoveryStop::Cancelled | RecoveryStop::Failed`를 모두 `limited`로 묶어 `result: "stopped"`와 `Err(Failure::Limit)`을 반환한다. 현재 `recover_segment`는 `Cancelled`/`Failed`를 `Err`로만 돌려주어 도달하지 않지만, 방어 코드로서 `Cancelled`는 `Failure::Cancelled`, `Failed`는 `Failure::Io`로 매핑하는 편이 안전하다.
+
+**[처리담당]** 수용. `Cancelled`는 `Cancelled`, `Failed`는 `Io`로 나눴다.
 
 ## 6. 다음 액션
 

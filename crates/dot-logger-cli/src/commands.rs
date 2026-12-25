@@ -593,7 +593,8 @@ fn recover(ctx: &Context, out: &mut Output, m: &Manifest, path: &Path) -> Result
         match recovered(&report) {
             Recovered::Complete => {}
             Recovered::Prefix => recovered_files += 1,
-            Recovered::Nothing => unusable = Some(unusable_source(&report)),
+            // The first reason stands for the job.
+            Recovered::Nothing => unusable = unusable.or(Some(unusable_source(&report))),
         }
     }
     if let Some(failure) = unusable {
@@ -682,6 +683,8 @@ fn recover_one(
         &channels.iter().map(|c| c.channel).collect::<Vec<_>>(),
     )
     .map_err(|_| Failure::Input)?;
+    // Whether the output is a finished recording.
+    let mut published = true;
     let report = owner.scope(|scope| -> Result<RecoveryReport, Failure> {
         let router = Router::new(&plan, scope.map(|(_, reader)| reader).collect(), RoutingConfig { observer: None,
             targets: vec![TargetConfig {
@@ -715,6 +718,10 @@ fn recover_one(
         match recover_segment(&mut file, router.writer_budget(1).map_err(|_| Failure::Input)?,
             channels, options, output, ctx.cancel.as_atomic()) {
             Ok(segment) => Ok(segment.report),
+            Err(error) if unreadable(&error) => {
+                published = false;
+                Ok(error.report)
+            }
             Err(error) => {
                 let report = error.report;
                 out.emit("recovery", json!({
@@ -728,21 +735,38 @@ fn recover_one(
         }
     })?;
     // A bound of the job is no property of the source: it stops the job.
-    let limited = matches!(
-        report.stop,
-        RecoveryStop::Limit | RecoveryStop::Cancelled | RecoveryStop::Failed
-    );
+    let stopped = match report.stop {
+        RecoveryStop::Limit => Some(Failure::Limit),
+        RecoveryStop::Cancelled => Some(Failure::Cancelled),
+        RecoveryStop::Failed if published => Some(Failure::Io),
+        _ => None,
+    };
     let result = match recovered(&report) {
-        _ if limited => "stopped",
+        _ if stopped.is_some() => "stopped",
         Recovered::Complete => "complete",
         Recovered::Prefix => RECOVERED,
         Recovered::Nothing => "nothing_recovered",
     };
-    out.emit("recovery",json!({"sequence":source.sequence.to_string(),"revision":source.revision.to_string(),"target":source.target.map(|id|id.to_string()),"result":result,"records":report.records,"loss_reports":report.loss_reports,"chunks":report.chunks,"verified_end":report.verified_end,"excluded_from":report.excluded.0,"excluded_to":report.excluded.1,"stop":format!("{:?}",report.stop),"file_synced":true,"namespace_synced":false}))?;
-    if limited {
-        return Err(Failure::Limit);
+    let mut row = json!({"sequence":source.sequence.to_string(),"revision":source.revision.to_string(),"target":source.target.map(|id|id.to_string()),"result":result,"records":report.records,"loss_reports":report.loss_reports,"chunks":report.chunks,"verified_end":report.verified_end,"excluded_from":report.excluded.0,"excluded_to":report.excluded.1,"stop":format!("{:?}",report.stop),"file_synced":published,"namespace_synced":false});
+    if !published {
+        row["published"] = json!(false);
+    }
+    out.emit("recovery", row)?;
+    if let Some(failure) = stopped {
+        return Err(failure);
     }
     Ok(report)
+}
+/// Whether a source does not even begin as a recording: it is empty, as a file
+/// created just before a crash can be, or its header is damaged. Another error
+/// may concern the output or the job.
+fn unreadable(error: &RecoveryError) -> bool {
+    error.report.chunks == 0
+        && match &error.error {
+            Some(StorageError::CorruptData) => true,
+            Some(StorageError::Io(e)) => e.kind() == std::io::ErrorKind::UnexpectedEof,
+            _ => false,
+        }
 }
 async fn remote_config(ctx: &Context) -> Result<RemoteConfig, Failure> {
     let mut config = RemoteConfig::new(ctx.text("endpoint")?);

@@ -172,10 +172,14 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
   |---|---|---|
   | `complete` | The writer had closed the file; all of it was copied | `complete` (0) if every source is |
   | `recovered` | The file was interrupted or damaged; everything before that point was recovered | `recovered` (5) |
-  | `nothing_recovered` | Not even the first chunk was usable, or the manifest does not describe the file | `invalid_data` (4) |
+  | `nothing_recovered` | The file is empty or its beginning is damaged, not even the first chunk was usable, or the manifest does not describe the file | `invalid_data` (4), or `unsupported` (2) for a compressed file; the first such source decides |
   | `stopped` | A limit of the manifest ended the job here; later sources were not read | `limit` (3) |
   | `failed` | An IO or input error, a limit or a cancellation; the output is not usable | that error (2, 3 or 4) |
 
+- `nothing_recovered` does not stop the job either, and counts before
+  `recovered`: exit 5 means that every source gave what it had. The summary has
+  the number of sources (`files`) and how many of them are `recovered`
+  (`recovered_files`).
 - `stop`, `excluded_from` and `excluded_to` tell why and where a recovered file
   ended. The file that was open at a crash usually ends between two chunks
   (`EndOfInput`) or inside its last one (`InvalidRecord`, `Truncated`).

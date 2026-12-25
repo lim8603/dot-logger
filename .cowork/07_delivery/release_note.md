@@ -39,7 +39,7 @@
 
 ### v0.2.0 — 2026-12-25 (미리보기)
 
-- **공개:** 태그 전([TASK-059](../04_implementation/tasks/TASK-059.md)).
+- **공개:** 2026-12-25 주석 태그 `v0.2.0`(main `22cb299c`)과 [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0). 근거 [EV-194](../05_verification/verification_evidence.md#ev-194).
 
 #### 핵심 요약
 

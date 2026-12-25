@@ -3136,3 +3136,11 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **리뷰:** [REV-122](reviews/REV-122_PUBLISH_THREAD_REVIEW.md) Pass(`2827adf1`).
 - **CI:** 브랜치 `51706087563`(`3b587db7`) 19/19. macOS 1.85는 러너 배정 실패로 한 번 다시 돌렸다.
 - **미확인:** 긴 실행, 실제 정전.
+
+<a id="ev-194"></a>
+### EV-194 — v0.2.0 릴리즈 커밋 CI·태그·태그 소비자(TASK-059)
+
+- **릴리즈 커밋(`22cb299c`, main, run `51753236489`):** **19/19 Pass**(2026-12-25 19:37 KST). 첫 실행은 `contracts (macos-15, 1.85.0, 0)`이 러너를 받지 못해 취소됐고, 그 작업만 다시 돌렸다. 나머지 18개는 첫 실행의 결과다. `release/0.2.0` CI `51730319062`(`0de9b61f`)는 macOS 두 작업이 러너를 받지 못해 취소된 채로 두고 main에서 확인했다(Human 「먼저 main에 합치기」).
+- **태그·pre-release:** 주석 태그 `v0.2.0`(태그 객체 `2224bf72`, 커밋 `22cb299c` — CI를 통과한 커밋 그대로), [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0), 본문 = CHANGELOG `[0.2.0]` 절. Human 「정리하고, 릴리즈하자」(2026-12-25).
+- **태그 소비자:** 저장소 밖 임시 프로젝트(edition 2024, lock 없음)가 `dot-logger = { git = …, tag = "v0.2.0", default-features = false }`로 `tests/api-consumer`를 Linux의 Rust 1.96.0과 1.85.0에서 `run`·`run --features remote` 모두 통과(lock 출처 `?tag=v0.2.0#22cb299c`, `dot-logger`·`dot-logger-mcap` 0.2.0). 임시 폴더는 지웠다.
+- **범위:** 성능·장시간은 새로 재지 않았다.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """run.py ROOT ROUNDS OUT [CAP_GB] [JOB...]: every logger in turn below ROOT, order rotated each round.
-JOB is thr, lat or sync (thr while another process syncs the file every 100 ms; dot-logger does
-that itself, and nanolog runs as thr because it syncs every write); thr and lat without one.
+JOB is thr, or sync and lat: while those run another process syncs the file every 100 ms. dot-logger
+does that itself, and nanolog syncs every write (its sync is recorded as thr). thr and lat without one.
 file_s ends when the logger says every record is in the file, durable_s after an fsync of it.
 The records in the file are counted after every run. Stops before CAP_GB of device writes."""
 import json, os, pathlib, subprocess, sys, tempfile, time
@@ -32,19 +32,24 @@ def one(name, job):
         f = f"{d}/log"
         if name == "dot-logger": os.mkdir(f)
         os.sync(); time.sleep(4 if device() is not None else 0.5); before = device()  # an SSD slows down after a burst
-        beside = job == "sync" and name != "dot-logger"
+        beside = job in ("sync", "lat") and name not in ("dot-logger", "nanolog") and device() is not None
         if beside: open(f"{d}/go", "w").close(); syncer = subprocess.Popen([sys.executable, "-c", SYNC, d], stdout=subprocess.PIPE, text=True)
-        r = subprocess.run(command(name, mode, arg, d), capture_output=True, text=True, timeout=100)
-        if r.returncode: sys.exit(f"{name}: {r.returncode} {r.stderr[-300:]}")
         out = {}
-        if beside: os.remove(f"{d}/go"); out["syncs"] = int(syncer.communicate()[0])
+        try:
+            r = subprocess.run(command(name, mode, arg, d), capture_output=True, text=True, timeout=100)
+        finally:  # never leave the other process behind
+            if beside:
+                os.remove(f"{d}/go")
+                try: out["syncs"] = int(syncer.communicate(timeout=20)[0])
+                except subprocess.TimeoutExpired: syncer.kill(); raise
+        if r.returncode: sys.exit(f"{name}: {r.returncode} {r.stderr[-300:]}")
         for l in r.stdout.splitlines():
             if l.startswith("{"): out |= json.loads(l)
         if name == "nanolog":
             out["found"] = int(subprocess.run(f"{B}/bin/nanodec {f} | grep -c mnopq", shell=True, capture_output=True, text=True).stdout)
         elif name != "dot-logger" and not name.startswith("rosbag2-"):  # those two count for themselves
             out["found"] = sum(b.count(b"\n") for b in iter(lambda h=open(f, "rb"): h.read(1 << 24), b""))
-        if out.get("found", out["records"]) != out["records"]: print("MISSING", name, out, file=sys.stderr)
+        if out.get("found", out["records"]) != out["records"]: sys.exit(f"{name}: records missing {out}")
         out["file_bytes"] = sum(p.stat().st_size for p in ([pathlib.Path(f)] if os.path.isfile(f) else pathlib.Path(f).rglob("*")) if p.is_file())
         if before is not None: out["device_bytes"] = device() - before
         return out | {"job": job, "root": ROOT, "at": time.strftime("%FT%T%z")}

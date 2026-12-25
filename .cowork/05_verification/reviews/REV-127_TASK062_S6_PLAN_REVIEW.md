@@ -52,10 +52,10 @@
 
 | ID | 중요도 | 위치·계약 | 문제 요약 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-541 | P2 | [s6.sh:12-22](../perf_runs/task062-s6-2026-12-26/s6.sh#L12-L22), [lossless.py:24-39](../perf_runs/task062-s6-2026-12-26/lossless.py#L24-L39), [cmp/run.py:32-44](../perf_runs/task062-s6-2026-12-26/cmp/run.py#L32-L44) | `s6.sh`가 오류를 무시해 깨진 JSON과 가짜 `rc 0`(`sleep 4`·`rm -rf`)을 남기고 `gen`의 `lost`를 검사하지 않는다. `lossless.py`는 `returncode != 0` 시 크래시하고 `write cap`을 탐색 실패로 오인한다. `cmp/run.py`는 예외 시 `syncer` 고아 프로세스를 남긴다. 실행 중 외부 부하 기록이 없어 규칙 2를 판별할 수 없다 | `s6.sh` 오류 검사·`gen` `lost 0` 검증·`trap` 정리·`gen` 해시·커밋·EPP 기록 및 단계 전후 `loadavg`/`/proc/stat`/온도 로깅 추가; `lossless.py` `returncode`·`ok is None` 분기 수정; `cmp/run.py` `try...finally`로 `syncer` 정리 보장 | | Open |
-| RV-542 | P2 | [plan.md:20, 35-41](../perf_runs/task062-s6-2026-12-26/plan.md#L35-L41), [s6.sh:3, 21](../perf_runs/task062-s6-2026-12-26/s6.sh#L3), [lossless.py:6-43](../perf_runs/task062-s6-2026-12-26/lossless.py#L6-L43) | ① B단계(`$H`)만 `profiling` ON 바이너리를 쓰면서 `profiling` 데이터를 저장하지 않고 `plan.md`에도 누락했다(A·C·D는 OFF). ② 탐색 상한이 2스텝(`+32.25%`)에 막혀 S4 +40% 개선 칸의 실제 한계에 못 닿는다. ③ `file-net`은 추정 바이트만 세고 실행 간 SSD 휴지가 없으며 `4096` 재시도 시 `CAP = 60 GB`에 걸려 마지막 `65536` 칸이 누락될 위험이 높다 | B도 `hoff`(`profiling` OFF)로 통일(또는 ON 의도를 `plan.md`에 명시), 탐색 상승 상한 완화(실패까지), `file-net` 실제 디바이스 쓰기 계측·칸별 예산 분리·실행 간 `sync + sleep 4` 추가 | | Open |
-| RV-543 | P2 | [plan.md:27-32, 49-51](../perf_runs/task062-s6-2026-12-26/plan.md#L27-L32), [s6.sh:14, 19-20](../perf_runs/task062-s6-2026-12-26/s6.sh#L14), [cmp/run.py:32](../perf_runs/task062-s6-2026-12-26/cmp/run.py#L32) | ① A단계 SSD `lat`(2초)에서 `dot-logger`만 100 ms 자체 동기화를 돌리고 나머지 6개 로거는 `beside=False`로 동기화 없이 잰다. ② D단계 조회·재생에 단일 파일(`p1`, `p8`, `k4`)만 있고 창 8개를 초과하는 다중 파일 교차(`p32` 16파일 등, SSD 1.8배)가 빠져 유리하게 편향된다 | A단계 `lat`에서도 100 ms `fdatasync`를 동일 적용(또는 비대칭 조건을 표에 명시)하고, D단계에 `p32`(생산자 32, 파일 16개) 또는 `p12o4`(파일 4개)를 추가한다 | | Open |
-| RV-544 | P3 | [plan.md:54-60](../perf_runs/task062-s6-2026-12-26/plan.md#L54-L60), [common.h:47](../perf_runs/task061-compare-2026-12-25/s4/common.h#L47), [rs/src/main.rs:34](../perf_runs/task061-compare-2026-12-25/s4/rs/src/main.rs#L34) | ① A단계 5회는 SSD 스파이크 1회에 평균이 흔들릴 수 있다(REV-123 전례). ② `tracing` 무버퍼(`File`) 설정, 예열 2,000건 포함(+0.1%), 기존 README 미재측정 항목(2026-12-23/24)의 날짜·커밋 분리 기준이 `plan.md`에 빠져 있다 | A단계 표에 **중앙값(또는 평균+중앙값)과 최소~최대**를 싣고, `plan.md`에 `tracing` 설정 설명·예열 2,000건 처리·미재측정 이전 수치의 날짜/커밋 분리 규칙을 명시한다 | | Open |
+| RV-541 | P2 | [s6.sh:12-22](../perf_runs/task062-s6-2026-12-26/s6.sh#L12-L22), [lossless.py:24-39](../perf_runs/task062-s6-2026-12-26/lossless.py#L24-L39), [cmp/run.py:32-44](../perf_runs/task062-s6-2026-12-26/cmp/run.py#L32-L44) | `s6.sh`가 오류를 무시해 깨진 JSON과 가짜 `rc 0`(`sleep 4`·`rm -rf`)을 남기고 `gen`의 `lost`를 검사하지 않는다. `lossless.py`는 `returncode != 0` 시 크래시하고 `write cap`을 탐색 실패로 오인한다. `cmp/run.py`는 예외 시 `syncer` 고아 프로세스를 남긴다. 실행 중 외부 부하 기록이 없어 규칙 2를 판별할 수 없다 | `s6.sh` 오류 검사·`gen` `lost 0` 검증·`trap` 정리·`gen` 해시·커밋·EPP 기록 및 단계 전후 `loadavg`/`/proc/stat`/온도 로깅 추가; `lossless.py` `returncode`·`ok is None` 분기 수정; `cmp/run.py` `try...finally`로 `syncer` 정리 보장 | 수용 | 재확인 대기 |
+| RV-542 | P2 | [plan.md:20, 35-41](../perf_runs/task062-s6-2026-12-26/plan.md#L35-L41), [s6.sh:3, 21](../perf_runs/task062-s6-2026-12-26/s6.sh#L3), [lossless.py:6-43](../perf_runs/task062-s6-2026-12-26/lossless.py#L6-L43) | ① B단계(`$H`)만 `profiling` ON 바이너리를 쓰면서 `profiling` 데이터를 저장하지 않고 `plan.md`에도 누락했다(A·C·D는 OFF). ② 탐색 상한이 2스텝(`+32.25%`)에 막혀 S4 +40% 개선 칸의 실제 한계에 못 닿는다. ③ `file-net`은 추정 바이트만 세고 실행 간 SSD 휴지가 없으며 `4096` 재시도 시 `CAP = 60 GB`에 걸려 마지막 `65536` 칸이 누락될 위험이 높다 | B도 `hoff`(`profiling` OFF)로 통일(또는 ON 의도를 `plan.md`에 명시), 탐색 상승 상한 완화(실패까지), `file-net` 실제 디바이스 쓰기 계측·칸별 예산 분리·실행 간 `sync + sleep 4` 추가 | 수용 | 재확인 대기 |
+| RV-543 | P2 | [plan.md:27-32, 49-51](../perf_runs/task062-s6-2026-12-26/plan.md#L27-L32), [s6.sh:14, 19-20](../perf_runs/task062-s6-2026-12-26/s6.sh#L14), [cmp/run.py:32](../perf_runs/task062-s6-2026-12-26/cmp/run.py#L32) | ① A단계 SSD `lat`(2초)에서 `dot-logger`만 100 ms 자체 동기화를 돌리고 나머지 6개 로거는 `beside=False`로 동기화 없이 잰다. ② D단계 조회·재생에 단일 파일(`p1`, `p8`, `k4`)만 있고 창 8개를 초과하는 다중 파일 교차(`p32` 16파일 등, SSD 1.8배)가 빠져 유리하게 편향된다 | A단계 `lat`에서도 100 ms `fdatasync`를 동일 적용(또는 비대칭 조건을 표에 명시)하고, D단계에 `p32`(생산자 32, 파일 16개) 또는 `p12o4`(파일 4개)를 추가한다 | 수용 | 재확인 대기 |
+| RV-544 | P3 | [plan.md:54-60](../perf_runs/task062-s6-2026-12-26/plan.md#L54-L60), [common.h:47](../perf_runs/task061-compare-2026-12-25/s4/common.h#L47), [rs/src/main.rs:34](../perf_runs/task061-compare-2026-12-25/s4/rs/src/main.rs#L34) | ① A단계 5회는 SSD 스파이크 1회에 평균이 흔들릴 수 있다(REV-123 전례). ② `tracing` 무버퍼(`File`) 설정, 예열 2,000건 포함(+0.1%), 기존 README 미재측정 항목(2026-12-23/24)의 날짜·커밋 분리 기준이 `plan.md`에 빠져 있다 | A단계 표에 **중앙값(또는 평균+중앙값)과 최소~최대**를 싣고, `plan.md`에 `tracing` 설정 설명·예열 2,000건 처리·미재측정 이전 수치의 날짜/커밋 분리 규칙을 명시한다 | 수용 | 재확인 대기 |
 
 ## 5. 상세 내역
 
@@ -80,7 +80,7 @@
    - `lossless.py`: `p.returncode != 0` 검증, `ok is None` 시 `"write_cap"` 명시 및 즉시 종료/스킵.
    - `cmp/run.py`: `syncer` 기동 구간을 `try ... finally`로 감싸 `d/go` 제거·`syncer.wait(timeout=5)`(필요 시 `terminate`) 보장.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 셸 스크립트를 `s6.py` 하나로 다시 썼다. 도구가 오류 코드나 `error`를 내면 전체가 멈추고, `gen`은 거절 0건과 정상 종료를 확인하며(세 번까지 다시 만듦), 임시 폴더는 `finally`로 지운다. `gen` · 스크립트 해시, 커밋, EPP를 남긴다. 5초마다 측정 밖의 CPU(제어 그룹으로 가른다), SSD 쓰기, 온도를 `load.jsonl`에 남기고, 다시 재는 기준(0.5코어, 연달아 15초)을 계획에 정했다. `cmp/run.py`는 `try … finally`로 옆 프로세스를 끝내고, 기록이 모자라면 멈춘다.
 
 ### RV-542 (P2) — B단계 `profiling` ON 불일치, 탐색 +32% 상한, `file-net` 쓰기 상한·휴지 누락
 
@@ -98,7 +98,7 @@
    - 또한 A(`cmp/run.py`)·C(`file-most`)에는 넣은 실행 간 `sync + sleep 4`가 `file-net` 실행 사이에는 전혀 없어, 직전 60 s(9 GB) 쓰기와 `remove_dir_all` 삭제 여파가 다음 실행에 그대로 겹친다.
 4. **처리 제안:** B 바이너리를 `hoff`(`profiling` OFF)로 통일(또는 ON 명시), `lossless.py` 상승 탐색 상한 완화, `file-net`에 실제 `/sys/block/.../stat` 기반 쓰기 계측 + 칸별 상한 분리(예: `256` 10 GB / `4096` 25 GB / `65536` 25 GB) + 실행 간 `os.sync(); time.sleep(4)`를 추가한다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. B도 계측을 끈 `hoff`로 통일했다. 탐색은 잃을 때까지 올린다(최대 10단계). SSD 몫을 칸마다 10 · 25 · 25 GB로 나누고 실제 디바이스 쓰기로 세며, 실행 사이에 `sync`와 4 s 휴지를 넣었다. 몫이 모자라면 「재지 못함」으로 따로 남긴다.
 
 ### RV-543 (P2) — A단계 `lat` 동기화 비대칭 및 D단계 다중 파일 교차(`p32`) 누락
 
@@ -111,7 +111,7 @@
    - [s6.sh:19-20](../perf_runs/task062-s6-2026-12-26/s6.sh#L19-L20)과 [plan.md:49-51](../perf_runs/task062-s6-2026-12-26/plan.md#L49-L51)는 `p1`(파일 1), `p8`(파일 1), `k4`(파일 1)만 잰다.
    - 그러나 `EV-195`와 `CHANGELOG.md`에서 창 수(8)를 초과해 가장 보수적인 수치를 보인 것은 **다중 파일 교차(`p32` 생산자 32 / 파일 16개: RAM 544 ns · 1.9배, SSD cold 714 ns · 1.8배, `reads/rec 0.350`)**다. 단일 파일 3종만 공개 표에 실으면 불리한 케이스가 빠져 우리에게 유리하게 편향된다. `p32`(또는 최소한 `p12o4` 4파일)를 D단계에 넣어도 SSD ~143 MB, 시간 ~10초만 늘 뿐이다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 지연 실행에서도 다른 로거에 100 ms 동기화를 건다(축약 실행에서 약 20번 확인). D에 생산자 32 · 파일 16개를 넣었다.
 
 ### RV-544 (P3) — A단계 중앙값 병기, 설정·예열·이전 수치 이관 규칙 보완
 
@@ -121,7 +121,7 @@
 2. **`tracing` 무버퍼 설명 및 예열 2,000건:** `rs/src/main.rs:58`의 `tracing`은 `BufWriter` 없는 `File`을 써 줄마다 `write_all`을 부른다. `docs/performance.md` 설정표에 반드시 명시해 "의도적으로 느리게 설정했다"는 반박을 미리 차단한다. 또한 `common.h:47`·`rs/src/main.rs:34`의 예열 2,000건 포함 산식(`+0.1%`, `REV-123` 후속 의견 3)도 `n` 기준으로 통일하거나 각주로 명시한다.
 3. **기존 README 미재측정 항목 분리:** `README.md:350-355`의 "200,400건/s 파일 무손실(2026-12-23)", "바쁜 PC 15~25% 유실(2026-12-24)" 등을 `docs/performance.md`로 옮길 때 S6의 `2a258622` 신규 측정치와 섞이지 않게 날짜·커밋을 분리하는 규칙을 `plan.md`에 추가한다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 중앙값과 최소 ~ 최대로 바꾸고, `tracing` 설정의 까닭, 예열 2,000건을 뺀 계산, 옛 수치를 날짜와 커밋으로 가르는 규칙을 적었다.
 
 ## 6. 요청 검토 항목별 상세 진단
 

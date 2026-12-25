@@ -56,8 +56,8 @@
 | RV-542 | P2 | [plan.md:20, 35-41](../perf_runs/task062-s6-2026-12-26/plan.md#L35-L41), [s6.sh:3, 21](../perf_runs/task062-s6-2026-12-26/s6.sh#L3), [lossless.py:6-43](../perf_runs/task062-s6-2026-12-26/lossless.py#L6-L43) | ① B단계(`$H`)만 `profiling` ON 바이너리를 쓰면서 `profiling` 데이터를 저장하지 않고 `plan.md`에도 누락했다(A·C·D는 OFF). ② 탐색 상한이 2스텝(`+32.25%`)에 막혀 S4 +40% 개선 칸의 실제 한계에 못 닿는다. ③ `file-net`은 추정 바이트만 세고 실행 간 SSD 휴지가 없으며 `4096` 재시도 시 `CAP = 60 GB`에 걸려 마지막 `65536` 칸이 누락될 위험이 높다 | B도 `hoff`(`profiling` OFF)로 통일(또는 ON 의도를 `plan.md`에 명시), 탐색 상승 상한 완화(실패까지), `file-net` 실제 디바이스 쓰기 계측·칸별 예산 분리·실행 간 `sync + sleep 4` 추가 | 수용(`a18b716d`) | Resolved |
 | RV-543 | P2 | [plan.md:27-32, 49-51](../perf_runs/task062-s6-2026-12-26/plan.md#L27-L32), [s6.sh:14, 19-20](../perf_runs/task062-s6-2026-12-26/s6.sh#L14), [cmp/run.py:32](../perf_runs/task062-s6-2026-12-26/cmp/run.py#L32) | ① A단계 SSD `lat`(2초)에서 `dot-logger`만 100 ms 자체 동기화를 돌리고 나머지 6개 로거는 `beside=False`로 동기화 없이 잰다. ② D단계 조회·재생에 단일 파일(`p1`, `p8`, `k4`)만 있고 창 8개를 초과하는 다중 파일 교차(`p32` 16파일 등, SSD 1.8배)가 빠져 유리하게 편향된다 | A단계 `lat`에서도 100 ms `fdatasync`를 동일 적용(또는 비대칭 조건을 표에 명시)하고, D단계에 `p32`(생산자 32, 파일 16개) 또는 `p12o4`(파일 4개)를 추가한다 | 수용(`a18b716d`) | Resolved |
 | RV-544 | P3 | [plan.md:54-60](../perf_runs/task062-s6-2026-12-26/plan.md#L54-L60), [common.h:47](../perf_runs/task061-compare-2026-12-25/s4/common.h#L47), [rs/src/main.rs:34](../perf_runs/task061-compare-2026-12-25/s4/rs/src/main.rs#L34) | ① A단계 5회는 SSD 스파이크 1회에 평균이 흔들릴 수 있다(REV-123 전례). ② `tracing` 무버퍼(`File`) 설정, 예열 2,000건 포함(+0.1%), 기존 README 미재측정 항목(2026-12-23/24)의 날짜·커밋 분리 기준이 `plan.md`에 빠져 있다 | A단계 표에 **중앙값(또는 평균+중앙값)과 최소~최대**를 싣고, `plan.md`에 `tracing` 설정 설명·예열 2,000건 처리·미재측정 이전 수치의 날짜/커밋 분리 규칙을 명시한다 | 수용(`a18b716d`) | Resolved |
-| RV-545 | P2 | [s6.py:21-33, 110-129](../perf_runs/task062-s6-2026-12-26/s6.py#L21-L33) | ① `s6.sh`에 있던 `flock /tmp/dot-logger-measure.lock`이 `s6.py`에서 누락돼 측정 잠금 없이 실행될 수 있다. ② 이 호스트의 Orca 세션 cgroup은 `orca-serve.service` 공유 그룹이라, 전용 cgroup(`systemd-run --user --scope` 등) 없이 `s6.py`를 돌리면 다른 에이전트 세션·터미널의 CPU가 `own_cores`로 합산돼 `outside_cores` 감지가 무력화된다 | `s6.py` 시작 시 `fcntl.flock`으로 `/tmp/dot-logger-measure.lock`을 직접 획득하고, 전용 cgroup 여부(`cgroup.procs`에 타 프로세스 혼재 여부 등)를 시작 시 검증하거나 `systemd-run --user --scope` 실행을 강제한다 | | Open |
-| RV-546 | P3 | [s6.py:73-105](../perf_runs/task062-s6-2026-12-26/s6.py#L73-L105), [plan.md:24, 59](../perf_runs/task062-s6-2026-12-26/plan.md#L59) | ① `file-net` SSD 몫 `10 / 25 / 25 GB` 중 `256`은 60 s당 ~1.1 GB로 여유가 큰 반면 `4096`(60 s당 ~9.1~10.5 GB)은 탐색 2~3회 뒤 확인이 1회만 실패해도 25 GB를 넘어 탈락할 수 있다. ② `s6.py:105` `h6` `rate`가 `round(result, 2)` 없이 raw float로 기록된다. ③ `0.5코어 연달아 15초`는 1~3 s 단기 단계(A·C·D)의 10초 스파이크를 놓칠 수 있다 | `file-net` 몫을 `5 / 30 / 25 GB`(또는 `6 / 29 / 25 GB`)로 재배분하고 `lossless-result.jsonl`의 `h6` `rate`를 `round(result, 2)`로 통일하며, A·C·D 사후 검토 시 단일 5 s 스파이크도 함께 본다는 메모를 둔다 | | Open |
+| RV-545 | P2 | [s6.py:21-33, 110-129](../perf_runs/task062-s6-2026-12-26/s6.py#L21-L33) | ① `s6.sh`에 있던 `flock /tmp/dot-logger-measure.lock`이 `s6.py`에서 누락돼 측정 잠금 없이 실행될 수 있다. ② 이 호스트의 Orca 세션 cgroup은 `orca-serve.service` 공유 그룹이라, 전용 cgroup(`systemd-run --user --scope` 등) 없이 `s6.py`를 돌리면 다른 에이전트 세션·터미널의 CPU가 `own_cores`로 합산돼 `outside_cores` 감지가 무력화된다 | `s6.py` 시작 시 `fcntl.flock`으로 `/tmp/dot-logger-measure.lock`을 직접 획득하고, 전용 cgroup 여부(`cgroup.procs`에 타 프로세스 혼재 여부 등)를 시작 시 검증하거나 `systemd-run --user --scope` 실행을 강제한다 | 수용 | 재확인 대기 |
+| RV-546 | P3 | [s6.py:73-105](../perf_runs/task062-s6-2026-12-26/s6.py#L73-L105), [plan.md:24, 59](../perf_runs/task062-s6-2026-12-26/plan.md#L59) | ① `file-net` SSD 몫 `10 / 25 / 25 GB` 중 `256`은 60 s당 ~1.1 GB로 여유가 큰 반면 `4096`(60 s당 ~9.1~10.5 GB)은 탐색 2~3회 뒤 확인이 1회만 실패해도 25 GB를 넘어 탈락할 수 있다. ② `s6.py:105` `h6` `rate`가 `round(result, 2)` 없이 raw float로 기록된다. ③ `0.5코어 연달아 15초`는 1~3 s 단기 단계(A·C·D)의 10초 스파이크를 놓칠 수 있다 | `file-net` 몫을 `5 / 30 / 25 GB`(또는 `6 / 29 / 25 GB`)로 재배분하고 `lossless-result.jsonl`의 `h6` `rate`를 `round(result, 2)`로 통일하며, A·C·D 사후 검토 시 단일 5 s 스파이크도 함께 본다는 메모를 둔다 | 수용 | 재확인 대기 |
 
 ## 5. 상세 내역
 
@@ -199,7 +199,7 @@
 2. 호스트 실측 결과 Orca 세션 내 `/proc/self/cgroup`은 `0::/user.slice/user-1000.slice/user@1000.service/app.slice/orca-serve.service`로 공유 그룹이다. `s6.py`가 전용 cgroup에 있는지 검증하지 않으면 `cpu.stat`의 `own_cores`에 Orca 및 타 세션 작업이 포함되어 `outside_cores` 감지가 무력화된다.
 3. **처리 제안:** `s6.py` `__main__`에서 `fcntl.flock`으로 `/tmp/dot-logger-measure.lock`을 직접 잠그고, 현재 cgroup의 `cgroup.procs`에 `s6.py` 자신만 있는지(즉 `systemd-run --user --scope -p CPUAccounting=yes` 등 전용 cgroup에서 시작됐는지) 확인해 공유 cgroup이면 중단(또는 `env.txt`에 cgroup 경로를 남기고 전용 scope 실행을 강제)한다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. `s6.py`가 측정 잠금을 직접 잡고(잡혀 있으면 멈춤), 자기 제어 그룹에 다른 프로세스가 있으면 시작하지 않는다. Orca 세션에서 거부되는 것, 잠금이 잡혀 있을 때 거부되는 것, `systemd-run --user`로 띄운 축약 실행에서 밖에서 코어 하나를 쓰면 `outside_cores`가 0.02에서 0.9로 오르는 것을 확인했다.
 
 #### RV-546 (P3) — `file-net` SSD 몫 배분, `h6` 반올림, 단기 단계 스파이크 검토
 
@@ -209,7 +209,7 @@
 2. [s6.py:105](../perf_runs/task062-s6-2026-12-26/s6.py#L105)의 `"rate"`에서 `h6`일 때도 `round(result, 2)`로 실제 실행 값과 맞춘다.
 3. `plan.md` 규칙 2에 A·C·D 단기 단계(1~3 s)에서는 15초 미만이라도 단일 5 s 샘플의 큰 외부 스파이크를 사후 검토한다는 보조 메모를 둔다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. SSD 몫을 5 · 30 · 25 GB로, `h6` 속도를 소수 둘째 자리로 맞췄다. A · C · D는 5초 표본 하나만 0.5코어를 넘어도 그 단계를 다시 하되 한 번까지만 하고, 또 넘으면 문서에 적는다.
 
 ### 검증 경계 (1차 재확인)
 

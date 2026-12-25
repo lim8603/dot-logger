@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """s6.py OUT [--smoke]: every figure of docs/performance.md, one stage after another, on an idle PC.
 
+  systemd-run --user --unit=dl-s6 -E PATH="$PATH" python3 /data/build/s6/s6.py /data/build/s6/out
+
+It needs a control group of its own, so that CPU used by anything else shows, and takes the
+measurement lock itself (do not wrap it in flock).
+
 Stages: A other loggers, C most received, D query and replay, B lossless network rates (see plan.md).
 Any tool error stops the whole run. load.jsonl has, every 5 s, the CPU used outside this run (rosbag2
 runs in Docker and counts as outside), the bytes written to the SSD and the temperature.
 --smoke: the shortest run of every kind, to test the script; its numbers are not for the document."""
-import glob, hashlib, json, os, pathlib, shutil, subprocess, sys, threading, time
+import fcntl, glob, hashlib, json, os, pathlib, shutil, subprocess, sys, threading, time
 W = pathlib.Path("/data/build/s6"); OUT = pathlib.Path(sys.argv[1]); SMOKE = "--smoke" in sys.argv
 REPO = "/home/lim8603/src/dot-logger"; CODE = "2a258622"
 H, GEN, Q = W / "hoff", W / "t-q/release/gen", W / "t-q/release/q"
@@ -19,10 +24,10 @@ def say(t):
 def add(name, row): open(OUT / name, "a").write(json.dumps(row) + "\n")
 def written():  # bytes written to the SSD since boot
     d = os.stat(SSD).st_dev; return int(open(f"/sys/dev/block/{os.major(d)}:{os.minor(d)}/stat").read().split()[6]) * 512
+def group(): return "/sys/fs/cgroup" + open("/proc/self/cgroup").read().strip().split("::")[1]
 def cpu():  # seconds of CPU: all of the PC, this run's control group
     busy = sum(int(x) for i, x in enumerate(open("/proc/stat").readline().split()[1:9]) if i not in (3, 4)) / os.sysconf("SC_CLK_TCK")
-    group = "/sys/fs/cgroup" + open("/proc/self/cgroup").read().strip().split("::")[1]
-    own = int(next(l for l in open(group + "/cpu.stat") if l.startswith("usage_usec")).split()[1]) / 1e6
+    own = int(next(l for l in open(group() + "/cpu.stat") if l.startswith("usage_usec")).split()[1]) / 1e6
     return busy, own
 def temperature():
     for h in glob.glob("/sys/class/hwmon/hwmon*"):
@@ -72,7 +77,7 @@ def read_back():
 CELLS = [("net", "size:256", 128, 68000, 3, 0), ("net", "size:4096", 128, 36000, 3, 0), ("net", "size:65536", 128, 14600, 3, 0), ("net", "h6", 128, 8.75, 3, 0),
          ("net", "size:256", 512, 168000, 3, 0), ("net", "size:4096", 512, 81000, 3, 0),
          ("net", "size:64", 128, 68000, 1, 0), ("net", "size:1024", 128, 50000, 1, 0), ("net", "size:1048576", 8, 640, 1, 0), ("net", "size:1024", 512, 120000, 1, 0),
-         ("file-net", "size:256", 128, 47500, 1, 10), ("file-net", "size:4096", 128, 36000, 1, 25), ("file-net", "size:65536", 128, 1935, 1, 25)]
+         ("file-net", "size:256", 128, 47500, 1, 5), ("file-net", "size:4096", 128, 36000, 1, 30), ("file-net", "size:65536", 128, 1935, 1, 25)]
 class Budget(Exception): pass
 def lossless():
     for cell in CELLS[::6] if SMOKE else CELLS:
@@ -107,10 +112,15 @@ def lossless():
                 best *= 0.95
             state = "ok" if result else "none"
         except Budget as e: state = f"not measured, SSD budget: {e}"
-        add("lossless-result.jsonl", {"mode": mode, "profile": profile, "window": window, "passes": passes, "rate": result if result is None or h6 else int(result), "state": state})
+        add("lossless-result.jsonl", {"mode": mode, "profile": profile, "window": window, "passes": passes, "rate": result and (round(result, 2) if h6 else int(result)), "state": state})
         say(f"== {mode} {profile} window {window}: {result and round(result, 2)} {state}")
 
 if __name__ == "__main__":
+    others_here = set(open(group() + "/cgroup.procs").read().split()) - {str(os.getpid())}
+    if others_here: raise SystemExit(f"{group()} is shared with {len(others_here)} other processes: start this with systemd-run --user (see the top)")
+    lock = open("/tmp/dot-logger-measure.lock", "a")
+    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError: raise SystemExit("the measurement lock is taken")
     if OUT.exists(): raise SystemExit(f"{OUT} exists: every run gets its own folder")
     if os.stat(SSD).st_dev == os.stat("/").st_dev: raise SystemExit(f"{SSD} is on the root disk")
     OUT.mkdir(parents=True)

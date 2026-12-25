@@ -1374,7 +1374,9 @@ fn a_closed_hub_ends_a_marker_stream_at_its_next_call() {
 #[test]
 #[cfg(not(miri))]
 fn a_body_with_a_backlog_yields_every_few_pieces() {
-    use super::server::{CopyData, SubscriptionStream, YIELD_BYTES, join_limit, subscribe_encoder};
+    use super::server::{
+        CopyData, SubscriptionStream, YIELD_BYTES, frame_bytes, subscribe_encoder,
+    };
     use prost::Message;
     use std::{sync::atomic, task};
     use tonic::codegen::Body;
@@ -1418,10 +1420,7 @@ fn a_body_with_a_backlog_yields_every_few_pieces() {
                 sent.extend_from_slice(&frame.unwrap().unwrap().into_data().unwrap());
             }
             let given = sent.len() - before;
-            assert!(
-                given < YIELD_BYTES + join_limit(max) + max + 5,
-                "{size}: {given}"
-            );
+            assert!(given < YIELD_BYTES + frame_bytes(max), "{size}: {given}");
             // Only a yield wakes the task itself; an empty stream waits.
             if wakes.0.swap(0, atomic::Ordering::Relaxed) == 0 {
                 break;

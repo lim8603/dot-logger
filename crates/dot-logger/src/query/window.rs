@@ -10,7 +10,9 @@ const WINDOWS: usize = 8;
 const WINDOW_BYTES: usize = 64 * 1024;
 /// How many following records a window may be chosen for.
 const LOOK_AHEAD: usize = 256;
-/// Bytes worth copying to save one read call.
+/// Bytes between payloads worth reading to save one call. The payloads' own
+/// second copy, out of the window, costs less than a call at any size a
+/// window holds (measured up to 24 KiB).
 const BYTES_PER_READ: u64 = 8 * 1024;
 
 #[derive(Clone, Copy, Default)]
@@ -22,6 +24,19 @@ struct Window {
     expected: usize,
     served: usize,
     used: u64,
+}
+
+/// The records a page or replay is about to return, and what it may read.
+pub(super) struct Upcoming<'a> {
+    pub(super) rows: &'a [Row],
+    pub(super) order: &'a [usize],
+    /// The record to read now, as an index of `order`.
+    pub(super) at: usize,
+    /// Longer payloads become blobs, which a window never serves.
+    pub(super) inline_bytes: usize,
+    /// Bytes the caller may still read, this record's included. One read
+    /// never covers more.
+    pub(super) allowance: u64,
 }
 
 pub(super) struct Windows {
@@ -47,16 +62,17 @@ impl Windows {
         }
     }
 
-    /// Read the payload of `order[at]` into `out`.
+    /// Read the payload of the record at `next.at` into `out`.
     pub(super) fn read<R: Read + Seek>(
         &mut self,
         reader: &mut R,
-        rows: &[Row],
-        order: &[usize],
-        at: usize,
+        next: &Upcoming<'_>,
         out: &mut [u8],
     ) -> std::io::Result<()> {
-        let row = &rows[order[at]];
+        if out.is_empty() {
+            return Ok(());
+        }
+        let row = &next.rows[next.order[next.at]];
         let (source, offset) = (row.source, row.payload_offset);
         self.clock += 1;
         for (i, w) in self.windows.iter_mut().enumerate() {
@@ -69,7 +85,7 @@ impl Windows {
                 return Ok(());
             }
         }
-        if let Some((start, end, expected)) = self.choose(rows, order, at) {
+        if let Some((start, end, expected)) = self.choose(next) {
             let slot = (0..WINDOWS)
                 .min_by_key(|i| self.windows[*i].used)
                 .unwrap_or(0);
@@ -103,22 +119,26 @@ impl Windows {
         reader.read_exact(out)
     }
 
-    /// The range around `order[at]` that holds the most of the next records.
-    fn choose(&self, rows: &[Row], order: &[usize], at: usize) -> Option<(u64, u64, usize)> {
-        let first = &rows[order[at]];
+    /// The range around the record that holds the most of the next ones.
+    fn choose(&self, next: &Upcoming<'_>) -> Option<(u64, u64, usize)> {
+        let longest = next.allowance.min(self.size as u64);
+        let first = &next.rows[next.order[next.at]];
         let end = |r: &Row| r.payload_offset + r.record.payload_len as u64;
-        let (mut lo, mut hi, mut count) = (first.payload_offset, end(first), 1);
-        for &next in order[at + 1..].iter().take(self.ahead) {
-            let row = &rows[next];
-            if row.source != first.source {
+        let (mut lo, mut hi, mut count) = (first.payload_offset, end(first), 1u64);
+        let mut payloads = first.record.payload_len as u64;
+        for &i in next.order[next.at + 1..].iter().take(self.ahead) {
+            let row = &next.rows[i];
+            if row.source != first.source || row.record.payload_len > next.inline_bytes {
                 continue;
             }
             let (l, h) = (lo.min(row.payload_offset), hi.max(end(row)));
-            if h - l <= self.size as u64 {
+            if h - l <= longest {
                 (lo, hi, count) = (l, h, count + 1);
+                payloads += row.record.payload_len as u64;
             }
         }
-        (count > 1 && hi - lo <= (count as u64 - 1) * BYTES_PER_READ).then_some((lo, hi, count))
+        let between = (hi - lo).saturating_sub(payloads);
+        (count > 1 && between <= (count - 1) * BYTES_PER_READ).then_some((lo, hi, count as usize))
     }
 }
 
@@ -195,6 +215,15 @@ mod tests {
             (0..count).flat_map(|i| (0..sources).map(move |s| row(s, (i * step) as u64, len)));
         (files.collect(), rows.collect())
     }
+    fn next<'a>(rows: &'a [Row], order: &'a [usize], at: usize) -> Upcoming<'a> {
+        Upcoming {
+            rows,
+            order,
+            at,
+            inline_bytes: 1 << 20,
+            allowance: u64::MAX,
+        }
+    }
     /// Read every row in `order` and compare it with the file.
     fn read_all(windows: &mut Windows, files: &mut [Source], rows: &[Row], order: &[usize]) {
         read_first(order.len(), windows, files, rows, order);
@@ -210,7 +239,9 @@ mod tests {
             let row = &rows[order[at]];
             let mut out = vec![0; row.record.payload_len];
             let file = &mut files[row.source];
-            windows.read(file, rows, order, at, &mut out).unwrap();
+            windows
+                .read(file, &next(rows, order, at), &mut out)
+                .unwrap();
             let from = row.payload_offset as usize;
             assert!(
                 out == file.file.get_ref()[from..from + out.len()],
@@ -250,6 +281,16 @@ mod tests {
             read_all(&mut windows, &mut files, &rows, &order);
             assert_eq!(totals(&files), (50, 50 * 64), "{gap}");
         }
+    }
+
+    #[test]
+    fn large_neighbours_share_a_read_too() {
+        // Two fit a window, and nothing but a little framing lies between.
+        let (mut files, rows) = files(1, 40, 30_000, 121);
+        let order: Vec<usize> = (0..rows.len()).collect();
+        let mut windows = Windows::new(vec![0; 1 << 20]);
+        read_all(&mut windows, &mut files, &rows, &order);
+        assert_eq!(totals(&files).0, 20);
     }
 
     /// More interleaved ranges than windows: most windows would be replaced
@@ -300,7 +341,7 @@ mod tests {
         let mut windows = Windows::new(vec![0; 1 << 20]);
         read_first(50, &mut windows, &mut files, &rows, &order);
         let mut out = [0; 256];
-        let e = windows.read(&mut files[0], &rows, &order, 50, &mut out);
+        let e = windows.read(&mut files[0], &next(&rows, &order, 50), &mut out);
         assert_eq!(e.unwrap_err().to_string(), "bad sector");
     }
 }

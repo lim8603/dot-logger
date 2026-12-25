@@ -459,6 +459,8 @@ pub(super) struct CopyData<B: tonic::codegen::Body> {
     data: tonic::codegen::Bytes,
     /// The piece being filled.
     piece: Vec<u8>,
+    /// The body ended and must not be asked again.
+    done: bool,
     /// Trailers or an error, kept until the data before them is gone.
     last: Option<Result<http_body::Frame<tonic::codegen::Bytes>, B::Error>>,
 }
@@ -480,16 +482,20 @@ impl<B: tonic::codegen::Body> CopyData<B> {
             frame: frame_bytes(max),
             data: tonic::codegen::Bytes::new(),
             piece: Vec::new(),
+            done: false,
             last: None,
         }
     }
     /// Move bytes of the encoder's piece into the piece being filled, and let
     /// go of the encoder's block with the last of them.
     fn fill(&mut self) {
-        if self.piece.capacity() == 0 {
-            self.piece.reserve_exact(self.frame);
-        }
         let count = self.data.len().min(self.frame - self.piece.len());
+        if self.piece.capacity() - self.piece.len() < count {
+            // A lone record or heartbeat takes only its own size.
+            let short = self.piece.is_empty() && count < self.frame / 2;
+            let room = if short { count } else { self.frame };
+            self.piece.reserve_exact(room - self.piece.len());
+        }
         let now = if count == self.data.len() {
             std::mem::take(&mut self.data)
         } else {
@@ -527,16 +533,17 @@ where
                 self.fill();
                 continue;
             }
-            if self.last.is_some() {
+            if self.done || self.last.is_some() {
                 break;
             }
             match self.body.as_mut().poll_frame(cx) {
                 Poll::Ready(Some(Ok(frame))) => match frame.into_data() {
+                    Ok(data) if data.is_empty() => {}
                     Ok(data) => self.data = data,
                     Err(trailers) => self.last = Some(Ok(trailers)),
                 },
                 Poll::Ready(Some(Err(error))) => self.last = Some(Err(error)),
-                Poll::Ready(None) => break,
+                Poll::Ready(None) => self.done = true,
                 Poll::Pending if self.piece.is_empty() => {
                     self.given = 0;
                     return Poll::Pending;
@@ -555,7 +562,7 @@ where
         self.piece.is_empty()
             && self.data.is_empty()
             && self.last.is_none()
-            && self.body.is_end_stream()
+            && (self.done || self.body.is_end_stream())
     }
 }
 /// The Subscribe encoder for messages of at most `max` bytes.

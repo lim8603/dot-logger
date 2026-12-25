@@ -1403,12 +1403,10 @@ fn a_body_with_a_backlog_yields_every_few_pieces() {
         let (drain, _drained) = tokio::sync::mpsc::channel(1);
         let stream = SubscriptionStream::new(s, drain, Duration::from_secs(600));
         let encoder = subscribe_encoder(max);
-        let mut body = std::pin::pin!(CopyData::new(tonic::codec::EncodeBody::new_client(
-            encoder,
-            stream,
-            None,
-            Some(max),
-        )));
+        let mut body = std::pin::pin!(CopyData::new(
+            tonic::codec::EncodeBody::new_client(encoder, stream, None, Some(max),),
+            max
+        ));
         let wakes = Arc::new(Wakes(atomic::AtomicUsize::new(0)));
         let waker = Waker::from(wakes.clone());
         let mut cx = task::Context::from_waker(&waker);
@@ -1442,6 +1440,108 @@ fn a_body_with_a_backlog_yields_every_few_pieces() {
         }
         assert!(rest.is_empty());
         assert_eq!(sequences, (1..=records as u64).collect::<Vec<_>>());
+    }
+}
+
+/// HTTP/2 writes each DATA frame to the socket on its own, so a backlog leaves
+/// in whole frames: no piece spills a few hundred bytes into a second one. What
+/// is left when nothing more is ready goes at once, and the end of the stream
+/// follows all data.
+#[test]
+#[cfg(not(miri))]
+fn a_backlog_leaves_in_whole_http2_frames() {
+    use super::server::{CopyData, frame_bytes, subscribe_encoder};
+    use super::wire::Frame;
+    use prost::Message;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::task::{Context, Poll};
+    use tonic::codegen::Body;
+    struct Wakes(AtomicUsize);
+    impl std::task::Wake for Wakes {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let max = 32 * 1024;
+    let whole = frame_bytes(max);
+    assert_eq!(whole, 16 * 1024);
+    for size in [1, 256, 1024, 4096, 20_000, 30_000] {
+        for end in [Ok(()), Err(tonic::Status::internal("end"))] {
+            let frame = |i: u64| Frame {
+                transfer: i,
+                data: vec![i as u8; size],
+                ..Frame::default()
+            };
+            let records = (3 * whole / size + 2) as u64;
+            // A backlog, a pause until released, one more record, then the end.
+            let mut items: std::collections::VecDeque<_> =
+                (1..=records).map(|i| Some(Ok(frame(i)))).collect();
+            items.extend([None, Some(Ok(frame(records + 1)))]);
+            let failed = end.is_err();
+            items.extend(end.err().map(|e| Some(Err(e))));
+            let released = Arc::new(AtomicBool::new(false));
+            let release = Arc::clone(&released);
+            let source = super::marker_wire_tests::PollFn(move |_: &mut Context<'_>| {
+                if matches!(items.front(), Some(None)) {
+                    if !released.load(Ordering::Relaxed) {
+                        return Poll::Pending;
+                    }
+                    items.pop_front();
+                }
+                Poll::Ready(items.pop_front().flatten())
+            });
+            let body = tonic::codec::EncodeBody::new_server(
+                subscribe_encoder(max),
+                source,
+                None,
+                Default::default(),
+                Some(max),
+            );
+            let mut body = std::pin::pin!(CopyData::new(body, max));
+            let wakes = Arc::new(Wakes(AtomicUsize::new(0)));
+            let waker = Waker::from(Arc::clone(&wakes));
+            let mut cx = Context::from_waker(&waker);
+            // The pieces of each go, and whether the trailers came last.
+            let (mut goes, mut trailers) = (vec![Vec::new()], 0);
+            loop {
+                match body.as_mut().poll_frame(&mut cx) {
+                    Poll::Ready(Some(Ok(frame))) => {
+                        assert_eq!(trailers, 0, "{size}: data after the trailers");
+                        match frame.into_data() {
+                            Ok(data) => goes.last_mut().unwrap().push(data),
+                            Err(_) => trailers += 1,
+                        }
+                    }
+                    Poll::Ready(None) => break,
+                    Poll::Ready(Some(Err(e))) => panic!("{e:?}"),
+                    // Only a yield wakes the task itself; without one the
+                    // backlog is gone and the source waits.
+                    Poll::Pending if wakes.0.swap(0, Ordering::Relaxed) > 0 => {}
+                    Poll::Pending => {
+                        assert!(!release.swap(true, Ordering::Relaxed), "{size}: stuck");
+                        goes.push(Vec::new());
+                    }
+                }
+            }
+            assert_eq!(trailers, 1, "{size}, failed {failed}");
+            assert!(body.is_end_stream());
+            let sent: Vec<u8> = goes.iter().flatten().flat_map(|p| p.to_vec()).collect();
+            let mut transfers = Vec::new();
+            let mut rest = &sent[..];
+            while let [0, a, b, c, d, tail @ ..] = rest {
+                let (frame, tail) = tail.split_at(u32::from_be_bytes([*a, *b, *c, *d]) as usize);
+                transfers.push(Frame::decode(frame).unwrap().transfer);
+                rest = tail;
+            }
+            assert_eq!(transfers, (1..=records + 1).collect::<Vec<_>>());
+            // The record after the pause is alone in the second go.
+            assert_eq!(goes.len(), 2, "{size}");
+            for pieces in &goes {
+                let (last, before) = pieces.split_last().unwrap();
+                assert!(before.iter().all(|p| p.len() == whole), "{size}");
+                assert!((1..=whole).contains(&last.len()), "{size}");
+            }
+        }
     }
 }
 

@@ -260,7 +260,7 @@ fn ready_frames_leave_in_joined_pieces_and_never_wait_for_more() {
     assert_eq!(pieces, expected);
     assert!(full > 4 * one && full < limit + one);
 }
-struct PollFn<F>(F);
+pub(super) struct PollFn<F>(pub(super) F);
 impl<T, F> tonic::codegen::tokio_stream::Stream for PollFn<F>
 where
     F: FnMut(&mut std::task::Context<'_>) -> std::task::Poll<Option<T>> + Unpin,
@@ -349,12 +349,15 @@ fn encoder_peak(max: usize, count: u64, frame: impl FnMut(u64) -> Frame) -> u64 
     let (_, peak) = crate::test_alloc::peak_bytes(|| {
         let source = tokio_stream::iter((0..count).map(move |i| Ok::<_, tonic::Status>(frame(i))));
         // As the server sends it: each piece copied, the encoder's dropped.
-        let body = super::server::CopyData::new(EncodeBody::new_client(
-            super::server::subscribe_encoder(max),
-            source,
-            None,
-            Some(max),
-        ));
+        let body = super::server::CopyData::new(
+            EncodeBody::new_client(
+                super::server::subscribe_encoder(max),
+                source,
+                None,
+                Some(max),
+            ),
+            max,
+        );
         let mut body = std::pin::pin!(body);
         let mut cx = Context::from_waker(Waker::noop());
         let mut before: Option<Bytes> = None;
@@ -362,8 +365,8 @@ fn encoder_peak(max: usize, count: u64, frame: impl FnMut(u64) -> Frame) -> u64 
             match body.as_mut().poll_frame(&mut cx) {
                 Poll::Ready(Some(Ok(piece))) => {
                     if let Ok(data) = piece.into_data() {
-                        let most = super::server::join_limit(max) + max + 5;
-                        assert!(data.len() <= most, "the joining limit and one message");
+                        let most = super::server::frame_bytes(max);
+                        assert!(data.len() <= most, "one HTTP/2 frame");
                         before = Some(data);
                     }
                 }
@@ -425,15 +428,14 @@ fn marker_frame(producers: usize, epoch: u64, enabled: bool, at_ns: u64) -> Fram
 #[cfg_attr(miri, ignore)]
 fn the_encoder_path_stays_within_each_subscriptions_send_share() {
     // Within the reservation, and within the design's own bound (REV-095
-    // RV-378 §7): the frame or the new copy, the encoder's one block and the
-    // copied piece before — two pieces and the block — plus fixed stream
-    // state (the boxed body, `Bytes` headers: measured under 500 B at every
-    // size).
+    // RV-378 §7): the frame being encoded, the encoder's one block, the copy
+    // being filled and the one before, plus fixed stream state (the boxed
+    // body, `Bytes` headers: measured under 500 B at every size).
     let share = |max: usize| {
         let share = super::types::send_share(max).unwrap() as u64;
-        let piece = super::server::join_limit(max) + max + 5;
+        let piece = super::server::frame_bytes(max);
         let block = super::server::joining_block(max);
-        share.min((2 * piece + block) as u64 + 1024)
+        share.min((max + 5 + block + 2 * piece) as u64 + 1024)
     };
     for max in [
         2048,

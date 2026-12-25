@@ -14,6 +14,9 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+mod window;
+use window::Windows;
+
 /// Time axis; source ticks require an explicit matching clock domain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TimeBasis {
@@ -315,6 +318,7 @@ pub struct Snapshot<R> {
     items: Vec<QueryRecord>,
     data: Vec<u8>,
     blob: Vec<u8>,
+    windows: Windows,
     identity: Arc<()>,
     config: QueryConfig,
     deadline: u64,
@@ -480,6 +484,7 @@ impl<R: Read + Seek> Snapshot<R> {
             items: Vec::with_capacity(config.page_records),
             data: Vec::with_capacity(config.page_bytes),
             blob: vec![0; config.blob_read_bytes],
+            windows: Windows::new(Vec::new()),
             identity: Arc::new(()),
             config,
             deadline,
@@ -522,6 +527,7 @@ impl<R: Read + Seek> Snapshot<R> {
             return Err(QueryError::CorruptData);
         }
         snapshot.order.clear();
+        snapshot.windows = Windows::new(buffer);
         check(now, deadline, cancel)?;
         Ok(snapshot)
     }
@@ -822,18 +828,18 @@ impl<R: Read + Seek> Snapshot<R> {
             }
             let record = row.record;
             let source = row.source;
-            let offset = row.payload_offset;
             let payload = if inline {
                 self.charge(source, len as u64, now)?;
                 let begin = self.data.len();
                 self.data.resize(begin + len, 0);
-                self.sources[source]
-                    .reader
-                    .seek(SeekFrom::Start(offset))
-                    .map_err(QueryError::Io)?;
-                self.sources[source]
-                    .reader
-                    .read_exact(&mut self.data[begin..])
+                self.windows
+                    .read(
+                        &mut self.sources[source].reader,
+                        &self.rows,
+                        &self.order,
+                        at,
+                        &mut self.data[begin..],
+                    )
                     .map_err(QueryError::Io)?;
                 self.alive(now, cancel)?;
                 Payload::Inline {

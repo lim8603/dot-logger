@@ -5,9 +5,9 @@
 | Intent / Milestone | INT-001 / 정하지 않음(S1 결과를 보고 새 Milestone으로 할지 Human 결정) |
 | 요구사항 | NFR-001 · NFR-009 · FR-010(조회) |
 | 담당 | AI |
-| 상태 | Planned |
+| 상태 | In Progress |
 | 마지막 갱신일 | 2026-12-25 |
-| 다음 액션 | v0.2.0 뒤 S0. 출발점: 기록당 CPU 1,177 ns(Quill 375, rosbag2 저장부 303) |
+| 다음 액션 | S0 진행 중(파일 경로 [초안](../../05_verification/perf_runs/task062-s0-2026-12-25/report.md)), 네트워크 · 조회 · 압축 남음. 출발점: 기록당 CPU 1,177 ns(Quill 375, rosbag2 저장부 303) |
 | 의존 | [TASK-061](TASK-061.md)(SSD 저하의 원인, 비교 벤치) |
 | 브랜치 | develop에서 분야마다 `feature/task-062-…` |
 

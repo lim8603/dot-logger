@@ -2414,9 +2414,13 @@ fn a_failed_publication_shows_in_a_quiet_logger() {
     // The final name of the first file is taken.
     std::fs::write(logger.directories()[0].join("0.mcap"), []).unwrap();
     deletion.hold.store(true, Ordering::Release);
-    log_frames(&logger, &mut writer, |_| {
-        deletion.held.load(Ordering::Acquire)
-    });
+    // Enough for one full file, not for two: the ring deletes at the second.
+    log_frames(&logger, &mut writer, |n| n == 9);
+    let begun = Instant::now();
+    while !deletion.held.load(Ordering::Acquire) {
+        assert!(begun.elapsed() < BOUND, "no file became full");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     // All raw slots are back: every record is written, nothing else follows.
     let mut producer = writer.producer();
     let mut slots = Vec::new();

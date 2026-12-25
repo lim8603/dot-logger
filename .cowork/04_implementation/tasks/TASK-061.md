@@ -7,7 +7,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-12-25 |
-| 다음 액션 | S2: 브랜치 CI `51700246885` → Human 확인 뒤 develop 머지. S5: 비교표 공개 여부(Human) |
+| 다음 액션 | S2: 브랜치 CI 통과 → Human 확인 뒤 develop 머지. S5: 비교표 공개 여부(Human) |
 | 의존 | EV-189~191 |
 | 브랜치 | develop에서 `feature/task-061-…` |
 

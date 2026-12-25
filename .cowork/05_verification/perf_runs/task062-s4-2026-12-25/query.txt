@@ -1,0 +1,144 @@
+== p1
+-- base
+all        400000 rec   0.3487 s    872 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           400 rec   0.0033 s   8320 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     400000 rec   0.3779 s    945 ns/rec  reads/rec 1.000  poll us p50 0.86 p99 1.24 p99.9 2.0 max 5685
+open       400000 rec   0.0881 s    220 ns/rec  25 files 151 MB
+-- new
+all        400000 rec   0.0382 s     96 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0030 s   7468 ns/rec  reads/rec 0.007 bytes/rec 364
+replay     400000 rec   0.0698 s    174 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.11 p99.9 9.4 max 5715
+open       400000 rec   0.0883 s    221 ns/rec  25 files 151 MB
+-- base
+all        400000 rec   0.3474 s    869 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           400 rec   0.0033 s   8158 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     400000 rec   0.3768 s    942 ns/rec  reads/rec 1.000  poll us p50 0.85 p99 1.23 p99.9 1.8 max 5649
+open       400000 rec   0.0876 s    219 ns/rec  25 files 151 MB
+-- new
+all        400000 rec   0.0382 s     96 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0030 s   7428 ns/rec  reads/rec 0.007 bytes/rec 364
+replay     400000 rec   0.0703 s    176 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 9.6 max 5695
+open       400000 rec   0.0883 s    221 ns/rec  25 files 151 MB
+records 400000 hash f523936bf8851e2b | records 400000 hash f523936bf8851e2b
+== p8
+-- base
+all        400000 rec   0.4153 s   1038 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           400 rec   0.0033 s   8304 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     400000 rec   0.4344 s   1086 ns/rec  reads/rec 1.000  poll us p50 0.88 p99 1.27 p99.9 2.1 max 53946
+open       400000 rec   0.1084 s    271 ns/rec  25 files 151 MB
+-- new
+all        400000 rec   0.1232 s    308 ns/rec  reads/rec 0.068 bytes/rec 1010
+1ms           400 rec   0.0030 s   7447 ns/rec  reads/rec 0.025 bytes/rec 1551
+replay     400000 rec   0.1563 s    391 ns/rec  reads/rec 0.075  poll us p50 0.08 p99 4.63 p99.9 8.8 max 54335
+open       400000 rec   0.1097 s    274 ns/rec  25 files 151 MB
+-- base
+all        400000 rec   0.4134 s   1034 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           400 rec   0.0033 s   8188 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     400000 rec   0.4321 s   1080 ns/rec  reads/rec 1.000  poll us p50 0.87 p99 1.26 p99.9 2.0 max 54041
+open       400000 rec   0.1071 s    268 ns/rec  25 files 151 MB
+-- new
+all        400000 rec   0.1227 s    307 ns/rec  reads/rec 0.068 bytes/rec 1010
+1ms           400 rec   0.0032 s   8003 ns/rec  reads/rec 0.025 bytes/rec 1551
+replay     400000 rec   0.1552 s    388 ns/rec  reads/rec 0.075  poll us p50 0.08 p99 4.48 p99.9 8.8 max 54263
+open       400000 rec   0.1107 s    277 ns/rec  25 files 151 MB
+records 400000 hash 218d1392eaed0827 | records 400000 hash 218d1392eaed0827
+== p12o4
+-- base
+all        384000 rec   0.4182 s   1089 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           384 rec   0.0032 s   8273 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     32000 rec   0.0316 s    989 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     384000 rec   0.4545 s   1183 ns/rec  reads/rec 1.000  poll us p50 1.01 p99 1.37 p99.9 3.6 max 53733
+open       384000 rec   0.1088 s    283 ns/rec  24 files 145 MB
+-- new
+all        384000 rec   0.1351 s    352 ns/rec  reads/rec 0.128 bytes/rec 533
+1ms           384 rec   0.0032 s   8281 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     32000 rec   0.0097 s    303 ns/rec  reads/rec 0.017 bytes/rec 989
+replay     384000 rec   0.1626 s    423 ns/rec  reads/rec 0.121  poll us p50 0.08 p99 4.51 p99.9 6.1 max 54382
+open       384000 rec   0.1110 s    289 ns/rec  24 files 145 MB
+-- base
+all        384000 rec   0.4190 s   1091 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           384 rec   0.0032 s   8290 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     32000 rec   0.0317 s    991 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     384000 rec   0.4553 s   1186 ns/rec  reads/rec 1.000  poll us p50 1.01 p99 1.37 p99.9 3.6 max 53929
+open       384000 rec   0.1102 s    287 ns/rec  24 files 145 MB
+-- new
+all        384000 rec   0.1360 s    354 ns/rec  reads/rec 0.128 bytes/rec 533
+1ms           384 rec   0.0033 s   8523 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     32000 rec   0.0096 s    299 ns/rec  reads/rec 0.017 bytes/rec 989
+replay     384000 rec   0.1628 s    424 ns/rec  reads/rec 0.121  poll us p50 0.08 p99 4.68 p99.9 6.2 max 54243
+open       384000 rec   0.1109 s    289 ns/rec  24 files 145 MB
+records 384000 hash 783f36504ea953db | records 384000 hash 783f36504ea953db
+== p12c12
+-- base
+all        384000 rec   0.4170 s   1086 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           384 rec   0.0031 s   8162 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     32000 rec   0.0317 s    990 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     384000 rec   0.4294 s   1118 ns/rec  reads/rec 1.000  poll us p50 0.94 p99 1.28 p99.9 2.1 max 51868
+open       384000 rec   0.1200 s    312 ns/rec  24 files 146 MB
+-- new
+all        384000 rec   0.1202 s    313 ns/rec  reads/rec 0.059 bytes/rec 1257
+1ms           384 rec   0.0029 s   7565 ns/rec  reads/rec 0.023 bytes/rec 1345
+channel     32000 rec   0.0100 s    313 ns/rec  reads/rec 0.051 bytes/rec 749
+replay     384000 rec   0.1498 s    390 ns/rec  reads/rec 0.061  poll us p50 0.08 p99 4.38 p99.9 8.8 max 51886
+open       384000 rec   0.1225 s    319 ns/rec  24 files 146 MB
+-- base
+all        384000 rec   0.4127 s   1075 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           384 rec   0.0032 s   8259 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     32000 rec   0.0314 s    982 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     384000 rec   0.4291 s   1117 ns/rec  reads/rec 1.000  poll us p50 0.94 p99 1.29 p99.9 2.1 max 51592
+open       384000 rec   0.1200 s    313 ns/rec  24 files 146 MB
+-- new
+all        384000 rec   0.1206 s    314 ns/rec  reads/rec 0.059 bytes/rec 1257
+1ms           384 rec   0.0029 s   7566 ns/rec  reads/rec 0.023 bytes/rec 1345
+channel     32000 rec   0.0099 s    310 ns/rec  reads/rec 0.051 bytes/rec 749
+replay     384000 rec   0.1501 s    391 ns/rec  reads/rec 0.061  poll us p50 0.08 p99 4.28 p99.9 8.8 max 52003
+open       384000 rec   0.1220 s    318 ns/rec  24 files 146 MB
+records 384000 hash a55dcf3129be365f | records 384000 hash a55dcf3129be365f
+== p32
+-- base
+all        378261 rec   0.4026 s   1064 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           313 rec   0.0031 s   9923 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     23494 rec   0.0262 s   1117 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     378261 rec   0.4370 s   1155 ns/rec  reads/rec 1.000  poll us p50 0.95 p99 1.37 p99.9 2.7 max 53854
+open       378261 rec   0.1008 s    267 ns/rec  32 files 143 MB
+-- new
+all        378261 rec   0.2060 s    545 ns/rec  reads/rec 0.350 bytes/rec 626
+1ms           313 rec   0.0029 s   9362 ns/rec  reads/rec 0.431 bytes/rec 540
+channel     23494 rec   0.0082 s    350 ns/rec  reads/rec 0.010 bytes/rec 553
+replay     378261 rec   0.2333 s    617 ns/rec  reads/rec 0.350  poll us p50 0.09 p99 2.93 p99.9 6.2 max 53909
+open       378261 rec   0.1025 s    271 ns/rec  32 files 143 MB
+-- base
+all        378261 rec   0.3993 s   1056 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           313 rec   0.0031 s   9773 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     23494 rec   0.0258 s   1098 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     378261 rec   0.4311 s   1140 ns/rec  reads/rec 1.000  poll us p50 0.94 p99 1.33 p99.9 2.3 max 53923
+open       378261 rec   0.1004 s    265 ns/rec  32 files 143 MB
+-- new
+all        378261 rec   0.2053 s    543 ns/rec  reads/rec 0.350 bytes/rec 626
+1ms           313 rec   0.0030 s   9482 ns/rec  reads/rec 0.431 bytes/rec 540
+channel     23494 rec   0.0082 s    351 ns/rec  reads/rec 0.010 bytes/rec 553
+replay     378261 rec   0.2331 s    616 ns/rec  reads/rec 0.350  poll us p50 0.09 p99 2.92 p99.9 6.2 max 54243
+open       378261 rec   0.1025 s    271 ns/rec  32 files 143 MB
+records 378261 hash b25c221c98b98955 | records 378261 hash b25c221c98b98955
+== k4
+-- base
+all         40000 rec   0.0540 s   1349 ns/rec  reads/rec 1.000 bytes/rec 4096
+1ms            40 rec   0.0003 s   7566 ns/rec  reads/rec 1.000 bytes/rec 4096
+replay      40000 rec   0.0558 s   1396 ns/rec  reads/rec 1.000  poll us p50 1.32 p99 1.75 p99.9 7.2 max 518
+open        40000 rec   0.0317 s    793 ns/rec  3 files 169 MB
+-- new
+all         40000 rec   0.0288 s    720 ns/rec  reads/rec 0.067 bytes/rec 4209
+1ms            40 rec   0.0003 s   7415 ns/rec  reads/rec 0.075 bytes/rec 4177
+replay      40000 rec   0.0298 s    745 ns/rec  reads/rec 0.067  poll us p50 0.14 p99 8.57 p99.9 13.2 max 579
+open        40000 rec   0.0316 s    790 ns/rec  3 files 169 MB
+-- base
+all         40000 rec   0.0544 s   1361 ns/rec  reads/rec 1.000 bytes/rec 4096
+1ms            40 rec   0.0004 s   9005 ns/rec  reads/rec 1.000 bytes/rec 4096
+replay      40000 rec   0.0559 s   1397 ns/rec  reads/rec 1.000  poll us p50 1.32 p99 1.64 p99.9 7.8 max 542
+open        40000 rec   0.0321 s    801 ns/rec  3 files 169 MB
+-- new
+all         40000 rec   0.0284 s    709 ns/rec  reads/rec 0.067 bytes/rec 4209
+1ms            40 rec   0.0003 s   7236 ns/rec  reads/rec 0.075 bytes/rec 4177
+replay      40000 rec   0.0297 s    743 ns/rec  reads/rec 0.067  poll us p50 0.14 p99 8.61 p99.9 9.6 max 564
+open        40000 rec   0.0317 s    792 ns/rec  3 files 169 MB
+records 40000 hash b18138d5275a4742 | records 40000 hash b18138d5275a4742

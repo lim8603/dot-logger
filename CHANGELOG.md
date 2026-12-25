@@ -20,6 +20,24 @@ version.
   `io_or_transport`, after the other sources were recovered.
   `limit` now only means a limit.
 
+### Performance
+
+- Query pages and replay read neighbouring payloads together instead of one by
+  one. On the test machine, paging through all records of an open snapshot
+  takes 1.8 to 3.7 times less time from an SSD with a cold page cache, and 1.9
+  to 9 times less from memory: most with one producer and small records, least
+  with many files at once. Opening a snapshot and querying a narrow time range
+  take about as long as before. A replay poll that reads for several records
+  takes longer (99th percentile up to 9 µs instead of 2). One read covers at
+  most 64 KiB and never more than `QueryConfig::read_bytes` or the file's pin
+  still permit. The buffer is the one the initial scan already reserved, so
+  `QueryConfig::reservation` does not change.
+- The network output sends a backlog in whole HTTP/2 frames. Records of about
+  1 to 16 KiB no longer cost a second socket write for a few hundred bytes: on
+  loopback, with more records offered than fit, one subscriber received about
+  40% more 4 KiB records per second with a 512-record window and 10 to 17%
+  more with the default one. Nothing waits for a frame to fill.
+
 ## [0.2.0] — 2026-12-25 (preview)
 
 A logger can now pick its outputs: files, one network output, or both,

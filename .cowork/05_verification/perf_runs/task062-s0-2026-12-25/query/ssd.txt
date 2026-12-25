@@ -1,0 +1,126 @@
+rc 0
+files 122
+121.mcap
+720	/data/db/s0/keep
+cold 1
+  poll us: p50 0.88 p99 1.35 p99.9 38.7 max 262.8 | over 100 us: 83
+  replay 1638400 records 1.742 s (1063 ns/rec)
+100 files 618 MB 1638400 records | open 0.554 s (338 ns/rec, 1115 MB/s) | all pages 1.672 s (1021 ns/rec) | 1 ms range: 500 records 0.0125 s
+warm 1
+  poll us: p50 0.89 p99 1.22 p99.9 1.9 max 48.6 | over 100 us: 0
+  replay 1638400 records 1.531 s (934 ns/rec)
+100 files 618 MB 1638400 records | open 0.345 s (210 ns/rec, 1792 MB/s) | all pages 1.453 s (887 ns/rec) | 1 ms range: 500 records 0.0128 s
+cold 2
+  poll us: p50 0.88 p99 1.28 p99.9 39.5 max 240.4 | over 100 us: 88
+  replay 1638400 records 1.739 s (1061 ns/rec)
+100 files 618 MB 1638400 records | open 0.551 s (336 ns/rec, 1122 MB/s) | all pages 1.658 s (1012 ns/rec) | 1 ms range: 500 records 0.0134 s
+warm 2
+  poll us: p50 0.88 p99 1.24 p99.9 1.9 max 43.2 | over 100 us: 0
+  replay 1638400 records 1.505 s (919 ns/rec)
+100 files 618 MB 1638400 records | open 0.337 s (205 ns/rec, 1835 MB/s) | all pages 1.421 s (868 ns/rec) | 1 ms range: 500 records 0.0120 s
+cold 3
+  poll us: p50 0.88 p99 1.34 p99.9 40.1 max 234.9 | over 100 us: 61
+  replay 1638400 records 1.745 s (1065 ns/rec)
+100 files 618 MB 1638400 records | open 0.550 s (335 ns/rec, 1124 MB/s) | all pages 1.656 s (1011 ns/rec) | 1 ms range: 500 records 0.0134 s
+warm 3
+  poll us: p50 0.88 p99 1.24 p99.9 1.9 max 58.4 | over 100 us: 0
+  replay 1638400 records 1.509 s (921 ns/rec)
+100 files 618 MB 1638400 records | open 0.343 s (209 ns/rec, 1801 MB/s) | all pages 1.450 s (885 ns/rec) | 1 ms range: 500 records 0.0122 s
+cold 1
+  poll us: p50 0.87 p99 1.48 p99.9 39.8 max 236.0 | over 100 us: 9
+  replay 163840 records 0.178 s (1088 ns/rec)
+10 files 62 MB 163840 records | open 0.055 s (338 ns/rec, 1116 MB/s) | all pages 0.184 s (1125 ns/rec) | 1 ms range: 500 records 0.0026 s
+warm 1
+  poll us: p50 0.87 p99 1.21 p99.9 1.9 max 89.4 | over 100 us: 0
+  replay 163840 records 0.149 s (912 ns/rec)
+10 files 62 MB 163840 records | open 0.034 s (208 ns/rec, 1812 MB/s) | all pages 0.144 s (877 ns/rec) | 1 ms range: 500 records 0.0014 s
+cold 2
+  poll us: p50 0.87 p99 2.24 p99.9 40.3 max 150.9 | over 100 us: 1
+  replay 163840 records 0.176 s (1075 ns/rec)
+10 files 62 MB 163840 records | open 0.054 s (332 ns/rec, 1135 MB/s) | all pages 0.167 s (1019 ns/rec) | 1 ms range: 500 records 0.0025 s
+warm 2
+  poll us: p50 0.89 p99 1.24 p99.9 1.9 max 52.5 | over 100 us: 0
+  replay 163840 records 0.152 s (925 ns/rec)
+10 files 62 MB 163840 records | open 0.035 s (216 ns/rec, 1742 MB/s) | all pages 0.144 s (879 ns/rec) | 1 ms range: 500 records 0.0014 s
+cold 3
+  poll us: p50 0.87 p99 1.40 p99.9 38.8 max 218.1 | over 100 us: 8
+  replay 163840 records 0.174 s (1060 ns/rec)
+10 files 62 MB 163840 records | open 0.057 s (346 ns/rec, 1088 MB/s) | all pages 0.168 s (1024 ns/rec) | 1 ms range: 500 records 0.0024 s
+warm 3
+  poll us: p50 0.88 p99 1.22 p99.9 1.9 max 26.8 | over 100 us: 0
+  replay 163840 records 0.150 s (918 ns/rec)
+10 files 62 MB 163840 records | open 0.034 s (209 ns/rec, 1804 MB/s) | all pages 0.145 s (886 ns/rec) | 1 ms range: 500 records 0.0015 s
+cold 1
+  poll us: p50 0.87 p99 2.09 p99.9 40.9 max 92.1 | over 100 us: 0
+  replay 16384 records 0.018 s (1077 ns/rec)
+1 files 6 MB 16384 records | open 0.006 s (350 ns/rec, 1073 MB/s) | all pages 0.017 s (1054 ns/rec) | 1 ms range: 500 records 0.0014 s
+warm 1
+  poll us: p50 0.86 p99 1.07 p99.9 1.6 max 8.7 | over 100 us: 0
+  replay 16384 records 0.014 s (879 ns/rec)
+1 files 6 MB 16384 records | open 0.003 s (198 ns/rec, 1895 MB/s) | all pages 0.014 s (872 ns/rec) | 1 ms range: 500 records 0.0005 s
+cold 2
+  poll us: p50 0.87 p99 2.03 p99.9 38.9 max 118.3 | over 100 us: 1
+  replay 16384 records 0.018 s (1095 ns/rec)
+1 files 6 MB 16384 records | open 0.006 s (367 ns/rec, 1026 MB/s) | all pages 0.017 s (1064 ns/rec) | 1 ms range: 500 records 0.0013 s
+warm 2
+  poll us: p50 0.86 p99 1.12 p99.9 1.6 max 7.4 | over 100 us: 0
+  replay 16384 records 0.015 s (894 ns/rec)
+1 files 6 MB 16384 records | open 0.003 s (199 ns/rec, 1887 MB/s) | all pages 0.014 s (858 ns/rec) | 1 ms range: 500 records 0.0005 s
+cold 3
+  poll us: p50 0.87 p99 2.05 p99.9 40.5 max 99.6 | over 100 us: 0
+  replay 16384 records 0.018 s (1074 ns/rec)
+1 files 6 MB 16384 records | open 0.006 s (359 ns/rec, 1049 MB/s) | all pages 0.017 s (1049 ns/rec) | 1 ms range: 500 records 0.0014 s
+warm 3
+  poll us: p50 0.86 p99 1.13 p99.9 1.7 max 16.2 | over 100 us: 0
+  replay 16384 records 0.014 s (882 ns/rec)
+1 files 6 MB 16384 records | open 0.003 s (193 ns/rec, 1947 MB/s) | all pages 0.014 s (860 ns/rec) | 1 ms range: 500 records 0.0005 s
+
+# reading window (CACHE), 100 files
+== cache 0
+  poll us: p50 0.88 p99 1.21 p99.9 1.9 max 60.6 | over 100 us: 0
+  replay 1638400 records 1.514 s (924 ns/rec)
+100 files 618 MB 1638400 records | open 0.346 s (211 ns/rec, 1786 MB/s) | all pages 1.430 s (873 ns/rec) | 1 ms range: 500 records 0.0126 s
+== cache 0 cold
+  poll us: p50 0.87 p99 1.25 p99.9 39.6 max 238.6 | over 100 us: 94
+  replay 1638400 records 1.732 s (1057 ns/rec)
+100 files 618 MB 1638400 records | open 0.550 s (336 ns/rec, 1123 MB/s) | all pages 1.653 s (1009 ns/rec) | 1 ms range: 500 records 0.0130 s
+== cache 65536
+  poll us: p50 0.08 p99 0.15 p99.9 7.0 max 50.5 | over 100 us: 0
+  replay 1638400 records 0.182 s (111 ns/rec)
+100 files 618 MB 1638400 records | open 0.336 s (205 ns/rec, 1840 MB/s) | all pages 0.126 s (77 ns/rec) | 1 ms range: 500 records 0.0116 s
+== cache 65536 cold
+  poll us: p50 0.08 p99 0.22 p99.9 44.1 max 348.5 | over 100 us: 313
+  replay 1638400 records 0.440 s (269 ns/rec)
+100 files 618 MB 1638400 records | open 0.543 s (332 ns/rec, 1137 MB/s) | all pages 0.429 s (262 ns/rec) | 1 ms range: 500 records 0.0127 s
+== cache 0
+  poll us: p50 0.88 p99 1.20 p99.9 1.9 max 47.6 | over 100 us: 0
+  replay 1638400 records 1.507 s (920 ns/rec)
+100 files 618 MB 1638400 records | open 0.334 s (204 ns/rec, 1847 MB/s) | all pages 1.431 s (874 ns/rec) | 1 ms range: 500 records 0.0120 s
+== cache 0 cold
+  poll us: p50 0.87 p99 1.52 p99.9 40.1 max 244.5 | over 100 us: 82
+  replay 1638400 records 1.735 s (1059 ns/rec)
+100 files 618 MB 1638400 records | open 0.544 s (332 ns/rec, 1136 MB/s) | all pages 1.644 s (1003 ns/rec) | 1 ms range: 500 records 0.0130 s
+== cache 65536
+  poll us: p50 0.08 p99 0.15 p99.9 7.1 max 34.9 | over 100 us: 0
+  replay 1638400 records 0.184 s (112 ns/rec)
+100 files 618 MB 1638400 records | open 0.334 s (204 ns/rec, 1847 MB/s) | all pages 0.127 s (78 ns/rec) | 1 ms range: 500 records 0.0122 s
+== cache 65536 cold
+  poll us: p50 0.08 p99 0.23 p99.9 44.8 max 323.3 | over 100 us: 313
+  replay 1638400 records 0.443 s (270 ns/rec)
+100 files 618 MB 1638400 records | open 0.544 s (332 ns/rec, 1136 MB/s) | all pages 0.423 s (258 ns/rec) | 1 ms range: 500 records 0.0126 s
+== cache 0
+  poll us: p50 0.88 p99 1.21 p99.9 1.9 max 46.1 | over 100 us: 0
+  replay 1638400 records 1.502 s (917 ns/rec)
+100 files 618 MB 1638400 records | open 0.333 s (203 ns/rec, 1853 MB/s) | all pages 1.424 s (869 ns/rec) | 1 ms range: 500 records 0.0124 s
+== cache 0 cold
+  poll us: p50 0.87 p99 1.33 p99.9 39.9 max 238.7 | over 100 us: 80
+  replay 1638400 records 1.726 s (1054 ns/rec)
+100 files 618 MB 1638400 records | open 0.543 s (332 ns/rec, 1137 MB/s) | all pages 1.646 s (1005 ns/rec) | 1 ms range: 500 records 0.0129 s
+== cache 65536
+  poll us: p50 0.08 p99 0.11 p99.9 7.1 max 69.2 | over 100 us: 0
+  replay 1638400 records 0.183 s (111 ns/rec)
+100 files 618 MB 1638400 records | open 0.337 s (206 ns/rec, 1831 MB/s) | all pages 0.125 s (76 ns/rec) | 1 ms range: 500 records 0.0114 s
+== cache 65536 cold
+  poll us: p50 0.08 p99 0.22 p99.9 45.9 max 322.5 | over 100 us: 320
+  replay 1638400 records 0.443 s (271 ns/rec)
+100 files 618 MB 1638400 records | open 0.544 s (332 ns/rec, 1135 MB/s) | all pages 0.426 s (260 ns/rec) | 1 ms range: 500 records 0.0128 s

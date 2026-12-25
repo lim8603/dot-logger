@@ -353,7 +353,7 @@ impl Service<http::Request<tonic::body::Body>> for RpcService {
                     .max_encoding_message_size(max)
                     .server_streaming(SubscribeRpc(service), request)
                     .await
-                    .map(|body| tonic::body::Body::new(CopyData::new(body)))),
+                    .map(|body| tonic::body::Body::new(CopyData::new(body, max)))),
                 Some("Ack") => Ok(grpc!().unary(AckRpc(service), request).await),
                 Some(
                     name @ ("GetStatus" | "Query" | "ReadBlob" | "Replay" | "GetCompletion"
@@ -393,8 +393,8 @@ impl tonic::codec::Codec for SubscribeCodec {
 /// [`join_limit`] and reserves each frame's length before prost writes it.
 /// With [`CopyData`] releasing every piece, its buffer is always its own block
 /// again before the next piece, so it never grows past [`joining_block`] or
-/// gets a second block: one stream holds the frame being encoded or a new
-/// copy, this block and the copy HTTP/2 holds, within `send_share` in
+/// gets a second block: one stream holds the frame being encoded, this block,
+/// the copy being filled and the copy HTTP/2 holds, within `send_share` in
 /// `RemoteLimits::reservation`.
 pub(super) struct SubscribeEncoder {
     max: usize,
@@ -437,27 +437,71 @@ pub(super) fn joining_block(message_bytes: usize) -> usize {
 }
 /// gRPC's message prefix (compression flag and length).
 const GRPC_PREFIX: usize = 5;
-/// The Subscribe response body (REV-095 RV-378): each DATA piece goes on as
-/// an exact copy and the encoder's piece is dropped at once. Tonic cuts a
-/// piece from its encoding buffer, sharing that block; while HTTP/2 held
-/// it, the next frame needed a new block, which `bytes` sizes and grows by
-/// its own rules (up to doubling, with a moving reallocation). The copy
-/// costs one `memcpy` per piece.
+/// The Subscribe response body (REV-095 RV-378): DATA goes on as copies and the
+/// encoder's piece is dropped before the next is asked for. Tonic cuts a piece
+/// from its encoding buffer, sharing that block; while HTTP/2 held it, the next
+/// frame needed a new block, which `bytes` sizes and grows by its own rules (up
+/// to doubling, with a moving reallocation). The copy costs one `memcpy`.
+///
+/// The copies are whole HTTP/2 frames ([`frame_bytes`]) while more is ready.
+/// What is left when nothing is goes at once.
 ///
 /// The body also lets its connection run every [`YIELD_BYTES`]. Only here does
 /// a yield reach HTTP/2: Tonic turns the stream's own `Pending` into a piece
 /// while its buffer holds frames, and then asks for more at once.
-pub(super) struct CopyData<B> {
+pub(super) struct CopyData<B: tonic::codegen::Body> {
     body: Pin<Box<B>>,
     /// Bytes handed on since the last `Pending`.
     given: usize,
+    /// Size of a whole piece.
+    frame: usize,
+    /// The part of the encoder's piece not copied yet.
+    data: tonic::codegen::Bytes,
+    /// The piece being filled.
+    piece: Vec<u8>,
+    /// The body ended and must not be asked again.
+    done: bool,
+    /// Trailers or an error, kept until the data before them is gone.
+    last: Option<Result<http_body::Frame<tonic::codegen::Bytes>, B::Error>>,
 }
-impl<B> CopyData<B> {
-    pub(super) fn new(body: B) -> Self {
+/// Size of the pieces a Subscribe body hands on. HTTP/2 writes every DATA frame
+/// to the socket on its own and splits what is longer than the peer's limit,
+/// 16 KiB unless the peer asks for more, which Tonic's client does not. Joined
+/// 4 KiB records ended a few hundred bytes past it, so every other write
+/// carried only those. Smaller messages reserve less: two pieces stay within
+/// what `send_share` counts for them.
+pub(super) fn frame_bytes(message_bytes: usize) -> usize {
+    (16 * 1024).min(join_limit(message_bytes).saturating_add(message_bytes / 2))
+}
+impl<B: tonic::codegen::Body> CopyData<B> {
+    /// `max` is the longest message, as for [`subscribe_encoder`].
+    pub(super) fn new(body: B, max: usize) -> Self {
         Self {
             body: Box::pin(body),
             given: 0,
+            frame: frame_bytes(max),
+            data: tonic::codegen::Bytes::new(),
+            piece: Vec::new(),
+            done: false,
+            last: None,
         }
+    }
+    /// Move bytes of the encoder's piece into the piece being filled, and let
+    /// go of the encoder's block with the last of them.
+    fn fill(&mut self) {
+        let count = self.data.len().min(self.frame - self.piece.len());
+        if self.piece.capacity() - self.piece.len() < count {
+            // A lone record or heartbeat takes only its own size.
+            let short = self.piece.is_empty() && count < self.frame / 2;
+            let room = if short { count } else { self.frame };
+            self.piece.reserve_exact(room - self.piece.len());
+        }
+        let now = if count == self.data.len() {
+            std::mem::take(&mut self.data)
+        } else {
+            self.data.split_to(count)
+        };
+        self.piece.extend_from_slice(&now);
     }
 }
 /// Bytes a Subscribe body gives in one go before it lets the connection run.
@@ -471,6 +515,7 @@ pub(super) const YIELD_BYTES: usize = 64 * 1024;
 impl<B> tonic::codegen::Body for CopyData<B>
 where
     B: tonic::codegen::Body<Data = tonic::codegen::Bytes>,
+    B::Error: Unpin,
 {
     type Data = tonic::codegen::Bytes;
     type Error = B::Error;
@@ -483,24 +528,41 @@ where
             cx.waker().wake_by_ref();
             return Poll::Pending;
         }
-        let Poll::Ready(frame) = self.body.as_mut().poll_frame(cx) else {
-            self.given = 0;
-            return Poll::Pending;
-        };
-        Poll::Ready(frame.map(|frame| {
-            frame.map(|frame| {
-                frame.map_data(|data| {
-                    self.given += data.len();
-                    tonic::codegen::Bytes::copy_from_slice(&data)
-                })
-            })
-        }))
+        while self.piece.len() < self.frame {
+            if !self.data.is_empty() {
+                self.fill();
+                continue;
+            }
+            if self.done || self.last.is_some() {
+                break;
+            }
+            match self.body.as_mut().poll_frame(cx) {
+                Poll::Ready(Some(Ok(frame))) => match frame.into_data() {
+                    Ok(data) if data.is_empty() => {}
+                    Ok(data) => self.data = data,
+                    Err(trailers) => self.last = Some(Ok(trailers)),
+                },
+                Poll::Ready(Some(Err(error))) => self.last = Some(Err(error)),
+                Poll::Ready(None) => self.done = true,
+                Poll::Pending if self.piece.is_empty() => {
+                    self.given = 0;
+                    return Poll::Pending;
+                }
+                Poll::Pending => break,
+            }
+        }
+        if self.piece.is_empty() {
+            return Poll::Ready(self.last.take());
+        }
+        self.given += self.piece.len();
+        let piece = std::mem::take(&mut self.piece);
+        Poll::Ready(Some(Ok(http_body::Frame::data(piece.into()))))
     }
     fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
-    }
-    fn size_hint(&self) -> http_body::SizeHint {
-        self.body.size_hint()
+        self.piece.is_empty()
+            && self.data.is_empty()
+            && self.last.is_none()
+            && (self.done || self.body.is_end_stream())
     }
 }
 /// The Subscribe encoder for messages of at most `max` bytes.

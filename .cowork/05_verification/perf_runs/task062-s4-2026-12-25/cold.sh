@@ -1,0 +1,1 @@
+for x in "p1 1 1" "p8 8 1" "p32 32 16"; do set -- $x; echo "== SSD, page cache dropped before each phase: $1"; for v in base new new base; do echo "-- $v"; EVICT=1 t-$v/release/q $C/$1 $2 $3; done; done

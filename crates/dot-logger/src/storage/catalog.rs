@@ -419,6 +419,10 @@ impl ReadPermit {
     pub(crate) fn deadline(&self) -> u64 {
         self.deadline
     }
+    /// Bytes this permit may still authorize.
+    pub(crate) fn remaining(&self) -> u64 {
+        self.remaining
+    }
     pub(crate) fn authorize(&mut self, bytes: u64, now: u64) -> Result<(), RetentionError> {
         if now >= self.deadline {
             return Err(RetentionError::Expired);

@@ -14,6 +14,9 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+mod window;
+use window::{Upcoming, Windows};
+
 /// Time axis; source ticks require an explicit matching clock domain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TimeBasis {
@@ -47,7 +50,9 @@ pub struct QueryConfig {
     pub max_segments: usize,
     /// Maximum indexed messages across all frozen segments.
     pub max_records: usize,
-    /// Maximum container body/chunk bytes, checked before reading.
+    /// Maximum container body/chunk bytes, checked before reading. The buffer of
+    /// this size serves the initial scan; up to 512 KiB of it then hold several
+    /// neighbouring payloads per read, so a small value makes pages slower.
     pub max_record_bytes: usize,
     /// Maximum frozen length per source, checked before scanning.
     pub max_source_bytes: u64,
@@ -68,7 +73,11 @@ pub struct QueryConfig {
     /// Cumulative read allowance: the sum of all frozen source safe offsets for
     /// the initial scan, plus every subsequent page inline and blob reread.
     /// A budget equal to the scanned prefixes leaves no allowance for payload
-    /// rereads; repeated pages/blob ranges consume allowance again.
+    /// rereads; repeated pages/blob ranges consume allowance again. Pages read
+    /// neighbouring payloads together, up to 64 KiB and never more than the
+    /// allowance left, before the later ones are returned. Each payload is
+    /// charged when its record is returned; the bytes between are not charged,
+    /// nor is a payload read ahead that no page returns.
     pub read_bytes: u64,
 }
 /// Structured query failure; IO causes retain the original OS error.
@@ -315,6 +324,7 @@ pub struct Snapshot<R> {
     items: Vec<QueryRecord>,
     data: Vec<u8>,
     blob: Vec<u8>,
+    windows: Windows,
     identity: Arc<()>,
     config: QueryConfig,
     deadline: u64,
@@ -480,6 +490,7 @@ impl<R: Read + Seek> Snapshot<R> {
             items: Vec::with_capacity(config.page_records),
             data: Vec::with_capacity(config.page_bytes),
             blob: vec![0; config.blob_read_bytes],
+            windows: Windows::new(Vec::new()),
             identity: Arc::new(()),
             config,
             deadline,
@@ -522,6 +533,9 @@ impl<R: Read + Seek> Snapshot<R> {
             return Err(QueryError::CorruptData);
         }
         snapshot.order.clear();
+        if !loss_only {
+            snapshot.windows = Windows::new(buffer);
+        }
         check(now, deadline, cancel)?;
         Ok(snapshot)
     }
@@ -807,33 +821,39 @@ impl<R: Read + Seek> Snapshot<R> {
         }
         let mut at = cursor.position;
         let mut charged = 0usize;
+        let base = std::mem::size_of::<QueryRecord>();
+        // `reservation` refuses a page too small for one descriptor.
+        let inline_limit = (self.config.page_bytes - base).min(self.config.inline_bytes);
         while let Some(&row_id) = self.order.get(at) {
             self.alive(now, cancel)?;
             let row = &self.rows[row_id];
             let len = row.record.payload_len;
-            let base = std::mem::size_of::<QueryRecord>();
-            let inline = len <= self.config.inline_bytes
-                && base
-                    .checked_add(len)
-                    .is_some_and(|v| v <= self.config.page_bytes);
+            let inline = len <= inline_limit;
             let cost = base + if inline { len } else { 0 };
             if self.items.len() == records || charged + cost > self.config.page_bytes {
                 break;
             }
             let record = row.record;
             let source = row.source;
-            let offset = row.payload_offset;
             let payload = if inline {
                 self.charge(source, len as u64, now)?;
                 let begin = self.data.len();
                 self.data.resize(begin + len, 0);
-                self.sources[source]
-                    .reader
-                    .seek(SeekFrom::Start(offset))
-                    .map_err(QueryError::Io)?;
-                self.sources[source]
-                    .reader
-                    .read_exact(&mut self.data[begin..])
+                let permitted = self.sources[source].permit.as_ref();
+                let left = permitted.map_or(self.remaining, |p| p.remaining().min(self.remaining));
+                let next = Upcoming {
+                    rows: &self.rows,
+                    order: &self.order,
+                    at,
+                    inline_bytes: inline_limit,
+                    allowance: left.saturating_add(len as u64),
+                };
+                self.windows
+                    .read(
+                        &mut self.sources[source].reader,
+                        &next,
+                        &mut self.data[begin..],
+                    )
                     .map_err(QueryError::Io)?;
                 self.alive(now, cancel)?;
                 Payload::Inline {

@@ -5,9 +5,9 @@
 | Intent / Milestone | INT-001 / 정하지 않음 |
 | 요구사항 | FR-003 |
 | 담당 | AI |
-| 상태 | In Progress |
-| 마지막 갱신일 | 2026-12-25 |
-| 다음 액션 | REV-125 재확인 → 브랜치 CI → develop(v0.2.0 역머지 뒤) |
+| 상태 | Done |
+| 마지막 갱신일 | 2026-12-26 |
+| 다음 액션 | 없음(develop 머지, 2026-12-26 Human 「둘다 합치자」) |
 | 의존 | v0.2.0 릴리즈(TASK-059) |
 | 브랜치 | `feature/recover-result`(`release/0.2.0` `ee0fe33b`에서) |
 
@@ -32,4 +32,4 @@
 
 - 시험: `an_interrupted_file_is_reported_as_recovered_and_the_rest_goes_on`(원본의 끝 모양 10가지 × 뒤 파일이 온전하거나 끊긴 경우), 기존 시험 4개의 기대값 변경. 고치기 전 셋이 실패하는 것을 봤다.
 - 실제 강제 종료 12회([runs.jsonl](../../05_verification/perf_runs/task063-recover-2026-12-25/runs.jsonl), 도구는 `task061-ssd-2026-12-25/crash/crash.py`): 모두 종료 코드 5, 기록 번호 빈칸 0. `EndOfInput`과 `InvalidRecord`가 섞여도 같다. 앞 파일을 망가뜨려도 뒤 파일까지 복구했다.
-- 미확인: 독립 리뷰, 전체 로컬 검사, CI.
+- [REV-125](../../05_verification/reviews/REV-125_TASK063_RECOVER_RESULT_REVIEW.md) Pass, 전체 로컬 검사 27항목 통과, 브랜치 CI `51788259122`(`350a7664`) 19/19.

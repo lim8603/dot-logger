@@ -1,0 +1,10 @@
+[package]
+name = "ab"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+dot-logger = { path = "@/crates/dot-logger" }
+dot-logger-client = { path = "@/crates/dot-logger-client" }
+[profile.release]
+debug = 1
+[workspace]

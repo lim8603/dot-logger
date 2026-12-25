@@ -1,0 +1,67 @@
+== SSD, page cache dropped before each phase: p1
+-- base
+all        400000 rec   0.4111 s   1028 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           400 rec   0.0039 s   9734 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     400000 rec   0.4392 s   1098 ns/rec  reads/rec 1.000  poll us p50 0.86 p99 1.24 p99.9 40.5 max 6427
+open       400000 rec   0.1364 s    341 ns/rec  25 files 151 MB
+-- new
+all        400000 rec   0.1113 s    278 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0038 s   9518 ns/rec  reads/rec 0.007 bytes/rec 364
+replay     400000 rec   0.1218 s    305 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.11 p99.9 44.8 max 6612
+open       400000 rec   0.1363 s    341 ns/rec  25 files 151 MB
+-- new
+all        400000 rec   0.1086 s    271 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0036 s   9121 ns/rec  reads/rec 0.007 bytes/rec 364
+replay     400000 rec   0.1227 s    307 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.20 p99.9 44.4 max 6536
+open       400000 rec   0.1366 s    341 ns/rec  25 files 151 MB
+-- base
+all        400000 rec   0.4059 s   1015 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           400 rec   0.0040 s   9967 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     400000 rec   0.4380 s   1095 ns/rec  reads/rec 1.000  poll us p50 0.86 p99 1.28 p99.9 40.2 max 6405
+open       400000 rec   0.1369 s    342 ns/rec  25 files 151 MB
+== SSD, page cache dropped before each phase: p8
+-- base
+all        400000 rec   0.5155 s   1289 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           400 rec   0.0056 s  14016 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     400000 rec   0.5343 s   1336 ns/rec  reads/rec 1.000  poll us p50 0.89 p99 1.75 p99.9 52.8 max 55213
+open       400000 rec   0.1530 s    382 ns/rec  25 files 151 MB
+-- new
+all        400000 rec   0.1922 s    481 ns/rec  reads/rec 0.068 bytes/rec 1010
+1ms           400 rec   0.0040 s  10051 ns/rec  reads/rec 0.025 bytes/rec 1551
+replay     400000 rec   0.2141 s    535 ns/rec  reads/rec 0.075  poll us p50 0.08 p99 4.27 p99.9 47.8 max 55423
+open       400000 rec   0.1541 s    385 ns/rec  25 files 151 MB
+-- new
+all        400000 rec   0.1946 s    487 ns/rec  reads/rec 0.068 bytes/rec 1010
+1ms           400 rec   0.0041 s  10162 ns/rec  reads/rec 0.025 bytes/rec 1551
+replay     400000 rec   0.2144 s    536 ns/rec  reads/rec 0.075  poll us p50 0.08 p99 4.24 p99.9 47.4 max 56236
+open       400000 rec   0.1554 s    389 ns/rec  25 files 151 MB
+-- base
+all        400000 rec   0.5168 s   1292 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           400 rec   0.0053 s  13198 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     400000 rec   0.5417 s   1354 ns/rec  reads/rec 1.000  poll us p50 0.91 p99 2.27 p99.9 52.9 max 55149
+open       400000 rec   0.1538 s    385 ns/rec  25 files 151 MB
+== SSD, page cache dropped before each phase: p32
+-- base
+all        378261 rec   0.4840 s   1279 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           313 rec   0.0061 s  19393 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     23494 rec   0.0321 s   1365 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     378261 rec   0.5205 s   1376 ns/rec  reads/rec 1.000  poll us p50 0.96 p99 2.22 p99.9 42.9 max 55216
+open       378261 rec   0.1475 s    390 ns/rec  32 files 143 MB
+-- new
+all        378261 rec   0.2721 s    719 ns/rec  reads/rec 0.350 bytes/rec 626
+1ms           313 rec   0.0058 s  18576 ns/rec  reads/rec 0.431 bytes/rec 540
+channel     23494 rec   0.0160 s    681 ns/rec  reads/rec 0.010 bytes/rec 553
+replay     378261 rec   0.3010 s    796 ns/rec  reads/rec 0.350  poll us p50 0.09 p99 3.23 p99.9 42.3 max 55523
+open       378261 rec   0.1462 s    387 ns/rec  32 files 143 MB
+-- new
+all        378261 rec   0.2680 s    708 ns/rec  reads/rec 0.350 bytes/rec 626
+1ms           313 rec   0.0054 s  17213 ns/rec  reads/rec 0.431 bytes/rec 540
+channel     23494 rec   0.0148 s    629 ns/rec  reads/rec 0.010 bytes/rec 553
+replay     378261 rec   0.3019 s    798 ns/rec  reads/rec 0.350  poll us p50 0.09 p99 3.35 p99.9 43.2 max 55628
+open       378261 rec   0.1480 s    391 ns/rec  32 files 143 MB
+-- base
+all        378261 rec   0.4877 s   1289 ns/rec  reads/rec 1.000 bytes/rec 256
+1ms           313 rec   0.0062 s  19963 ns/rec  reads/rec 1.000 bytes/rec 256
+channel     23494 rec   0.0318 s   1353 ns/rec  reads/rec 1.000 bytes/rec 256
+replay     378261 rec   0.5188 s   1372 ns/rec  reads/rec 1.000  poll us p50 0.96 p99 2.12 p99.9 42.7 max 54812
+open       378261 rec   0.1470 s    389 ns/rec  32 files 143 MB

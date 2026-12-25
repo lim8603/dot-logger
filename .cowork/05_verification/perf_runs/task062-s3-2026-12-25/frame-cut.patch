@@ -1,0 +1,131 @@
+diff --git a/crates/dot-logger/src/adapters/remote/server.rs b/crates/dot-logger/src/adapters/remote/server.rs
+index e67bbd3e..7b0ea74c 100644
+--- a/crates/dot-logger/src/adapters/remote/server.rs
++++ b/crates/dot-logger/src/adapters/remote/server.rs
+@@ -447,16 +447,43 @@ const GRPC_PREFIX: usize = 5;
+ /// The body also lets its connection run every [`YIELD_BYTES`]. Only here does
+ /// a yield reach HTTP/2: Tonic turns the stream's own `Pending` into a piece
+ /// while its buffer holds frames, and then asks for more at once.
+-pub(super) struct CopyData<B> {
++pub(super) struct CopyData<B, E = Status> {
+     body: Pin<Box<B>>,
+     /// Bytes handed on since the last `Pending`.
+     given: usize,
+-}
+-impl<B> CopyData<B> {
++    /// Whole frames ready to go, then the start of the next one.
++    ready: std::collections::VecDeque<tonic::codegen::Bytes>,
++    tail: Vec<u8>,
++    /// Trailers or the error that ended the body, after the data before them.
++    last: Option<Result<http_body::Frame<tonic::codegen::Bytes>, E>>,
++}
++/// HTTP/2's frame size unless the peer asks for more, which Tonic's client
++/// does not. HTTP/2 writes every frame to the socket on its own, so a piece a
++/// little longer than this costs a second write for a few hundred bytes.
++const FRAME_BYTES: usize = 16 * 1024;
++impl<B, E> CopyData<B, E> {
++    /// Cut `data` into whole frames; what is left waits for the next piece.
++    fn cut(&mut self, mut data: &[u8]) {
++        while !data.is_empty() {
++            if self.tail.capacity() == 0 {
++                self.tail.reserve_exact(FRAME_BYTES);
++            }
++            let (now, rest) = data.split_at(data.len().min(FRAME_BYTES - self.tail.len()));
++            self.tail.extend_from_slice(now);
++            if self.tail.len() == FRAME_BYTES {
++                self.ready.push_back(std::mem::take(&mut self.tail).into());
++            }
++            data = rest;
++        }
++    }
++
+     pub(super) fn new(body: B) -> Self {
+         Self {
+             body: Box::pin(body),
+             given: 0,
++            ready: std::collections::VecDeque::with_capacity(4),
++            tail: Vec::new(),
++            last: None,
+         }
+     }
+ }
+@@ -468,9 +495,10 @@ impl<B> CopyData<B> {
+ /// back; fewer cost a task switch each. Of 16, 32, 64 and 128 KiB this gave the
+ /// best throughput over 256 B, 4 KiB and 64 KiB records together.
+ pub(super) const YIELD_BYTES: usize = 64 * 1024;
+-impl<B> tonic::codegen::Body for CopyData<B>
++impl<B> tonic::codegen::Body for CopyData<B, B::Error>
+ where
+     B: tonic::codegen::Body<Data = tonic::codegen::Bytes>,
++    B::Error: Unpin,
+ {
+     type Data = tonic::codegen::Bytes;
+     type Error = B::Error;
+@@ -483,24 +511,51 @@ where
+             cx.waker().wake_by_ref();
+             return Poll::Pending;
+         }
+-        let Poll::Ready(frame) = self.body.as_mut().poll_frame(cx) else {
+-            self.given = 0;
+-            return Poll::Pending;
+-        };
+-        Poll::Ready(frame.map(|frame| {
+-            frame.map(|frame| {
+-                frame.map_data(|data| {
+-                    self.given += data.len();
+-                    tonic::codegen::Bytes::copy_from_slice(&data)
+-                })
+-            })
+-        }))
++        loop {
++            if let Some(piece) = self.ready.pop_front() {
++                self.given += piece.len();
++                return Poll::Ready(Some(Ok(http_body::Frame::data(piece))));
++            }
++            let next = if self.last.is_some() {
++                None
++            } else {
++                match self.body.as_mut().poll_frame(cx) {
++                    Poll::Ready(Some(Ok(frame))) => match frame.into_data() {
++                        Ok(data) => {
++                            self.cut(&data);
++                            continue;
++                        }
++                        Err(other) => Some(Some(Ok(other))),
++                    },
++                    Poll::Ready(other) => Some(other),
++                    Poll::Pending => {
++                        // Nothing more is ready: the started frame does not wait.
++                        if self.tail.is_empty() {
++                            self.given = 0;
++                            return Poll::Pending;
++                        }
++                        let tail = std::mem::take(&mut self.tail);
++                        self.ready.push_back(tail.into());
++                        continue;
++                    }
++                }
++            };
++            if let Some(ended) = next {
++                self.last = ended;
++            }
++            if !self.tail.is_empty() {
++                let tail = std::mem::take(&mut self.tail);
++                self.ready.push_back(tail.into());
++                continue;
++            }
++            return Poll::Ready(self.last.take());
++        }
+     }
+     fn is_end_stream(&self) -> bool {
+-        self.body.is_end_stream()
+-    }
+-    fn size_hint(&self) -> http_body::SizeHint {
+-        self.body.size_hint()
++        self.ready.is_empty()
++            && self.tail.is_empty()
++            && self.last.is_none()
++            && self.body.is_end_stream()
+     }
+ }
+ /// The Subscribe encoder for messages of at most `max` bytes.

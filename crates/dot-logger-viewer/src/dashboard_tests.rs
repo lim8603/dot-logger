@@ -137,6 +137,17 @@ fn get(path: &str, host: &str, extra: &str) -> Vec<u8> {
     format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{extra}\r\n").into_bytes()
 }
 
+/// An upstream that closes every connection at once. It listens until the test
+/// ends: a released port could go to the server of another test, which would
+/// then get this test's requests, and a socket that is only bound refuses
+/// connections on Linux but leaves them waiting on macOS.
+async fn closing_upstream() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    url
+}
+
 async fn status_json(address: SocketAddr) -> Value {
     let (head, body) = exchange(address, &get("/api/status", &address.to_string(), "")).await;
     assert!(head.starts_with("http/1.1 200"), "{head}");
@@ -171,13 +182,11 @@ async fn start(upstream: RemoteConfig) -> (SocketAddr, oneshot::Sender<()>) {
 
 #[tokio::test]
 async fn http_serves_only_loopback_get_requests_with_a_restrictive_policy() {
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let unreachable = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
+    let unreachable = closing_upstream().await;
     let (address, stop) = start(RemoteConfig::new(unreachable.clone())).await;
     let host = address.to_string();
 
-    // The upstream is unreachable: a failure with no value, never zeros.
+    // The upstream answers nothing: a failure with no value, never zeros.
     let value = wait_status(address, |v| v["poll"]["state"] == "failed").await;
     assert!(value["last"].is_null());
     assert!(value["poll"]["failure"]["reason"].is_string());
@@ -389,9 +398,7 @@ fn lookups_pass_reports_through_and_name_every_failure() {
 
 #[tokio::test]
 async fn lookup_paths_reject_malformed_ids_before_asking_the_upstream() {
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let unreachable = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
+    let unreachable = closing_upstream().await;
     let (address, stop) = start(RemoteConfig::new(unreachable)).await;
     let host = address.to_string();
     for path in [

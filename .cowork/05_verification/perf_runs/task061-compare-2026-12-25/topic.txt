@@ -1,0 +1,33 @@
+== 10000/s
+{"rate":10000,"sent":30000,"publish_s":3.000}
+{"recorded": 30000}
+== 50000/s
+{"rate":50000,"sent":150000,"publish_s":3.000}
+{"recorded": 150000}
+== 100000/s
+{"rate":100000,"sent":300000,"publish_s":3.000}
+{"recorded": 300000}
+== 200000/s
+{"rate":200000,"sent":600000,"publish_s":3.247}
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/t/bag.200000/metadata.yaml'
+== 100000/s
+{"rate":100000,"sent":300000,"publish_s":3.000}
+{"recorded": 300000}
+took 8s
+drwxrwxrwt 3 root    root    60 Dec 25 07:56 ..
+== 150000/s
+{"rate":150000,"sent":450000,"publish_s":3.000}
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/t/bag.150000/metadata.yaml'
+took 36s
+drwxrwxrwt 3 root    root    60 Dec 25 07:56 ..
+== 200000/s
+{"rate":200000,"sent":600000,"publish_s":3.264}
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/t/bag.200000/metadata.yaml'
+took 35s
+drwxrwxrwt 3 root    root    60 Dec 25 07:57 ..

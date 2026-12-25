@@ -240,10 +240,19 @@ design review.
   checks every record of the window for each one sent or acknowledged.
   Nothing waits for more records, and the memory reserved per subscription
   is unchanged.
-- Measured before and after on one Linux PC (mean of three 2 s runs,
-  `profiling` off, loopback): one writer of 256 B into a file on an
-  SSD 385,000 → 1,114,000 records/s, 4 KiB over the network output with 512
-  records in flight 341 → 784 MB/s, both with more offered than that.
+- On Linux, in a logger with a `ring` output, no file output stops writing
+  while a full file is synchronized: the thread that closes deleted files does
+  it, and also writes out the open file ahead of its synchronization. What a
+  synchronization confirms is unchanged; under more load than the disk takes,
+  the confirmation can come later than before, with at most four full files or
+  64 MiB waiting. After a crash, up to five `.active` files per output can
+  remain instead of one.
+- Measured before and after these changes, each path when its last one was
+  made, on one Linux PC (mean of three 2 s runs, `profiling` off, loopback):
+  one writer of 256 B into a file on an SSD 385,000 → 1,630,000 records/s,
+  4 KiB over the network output with 512 records in flight 341 → 784 MB/s,
+  both with more offered than that. A mix with 64 KiB frames at 1,002,000
+  records/s is no longer refused on that SSD.
 
 ### Changed (breaking for client users)
 

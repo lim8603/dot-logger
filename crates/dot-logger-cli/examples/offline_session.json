@@ -2,7 +2,7 @@
   "schema_version": 2,
   "session": "0000000000000000000000000000002a",
   "producers": 1,
-  "external_bytes": 134217728,
+  "external_bytes": 268435456,
   "channels": [
     {
       "id": 7,
@@ -20,7 +20,8 @@
     }
   ],
   "limits": {
-    "max_segments": 4,
+    "max_segments": 8,
+    "max_loss_reports": 1000,
     "max_records": 10000,
     "max_record_bytes": 16777216,
     "max_source_bytes": 67108864,

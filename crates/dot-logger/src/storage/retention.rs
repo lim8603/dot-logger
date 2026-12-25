@@ -29,7 +29,34 @@ pub trait SegmentStore {
     fn sync_directory(&mut self) -> io::Result<()>;
     /// Remove only the named previously published closed file.
     fn remove(&mut self, sequence: u64) -> io::Result<()>;
+    /// Take over a finished file: synchronize, finalize and synchronize the
+    /// directory elsewhere, in the order of these calls. `Err` returns the file
+    /// to a caller that then does it all itself, as by default.
+    #[doc(hidden)]
+    fn publish_later(&mut self, _sequence: u64, file: Self::Sink) -> Result<(), Self::Sink> {
+        Err(file)
+    }
+    /// The result of the oldest file taken over; `None` when `wait` is false and
+    /// it is not there yet. With `wait` the store may do the work in this call.
+    /// Called only while one is outstanding.
+    #[doc(hidden)]
+    fn published(&mut self, _wait: bool) -> Option<io::Result<()>> {
+        None
+    }
 }
+
+/// Files a log may have handed over at once, and their bytes unless it is one.
+/// They bound what waits for the disk behind the open file; beyond them the log
+/// waits, as it did for every file.
+const MAX_PENDING_FILES: usize = 4;
+const MAX_PENDING_BYTES: u64 = 64 * 1024 * 1024;
+/// Whether the unpublished files leave no room for one more of `next` bytes.
+fn too_far_behind(pending: impl ExactSizeIterator<Item = u64>, next: u64) -> bool {
+    pending.len() >= MAX_PENDING_FILES
+        || pending.sum::<u64>().saturating_add(next) > MAX_PENDING_BYTES
+}
+/// Calls of a barrier that find its files unfinished before it waits for them.
+const BARRIER_TRIES: u32 = 16;
 /// Standard filesystem store in a fresh system-named session/target directory.
 /// The host supplies an actual free-space probe; there is no invented capacity.
 /// `remove` releases the file's space before it returns, which takes tens of
@@ -48,7 +75,7 @@ pub struct FileStore<F: FnMut() -> io::Result<u64>> {
     directory: PathBuf,
     free: F,
 }
-fn sync_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn sync_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         std::fs::File::open(path)?.sync_all()
@@ -65,6 +92,22 @@ fn sync_dir(path: &Path) -> io::Result<()> {
         let _ = path;
         Err(io::ErrorKind::Unsupported.into())
     }
+}
+/// Make a finished file durable and give it its final name, durably too. The
+/// steps of `SegmentLog::publish`, for a store that takes them over.
+pub(crate) fn publish_file(file: std::fs::File, active: &Path, closed: &Path) -> io::Result<()> {
+    file.sync_all()?;
+    drop(file);
+    rename_new(active, closed)?;
+    sync_dir(closed.parent().ok_or(io::ErrorKind::InvalidInput)?)
+}
+fn rename_new(active: &Path, closed: &Path) -> io::Result<()> {
+    if closed.try_exists()? {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    // The namespace is exclusively owned by this adapter/host; external
+    // mutation of generated filenames is outside the SegmentStore contract.
+    std::fs::rename(active, closed)
 }
 impl<F: FnMut() -> io::Result<u64>> FileStore<F> {
     /// Create a fresh target namespace below an existing trusted base directory.
@@ -105,6 +148,10 @@ impl<F: FnMut() -> io::Result<u64>> FileStore<F> {
             free,
         }
     }
+    /// Path of a file that is still written.
+    pub(crate) fn active_path(&self, seq: u64) -> PathBuf {
+        self.directory.join(format!("{seq}.active"))
+    }
     /// Path of a published file.
     pub(crate) fn closed_path(&self, seq: u64) -> PathBuf {
         self.directory.join(format!("{seq}.mcap"))
@@ -123,16 +170,10 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for FileStore<F> {
             .read(true)
             .write(true)
             .create_new(true)
-            .open(self.directory.join(format!("{seq}.active")))
+            .open(self.active_path(seq))
     }
     fn finalize(&mut self, seq: u64) -> io::Result<()> {
-        let dest = self.closed_path(seq);
-        if dest.try_exists()? {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
-        // The namespace is exclusively owned by this adapter/host; external
-        // mutation of generated filenames is outside the SegmentStore contract.
-        std::fs::rename(self.directory.join(format!("{seq}.active")), dest)
+        rename_new(&self.active_path(seq), &self.closed_path(seq))
     }
     fn sync_directory(&mut self) -> io::Result<()> {
         sync_dir(&self.directory)
@@ -255,6 +296,13 @@ pub struct SegmentLog<S: SegmentStore> {
     dirty: bool,
     appended_records: u64,
     published_records: u64,
+    /// Closed files the store has taken over and not reported yet, oldest
+    /// first. They are in the catalog for its accounting, but are neither
+    /// durable nor deletable, and the log stays `dirty` with them.
+    pending: std::collections::VecDeque<(u64, u64)>,
+    /// The barrier a Busy `sync_work` returned, the file that was open at its
+    /// first call (its records are in no later one), and its calls so far.
+    barrier: Option<(crate::control::SyncToken, u64, u32)>,
     /// Free bytes left by this batch's last passed room check, less what the
     /// batch appended since. `None` before the first check of a batch or file.
     room_left: Option<u64>,
@@ -454,6 +502,8 @@ impl<S: SegmentStore> SegmentLog<S> {
             dirty: false,
             appended_records: 0,
             published_records: 0,
+            pending: std::collections::VecDeque::with_capacity(MAX_PENDING_FILES),
+            barrier: None,
             now,
             room_left: None,
             next: 0,
@@ -483,6 +533,45 @@ impl<S: SegmentStore> SegmentLog<S> {
         } else {
             Ok(())
         }
+    }
+    /// Take the results of handed-over files, oldest first; `wait` for them
+    /// while it says so for the files still outstanding. A failure poisons the
+    /// log: the file's records were reported Written and will not be durable.
+    fn settle(&mut self, wait: impl Fn(&Self) -> bool) -> Result<(), RetentionError> {
+        while let Some(&(sequence, _)) = self.pending.front() {
+            let wait = wait(self);
+            match self.store.published(wait) {
+                Some(Ok(())) => {
+                    self.pending.pop_front();
+                }
+                Some(Err(e)) => {
+                    self.poisoned = true;
+                    // Not published: neither is any file after it.
+                    self.catalog.closed.retain(|s| s.sequence < sequence);
+                    self.pending.clear();
+                    return Err(e.into());
+                }
+                None if wait => {
+                    self.poisoned = true;
+                    self.pending.clear();
+                    return Err(RetentionError::Poisoned);
+                }
+                None => break,
+            }
+        }
+        Ok(())
+    }
+    /// Notice handed-over files that are done, without waiting. The owner calls
+    /// it in quiet times too, so a failure does not wait for the next record.
+    pub(crate) fn poll_published(&mut self) -> Result<(), RetentionError> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        self.settle(|_| false)
+    }
+    #[cfg(test)]
+    pub(crate) fn wait_published(&mut self) -> Result<(), RetentionError> {
+        self.settle(|_| true)
     }
     /// Make room for the next segment, deleting files where the mode allows.
     fn room(&mut self, now: u64, rotating: bool) -> Result<(), RetentionError> {
@@ -570,6 +659,11 @@ impl<S: SegmentStore> SegmentLog<S> {
             };
             if let Some(index) = delete {
                 let seq = self.catalog.closed[index].sequence;
+                if self.pending.iter().any(|(pending, _)| *pending == seq) {
+                    // It has no final name yet; the answer may change with it.
+                    self.settle(|log| log.pending.front().is_some_and(|(n, _)| *n <= seq))?;
+                    continue;
+                }
                 if let Err(e) = self.store.remove(seq) {
                     self.poisoned = true;
                     return Err(e.into());
@@ -620,7 +714,8 @@ impl<S: SegmentStore> SegmentLog<S> {
     pub(crate) fn store_mut(&mut self) -> &mut S {
         &mut self.store
     }
-    /// Published closed files only. Active/uncommitted files are never included.
+    /// Closed files, published or taken over by the store to be published.
+    /// Active/uncommitted files are never included.
     pub fn segments(&self) -> &[SegmentInfo] {
         &self.catalog.closed
     }
@@ -840,22 +935,34 @@ impl<S: SegmentStore> SegmentLog<S> {
         }
         Ok(())
     }
-    fn publish(&mut self, now: u64) -> Result<(), RetentionError> {
+    /// Close the open file and publish it. With `later` the store may take the
+    /// durable part over; its result comes through [`settle`](Self::settle).
+    fn publish(&mut self, now: u64, later: bool) -> Result<(), RetentionError> {
         let Some(writer) = self.writer.take() else {
             return Ok(());
         };
         self.poisoned = true;
         let finished = writer.finish()?;
         let bytes = finished.safe_offset();
-        let mut sink = finished.into_inner();
-        sink.sync_all()?;
-        drop(sink);
+        let sink = finished.into_inner();
         let a = self.active.as_ref().ok_or(RetentionError::Poisoned)?;
         if bytes > a.upper || bytes > self.catalog.config.max_segment_bytes {
             return Err(RetentionError::InvalidConfig);
         }
-        self.store.finalize(a.sequence)?;
-        self.store.sync_directory()?;
+        let kept = if later {
+            self.store.publish_later(a.sequence, sink)
+        } else {
+            Err(sink)
+        };
+        match kept {
+            Ok(()) => self.pending.push_back((a.sequence, bytes)),
+            Err(mut sink) => {
+                sink.sync_all()?;
+                drop(sink);
+                self.store.finalize(a.sequence)?;
+                self.store.sync_directory()?;
+            }
+        }
         self.catalog.closed.push(SegmentInfo {
             revision: self.budget.revision,
             sequence: a.sequence,
@@ -867,11 +974,18 @@ impl<S: SegmentStore> SegmentLog<S> {
         });
         self.published_records = self.appended_records;
         self.active = None;
-        // Earlier files were synced at their own publication.
-        self.dirty = false;
-        self.unsynced.fill(0);
+        self.synced();
         self.poisoned = false;
         Ok(())
+    }
+    /// The open file, if any, was just synced. The log holds nothing unsynced
+    /// then, unless a handed-over file is outstanding: the range kept for the
+    /// target's file ledger stays, larger than needed but never too small.
+    fn synced(&mut self) {
+        if self.pending.is_empty() {
+            self.dirty = false;
+            self.unsynced.fill(0);
+        }
     }
     /// Explicit rotation. Capacity rejection preserves the current active writer.
     pub fn rotate(&mut self, now: u64) -> Result<(), RetentionError> {
@@ -880,8 +994,10 @@ impl<S: SegmentStore> SegmentLog<S> {
     fn rotate_to(&mut self, budget: WriterBudget, now: u64) -> Result<(), RetentionError> {
         self.healthy()?;
         self.clock(now)?;
+        let next = self.writer.as_ref().map_or(0, |w| w.safe_offset());
+        self.settle(|log| too_far_behind(log.pending.iter().map(|(_, bytes)| *bytes), next))?;
         self.room(now, true)?;
-        self.publish(now)?;
+        self.publish(now, true)?;
         self.budget = budget;
         if let Err(e) = self.open(now) {
             self.poisoned = true;
@@ -893,7 +1009,8 @@ impl<S: SegmentStore> SegmentLog<S> {
     pub fn finish(&mut self, now: u64) -> Result<(), RetentionError> {
         self.healthy()?;
         self.clock(now)?;
-        self.publish(now)?;
+        self.settle(|_| true)?;
+        self.publish(now, false)?;
         self.sealed = true;
         Ok(())
     }
@@ -1017,34 +1134,54 @@ impl<S: SegmentStore> SegmentLog<S> {
         self.catalog.release_pin(pin)
     }
     /// Synchronize all accepted files for one control barrier, including active data
-    /// and directory metadata. Previously rotated files were synced before publication.
+    /// and directory metadata. Previously rotated files were synced before publication,
+    /// or are waited for: while the store still publishes a file with records of this
+    /// barrier, the work comes back with `Busy` to be passed in again.
     /// Pre-IO failures return the original work; IO failure completes Failed.
     pub fn sync_work<'c, 'o>(
         &mut self,
         work: SyncWork<'c, 'o>,
     ) -> Result<(), SyncWorkError<'c, 'o>> {
-        let check = if self.poisoned {
+        let check = if self.poisoned || self.poll_published().is_err() {
             Err(StorageError::Poisoned)
         } else {
             super::writer::check_sync(&self.budget, &work, &self.first, &self.last, &self.base)
         };
+        // The barrier's records are Written, so they are in the file open now or
+        // in earlier ones. Files opened while it waits do not concern it.
+        let open = self.active.as_ref().map_or(self.next, |a| a.sequence);
+        let (last, tries) = match self.barrier.take() {
+            Some((token, last, tries)) if token == work.token() => (last, tries),
+            _ => (open, 0),
+        };
+        let concerns = |log: &Self| log.pending.front().is_some_and(|(n, _)| *n <= last);
+        let check = check.and_then(|()| {
+            if concerns(self) && tries < BARRIER_TRIES {
+                self.barrier = Some((work.token(), last, tries + 1));
+                return Err(StorageError::Busy);
+            }
+            self.settle(concerns).map_err(|_| StorageError::Poisoned)
+        });
         if let Err(error) = check {
             return Err(SyncWorkError {
                 error,
                 work: Some(work),
             });
         }
-        let result = self
-            .writer
-            .as_mut()
-            .map_or(Ok(()), |w| w.synchronize())
-            .and_then(|()| self.store.sync_directory().map_err(StorageError::Io));
+        let result = if last < open {
+            // Its last file was published, with the directory, meanwhile.
+            Ok(())
+        } else {
+            self.writer
+                .as_mut()
+                .map_or(Ok(()), |w| w.synchronize())
+                .and_then(|()| self.store.sync_directory().map_err(StorageError::Io))
+        };
         if result.is_err() {
             self.poisoned = true;
         }
-        if result.is_ok() {
-            self.dirty = false;
-            self.unsynced.fill(0);
+        if result.is_ok() && last == open {
+            self.synced();
             if let Some(a) = self.active.as_mut() {
                 a.visible = a.range;
             }
@@ -1129,5 +1266,23 @@ impl<S: SegmentStore> SegmentLog<S> {
             progress.reported += 1;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `settle` asks only while a file is outstanding, so one file of any size
+    /// can be.
+    #[test]
+    fn four_files_or_64_mib_wait_for_the_disk() {
+        const MIB: u64 = 1 << 20;
+        let behind = |pending: &[u64], next| too_far_behind(pending.iter().copied(), next);
+        assert!(!behind(&[1; 3], 1));
+        assert!(behind(&[1; 4], 1));
+        assert!(!behind(&[32 * MIB], 32 * MIB));
+        assert!(behind(&[32 * MIB], 32 * MIB + 1));
+        assert!(behind(&[20 * MIB; 3], 5 * MIB));
     }
 }

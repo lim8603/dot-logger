@@ -1,4 +1,6 @@
-//! Deletes the closed files of `ring` outputs.
+//! The slow disk work that need not hold the file thread: deleting closed
+//! files, writing out the open one ahead of its sync, and publishing full ones.
+//! One thread does it for every output of a logger that has a `ring` output.
 //!
 //! Deleting a file has two parts. Removing its name takes microseconds, can
 //! fail, and decides that the file no longer belongs to the log: the caller
@@ -15,18 +17,40 @@
 //! that (Windows before version 1909, file systems other than NTFS there),
 //! it stays visible until the file is closed; sequences are never reused, so
 //! nothing collides with it.
+//!
+//! Writing ahead (Linux): the file thread waits in `sync_all` for whatever the
+//! disk does not have yet. So after every [`AHEAD_BYTES`] the thread here syncs
+//! the open file too. That is only a head start: the file thread's own sync
+//! still decides what is durable and when it is reported, and finds less to
+//! wait for. It uses a descriptor of its own, because Linux reports a failed
+//! write-out once per open file description: on a shared one the sync here
+//! could take the error away from the sync that counts. At most one such sync
+//! per output waits; while it does, the file thread only counts bytes. A
+//! waiting one does not keep its file open, so a file deleted meanwhile gives
+//! its space back.
+//!
+//! Publishing (Linux): a full file is synced and renamed here while the file
+//! thread writes the next one. The retention takes the result before it reports
+//! a sync, deletes that file or ends, and limits how many files are here. When
+//! it has to wait for one that was not started (a deletion can take long), the
+//! file thread takes it back and publishes it itself, so it never waits for
+//! more than the work on that file.
 
+use std::collections::VecDeque;
 use std::fs::File;
-use std::io;
-use std::path::Path;
-use std::sync::Arc;
+use std::io::{self, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{Scope, ScopedJoinHandle};
 use std::time::Duration;
 
 use super::budget::DELETION_STACK_BYTES;
-use crate::storage::{FileStore, RetentionConfig, SegmentStore};
+use crate::storage::{FileStore, RetentionConfig, SegmentStore, SyncSink, publish_file};
+
+/// Bytes written to a file before the next sync ahead.
+const AHEAD_BYTES: u64 = 1024 * 1024;
 
 /// Files whose names are gone, on their way to the deletion thread.
 #[derive(Clone)]
@@ -38,6 +62,8 @@ pub(crate) struct Deletions {
 
 pub(crate) enum Work {
     Close(Unnamed),
+    SyncAhead(Ahead),
+    Publish(Publish),
     Stop,
 }
 
@@ -67,10 +93,119 @@ impl Drop for Open {
 }
 
 /// Clears the output's `closing` flag, which only a handed-over file sets.
+/// The flag of the syncs ahead works the same way.
 struct Closing(Arc<AtomicBool>);
 impl Drop for Closing {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
+    }
+}
+
+/// One sync of an open file on its way to the thread.
+pub(crate) struct Ahead {
+    /// Gone once the file thread is done with the file: synced it, or handed
+    /// it over to be published.
+    file: Weak<File>,
+    _waiting: Closing,
+}
+impl Ahead {
+    fn sync(&self) {
+        if let Some(file) = self.file.upgrade() {
+            // The file thread's own sync meets the same error and reports it.
+            let _ = file.sync_data();
+        }
+    }
+}
+
+/// A finished file on its way to its final name.
+struct Finished {
+    file: File,
+    active: PathBuf,
+    closed: PathBuf,
+}
+impl Finished {
+    fn publish(self) -> io::Result<()> {
+        publish_file(self.file, &self.active, &self.closed)
+    }
+}
+
+/// Holds the file until the thread starts on it or the file thread takes it
+/// back, whichever is first.
+type Slot = Arc<Mutex<Option<Finished>>>;
+fn take(slot: &Slot) -> Option<Finished> {
+    // The lock is held for this move only; a panic cannot leave it half done.
+    slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+/// The thread's side of one publication. Dropped without a result, the
+/// retention sees that and counts it as failed.
+pub(crate) struct Publish {
+    slot: Slot,
+    result: SyncSender<io::Result<()>>,
+}
+impl Publish {
+    fn run(self) {
+        if let Some(file) = take(&self.slot) {
+            // The receiver is gone when the log was dropped: nobody asks.
+            let _ = self.result.try_send(file.publish());
+        }
+    }
+}
+
+/// Decides when the open file is worth a sync ahead.
+struct AheadSync {
+    queue: Sender<Work>,
+    /// A descriptor of its own (see the module text).
+    file: Arc<File>,
+    /// This output's last sync ahead has not ended yet.
+    waiting: Arc<AtomicBool>,
+    /// Written since the last sync of either kind.
+    written: u64,
+}
+impl AheadSync {
+    fn wrote(&mut self, bytes: usize) {
+        self.written = self.written.saturating_add(bytes as u64);
+        if self.written < AHEAD_BYTES || self.waiting.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.written = 0;
+        // After the thread ended this drops, and the flag clears.
+        let _ = self.queue.send(Work::SyncAhead(Ahead {
+            file: Arc::downgrade(&self.file),
+            _waiting: Closing(Arc::clone(&self.waiting)),
+        }));
+    }
+}
+
+/// The open file of an output.
+pub(crate) struct OutputFile {
+    file: File,
+    /// `None` without a thread, and on systems other than Linux.
+    ahead: Option<AheadSync>,
+}
+impl Write for OutputFile {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.file.write(bytes)?;
+        if let Some(ahead) = &mut self.ahead {
+            ahead.wrote(written);
+        }
+        Ok(written)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+impl Seek for OutputFile {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+impl SyncSink for OutputFile {
+    fn sync_all(&mut self) -> io::Result<()> {
+        if let Some(ahead) = &mut self.ahead {
+            ahead.written = 0;
+        }
+        self.file.sync_all()
     }
 }
 
@@ -156,6 +291,10 @@ pub(crate) struct OutputStore<F: FnMut() -> io::Result<u64>> {
     deleter: Option<Deleter>,
     /// Free bytes the retention needs for the next segment.
     free_needed: u64,
+    /// This output's last sync ahead has not ended yet.
+    syncing: Arc<AtomicBool>,
+    /// Results of the files being published, oldest first.
+    publishing: VecDeque<(Slot, Receiver<io::Result<()>>)>,
 }
 
 impl<F: FnMut() -> io::Result<u64>> OutputStore<F> {
@@ -175,6 +314,8 @@ impl<F: FnMut() -> io::Result<u64>> OutputStore<F> {
                     unnamed: None,
                 }),
             free_needed: retention.free_needed(),
+            syncing: Arc::default(),
+            publishing: VecDeque::new(),
         }
     }
 
@@ -197,7 +338,7 @@ impl<F: FnMut() -> io::Result<u64>> OutputStore<F> {
 }
 
 impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
-    type Sink = File;
+    type Sink = OutputFile;
     fn directory_sync_supported(&self) -> bool {
         self.files.directory_sync_supported()
     }
@@ -207,7 +348,8 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
     /// logger, without knowing which of them share a disk.
     fn available_bytes(&mut self) -> io::Result<u64> {
         // Read before the space: a file closed in between is not missed.
-        let open = self.deletions.as_ref().is_some_and(Deletions::any_open);
+        let open = self.deletions.as_ref().is_some_and(Deletions::any_open)
+            || self.syncing.load(Ordering::Acquire);
         let free = self.files.available_bytes()?;
         if free >= self.free_needed {
             return Ok(free);
@@ -217,14 +359,32 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
         let own = self.deleter.as_mut().and_then(|d| d.unnamed.take());
         let closed = own.map(drop).is_some();
         let waited = self.deletions.as_ref().is_some_and(Deletions::wait_closed);
+        // A sync ahead that runs holds its file, which may be deleted by now.
+        while self.syncing.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         if open || closed || waited {
             self.files.available_bytes()
         } else {
             Ok(free)
         }
     }
-    fn create(&mut self, sequence: u64) -> io::Result<File> {
-        self.files.create(sequence)
+    fn create(&mut self, sequence: u64) -> io::Result<OutputFile> {
+        let file = self.files.create(sequence)?;
+        // Without a second descriptor the file thread's sync does it all.
+        let ahead = self
+            .deletions
+            .as_ref()
+            .filter(|_| cfg!(target_os = "linux"))
+            .and_then(|deletions| {
+                Some(AheadSync {
+                    queue: deletions.queue.clone(),
+                    file: Arc::new(File::open(self.files.active_path(sequence)).ok()?),
+                    waiting: Arc::clone(&self.syncing),
+                    written: 0,
+                })
+            });
+        Ok(OutputFile { file, ahead })
     }
     fn finalize(&mut self, sequence: u64) -> io::Result<()> {
         self.files.finalize(sequence)
@@ -242,11 +402,54 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
             None => self.files.remove(sequence),
         }
     }
+    fn publish_later(&mut self, sequence: u64, file: OutputFile) -> Result<(), OutputFile> {
+        let Some(deletions) = self
+            .deletions
+            .as_ref()
+            .filter(|_| cfg!(target_os = "linux"))
+        else {
+            return Err(file);
+        };
+        let (result, published) = mpsc::sync_channel(1);
+        let slot: Slot = Arc::new(Mutex::new(Some(Finished {
+            file: file.file,
+            active: self.files.active_path(sequence),
+            closed: self.files.closed_path(sequence),
+        })));
+        // After the thread ended the file stays in its slot, and waiting for
+        // it publishes it here.
+        let _ = deletions.queue.send(Work::Publish(Publish {
+            slot: Arc::clone(&slot),
+            result,
+        }));
+        self.publishing.push_back((slot, published));
+        Ok(())
+    }
+    fn published(&mut self, wait: bool) -> Option<io::Result<()>> {
+        let (slot, oldest) = self.publishing.front()?;
+        let result = if !wait {
+            match oldest.try_recv() {
+                Err(TryRecvError::Empty) => return None,
+                // The thread ended before it started on this file.
+                Err(TryRecvError::Disconnected) => take(slot).map(Finished::publish),
+                Ok(result) => Some(result),
+            }
+        } else if let Some(file) = take(slot) {
+            Some(file.publish())
+        } else {
+            oldest.recv().ok()
+        };
+        let result =
+            result.unwrap_or_else(|| Err(io::Error::other("publishing a file was interrupted")));
+        self.publishing.pop_front();
+        Some(result)
+    }
 }
 
-/// The thread that closes deleted files. The outputs keep their end of the
-/// queue longer than the thread's scope, so the queue never disconnects by
-/// itself: dropping this stops the thread, whichever way the scope is left.
+/// The thread that closes deleted files, syncs ahead and publishes full files.
+/// The outputs keep their end of the queue longer than the thread's scope, so
+/// the queue never disconnects by itself: dropping this stops the thread,
+/// whichever way the scope is left.
 pub(crate) struct DeletionThread<'scope> {
     /// Taken by the one stop request.
     stop: Option<Sender<Work>>,
@@ -265,10 +468,21 @@ impl<'scope> DeletionThread<'scope> {
             .name("dot-logger-del".into())
             .stack_size(DELETION_STACK_BYTES)
             .spawn_scoped(scope, move || {
-                while let Ok(Work::Close(file)) = work.recv() {
-                    #[cfg(test)]
-                    hooks.pass();
-                    drop(file);
+                loop {
+                    match work.recv() {
+                        Ok(Work::Close(file)) => {
+                            #[cfg(test)]
+                            hooks.pass();
+                            drop(file);
+                        }
+                        Ok(Work::SyncAhead(ahead)) => ahead.sync(),
+                        Ok(Work::Publish(publish)) => {
+                            #[cfg(test)]
+                            hooks.pass();
+                            publish.run();
+                        }
+                        Ok(Work::Stop) | Err(_) => break,
+                    }
                 }
             })?;
         Ok(Self {
@@ -304,7 +518,7 @@ impl Drop for DeletionThread<'_> {
     }
 }
 
-/// Test-only hold of the thread before it closes a file.
+/// Test-only hold of the thread before it closes or publishes a file.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct TestHooks {
@@ -381,9 +595,241 @@ mod tests {
     fn handed(work: &Receiver<Work>) -> Option<Unnamed> {
         match work.try_recv() {
             Ok(Work::Close(file)) => Some(file),
+            Ok(Work::SyncAhead(_) | Work::Publish(_)) => panic!("nothing was written"),
             Ok(Work::Stop) => panic!("no stop was requested"),
             Err(_) => None,
         }
+    }
+
+    /// Every `AHEAD_BYTES` one sync ahead, never a second while one waits, and
+    /// none for what the file thread synced itself.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn an_open_file_is_synced_ahead_one_sync_at_a_time() {
+        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
+        let mut store = store(&temp, Some(&deletions), enough);
+        let mut sink = store.create(0).unwrap();
+        let half = vec![1; (AHEAD_BYTES / 2) as usize];
+        let ahead = || match work.try_recv() {
+            Ok(Work::SyncAhead(ahead)) => Some(ahead),
+            Ok(_) => panic!("nothing was deleted"),
+            Err(_) => None,
+        };
+        sink.write_all(&half).unwrap();
+        assert!(ahead().is_none(), "too little for a sync");
+        sink.write_all(&half).unwrap();
+        let first = ahead().unwrap();
+        for _ in 0..6 {
+            sink.write_all(&half).unwrap();
+        }
+        assert!(ahead().is_none(), "one at a time");
+        // The file can be finished and renamed while a sync ahead waits.
+        drop(first);
+        sink.write_all(&half).unwrap();
+        let late = ahead().unwrap();
+        sink.sync_all().unwrap();
+        store.finalize(0).unwrap();
+        late.sync();
+        drop(late);
+        sink.write_all(&half).unwrap();
+        assert!(ahead().is_none(), "the file thread synced the rest");
+        assert_eq!(names(&temp), 1);
+    }
+
+    /// The sync ahead has its own open file description: on Linux the first
+    /// sync on a description takes a write-out error with it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_sync_ahead_shares_no_file_description() {
+        let (temp, (deletions, _work)) = (Temp::new(), Deletions::new());
+        let mut store = store(&temp, Some(&deletions), enough);
+        let mut sink = store.create(0).unwrap();
+        sink.write_all(&[1; 100]).unwrap();
+        // A shared description would share the position too.
+        let ahead = sink.ahead.as_ref().unwrap();
+        assert_eq!((&*ahead.file).stream_position().unwrap(), 0);
+        assert_eq!(sink.stream_position().unwrap(), 100);
+    }
+
+    /// Without the thread nothing changes for the file thread: the request is
+    /// dropped and the next one is tried again.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn writing_goes_on_after_the_thread_ended() {
+        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
+        drop(work);
+        let mut store = store(&temp, Some(&deletions), enough);
+        let mut sink = store.create(0).unwrap();
+        for _ in 0..4 {
+            sink.write_all(&vec![1; AHEAD_BYTES as usize]).unwrap();
+            assert!(!store.syncing.load(Ordering::Acquire));
+        }
+        sink.sync_all().unwrap();
+    }
+
+    /// The thread gives a finished file its name. One it has not started is
+    /// published by a caller that waits, held thread or ended thread alike.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_finished_file_is_published_by_the_thread_or_by_who_waits() {
+        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
+        let mut store = store(&temp, Some(&deletions), enough);
+        let finish = |store: &mut OutputStore<_>, sequence| {
+            let mut sink = store.create(sequence).unwrap();
+            sink.write_all(&[1; 10]).unwrap();
+            assert!(store.publish_later(sequence, sink).is_ok());
+        };
+        let closed = |sequence: u64| temp.0.join(format!("{sequence}.mcap")).exists();
+        finish(&mut store, 0);
+        finish(&mut store, 1);
+        assert!(store.published(false).is_none());
+        assert!(!closed(0));
+        let Ok(Work::Publish(first)) = work.try_recv() else {
+            panic!("handed over");
+        };
+        first.run();
+        assert!(store.published(false).unwrap().is_ok());
+        assert!(closed(0) && !closed(1));
+        assert!(store.published(true).unwrap().is_ok(), "taken back");
+        assert!(closed(1));
+        // The thread finds an empty slot and leaves the result alone.
+        let Ok(Work::Publish(second)) = work.try_recv() else {
+            panic!("handed over");
+        };
+        second.run();
+        assert!(store.published(true).is_none(), "nothing is outstanding");
+        drop(work);
+        finish(&mut store, 2);
+        assert!(store.published(false).unwrap().is_ok(), "the thread ended");
+        assert!(closed(2));
+        // A name that is taken fails, whoever publishes.
+        file(&temp, 3, 1);
+        finish(&mut store, 3);
+        assert!(store.published(true).unwrap().is_err());
+    }
+
+    /// A file that cannot be synced keeps its unfinished name: the sync comes
+    /// first and its error counts. A socket is a file that cannot be synced.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_file_that_cannot_be_synced_is_not_published() {
+        let temp = Temp::new();
+        let (active, closed) = (temp.0.join("0.active"), temp.0.join("0.mcap"));
+        std::fs::write(&active, [1]).unwrap();
+        let (socket, _other) = std::os::unix::net::UnixStream::pair().unwrap();
+        let file = File::from(std::os::fd::OwnedFd::from(socket));
+        assert!(publish_file(file, &active, &closed).is_err());
+        assert!(active.exists() && !closed.exists());
+    }
+
+    /// The new name counts only once the directory is synced. One without the
+    /// read permission allows the rename but cannot be opened for the sync.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_directory_that_cannot_be_synced_fails_the_publication() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = Temp::new();
+        let (active, closed) = (temp.0.join("0.active"), temp.0.join("0.mcap"));
+        std::fs::write(&active, [1]).unwrap();
+        let file = File::open(&active).unwrap();
+        let allow = |mode| {
+            std::fs::set_permissions(&temp.0, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o300);
+        // Root opens it anyway, and then nothing fails.
+        let root = File::open(&temp.0).is_ok();
+        let result = publish_file(file, &active, &closed);
+        allow(0o700);
+        assert!(closed.exists());
+        assert_eq!(result.is_err(), !root);
+    }
+
+    /// The thread reports a failure as one, and so does a publication that
+    /// ended without a result.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_publication_that_failed_or_broke_off_is_an_error() {
+        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
+        let mut store = store(&temp, Some(&deletions), enough);
+        for (sequence, wait) in [(0, false), (1, false), (2, true)] {
+            let mut sink = store.create(sequence).unwrap();
+            sink.write_all(&[1; 10]).unwrap();
+            assert!(store.publish_later(sequence, sink).is_ok());
+            let Ok(Work::Publish(publish)) = work.try_recv() else {
+                panic!("handed over");
+            };
+            if sequence == 0 {
+                file(&temp, sequence, 1);
+                publish.run();
+            } else {
+                // The thread took the file and never answered.
+                drop(take(&publish.slot).unwrap());
+                drop(publish);
+            }
+            assert!(store.published(wait).unwrap().is_err(), "file {sequence}");
+        }
+    }
+
+    /// A waiting sync ahead does not hold the space of a file deleted since,
+    /// and a running one is waited for on a full disk.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_sync_ahead_does_not_hide_the_space_of_a_deleted_file() {
+        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
+        let (free, probes) = (AtomicU64::new(NEEDED - 1), AtomicU64::new(0));
+        let mut store = store(&temp, Some(&deletions), || {
+            let answer = free.load(Ordering::Acquire);
+            probes.fetch_add(1, Ordering::AcqRel);
+            Ok(answer)
+        });
+        let mut sink = store.create(0).unwrap();
+        sink.write_all(&vec![1; AHEAD_BYTES as usize]).unwrap();
+        let Ok(Work::SyncAhead(ahead)) = work.try_recv() else {
+            panic!("handed over");
+        };
+        let running = ahead.file.upgrade().unwrap();
+        assert!(store.publish_later(0, sink).is_ok());
+        assert!(store.published(true).unwrap().is_ok());
+        store.remove(0).unwrap();
+        assert_eq!(Arc::strong_count(&running), 1, "only the running sync");
+        let (free, probes) = (&free, &probes);
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                until(|| probes.load(Ordering::Acquire) == 1);
+                drop(running);
+                assert!(ahead.file.upgrade().is_none(), "nothing left to sync");
+                free.store(NEEDED, Ordering::Release);
+                drop(ahead);
+            });
+            assert_eq!(store.available_bytes().unwrap(), NEEDED);
+        });
+        assert_eq!(probes.load(Ordering::Acquire), 2, "read again");
+    }
+
+    /// A sync ahead that ends right after the space was read may have held a
+    /// deleted file: that value is not the answer.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_sync_ahead_that_ends_during_the_probe_is_not_missed() {
+        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
+        let mut store = store(&temp, Some(&deletions), || {
+            Ok(match work.try_recv() {
+                Ok(Work::SyncAhead(_)) => NEEDED - 1,
+                _ => NEEDED,
+            })
+        });
+        let mut sink = store.create(0).unwrap();
+        sink.write_all(&vec![1; AHEAD_BYTES as usize]).unwrap();
+        assert_eq!(store.available_bytes().unwrap(), NEEDED);
     }
 
     /// The name is gone when `remove` returns, the contents follow after the

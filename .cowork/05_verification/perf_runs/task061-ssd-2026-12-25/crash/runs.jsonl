@@ -1,0 +1,8 @@
+{"fsync_delayed": true, "closed": 1, "active": 2, "recover_exit": 0, "rows": [{"sequence": "1", "records": 16384, "stop": "DataEnd"}, {"sequence": "2", "records": 5376, "stop": "EndOfInput"}], "records": 38144, "gaps": 0}
+{"fsync_delayed": true, "closed": 1, "active": 2, "recover_exit": 0, "rows": [{"sequence": "1", "records": 16384, "stop": "DataEnd"}, {"sequence": "2", "records": 5376, "stop": "EndOfInput"}], "records": 38144, "gaps": 0}
+{"fsync_delayed": true, "closed": 1, "active": 2, "recover_exit": 0, "rows": [{"sequence": "1", "records": 16384, "stop": "DataEnd"}, {"sequence": "2", "records": 5632, "stop": "EndOfInput"}], "records": 38400, "gaps": 0}
+{"case": "damaged", "recover_exit": 3, "rows": [{"sequence": "1", "records": 7936, "stop": "Checksum"}]}
+{"case": "without_the_damaged", "recover_exit": 0, "rows": [{"sequence": "2", "records": 5632, "stop": "EndOfInput"}]}
+{"fsync_delayed": false, "closed": 36, "active": 1, "recover_exit": 3, "rows": [{"sequence": "36", "records": 5377, "stop": "InvalidRecord"}], "records": 595201, "gaps": 0}
+{"fsync_delayed": false, "closed": 39, "active": 1, "recover_exit": 0, "rows": [{"sequence": "39", "records": 5131, "stop": "EndOfInput"}], "records": 644107, "gaps": 0}
+{"fsync_delayed": false, "closed": 42, "active": 1, "recover_exit": 0, "rows": [{"sequence": "42", "records": 6722, "stop": "EndOfInput"}], "records": 694850, "gaps": 0}

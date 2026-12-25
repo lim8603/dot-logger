@@ -1,0 +1,14 @@
+dot-logger-host write n 3 wall_ms 0.0 cpu_ms 0.0 max_ms 0.02 over1ms 0 bytes 2841
+dot-logger-host fsync n 3 wall_ms 1.3 cpu_ms 0.1 max_ms 0.70 over1ms 0 bytes 0
+dot-logger-host close n 3 wall_ms 0.0 cpu_ms 0.0 max_ms 0.01 over1ms 0 bytes 0
+hB write n 8 wall_ms 0.0 cpu_ms 0.0 max_ms 0.02 over1ms 0 bytes 6870
+hB close n 14 wall_ms 0.1 cpu_ms 0.1 max_ms 0.01 over1ms 0 bytes 0
+dot-logger-io write n 52767 wall_ms 875.8 cpu_ms 776.9 max_ms 12.62 over1ms 2 bytes 1239454432
+dot-logger-io fsync n 50 wall_ms 39.6 cpu_ms 7.9 max_ms 2.64 over1ms 22 bytes 0
+dot-logger-io close n 44 wall_ms 0.2 cpu_ms 0.1 max_ms 0.01 over1ms 0 bytes 0
+dot-logger-io rename n 1 wall_ms 0.0 cpu_ms 0.0 max_ms 0.04 over1ms 0 bytes 0
+dot-logger-del fsync n 400 wall_ms 303.0 cpu_ms 39.9 max_ms 14.72 over1ms 95 bytes 0
+dot-logger-del fdatasync n 931 wall_ms 1554.1 cpu_ms 382.5 max_ms 15.57 over1ms 931 bytes 0
+dot-logger-del close n 583 wall_ms 2.6 cpu_ms 2.2 max_ms 0.03 over1ms 0 bytes 0
+dot-logger-del rename n 200 wall_ms 4.3 cpu_ms 4.1 max_ms 0.05 over1ms 0 bytes 0
+thr-writer-rec close n 1 wall_ms 0.0 cpu_ms 0.0 max_ms 0.00 over1ms 0 bytes 0

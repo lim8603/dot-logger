@@ -79,7 +79,8 @@ impl RetentionConfig {
             .saturating_add(self.max_segment_bytes)
     }
 }
-/// A catalog entry published only after file and directory synchronization.
+/// A catalog entry published only after file and directory synchronization, or
+/// once the store has taken the file over to do both.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SegmentInfo {
     /// User configuration revision shared by every record in this file.

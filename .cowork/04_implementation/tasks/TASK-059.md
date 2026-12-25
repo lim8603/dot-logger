@@ -8,9 +8,9 @@
 | 설계 | [릴리즈 노트 §버전·호환 정책](../../07_delivery/release_note.md#버전호환-정책) · [MS-010](../milestones/MS-010.md) |
 | ADR | ADR-009 개정 2 · ADR-017~019 |
 | 담당 | AI |
-| 상태 | In Progress |
+| 상태 | Done |
 | 마지막 갱신일 | 2026-12-25 |
-| 다음 액션 | S3: `release/0.2.0`(2026-12-25 develop `474bb3f4`에서) CI → main |
+| 다음 액션 | 없음. 다음은 MS-010 2단계(TASK-026) |
 | 의존 | TASK-053·055·057·058 |
 | 예상 소요 | 0.5 인일 |
 
@@ -28,9 +28,9 @@ TASK-053이 끝나 Probe 착수판(TASK-026)을 정할 차례에, AI가 `v0.2.0-
 |---|---|---|---|
 | S1 | 버전·공개 문서 | `workspace.package.version`·`mcap` 의존 `version`·vendor 별칭 crate 0.2.0-alpha.1 → 0.2.0, `Cargo.lock`(`cargo update --workspace` — 워크스페이스 crate 9개만), `CHANGELOG.md` `[Unreleased]`와 `[0.2.0-alpha.1]`을 `[0.2.0]` 하나로(사전 릴리즈 `version` 안내 삭제, Verified에 처리량·H6, Known issues 처리량 항목 교체), README 상태·설치 태그·시험 수, 릴리즈 노트 v0.2.0 절·배포 형태 규칙. 로컬 fmt·Clippy(워크스페이스 all-features, `-p dot-logger` 기본)·두 Rust 전체 시험·외부 소비자·rustdoc | Done(로컬, 2026-12-21 — [EV-176](../../05_verification/verification_evidence.md#ev-176)) |
 | S2 | 독립 리뷰 | [REV-109](../../05_verification/reviews/REV-109_REQUEST.md) Pass, 지적 모두 처리 | Done(REV-109 1차 재확인 Pass, develop에 머지) |
-| S3 | 릴리즈 커밋 CI·main 머지 | git-flow(2026-12-21 Human): 브랜치 `release/0.2.0`(옛 이름 `task-059` — REV-109 기준 `733387eb`) CI dispatch 19/19 → main에 `--no-ff` 머지 → main CI 19/19 | Planned |
-| S4 | 태그·pre-release·역머지 | 주석 태그 `v0.2.0`(main merge 커밋), GitHub pre-release(본문 = CHANGELOG `[0.2.0]`), 태그 소비자 빌드, `main` → `develop` 역머지(`--no-ff`)·develop push·develop CI, `release/0.2.0`·`task-059` 로컬 브랜치 삭제(원격에 올린 `release/0.2.0`도 삭제), Probe 착수판 신호(Pulse `eb625f31`, `msg_c5d3375278b4`에 회신) | Planned |
+| S3 | 릴리즈 커밋 CI·main 머지 | git-flow(2026-12-21 Human): 브랜치 `release/0.2.0`(옛 이름 `task-059` — REV-109 기준 `733387eb`) CI dispatch 19/19 → main에 `--no-ff` 머지 → main CI 19/19 | Done(2026-12-25, main `22cb299c` 19/19. `release/0.2.0` CI는 macOS 둘이 러너를 받지 못해 취소된 채 Human 「먼저 main에 합치기」) |
+| S4 | 태그·pre-release·역머지 | 주석 태그 `v0.2.0`(main merge 커밋), GitHub pre-release(본문 = CHANGELOG `[0.2.0]`), 태그 소비자 빌드, `main` → `develop` 역머지(`--no-ff`)·develop push·develop CI, `release/0.2.0`·`task-059` 로컬 브랜치 삭제(원격에 올린 `release/0.2.0`도 삭제), Probe 착수판 신호(Pulse `eb625f31`, `msg_c5d3375278b4`에 회신) | Done(2026-12-25, [EV-194](../../05_verification/verification_evidence.md#ev-194)) |
 
 ## 완료 기준
 
-- [ ] 릴리즈 커밋 CI Pass, 독립 리뷰 Pass, 태그 소비자 빌드 확인, EV.
+- [x] 릴리즈 커밋 CI Pass, 독립 리뷰 Pass, 태그 소비자 빌드 확인, EV.

@@ -73,7 +73,7 @@
 | TASK-056 | 시험의 실제 시간 가정 정리 | MS-013 | INT-001 | — | AI | Done | 2026-12-19 | S0~S3 Done(REV-099~101 Closed, EV-167·169·170) | TASK-052 | [상세](tasks/TASK-056.md) | 2~3 |
 | TASK-057 | legacy tap 손실을 세고 드러내기 | MS-013 | INT-001 | US-001·003 | AI | Done | 2026-12-19 | `TapReport`(FacadeReport·Health), REV-102 Closed, EV-171 | TASK-052 | [상세](tasks/TASK-057.md) | 0.5~1 |
 | TASK-058 | 기본 수신 창 128칸(구독 바이트 창 8 MiB)·`NetworkOutput::window` | MS-013 | INT-001 | US-001·004 | AI | Done | 2026-12-20 | 완료: REV-105~107 Closed, 브랜치 CI 19/19, EV-174 | TASK-053 | [상세](tasks/TASK-058.md) | 0.5~1 |
-| TASK-059 | v0.2.0 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | In Progress | 2026-12-21 | S1·S2 Done(REV-109 Pass, develop 머지) — TASK-060 뒤 release 브랜치를 다시 따서 S3·S4 | TASK-053·055·057·058 | [상세](tasks/TASK-059.md) | 0.5 |
+| TASK-059 | v0.2.0 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | Done | 2026-12-25 | 태그 `v0.2.0`, GitHub pre-release(EV-194) | TASK-053·055·057·058 | [상세](tasks/TASK-059.md) | 0.5 |
 | TASK-060 | 네트워크 출력 처리량 개선: 로거 RT 거절·client ACK 순환 | MS-013 | INT-001 | US-001·004 | AI | In Progress | 2026-12-21 | S0 원인 확정 | TASK-053·058 | [상세](tasks/TASK-060.md) | 2~4 |
 
 2026-10-30 Human 「승인, TASK-008 진행하자.」: TASK-007 최신 구현 승인·REV-008 Closed, native 이월 상태로 TASK-008 착수.

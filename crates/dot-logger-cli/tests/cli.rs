@@ -1388,7 +1388,7 @@ fn assert_outcome(result: &(Option<i32>, Vec<Value>), code: i32, outcome: &str) 
         last["data"]["exit_code"],
         if code == 0 { Value::Null } else { json!(code) }
     );
-    let kind = if matches!(code, 0 | 3) {
+    let kind = if matches!(code, 0 | 3 | 5) {
         "summary"
     } else {
         "error"
@@ -1751,9 +1751,8 @@ fn offline_status_and_human_text_output() {
     assert!(serde_json::from_str::<Value>(text[0]).is_err());
 }
 
-/// `recover` requires complete regular sources. A broken source
-/// reports the unpublished recovery and keeps the partial output (exit 4); a
-/// truncated source recovers its verified prefix but is partial (exit 3).
+/// `recover` requires complete regular sources. One that is broken, or cut
+/// before its first record, gives nothing (exit 4); its partial output is kept.
 #[test]
 fn recover_rejects_unsupported_sources_and_reports_partial_recovery() {
     let f = fixture([10, 20]);
@@ -1791,8 +1790,9 @@ fn recover_rejects_unsupported_sources_and_reports_partial_recovery() {
         m["sources"][0]["path"] = json!("broken.mcap")
     });
     let result = recover(&broken, "broken-out.mcap");
-    assert_outcome(&result, 4, "io_or_transport");
+    assert_outcome(&result, 4, "invalid_data");
     assert_eq!(result.1[0]["kind"], "recovery");
+    assert_eq!(result.1[0]["data"]["result"], "nothing_recovered");
     assert_eq!(result.1[0]["data"]["published"], false);
     assert_eq!(result.1[0]["data"]["stop"], "Failed");
     assert!(
@@ -1805,8 +1805,10 @@ fn recover_rejects_unsupported_sources_and_reports_partial_recovery() {
         m["sources"][0]["path"] = json!("cut.mcap")
     });
     let result = recover(&cut, "cut-out.mcap");
-    assert_outcome(&result, 3, "limit");
+    // Cut inside the first chunk: there was nothing to recover.
+    assert_outcome(&result, 4, "invalid_data");
     assert_eq!(result.1[0]["kind"], "recovery");
+    assert_eq!(result.1[0]["data"]["result"], "nothing_recovered");
     assert_eq!(result.1[0]["data"]["stop"], "Truncated");
     assert_eq!(result.1[0]["data"]["excluded_to"], 900);
 }
@@ -2523,7 +2525,9 @@ fn multi_file_recovery_bounds_the_job_and_keeps_the_completed_prefix_on_later_da
     let record_limit = manifest_with(&f, "limited-records.json", |m| {
         m["limits"]["max_records"] = json!(1)
     });
-    assert_outcome(&invoke(&record_limit, "limited-records-output"), 3, "limit");
+    let result = invoke(&record_limit, "limited-records-output");
+    assert_outcome(&result, 3, "limit");
+    assert_eq!(result.1[0]["data"]["result"], "complete");
     let prefix = std::fs::read(f.dir.join("limited-records-output/0.mcap")).unwrap();
     assert_eq!(NativeReader::new(&prefix, 8192, 2).unwrap().count(), 1);
     assert!(!f.dir.join("limited-records-output/1.mcap").exists());
@@ -2536,7 +2540,7 @@ fn multi_file_recovery_bounds_the_job_and_keeps_the_completed_prefix_on_later_da
         m["sources"][1]["revision"] = json!(1)
     });
     let result = invoke(&damaged, "partial-output");
-    assert_outcome(&result, 3, "limit");
+    assert_outcome(&result, 4, "invalid_data");
     let rows: Vec<_> = result
         .1
         .iter()
@@ -2548,6 +2552,165 @@ fn multi_file_recovery_bounds_the_job_and_keeps_the_completed_prefix_on_later_da
     assert_eq!(rows[1]["data"]["stop"], "InvalidRecord");
     let bytes = std::fs::read(f.dir.join("partial-output/0.mcap")).unwrap();
     assert_eq!(NativeReader::new(&bytes, 8192, 2).unwrap().count(), 1);
+}
+
+/// A job without room for loss parts cannot write a source that has them: the
+/// output is no recording, and the job ends there.
+#[test]
+fn a_recovery_that_cannot_write_its_output_is_failed() {
+    let f = loss_fixture();
+    let manifest = manifest_with(&f, "no-loss-room.json", |m| {
+        m["limits"]["max_loss_reports"] = json!(0)
+    });
+    let result = run([
+        std::ffi::OsStr::new("recover"),
+        "--manifest".as_ref(),
+        manifest.as_os_str(),
+        "--output".as_ref(),
+        f.dir.join("failed").as_os_str(),
+    ]);
+    assert_outcome(&result, 3, "limit");
+    let rows: Vec<_> = result
+        .1
+        .iter()
+        .filter(|r| r["kind"] == "recovery")
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["data"]["result"], "failed");
+    assert_eq!(rows[0]["data"]["published"], false);
+}
+
+/// Where the first chunk (opcode 6) of a file is.
+fn first_chunk(bytes: &[u8]) -> std::ops::Range<usize> {
+    let mut at = 8;
+    loop {
+        let length = u64::from_le_bytes(bytes[at + 1..at + 9].try_into().unwrap());
+        let end = at + 9 + length as usize;
+        if bytes[at] == 6 {
+            return at..end;
+        }
+        at = end;
+    }
+}
+/// A file a crash interrupted is `recovered`, a result of its own (exit 5),
+/// however its end looks; the later sources are recovered as well. A source
+/// that gives nothing makes the whole job fail with its reason, whatever the
+/// others gave.
+#[cfg(any(unix, windows))]
+#[test]
+fn an_interrupted_file_is_reported_as_recovered_and_the_rest_goes_on() {
+    let f = mixed_revision_fixture();
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&f.manifest).unwrap()).unwrap();
+    let first = f.dir.join(manifest["sources"][0]["path"].as_str().unwrap());
+    let whole = std::fs::read(&first).unwrap();
+    let chunk = first_chunk(&whole);
+    let kept = &whole[..chunk.end];
+    // A chunk being written has a placeholder length until it ends.
+    let unfinished = [kept, &[6], &u64::MAX.to_le_bytes(), &[0; 200]].concat();
+    let mut damaged = [kept, &whole[chunk.clone()]].concat();
+    *damaged.last_mut().unwrap() ^= 1;
+    let nothing = &whole[..chunk.start + 20];
+    let mut no_magic = whole.clone();
+    no_magic[0] = 0;
+    // The compression name follows 28 bytes of the chunk's body.
+    let body = &whole[chunk.start + 9..chunk.end];
+    assert_eq!(body[28..32], [0; 4], "written uncompressed");
+    let packed = [&body[..28], &3u32.to_le_bytes(), b"lz4", &body[32..]].concat();
+    let length = (packed.len() as u64).to_le_bytes();
+    let packed = [&whole[..chunk.start], &[6], &length, &packed].concat();
+    let second = f.dir.join(manifest["sources"][1]["path"].as_str().unwrap());
+    let recover = |name: &str| {
+        run([
+            std::ffi::OsStr::new("recover"),
+            "--manifest".as_ref(),
+            f.manifest.as_os_str(),
+            "--output".as_ref(),
+            f.dir.join(name).as_os_str(),
+        ])
+    };
+    let shown = |run: &(Option<i32>, Vec<Value>)| {
+        run.1
+            .iter()
+            .filter(|r| r["kind"] == "recovery")
+            .map(|r| {
+                let text = |key: &str| r["data"][key].as_str().unwrap().to_owned();
+                (text("stop"), text("result"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let row = |stop: &str, result: &str| (stop.to_owned(), result.to_owned());
+    let records = |name: &str, sequence: u64| {
+        let bytes = std::fs::read(f.dir.join(name).join(format!("{sequence}.mcap"))).unwrap();
+        NativeReader::new(&bytes, 8192, 2).unwrap().count()
+    };
+    for (name, bytes, stop, kept) in [
+        ("whole", &whole[..], "DataEnd", 1),
+        ("boundary", kept, "EndOfInput", 1),
+        ("no-chunk", &whole[..chunk.start], "EndOfInput", 0),
+        ("short", &whole[..chunk.end + 4], "Truncated", 1),
+        ("unfinished", &unfinished, "InvalidRecord", 1),
+        ("damaged", &damaged, "Checksum", 1),
+    ] {
+        std::fs::write(&first, bytes).unwrap();
+        let result = recover(name);
+        let interrupted = name != "whole";
+        let (outcome, code) = if interrupted {
+            ("recovered", 5)
+        } else {
+            ("complete", 0)
+        };
+        assert_outcome(&result, code, outcome);
+        assert_eq!(
+            shown(&result),
+            [row(stop, outcome), row("DataEnd", "complete")],
+            "{name}"
+        );
+        assert_eq!((records(name, 0), records(name, 1)), (kept, 1), "{name}");
+        let summary = &result.1.last().unwrap()["data"];
+        assert_eq!(summary["files"], 2);
+        assert_eq!(summary["recovered_files"], usize::from(interrupted));
+    }
+    let intact = std::fs::read(&second).unwrap();
+    for (name, bytes, stop, code, outcome) in [
+        ("empty", &[][..], "Failed", 4, "invalid_data"),
+        ("no-magic", &no_magic, "Failed", 4, "invalid_data"),
+        ("nothing", nothing, "Truncated", 4, "invalid_data"),
+        (
+            "packed",
+            &packed,
+            "UnsupportedCompression",
+            2,
+            "unsupported",
+        ),
+    ] {
+        std::fs::write(&first, bytes).unwrap();
+        for interrupted in [false, true] {
+            let name = format!("{name}-{interrupted}");
+            let bytes = if interrupted {
+                &intact[..first_chunk(&intact).end]
+            } else {
+                &intact[..]
+            };
+            std::fs::write(&second, bytes).unwrap();
+            let result = recover(&name);
+            assert_outcome(&result, code, outcome);
+            let second = if interrupted {
+                row("EndOfInput", "recovered")
+            } else {
+                row("DataEnd", "complete")
+            };
+            assert_eq!(
+                shown(&result),
+                [row(stop, "nothing_recovered"), second],
+                "{name}"
+            );
+            assert_eq!(records(&name, 1), 1, "{name}");
+        }
+    }
+    // Two sources without a result: the first reason counts.
+    std::fs::write(&first, &packed).unwrap();
+    std::fs::write(&second, []).unwrap();
+    assert_outcome(&recover("both"), 2, "unsupported");
 }
 
 #[test]
@@ -2576,7 +2739,7 @@ fn native_header_without_file_identity_cannot_be_accepted_as_an_empty_snapshot()
         "--output".as_ref(),
         f.dir.join("header-out.mcap").as_os_str(),
     ]);
-    assert_outcome(&result, 3, "limit");
+    assert_outcome(&result, 4, "invalid_data");
     assert_eq!(result.1[0]["data"]["stop"], "InvalidRecord");
 }
 
@@ -2847,6 +3010,7 @@ fn recovery_user_record_quota_does_not_consume_control_only_later_sources() {
             // Only the single-part baseline precedes the over-quota user record.
             assert_eq!(recovered[1]["data"]["loss_reports"], 1);
             assert_eq!(recovered[1]["data"]["stop"], "Limit");
+            assert_eq!(recovered[1]["data"]["result"], "stopped");
         }
         if !fanout {
             // Baseline, periodic and final checkpoints, one version-2 part each.

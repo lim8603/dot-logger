@@ -1,0 +1,16 @@
+{"fsync_delayed": true, "closed": 1, "active": 2, "recover_exit": 5, "rows": [{"sequence": "1", "records": 16384, "stop": "DataEnd"}, {"sequence": "2", "records": 5376, "stop": "EndOfInput"}], "records": 38144, "gaps": 0}
+{"fsync_delayed": true, "closed": 2, "active": 1, "recover_exit": 5, "rows": [{"sequence": "2", "records": 5888, "stop": "EndOfInput"}], "records": 38656, "gaps": 0}
+{"fsync_delayed": true, "closed": 1, "active": 2, "recover_exit": 5, "rows": [{"sequence": "1", "records": 16384, "stop": "DataEnd"}, {"sequence": "2", "records": 5120, "stop": "EndOfInput"}], "records": 37888, "gaps": 0}
+{"case": "damaged", "recover_exit": 5, "rows": [{"sequence": "1", "records": 7936, "stop": "Checksum"}, {"sequence": "2", "records": 5120, "stop": "EndOfInput"}]}
+{"case": "without_the_damaged", "recover_exit": 5, "rows": [{"sequence": "2", "records": 5120, "stop": "EndOfInput"}]}
+{"fsync_delayed": false, "closed": 36, "active": 1, "recover_exit": 5, "rows": [{"sequence": "36", "records": 3328, "stop": "EndOfInput"}], "records": 593152, "gaps": 0}
+{"fsync_delayed": false, "closed": 39, "active": 1, "recover_exit": 5, "rows": [{"sequence": "39", "records": 5260, "stop": "InvalidRecord"}], "records": 644236, "gaps": 0}
+{"fsync_delayed": false, "closed": 42, "active": 1, "recover_exit": 5, "rows": [{"sequence": "42", "records": 6122, "stop": "EndOfInput"}], "records": 694250, "gaps": 0}
+{"fsync_delayed": true, "closed": 1, "active": 2, "recover_exit": 5, "rows": [{"sequence": "1", "records": 16384, "stop": "DataEnd"}, {"sequence": "2", "records": 5632, "stop": "EndOfInput"}], "records": 38400, "gaps": 0}
+{"fsync_delayed": true, "closed": 1, "active": 2, "recover_exit": 5, "rows": [{"sequence": "1", "records": 16384, "stop": "DataEnd"}, {"sequence": "2", "records": 5120, "stop": "EndOfInput"}], "records": 37888, "gaps": 0}
+{"fsync_delayed": true, "closed": 1, "active": 2, "recover_exit": 5, "rows": [{"sequence": "1", "records": 16384, "stop": "DataEnd"}, {"sequence": "2", "records": 6144, "stop": "EndOfInput"}], "records": 38912, "gaps": 0}
+{"case": "damaged", "recover_exit": 5, "rows": [{"sequence": "1", "records": 7936, "stop": "Checksum"}, {"sequence": "2", "records": 6144, "stop": "EndOfInput"}]}
+{"case": "without_the_damaged", "recover_exit": 5, "rows": [{"sequence": "2", "records": 6144, "stop": "EndOfInput"}]}
+{"fsync_delayed": false, "closed": 36, "active": 1, "recover_exit": 5, "rows": [{"sequence": "36", "records": 5272, "stop": "EndOfInput"}], "records": 595096, "gaps": 0}
+{"fsync_delayed": false, "closed": 39, "active": 1, "recover_exit": 5, "rows": [{"sequence": "39", "records": 6087, "stop": "EndOfInput"}], "records": 645063, "gaps": 0}
+{"fsync_delayed": false, "closed": 42, "active": 1, "recover_exit": 5, "rows": [{"sequence": "42", "records": 5799, "stop": "EndOfInput"}], "records": 693927, "gaps": 0}

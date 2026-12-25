@@ -2362,8 +2362,10 @@ fn ring_synced_every(temp: &Temp, outputs: usize, sync: Duration) -> Logger {
     builder.start().unwrap()
 }
 
-/// Log 1 MiB raw records until `enough`; every record must get a slot within
-/// `BOUND`.
+/// Log 1 MiB raw records until `enough`; every record must get a slot and be
+/// accepted within `BOUND`. A free slot can come with a `CompletionCapacity`
+/// refusal while the host thread is paused marking an earlier record
+/// synchronized (EV-190), which a small window and a busy machine make likely.
 fn log_frames(logger: &Logger, writer: &mut super::Writer, mut enough: impl FnMut(u64) -> bool) {
     use crate::capture::{CaptureError, Importance};
     let blob = logger.channel::<[u8]>("blob").unwrap();
@@ -2384,7 +2386,15 @@ fn log_frames(logger: &Logger, writer: &mut super::Writer, mut enough: impl FnMu
             std::thread::sleep(Duration::from_millis(1));
         };
         loan.payload_mut().fill(logged as u8);
-        producer.try_record_raw(metadata, loan).unwrap();
+        while let Err(e) = producer.try_record_raw(metadata, loan) {
+            assert_eq!(e.reason, CaptureError::CompletionCapacity);
+            assert!(
+                begun.elapsed() < BOUND,
+                "record {logged} was never accepted"
+            );
+            loan = e.loan;
+            std::thread::sleep(Duration::from_millis(1));
+        }
         logged += 1;
     }
 }

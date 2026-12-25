@@ -4,9 +4,9 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-25 / Gemini Neon (High) (독립 리뷰 전용 세션 `7953b2f3`, `orca_session_id:7953b2f3-4ad9-4d88-a152-e04cefda4b85`) |
 | 요청 | 개발 세션 `90d9eaed`의 메시지(요청서 파일 없음) |
-| 대상 | 브랜치 `release/0.2.0`, `git diff 474bb3f4..0de9b61f` ([README.md](../../../README.md), [CHANGELOG.md](../../../CHANGELOG.md), [release_note.md](../../07_delivery/release_note.md), [TASK-059.md](../../04_implementation/tasks/TASK-059.md), [project_state.md](../../06_evolution/project_state.md), [CLAUDE.md](../../../CLAUDE.md), [.github/copilot-instructions.md](../../../.github/copilot-instructions.md)) 및 `v0.1.1..474bb3f4` 대비 `CHANGELOG.md [0.2.0]` 전체 누락 여부(문서만 변경, 제품 코드 변경 없음) |
-| 종합 판정 | **Conditional** (P1 0, P2 3, P3 2 — `RV-526` ~ `RV-530`) |
-| 상태 | **Open** (2026-12-25) |
+| 대상 | 브랜치 `release/0.2.0`, `git diff 474bb3f4..0de9b61f` 및 1차 재확인 `341886bf..367741c1` ([README.md](../../../README.md), [CHANGELOG.md](../../../CHANGELOG.md), [release_note.md](../../07_delivery/release_note.md), [TASK-059.md](../../04_implementation/tasks/TASK-059.md), [project_state.md](../../06_evolution/project_state.md), [CLAUDE.md](../../../CLAUDE.md), [.github/copilot-instructions.md](../../../.github/copilot-instructions.md)) 및 `v0.1.1..474bb3f4` 대비 `CHANGELOG.md [0.2.0]` 전체 누락 여부(문서만 변경, 제품 코드 변경 없음) |
+| 종합 판정 | 최초 Conditional (P1 0, P2 3, P3 2) → **1차 재확인 Pass** (`341886bf..367741c1`, 잔여 · 신규 0건) |
+| 상태 | **Resolved** (2026-12-25, 1차 재확인 Pass. `release/0.2.0` CI 및 최종 수락 대기) |
 
 ## 1. 요약정리
 
@@ -45,11 +45,11 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-526 | P2 | [CHANGELOG.md:176-184](../../../CHANGELOG.md#L176-L184), [235-239](../../../CHANGELOG.md#L235-L239), [390-393](../../../CHANGELOG.md#L390-L393), [release_note.md:74](../../07_delivery/release_note.md#L74) | `CHANGELOG.md` 안에서 원격 Subscribe 송신이 `Added`("최대 32 KiB로 합치지 않고 frame마다 넘긴다")와 `Performance`("최대 32 KiB로 합친다")로 정면 모순된다. `Fixed`의 "every 8 frames"와 `release_note.md` `I7`도 현재 코드(`server.rs`: `join_limit` 합치기 + `CopyData` 64 KiB 양보)와 다르다 | `Added`·`Fixed`·`release_note.md` `I7`을 현재 코드 동작(`join_limit` 최대 32 KiB 합치기, 각 조각 복사 전달, `CopyData` 64 KiB마다 양보, 송신 몫 `5 × message_bytes + 20`)에 맞게 정정·통일한다 | 수용 | 재확인 대기 |
-| RV-527 | P2 | [README.md:334-337](../../../README.md#L334-L337), [361-364](../../../README.md#L361-L364), [CHANGELOG.md:442-445](../../../CHANGELOG.md#L442-L445) | `README.md:363`은 처리량 절 전체 조건을 `feature profiling on`으로 적었으나 각주 4(`1,935 rec/s`)는 원자료상 `profiling` off 측정값이다. `CHANGELOG.md:442-445`의 `"saturated throughput fell by at most 1.8%"`는 기록 비용·동기화 개선 전(`EV-175`, 2026-12-20) 값인데 시점 표시가 없어 최신 0.2.0 최종 코드 재측정처럼 읽힌다 | 각주 4에 `profiling` off를 명시(363줄은 `unless noted` 보완)하고, `CHANGELOG.md` `1.8%` 문장에 측정 시점(2026-12-20, 기록 비용·동기화 개선 전)을 밝힌다 | 수용 | 재확인 대기 |
-| RV-528 | P2 | [release_note.md:9, 37-115](../../07_delivery/release_note.md#L37-L115) | `release_note.md` v0.2.0 절이 `릴리즈 범위`에는 TASK-060·061을 포함한다고 적었지만, 본문 표(`개선 사항`, `버그 수정`, `Breaking Changes`, `업그레이드 메모`, `문서 정보` 9줄)에 TASK-060 S1~S3·기록 비용 줄이기·동기화 표시 충돌 수정·예약 증가 4종이 대거 빠져 `CHANGELOG.md`와 어긋난다 | `CHANGELOG.md [0.2.0]`과 맞추어 `release_note.md`의 개선 사항·버그 수정·Breaking Changes·업그레이드 메모·문서 정보를 보완한다 | 수용 | 재확인 대기 |
-| RV-529 | P3 | [CHANGELOG.md:221-228](../../../CHANGELOG.md#L221-L228), [248-254](../../../CHANGELOG.md#L248-L254), [268-353](../../../CHANGELOG.md#L268-L353) | 기록 반환(`aaa63b36`)의 계획 예약 증가(+32 B + 출력당 8 B, macOS +64 B)가 `Performance`에만 있고 `Changed (breaking for facade users)`에 빠져 있다. 또한 `248-254`줄의 `"385,000 → 1,630,000 records/s"`는 두 시점의 별도 전후 측정(`EV-191` `385k→1,114k`, `EV-193` `1,060k→1,630k`)을 한 화살표로 합쳐 앞 문구("each path when its last one was made")와 맞물려 오해 소지가 있다 | `Changed` 절에 기록 반환 예약 증가 한 줄을 추가(또는 `Performance` 연결)하고, SSD 256 B 수치를 두 측정 단계(`385k → 1,114k`, `1,060k → 1,630k`)로 밝혀 쓴다 | 수용 | 재확인 대기 |
-| RV-530 | P3 | [README.md:493-496](../../../README.md#L493-L496) | `Verification`의 `Killed writers (on 0.2, Linux)`가 `recover` 복구 성공만 적고, 같은 실험(`EV-193`)에서 확인돼 `CHANGELOG.md:458-460`·`CLI README`에 적은 주의사항(chunk 중간 절단 시 앞부분 복구 뒤 `limit` 종료 코드 3, 출력당 최대 5개 `.active` 파일 잔존)이 빠져 외부 독자가 항상 종료 코드 0으로 오해할 수 있다 | `Killed writers` 문장에 `CLI README` `#recovery` 링크와 함께 chunk 중간 절단 시 `limit` 종료(쓰던 파일은 맨 뒤에 배치) 요지를 짧게 연결한다 | 수용 | 재확인 대기 |
+| RV-526 | P2 | [CHANGELOG.md:176-184](../../../CHANGELOG.md#L176-L184), [235-239](../../../CHANGELOG.md#L235-L239), [390-393](../../../CHANGELOG.md#L390-L393), [release_note.md:74](../../07_delivery/release_note.md#L74) | `CHANGELOG.md` 안에서 원격 Subscribe 송신이 `Added`("최대 32 KiB로 합치지 않고 frame마다 넘긴다")와 `Performance`("최대 32 KiB로 합친다")로 정면 모순된다. `Fixed`의 "every 8 frames"와 `release_note.md` `I7`도 현재 코드(`server.rs`: `join_limit` 합치기 + `CopyData` 64 KiB 양보)와 다르다 | `Added`·`Fixed`·`release_note.md` `I7`을 현재 코드 동작(`join_limit` 최대 32 KiB 합치기, 각 조각 복사 전달, `CopyData` 64 KiB마다 양보, 송신 몫 `5 × message_bytes + 20`)에 맞게 정정·통일한다 | 수용 | Resolved |
+| RV-527 | P2 | [README.md:334-337](../../../README.md#L334-L337), [361-364](../../../README.md#L361-L364), [CHANGELOG.md:442-445](../../../CHANGELOG.md#L442-L445) | `README.md:363`은 처리량 절 전체 조건을 `feature profiling on`으로 적었으나 각주 4(`1,935 rec/s`)는 원자료상 `profiling` off 측정값이다. `CHANGELOG.md:442-445`의 `"saturated throughput fell by at most 1.8%"`는 기록 비용·동기화 개선 전(`EV-175`, 2026-12-20) 값인데 시점 표시가 없어 최신 0.2.0 최종 코드 재측정처럼 읽힌다 | 각주 4에 `profiling` off를 명시(363줄은 `unless noted` 보완)하고, `CHANGELOG.md` `1.8%` 문장에 측정 시점(2026-12-20, 기록 비용·동기화 개선 전)을 밝힌다 | 수용 | Resolved |
+| RV-528 | P2 | [release_note.md:9, 37-115](../../07_delivery/release_note.md#L37-L115) | `release_note.md` v0.2.0 절이 `릴리즈 범위`에는 TASK-060·061을 포함한다고 적었지만, 본문 표(`개선 사항`, `버그 수정`, `Breaking Changes`, `업그레이드 메모`, `문서 정보` 9줄)에 TASK-060 S1~S3·기록 비용 줄이기·동기화 표시 충돌 수정·예약 증가 4종이 대거 빠져 `CHANGELOG.md`와 어긋난다 | `CHANGELOG.md [0.2.0]`과 맞추어 `release_note.md`의 개선 사항·버그 수정·Breaking Changes·업그레이드 메모·문서 정보를 보완한다 | 수용 | Resolved |
+| RV-529 | P3 | [CHANGELOG.md:221-228](../../../CHANGELOG.md#L221-L228), [248-254](../../../CHANGELOG.md#L248-L254), [268-353](../../../CHANGELOG.md#L268-L353) | 기록 반환(`aaa63b36`)의 계획 예약 증가(+32 B + 출력당 8 B, macOS +64 B)가 `Performance`에만 있고 `Changed (breaking for facade users)`에 빠져 있다. 또한 `248-254`줄의 `"385,000 → 1,630,000 records/s"`는 두 시점의 별도 전후 측정(`EV-191` `385k→1,114k`, `EV-193` `1,060k→1,630k`)을 한 화살표로 합쳐 앞 문구("each path when its last one was made")와 맞물려 오해 소지가 있다 | `Changed` 절에 기록 반환 예약 증가 한 줄을 추가(또는 `Performance` 연결)하고, SSD 256 B 수치를 두 측정 단계(`385k → 1,114k`, `1,060k → 1,630k`)로 밝혀 쓴다 | 수용 | Resolved |
+| RV-530 | P3 | [README.md:493-496](../../../README.md#L493-L496) | `Verification`의 `Killed writers (on 0.2, Linux)`가 `recover` 복구 성공만 적고, 같은 실험(`EV-193`)에서 확인돼 `CHANGELOG.md:458-460`·`CLI README`에 적은 주의사항(chunk 중간 절단 시 앞부분 복구 뒤 `limit` 종료 코드 3, 출력당 최대 5개 `.active` 파일 잔존)이 빠져 외부 독자가 항상 종료 코드 0으로 오해할 수 있다 | `Killed writers` 문장에 `CLI README` `#recovery` 링크와 함께 chunk 중간 절단 시 `limit` 종료(쓰던 파일은 맨 뒤에 배치) 요지를 짧게 연결한다 | 수용 | Resolved |
 
 ## 5. 상세
 
@@ -113,3 +113,21 @@
 
 1. `RV-526` ~ `RV-530`을 `release/0.2.0` 문서에 반영한다(제품 코드 변경 불필요).
 2. 반영 뒤 고친 커밋 범위로 1차 재확인을 요청한다.
+
+## 7. 1차 재확인 (2026-12-25, `341886bf..367741c1`)
+
+**Pass (Resolved).** `RV-526` ~ `RV-530` 5건이 모두 해소됐고, 새로 추가된 릴리즈 노트 `I9` ~ `I11` · `F6` ~ `F10` 및 `project_state.md` 이월 `T9`도 근거와 일치한다. 잔여 · 신규 지적은 0건이다(문서만 변경, 제품 코드 변경 없음).
+
+| 항목 | 확인 결과 |
+|---|---|
+| RV-526 | `CHANGELOG.md` `Added`(173-174줄)에서 모순 문구를 제거해 `Performance`의 32 KiB 합치기와 일치시켰고, `Fixed`(395줄)를 `after every 64 KiB`로, `release_note.md` `I7`을 길이 예약·조각별 복사로 고쳐 현재 코드(`server.rs` `join_limit`·`CopyData` `YIELD_BYTES`)와 일치 확인 |
+| RV-527 | `README.md` 각주 4에 `profiling` off, 공통 조건(369줄)에 `unless noted` 추가, `CHANGELOG.md` `Verified`(446-447줄) `1.8 %`에 `(2026-12-20, before the changes under Performance; not repeated since)` 명시 확인 |
+| RV-528 및 `I9`~`I11` · `F6`~`F10` | `release_note.md` `문서 정보`(13줄), `I9`(SSD 256 B `38.5만 → 111.4만`, `EV-191`), `I10`(32 KiB 합치기 · 64 KiB 양보, 4 KiB 창 512칸 `341 → 784 MB/s`, `EV-189`), `I11`(`idle_wait` 1 ms → 500 µs, 유휴 CPU `2.0 → 3.4%`, `EV-179`), `F6`(`3b437a05`) · `F7`(`1e1d851d`) · `F8`(`EV-180·181`) · `F9`(`EV-190`, 3억 건 중 152건 ≈ 200만 건에 1건) · `F10`(`7030d326`), `Breaking Changes` · `업그레이드 메모` 모두 `CHANGELOG.md`·EV·커밋 근거와 일치 확인 |
+| RV-529 | `CHANGELOG.md` `Changed`(347-349줄)에 기록 반환 예약 증가(+32 B + 출력당 8 B, macOS +64 B) 추가, `Performance`(247-253줄) SSD 256 B 수치를 두 측정(`385,000 → 1,114,000`, `1,060,000 → 1,630,000`)으로 분리 명시 확인 |
+| RV-530 | `README.md`(496-497줄) `Killed writers`에 chunk 중간 절단 시 `limit`(exit 3) 주의와 `CLI README` `#recovery` 링크 추가 확인 |
+| 이월 `T9` (`project_state.md`) | `다음 T = T10` 갱신, 트리거(`v0.2.0 다음 버전 착수`), Human 미결 사항(종료 코드 번호 · 뒤 파일 계속 복구 여부) 및 근거(`K16 / EV-193 / CLI README 「Recovery」`) 모두 정확히 기록됨 확인 |
+
+### 검증 경계 (1차 재확인)
+
+- **직접 확인:** `git diff 341886bf..367741c1` 전체, `README.md` · `CHANGELOG.md` · `release_note.md` · `project_state.md` · `REV-124` 수정 본문과 코드(`server.rs`) · EV(`EV-179` · `180` · `181` · `189` · `190` · `191` · `193`) 대조.
+- **미실행(확인하지 않음):** `release/0.2.0` 브랜치 CI(dispatch), 태그 소비자 빌드.

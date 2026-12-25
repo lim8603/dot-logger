@@ -7,7 +7,7 @@
 | 담당 | AI |
 | 상태 | In Progress |
 | 마지막 갱신일 | 2026-12-25 |
-| 다음 액션 | S2: 브랜치 CI 통과 → Human 확인 뒤 develop 머지. S5: 비교표 공개 여부(Human) |
+| 다음 액션 | S2: 브랜치 CI 통과 → Human 확인 뒤 develop 머지. 그 뒤 마감 |
 | 의존 | EV-189~191 |
 | 브랜치 | develop에서 `feature/task-061-…` |
 
@@ -24,10 +24,10 @@
 | S1 | SSD 저하의 원인 확정 | 파일 스레드 시간을 쓰기 · 동기화 · 파일 교체 · 나머지로 나누고, 후보를 하나씩 바꿔 처리량이 따라 변하는지 본다(동기화 주기, 동기화 없음, 쓰기 단위, 파일 교체 없음). 같은 양을 그냥 쓰는 기준선과 비교한다. 줄일 수 있는 몫과 장치의 몫을 가른다 | 20 GB(약 18 GB 씀) | Done — [EV-192](../../05_verification/verification_evidence.md#ev-192) |
 | S2 | 줄일 수 있으면 고침(v0.2.0에 넣음 — Human 2026-12-25 「응 넣자」) | 실패 시험 먼저, 독립 리뷰, 재측정. 저장 보장(동기화 주기, 손실 계수)을 바꾸는 안은 Human 결정 | 20 GB(다 씀) | B까지 구현(`bd1e566a`, 로컬, [EV-193](../../05_verification/verification_evidence.md#ev-193)). Human 「B까지 넣기 (약 1.6배)」(세션 관리자 전달). REV-122 Pass, CI 남음 |
 | S3 | rosbag2를 비교 대상에 넣음 | Docker 공식 `ros:lyrical-ros-base`(시스템 설치·sudo 없음). 256 B, 생산자 1, tmpfs. ① 저장 부분만 ② 토픽 발행부터 파일까지를 나눠 재고, 기본 MCAP · CRC 포함 · 색인 없음 설정을 적는다. 파일의 기록 수와 rosbag2가 센 유실 수를 대조한다 | 이미지 약 2 GB | Done |
-| S4 | 비교를 SSD로 넓히고 정리 | 일곱 로거를 `/data/db`에서도 잰다. 동기화를 하지 않는 로거에는 끝에 `fsync`를 한 번 넣은 값도 함께 적는다. 벤치 코드 · 원자료를 저장소에 넣고 보고서를 쓴다 | 20 GB(15.7 GB 씀) | REV-123 Conditional. 같은 동기화 조건으로 다시 잼(13.4 GB, Human 「허용」), 재확인 남음 |
-| S5 | 비교 결과 공개 | README에 같은 PC 비교표와 조건 · 한계를 넣는다(Human 2026-12-25 「공개기록은 아까 정리한 스캐쥴 뒤로 바로」). 하는 일과 저장 보장이 다르다는 것을 표 옆에 적고, 벤치를 누구나 다시 돌릴 수 있게 한다. 독립 리뷰 | 없음 | Planned |
+| S4 | 비교를 SSD로 넓히고 정리 | 일곱 로거를 `/data/db`에서도 잰다. 동기화를 하지 않는 로거에는 끝에 `fsync`를 한 번 넣은 값도 함께 적는다. 벤치 코드 · 원자료를 저장소에 넣고 보고서를 쓴다 | 20 GB(15.7 GB 씀) | REV-123 Conditional. Done. 같은 동기화 조건으로 다시 잼(13.4 GB, Human 「허용」), REV-123 Pass |
+| S5 | 비교 결과 공개 | [TASK-062](TASK-062.md) S6으로 옮김(Human 2026-12-25 「권고대로하자」) | 없음 | 옮김 |
 
-순서는 S1 → S3 → S4 → S5이고, S2는 S1의 결과에 따른다.
+순서는 S1 → S3 → S4이고, S2는 S1의 결과에 따른다.
 
 ## 조건
 
@@ -60,4 +60,4 @@
 
 ## S4 결과 (2026-12-25)
 
-[보고서](../../05_verification/perf_runs/task061-compare-2026-12-25/report.md). 모두 100 ms마다 동기화하면 SSD에서 dot-logger 181만 건/s, Quill 254, rosbag2 저장부 255(CRC 209), fmtlog 225, spdlog 168, tracing 89다. NanoLog는 쓸 때마다 동기화해 305다. 메모리 디스크에서는 dot-logger 229, rosbag2 저장부 363(CRC 274). 최대 메모리는 dot-logger 26 MiB, Quill 약 340 MiB. 유실 0. README에 실을 표는 Human이 정한다(S5).
+[보고서](../../05_verification/perf_runs/task061-compare-2026-12-25/report.md). 모두 100 ms마다 동기화하면 SSD에서 dot-logger 181만 건/s, Quill 254, rosbag2 저장부 255(CRC 209), fmtlog 225, spdlog 168, tracing 89다. NanoLog는 쓸 때마다 동기화해 305다. 메모리 디스크에서는 dot-logger 229, rosbag2 저장부 363(CRC 274). 최대 메모리는 dot-logger 26 MiB, Quill 약 340 MiB. 유실 0. 공개는 TASK-062 S6.

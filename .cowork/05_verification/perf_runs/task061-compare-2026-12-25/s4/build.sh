@@ -1,5 +1,6 @@
 #!/bin/bash
 # build.sh SRC : build every bench; the sources are fetched into SRC when missing. Needs g++, cargo and docker.
+set -e; [ $# = 1 ] || { echo "usage: build.sh SRC"; exit 2; }
 get() { [ -d "$1/$2" ] || { git clone -q "$3" "$1/$2" && git -C "$1/$2" checkout -q "$4" && git -C "$1/$2" submodule update -q --init $5; }; }
 get "$1" quill https://github.com/odygrd/quill v14.1.0
 get "$1" spdlog https://github.com/gabime/spdlog v1.17.0

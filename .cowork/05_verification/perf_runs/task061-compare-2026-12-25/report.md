@@ -45,7 +45,7 @@
 | tracing | 6 ~ 7 MiB | 1,920 ns | 2.0 |
 | fmtlog | 5 MiB | 673 ns | 2.0 |
 
-CPU에는 큐가 찼을 때 기다리거나 다시 부르는 생산자의 몫이 들어 있다.
+SSD에서 100 ms마다 동기화할 때(`s4/ssd-sync.jsonl`)는 더 든다: 최대 메모리 Quill 446 ~ 447, tracing 45, dot-logger 25 ~ 26 MiB, 기록당 CPU dot-logger 1,400, Quill 488, rosbag2 388 ns. CPU에는 큐가 찼을 때 기다리거나 다시 부르는 생산자의 몫이 들어 있다.
 
 ## 로거별 설정
 
@@ -65,12 +65,13 @@ CPU에는 큐가 찼을 때 기다리거나 다시 부르는 생산자의 몫이
 - **가득 찼을 때:** 이 벤치에서는 모두 잃지 않게 맞췄다. fmtlog · spdlog · tracing · NanoLog는 호출이 기다리고, Quill은 큐를 메모리에 늘리고, rosbag2는 부른 스레드가 직접 쓰고, dot-logger는 거절을 돌려주므로 호출한 쪽이 다시 부른다(처리량 시험에서 실행마다 약 740만 번).
 - **rosbag2는 버퍼 없이 저장부만** 잰 것이다. 호출한 스레드가 직접 파일을 쓴다. 토픽 발행부터 기록까지는 TASK-061 「S3 결과」.
 - **README의 163만 건/s와 다른 까닭:** 그 값은 초당 250만 건을 2 s 동안 요청해 받아들인 수이고, 여기서는 200만 건이 다 들어갈 때까지 다시 부른다.
+- 처리량에는 시계를 켜기 전의 예열 2,000건도 들어 있어 모든 로거가 0.1%쯤 높다.
 - 실행 하나가 1 ~ 3 s로 짧다. 한 PC, SSD 한 대, 생산자 하나의 값이다. 긴 실행에서는 SSD의 지속 쓰기 속도가 상한이 된다.
 - 지연 시험은 10 µs 간격이라 큐가 차지 않는다. rosbag2의 수백 µs 호출의 원인은 재지 않았다.
 
 ## 조건과 재현
 
 - dot-logger `0e5fa805`(`profiling` 끔, 링 4 GiB, 슬롯 16,384), Quill v14.1.0, fmtlog v2.3.0, spdlog v1.17.0, NanoLog `2a94d70`, tracing 0.1.45(appender 0.2.6, `lossy(false)`), rosbag2 0.33.4(`ros:lyrical-ros-base`).
-- Ryzen 7 H 255, Linux `7.0.0-44-realtime`, HP SSD EX950 512 GB(ext4, noatime), g++ 15.2 `-O3`, Rust 1.96.0. 2026-12-25 SSD 10:16 ~ 10:18, 메모리 디스크 10:18 ~ 10:20 KST. 메모리 · CPU는 10:35 무렵 `s4/use.jsonl`. 100 ms 열은 10:40 ~ 10:43. SSD에 쓴 양 29.1 GB(15.7 + 13.4, 뒤의 것은 Human 허용).
+- Ryzen 7 H 255, Linux `7.0.0-44-realtime`, HP SSD EX950 512 GB(ext4, noatime), g++ 15.2 `-O3`, Rust 1.96.0. 2026-12-25 SSD 10:16 ~ 10:18, 메모리 디스크 10:18 ~ 10:20 KST. 메모리 · CPU는 10:35 무렵 `s4/use.jsonl`. 100 ms 열은 10:40:36 ~ 10:42:32. SSD에 쓴 양 29.1 GB(15.7 + 13.4, 뒤의 것은 Human 허용).
 - 「끝났다고 할 때」는 로거의 flush · 종료가 돌아온 때, 「디스크에 남을 때까지」는 그 뒤 파일과 폴더를 `fsync`한 때다. 매번 실행 전에 `sync`하고 순서를 돌렸다. 기록 수는 매 실행 파일에서 세었다(dot-logger는 완료 보고의 수).
 - `s4/build.sh SRC`가 소스를 받아 빌드한다(새 사본에서 확인). `s4/run.py ROOT ROUNDS OUT CAP_GB JOB…`로 돌린 뒤(`sync`가 100 ms 동기화 조건) `s4/sum.py`로 집계한다. 원자료 `s4/ssd-sync.jsonl`(100 ms) · `s4/ssd.jsonl`(끝에 한 번, 지연) · `s4/tmpfs.jsonl`, 바이너리 해시 `s4/sha.txt`. 앞의 메모리 디스크 5회 측정은 이 폴더의 `runs.jsonl` · `ros.jsonl`이다.

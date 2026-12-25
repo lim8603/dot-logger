@@ -3134,4 +3134,5 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **검사:** 라이브러리 281개와 `tc_005_retention` 31개, clippy 통과. CI contracts와 같은 전체 로컬 검사 26항목 통과(`bd1e566a`, 리뷰 처리 뒤 `8cb6b948`에서 다시 26항목 통과, Rust 1.96.0 · 1.85.0, 기능 조합 시험과 시드 8개 Miri 포함). 파일을 실제로 쓰는 시험은 Miri에서 제외된다.
 - **강제 종료 뒤 복구(2026-12-25, SSD, [crash.py](perf_runs/task061-ssd-2026-12-25/crash/crash.py) · [결과](perf_runs/task061-ssd-2026-12-25/crash/runs.jsonl)):** `fsync`를 0.4초 늦춘 `SIGKILL` 3회는 닫힌 파일 1개와 `.active` 2개, 늦추지 않은 3회는 `.active` 1개가 남았다. 모두 CLI `recover`로 살렸고, 닫힌 파일과 이은 기록 번호에 빈칸이 없다. 늦추지 않은 3회 중 1회는 마지막 chunk를 쓰던 중이라 `InvalidRecord`(종료 코드 3)로 끝났으며 그 앞까지는 모두 복구됐다(이 변경과 무관한 기존 동작). 앞 파일의 한 바이트를 망가뜨리면 거기서 멈추고 뒤 파일은 따로 복구된다. `.active` 5개의 복구는 [REV-122](reviews/REV-122_PUBLISH_THREAD_REVIEW.md)가 확인했다.
 - **리뷰:** [REV-122](reviews/REV-122_PUBLISH_THREAD_REVIEW.md) Pass(`2827adf1`).
-- **미확인:** CI, 긴 실행, 실제 정전.
+- **CI:** 브랜치 `51706087563`(`3b587db7`) 19/19. macOS 1.85는 러너 배정 실패로 한 번 다시 돌렸다.
+- **미확인:** 긴 실행, 실제 정전.

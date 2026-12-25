@@ -4,8 +4,8 @@
 |---|---|
 | 일자 / 리뷰어 | 2026-12-25 / Claude Opus 5.6 (독립 리뷰 전용 세션 `20fd2703`, `orca_session_id:20fd2703-5b1f-44db-a61f-30ededa15e10`). 다른 회사 모델이 한도에 막혀 Human이 이번만 Claude 리뷰를 허락했다(2026-12-25 「예외적으로 마스터 권한으로 클로드가 진행해도 되」). 구현과 리뷰가 같은 계열 모델이다 |
 | 대상 | [요청서](REV-122_REQUEST.md), 브랜치 `feature/task-061-ssd-cause`, `git diff f9ce5a65..fd8754c3`(제품 코드 끝 `bd1e566a`). [retention.rs](../../../crates/dot-logger/src/storage/retention.rs), [deleter.rs](../../../crates/dot-logger/src/logger/deleter.rs), [host.rs](../../../crates/dot-logger/src/logger/host.rs), 시험, [EV-192](../verification_evidence.md#ev-192)·[EV-193](../verification_evidence.md#ev-193), 복구 문서, [SSD 보고서](../perf_runs/task061-ssd-2026-12-25/report.md) |
-| 종합 판정 | **Conditional** (P1 0, P2 1, P3 6) |
-| 상태 | **Open** (2026-12-25) |
+| 종합 판정 | 최초 Conditional (P1 0, P2 1, P3 6) → **1차 재확인 Pass** (`ff759449..8cb6b948`, 신규·잔여 0건) |
+| 상태 | **Resolved** (2026-12-25, 1차 재확인 Pass. 브랜치 CI와 Human 확인 대기) |
 
 ## 1. 요약정리
 
@@ -55,13 +55,13 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-514 | P2 | [retention.rs:93-98](../../../crates/dot-logger/src/storage/retention.rs#L93-L98), [deleter.rs:139-146](../../../crates/dot-logger/src/logger/deleter.rs#L139-L146), [host.rs:1369-1376](../../../crates/dot-logger/src/logger/host.rs#L1369-L1376) | 실제 파일이 지나는 마감 경로를 시험이 지키지 않는다. `publish_file`에서 `fsync`를 지우거나, 이름을 먼저 바꾸거나, 디렉터리 동기화를 지우거나, 보조 스레드가 실패를 늘 `Ok`로 알려도 `dot-logger`의 모든 시험이 통과한다. host의 `poll_published`를 지워도 같다 | 실패하는 기술자로 `publish_file`을 부르는 시험, 스레드를 거친 실패 전달 시험, 조용한 때의 실패가 `health()`에 나타나는 facade 시험을 더한다 | 수용 | 재확인 대기 |
-| RV-515 | P3 | [deleter.rs:342-359](../../../crates/dot-logger/src/logger/deleter.rs#L342-L359), [deleter.rs:101-111](../../../crates/dot-logger/src/logger/deleter.rs#L101-L111) | 대기 중인 미리 하는 동기화가 지워진 파일을 열고 있어도 `available_bytes`가 기다리지 않는다. 꽉 찬 디스크에서 파일을 하나 더 지우거나 기록을 거절할 수 있다 | 공간이 모자랄 때 이 출력의 `syncing`도 풀릴 때까지 기다린다 | 수용 | 재확인 대기 |
-| RV-516 | P3 | [CHANGELOG.md:243-249](../../../CHANGELOG.md#L243-L249), [CLI README:163-165](../../../crates/dot-logger-cli/README.md#L163-L165), [user_manual.md:273](../../07_delivery/user_manual.md#L273), [operation_guide.md:175](../../07_delivery/operation_guide.md#L175) | 모두 `ring` 출력만의 일로 적었지만, `ring`과 한 로거에 있는 `continuous` 출력에도 적용된다 | 「`ring` 출력이 있는 로거의 모든 파일 출력」으로 고친다 | 수용 | 재확인 대기 |
-| RV-517 | P3 | [offline_session.json:23](../../../crates/dot-logger-cli/examples/offline_session.json#L23), [CLI README:163-165](../../../crates/dot-logger-cli/README.md#L163-L165) | README는 예제를 복사해 최대 5개를 적으라고 하지만 예제의 `max_segments`가 4라서 5개를 적으면 `invalid_input`(종료 코드 2)으로 끝나고 이유가 나오지 않는다 | 예제 값을 5 이상으로 올린다 | 수용 | 재확인 대기 |
-| RV-518 | P3 | [CHANGELOG.md:245-246, 250-253](../../../CHANGELOG.md#L245-L253) | 「What a synchronization confirms, and when, is unchanged」에서 when이 맞지 않는다. 포화 때는 확인이 늦어진다. 같은 절에 같은 조건(SSD, 256 B)의 값이 1,114,000과 1,630,000 둘로 남아 있다 | 확인 조건은 그대로이고 포화 때 늦어질 수 있다고 적는다. 처리량은 마지막 값 하나로 합친다 | 수용 | 재확인 대기 |
-| RV-519 | P3 | [interface_contract.md:847](../../03_design_artifacts/interface_contract.md#L847), [budget.rs:42-44](../../../crates/dot-logger/src/logger/budget.rs#L42-L44), [deleter.rs:508-514](../../../crates/dot-logger/src/logger/deleter.rs#L508-L514) 등 | 보조 스레드가 「닫는 일만 한다」는 설명이 여러 곳에 남아 새 동작과 어긋난다 | 아래 상세의 목록을 현재 동작으로 고친다 | 수용 | 재확인 대기 |
-| RV-520 | P3 | [EV-193](../verification_evidence.md#ev-193) | 강제 종료 8회와 변형 9개의 절차·원자료가 저장소에 없고, 없다는 표시도 없다 | 남아 있으면 넣고, 없으면 「당시 관찰값(원자료 미보존)」으로 적는다. 변형은 이름만이라도 적는다 | 수용 | 재확인 대기 |
+| RV-514 | P2 | [retention.rs:93-98](../../../crates/dot-logger/src/storage/retention.rs#L93-L98), [deleter.rs:139-146](../../../crates/dot-logger/src/logger/deleter.rs#L139-L146), [host.rs:1369-1376](../../../crates/dot-logger/src/logger/host.rs#L1369-L1376) | 실제 파일이 지나는 마감 경로를 시험이 지키지 않는다. `publish_file`에서 `fsync`를 지우거나, 이름을 먼저 바꾸거나, 디렉터리 동기화를 지우거나, 보조 스레드가 실패를 늘 `Ok`로 알려도 `dot-logger`의 모든 시험이 통과한다. host의 `poll_published`를 지워도 같다 | 실패하는 기술자로 `publish_file`을 부르는 시험, 스레드를 거친 실패 전달 시험, 조용한 때의 실패가 `health()`에 나타나는 facade 시험을 더한다 | 수용 | Resolved |
+| RV-515 | P3 | [deleter.rs:342-359](../../../crates/dot-logger/src/logger/deleter.rs#L342-L359), [deleter.rs:101-111](../../../crates/dot-logger/src/logger/deleter.rs#L101-L111) | 대기 중인 미리 하는 동기화가 지워진 파일을 열고 있어도 `available_bytes`가 기다리지 않는다. 꽉 찬 디스크에서 파일을 하나 더 지우거나 기록을 거절할 수 있다 | 공간이 모자랄 때 이 출력의 `syncing`도 풀릴 때까지 기다린다 | 수용 | Resolved |
+| RV-516 | P3 | [CHANGELOG.md:243-249](../../../CHANGELOG.md#L243-L249), [CLI README:163-165](../../../crates/dot-logger-cli/README.md#L163-L165), [user_manual.md:273](../../07_delivery/user_manual.md#L273), [operation_guide.md:175](../../07_delivery/operation_guide.md#L175) | 모두 `ring` 출력만의 일로 적었지만, `ring`과 한 로거에 있는 `continuous` 출력에도 적용된다 | 「`ring` 출력이 있는 로거의 모든 파일 출력」으로 고친다 | 수용 | Resolved |
+| RV-517 | P3 | [offline_session.json:23](../../../crates/dot-logger-cli/examples/offline_session.json#L23), [CLI README:163-165](../../../crates/dot-logger-cli/README.md#L163-L165) | README는 예제를 복사해 최대 5개를 적으라고 하지만 예제의 `max_segments`가 4라서 5개를 적으면 `invalid_input`(종료 코드 2)으로 끝나고 이유가 나오지 않는다 | 예제 값을 5 이상으로 올린다 | 수용 | Resolved |
+| RV-518 | P3 | [CHANGELOG.md:245-246, 250-253](../../../CHANGELOG.md#L245-L253) | 「What a synchronization confirms, and when, is unchanged」에서 when이 맞지 않는다. 포화 때는 확인이 늦어진다. 같은 절에 같은 조건(SSD, 256 B)의 값이 1,114,000과 1,630,000 둘로 남아 있다 | 확인 조건은 그대로이고 포화 때 늦어질 수 있다고 적는다. 처리량은 마지막 값 하나로 합친다 | 수용 | Resolved |
+| RV-519 | P3 | [interface_contract.md:847](../../03_design_artifacts/interface_contract.md#L847), [budget.rs:42-44](../../../crates/dot-logger/src/logger/budget.rs#L42-L44), [deleter.rs:508-514](../../../crates/dot-logger/src/logger/deleter.rs#L508-L514) 등 | 보조 스레드가 「닫는 일만 한다」는 설명이 여러 곳에 남아 새 동작과 어긋난다 | 아래 상세의 목록을 현재 동작으로 고친다 | 수용 | Resolved |
+| RV-520 | P3 | [EV-193](../verification_evidence.md#ev-193) | 강제 종료 8회와 변형 9개의 절차·원자료가 저장소에 없고, 없다는 표시도 없다 | 남아 있으면 넣고, 없으면 「당시 관찰값(원자료 미보존)」으로 적는다. 변형은 이름만이라도 적는다 | 수용 | Resolved |
 
 ## 5. 상세
 
@@ -152,3 +152,30 @@
 1. `RV-514`의 시험을 더한다. 제품 코드를 바꾸지 않아도 된다.
 2. `RV-515`는 고치거나, 고치지 않는 이유를 적는다. 나머지는 문서만 고친다.
 3. 재확인은 고친 커밋 범위만 본다. 푸시와 CI는 재확인 뒤, `develop` 머지는 Human 확인 뒤다.
+
+## 7. 1차 재확인 (2026-12-25, `ff759449..8cb6b948`)
+
+**Pass.** 지적 7개가 모두 해소됐고 새 지적은 없다. 제품 동작이 바뀐 곳은 `RV-515` 하나이고, `too_far_behind`는 같은 조건을 함수로 뺀 것이다.
+
+| 지적 | 확인 |
+|---|---|
+| RV-514 | `mutants.py`를 복제본에서 다시 돌려 18개가 모두 잡히고 저장소의 `mutants.txt`와 같음을 확인했다. 최초 리뷰에서 살아남은 9개가 모두 들어 있고, 원래 코드는 51개 시험을 통과한다 |
+| RV-515 | 대기 중인 `Ahead`는 `Weak`라 파일을 잡지 않는다. 도는 것은 `syncing`이 풀릴 때까지 기다리고 공간을 다시 읽는다. `syncing`은 이 파일 스레드만 세우므로 기다리는 동안 새로 서지 않고, 스레드가 끝나거나 패닉해도 `Ahead`가 버려지며 풀린다 |
+| RV-516 · 518 · 519 | 네 문서와 릴리즈 노트, 인터페이스 계약, ADR-012, 주석이 현재 동작과 맞다. 「닫는 일만」이라는 설명은 남아 있지 않다 |
+| RV-517 | 고친 예제의 한도를 그대로 쓰고 세션·채널·파일 다섯 개만 채운 manifest로 `.active` 5개를 모두 복구했다(기록 34건, 종료 코드 0) |
+| RV-520 | `crash.py`와 결과 8행이 EV-193의 서술과 맞다. `/data/db`에 쓰므로 돌리지 않았다 |
+
+**다른 출력의 이미 도는 동기화를 기다리지 않는 판단에 동의한다.** 보조 스레드는 하나이고 순서대로 일하므로, 지운 파일의 닫기가 큐에 있으면 `wait_closed`가 앞선 동기화까지 함께 기다린다. 빠지는 경우는 파일 스레드가 둘 이상이고 두 출력이 같은 때에 공간 부족을 만난 짧은 순간뿐이다. 반대로 다른 출력의 `syncing`을 기다리면 그 출력이 계속 쓰는 동안 끝나지 않을 수 있다.
+
+**`InvalidRecord`로 끝나는 복구는 이 변경과 무관하다.** tmpfs에서 `SIGKILL`을 20회씩 해 보니 변경 전(`f9ce5a65`) 3회, 후(`bd1e566a`) 6회가 이렇게 끝났다. 표본이 작아 횟수 차이에는 뜻을 두지 않는다. 40회 모두 결과 파일은 끝까지 온전했다.
+
+**검증 경계**
+
+- **직접 실행:** Linux, Rust 1.96.0에서 `fmt`, `clippy`(워크스페이스 전체 기능, `dot-logger` 기본 기능), 워크스페이스 전체 시험 **1,150 Pass, 0 failed, 5 ignored**.
+- **기록만 확인:** 요청자의 로컬 검사 26항목(`8cb6b948`, Rust 1.85·Miri 포함).
+- **확인하지 않은 것:** 브랜치 CI, macOS·Windows, 실제 정전, 긴 실행. 이 수정 뒤의 처리량은 다시 재지 않았다(바뀐 기다림은 공간이 모자랄 때만 지난다).
+
+**후속 의견(지적 아님, 고치지 않아도 된다)**
+
+- `Ahead::file`의 주석 「which it synced then」은 넘긴 파일에는 맞지 않는다. 그 파일은 `Publish`가 동기화한다.
+- CHANGELOG의 「Measured before and after all of this」에 든 네트워크 값(341 → 784 MB/s)은 이 변경 전에 잰 값이다(EV-189).

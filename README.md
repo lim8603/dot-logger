@@ -19,12 +19,17 @@ counted rather than silently lost.
   queue is a counted rejection. Important records can have reserved slots.
 - **Bounded memory.** Memory partitions, queues and file budgets are declared
   up front. Presets compute them from a control-loop rate.
+- **Choice of outputs.** Files, one network output that streams to gRPC
+  subscribers, or both. The network output counts every copy it could not
+  deliver and can be switched off and on while the logger runs. Settings come
+  from code, a TOML option file, or both.
 - **Standard files.** Records are stored as native MCAP with your own schema
   and encoding (for example protobuf, JSON or raw bytes). Loss counters and
   record metadata are stored in the same file.
 - **Retention.** Ring retention, event windows that keep a period before and
-  after a mark, rotation when the configuration changes, and recovery of
-  interrupted files into new files.
+  after a mark, rotation when the configuration changes, and
+  [recovery](crates/dot-logger-cli/README.md#recovery) of interrupted files
+  into new files.
 - **Live and recorded access.** An optional gRPC server for subscribe, query,
   replay and status; the `dot-logger` CLI; and a Rust client library.
 - **Visualization.** `dot-logger-viewer` streams live or recorded data to
@@ -304,8 +309,9 @@ loses but does not hold shutdown for them.
   stages (copy ring, ring items, subscription copies). Each stage adds up
   within each fresh snapshot (`stale == false`); stages are published
   separately, so a live snapshot can be a moment apart between them. The
-  shutdown report's final counts add up across all stages. `NetworkOutput::loss_file` keeps a local JSON Lines
-  summary of losses (time interval, cause, subscription, records, bytes).
+  shutdown report's final counts add up across all stages.
+  `NetworkOutput::loss_file` keeps a local JSON Lines summary of losses (time
+  interval, cause, subscription, records, bytes).
 
 ## Network output throughput
 
@@ -364,13 +370,15 @@ files on a separate NVMe SSD (ext4), feature `profiling` on. Measured with
 `tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
 method are in `.cowork/05_verification/perf_runs/` (`record-cost-*`;
 `task060-s3` for the rates of 2026-12-23, `task061-ssd-2026-12-25` for the
-file alone, `task060-s4-max-2026-12-24` for note 4 and `task060-goal-2026-12-24` for the busy PC).
+file alone, `task060-s4-max-2026-12-24` for note 4 and
+`task060-goal-2026-12-24` for the busy PC).
 
 ## Live view and dashboard
 
 Enable the gRPC server on the default path with `LoggerBuilder::remote` or
-`LoggerBuilder::network_output`. It binds to loopback by default, on a port chosen by the system; read the actual
-address from `logger.remote_addr()`. Remote hosts need HTTPS and a token.
+`LoggerBuilder::network_output`. It binds to loopback by default, on a port
+chosen by the system; read the actual address from `logger.remote_addr()`.
+Remote hosts need HTTPS and a token.
 Without explicit `RemoteLimits`, each subscription may hold 128
 unacknowledged records of up to 64 KiB (8 MiB); larger records get as many as
 fit 8 MiB (8 of 1 MiB, at least one). For throughput, subscribe with that
@@ -433,6 +441,7 @@ No feature is enabled by default.
 | `compression-zstd` | zstd support in the MCAP dependency (dot-logger itself writes uncompressed chunks) |
 | `calibrate` | Machine calibration and JSON profiles for presets |
 | `config-file` | TOML option files for `LoggerConfig` (`toml` parser) |
+| `profiling` | Cost measurement of the network output (`dot_logger::profiling`); not covered by SemVer |
 
 ## Examples
 
@@ -451,7 +460,7 @@ No feature is enabled by default.
 
 ## Verification
 
-- **Tests.** The workspace has about 1,070 unit and integration tests, run with
+- **Tests.** The workspace has about 1,150 unit and integration tests, run with
   Rust 1.96.0 and the 1.85 MSRV. The library's unit tests and its pool,
   routing, completion, control, retention, storage-fault, query and replay
   tests also run under Miri.
@@ -463,44 +472,48 @@ No feature is enabled by default.
   measured on Windows or macOS.
 - **Power loss** was verified with simulated UPS signals and real file IO,
   not with a physical UPS.
-- **24-hour soak** (on 0.1.1) on the PREEMPT_RT kernel: 432 million records at about
-  2.5 MB/s into a 16 GiB ring, with no loss, no rejected record, no missed
-  control-loop deadline and every remaining file read back intact. Open files
-  and the live heap stayed flat; the resident size rose 1% over 22 hours as
-  the system allocator kept freed pages. It covered recording and rotation;
+- **24-hour soak** (on 0.1.1) on the PREEMPT_RT kernel: 432 million records at
+  about 2.5 MB/s into a 16 GiB ring, with no loss, no rejected record, no
+  missed control-loop deadline and every remaining file read back intact. Open
+  files and the live heap stayed flat; the resident size rose 1% over 22 hours
+  as the system allocator kept freed pages. It covered recording and rotation;
   queries and remote streaming were not running at the same time.
-- **4-hour mixed run** (on 0.1.1) with the same load, adding another process that reads
-  closed files, two remote subscribers, status polling and event protection
-  while the ring deletes old files: no loss, no rejected record, no missed
-  deadline, no allocation on the real-time threads, and every file read was
-  intact.
-- **Fault injection** (on 0.1.1) on the same PC: a slow disk, stalled subscribers, a
-  full disk, a dropped network link and repeated `SIGKILL`, with no missed
-  deadline in any of them. On the slow and full disk the loss report matched
-  the gaps in the files; the other faults lost no record from the files, and
-  after each `SIGKILL` the closed files were intact and the recovered records
-  had no gaps. A connection that stops silently is not detected by a
-  subscriber (no keepalive yet).
-- **Not yet done:** a production integration, long runs and fault injection
-  with the network output added in 0.2 (its lossless throughput is published
-  above).
+- **4-hour mixed run** (on 0.1.1) with the same load, adding another process
+  that reads closed files, two remote subscribers, status polling and event
+  protection while the ring deletes old files: no loss, no rejected record, no
+  missed deadline, no allocation on the real-time threads, and every file read
+  was intact.
+- **Fault injection** (on 0.1.1) on the same PC: a slow disk, stalled
+  subscribers, a full disk, a dropped network link and repeated `SIGKILL`, with
+  no missed deadline in any of them. On the slow and full disk the loss report
+  matched the gaps in the files; the other faults lost no record from the
+  files, and after each `SIGKILL` the closed files were intact and the
+  recovered records had no gaps. A connection that stops silently is not
+  detected by a subscriber (no keepalive yet).
+- **Killed writers** (on 0.2, Linux): after `SIGKILL` under load, with normal
+  and with slowed synchronization, `recover` restored every unfinished file up
+  to its last complete chunk, and the records of a logger continued without a
+  gap across its files.
+- **Not yet done:** a production integration, and on 0.2 the 24-hour soak, the
+  mixed run and the other fault injections. The network output alone ran for
+  4 hours without a loss.
 - **Dependencies** are audited with RustSec. One indirect dependency, `paste`,
   is reported as unmaintained.
 
-Results measured on that PC over a wired 1 GbE LAN (not guarantees for other
-hardware):
+Results measured on that PC with 0.1 over a wired 1 GbE LAN (2026-11-21, not
+guarantees for other hardware):
 
 | Scenario | Result |
 |---|---|
 | 256-byte records, 10,000 per second, 60,000 in total | All acknowledged by the receiver; acknowledgement p99 4.12 ms |
 | 8 MiB records over gRPC | 115.9–116.4 MB/s, 99–100 % of a raw TCP baseline |
 
-Latency of `try_log` on the same PC (AMD Ryzen 7 H 255, SMT and boost on,
-`performance` CPU governor). The calling thread runs at `SCHED_FIFO` 70,
-pinned to one core, with its memory locked, and records go to a 1 GiB ring on
-tmpfs. Each figure is the median of three runs; the maximum is the largest of
-the three. Call times include the two clock reads around the call, which take
-about 20 ns.
+Latency of `try_log` with 0.1 (2026-11-25 and 26) on the same PC (AMD Ryzen 7 H
+255, SMT and boost on, `performance` CPU governor). The calling thread runs at
+`SCHED_FIFO` 70, pinned to one core, with its memory locked, and records go to
+a 1 GiB ring on tmpfs. Each figure is the median of three runs; the maximum is
+the largest of the three. Call times include the two clock reads around the
+call, which take about 20 ns.
 
 | Measurement | PREEMPT_RT kernel: p50 / p99 / p99.99 / max | Generic kernel: p50 / p99 / p99.99 / max |
 |---|---|---|

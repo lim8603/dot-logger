@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The project follows
 bumps the minor version (0.1 → 0.2) and every workspace crate shares one
 version.
 
-## [0.2.0] — 2026-12-21 (preview)
+## [0.2.0] — 2026-12-25 (preview)
 
 A logger can now pick its outputs: files, one network output, or both,
 including a network-only logger with no file at all, with every copy sent to
@@ -183,29 +183,28 @@ design review.
   limits of four 32 KiB subscriptions). The protocol check also
   compares the schema's wire-code table and nested message types, with a
   self-test in CI.
-- Client switch markers:
-  `RemoteClient::epoch_markers(EpochMarkers::{Off, Preferred, Required})`
-  chooses what later `subscribe` calls ask for (default `Off`, unchanged);
-  `RemoteSubscription::has_epoch_markers()` tells what the server granted.
-  `Required` against a server without markers (old server or the
-  `remote()` tap) fails with `RemoteError::Unsupported`. A marker
-  subscription yields `RemoteEvent::Epoch { epoch, enabled, at_ns,
-  boundary }` (the boundary per producer id) in its stream place, consumes
-  heartbeats itself, and ends with `RemoteEvent::End { reason: EndReason,
-  server_cut, server_unacked, ack_unknown }`; the next `next` reads the
-  stream's end and returns `Ok(None)` (once before that, an error status
-  in its place reads as it would before End — a reset is
-  `RemoteError::Transport` — and a frame in its place is `Corrupt`). A marker stream that ends without End fails
-  with `RemoteError::Transport`. `ack_unknown` is the client's count when it read End —
-  handed-off records whose acknowledgement was not confirmed — and is fixed
-  then: later replies change neither it nor `acknowledged()`, and
+- Client switch markers: `RemoteClient::epoch_markers(EpochMarkers::{Off,
+  Preferred, Required})` chooses what later `subscribe` calls ask for (default
+  `Off`, unchanged); `RemoteSubscription::has_epoch_markers()` tells what the
+  server granted. `Required` against a server without markers (old server or
+  the `remote()` tap) fails with `RemoteError::Unsupported`. A marker
+  subscription yields `RemoteEvent::Epoch { epoch, enabled, at_ns, boundary }`
+  (the boundary per producer id) in its stream place, consumes heartbeats
+  itself, and ends with `RemoteEvent::End { reason: EndReason, server_cut,
+  server_unacked, ack_unknown }`; the next `next` reads the stream's end and
+  returns `Ok(None)` (once before that, an error status in its place reads as
+  it would before End — a reset is `RemoteError::Transport` — and a frame in
+  its place is `Corrupt`). A marker stream that ends without End fails with
+  `RemoteError::Transport`. `ack_unknown` is the client's count when it read
+  End — handed-off records whose acknowledgement was not confirmed — and is
+  fixed then: later replies change neither it nor `acknowledged()`, and
   `acknowledged() + ack_unknown` equals the records handed off. On a marker
-  subscription an ACK refused because the server already ended it (`Gone`)
-  no longer closes the stream: `handoff` and `flush` report
-  `AcknowledgementUnknown` (a later `handoff` still delivers the data, sends
-  no ACK and counts it unknown), and `next` keeps reading until End, EOF or
-  `timeout` after that first refusal, then fails. Every other ACK failure,
-  and every failure on a plain subscription, closes the stream as before.
+  subscription an ACK refused because the server already ended it (`Gone`) no
+  longer closes the stream: `handoff` and `flush` report
+  `AcknowledgementUnknown` (a later `handoff` still delivers the data, sends no
+  ACK and counts it unknown), and `next` keeps reading until End, EOF or
+  `timeout` after that first refusal, then fails. Every other ACK failure, and
+  every failure on a plain subscription, closes the stream as before.
 
 - `query::QueryBudget` implements `Clone` (clones share one ledger) and
   `Debug`.
@@ -422,7 +421,7 @@ design review.
 
 ### Verified
 
-- About 1,070 tests pass with Rust 1.96.0 and the 1.85 MSRV on Ubuntu
+- About 1,150 tests pass with Rust 1.96.0 and the 1.85 MSRV on Ubuntu
   24.04, Windows Server 2025 and macOS 15, and logs written on each of the
   three systems are read back on all three.
 - Wire compatibility with 0.1.1 both ways: a 0.1.1 client on this release's
@@ -435,6 +434,9 @@ design review.
   not the network output added here. The network output alone ran once for
   4 hours without a loss: 20,040 records/s of 256 B and 64 KiB (7.7 MB/s),
   a 128-record window, one subscriber, loopback without TLS, on Linux.
+- Writers killed with `SIGKILL` under load (Linux, one PC) left files that
+  `dot-logger recover` restored up to their last complete chunk, with no gap
+  in the records across the files.
 - The network output's lossless throughput, per record size from 64 B to
   1 MiB, was measured on loopback on Linux (realtime kernel) and is
   published in the README with its conditions. Under a network output at
@@ -453,6 +455,9 @@ design review.
   were refused at 1 s (2 %) and not at 100 ms or 20 ms (9 s runs on Linux,
   no file deleted). Shorten the period or
   add raw slots.
+- `dot-logger recover` ends with `limit` (exit 3) when the file that was open
+  at a crash stops inside a chunk, although everything before it is
+  recovered. List that file last (see "Recovery" in the CLI README).
 - Database outputs cannot be combined with the default `Logger`'s file and
   network outputs; use the advanced path for InfluxDB.
 - No subscription detects a connection that stops silently (no keepalive,

@@ -22,6 +22,9 @@ pub enum Failure {
     Busy,
     RestartRequired,
 }
+/// The outcome of a job that recovered interrupted files, and its exit code.
+pub const RECOVERED: &str = "recovered";
+const RECOVERED_CODE: i32 = 5;
 impl Failure {
     pub fn code(self) -> i32 {
         match self {
@@ -164,13 +167,20 @@ impl Output {
     pub fn finish(&mut self, result: Result<Value, Failure>, timed_out: bool) -> i32 {
         match result {
             Ok(mut data) => {
+                let recovered = data["outcome"] == RECOVERED;
                 if let Some(data) = data.as_object_mut() {
                     data.insert("records".into(), json!(self.records));
                     data.insert("acknowledged".into(), json!(self.acknowledged));
-                    data.insert("outcome".into(), json!("complete"));
+                    if recovered {
+                        data.insert("exit_code".into(), json!(RECOVERED_CODE));
+                    } else {
+                        data.insert("outcome".into(), json!("complete"));
+                    }
                 }
                 if self.write("summary", data, true).is_err() {
                     4
+                } else if recovered {
+                    RECOVERED_CODE
                 } else {
                     0
                 }

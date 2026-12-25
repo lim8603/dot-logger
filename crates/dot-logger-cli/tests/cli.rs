@@ -1388,7 +1388,7 @@ fn assert_outcome(result: &(Option<i32>, Vec<Value>), code: i32, outcome: &str) 
         last["data"]["exit_code"],
         if code == 0 { Value::Null } else { json!(code) }
     );
-    let kind = if matches!(code, 0 | 3) {
+    let kind = if matches!(code, 0 | 3 | 5) {
         "summary"
     } else {
         "error"
@@ -1805,8 +1805,10 @@ fn recover_rejects_unsupported_sources_and_reports_partial_recovery() {
         m["sources"][0]["path"] = json!("cut.mcap")
     });
     let result = recover(&cut, "cut-out.mcap");
-    assert_outcome(&result, 3, "limit");
+    // Cut inside the first chunk: there was nothing to recover.
+    assert_outcome(&result, 4, "invalid_data");
     assert_eq!(result.1[0]["kind"], "recovery");
+    assert_eq!(result.1[0]["data"]["result"], "nothing_recovered");
     assert_eq!(result.1[0]["data"]["stop"], "Truncated");
     assert_eq!(result.1[0]["data"]["excluded_to"], 900);
 }
@@ -2536,7 +2538,7 @@ fn multi_file_recovery_bounds_the_job_and_keeps_the_completed_prefix_on_later_da
         m["sources"][1]["revision"] = json!(1)
     });
     let result = invoke(&damaged, "partial-output");
-    assert_outcome(&result, 3, "limit");
+    assert_outcome(&result, 4, "invalid_data");
     let rows: Vec<_> = result
         .1
         .iter()
@@ -2548,6 +2550,87 @@ fn multi_file_recovery_bounds_the_job_and_keeps_the_completed_prefix_on_later_da
     assert_eq!(rows[1]["data"]["stop"], "InvalidRecord");
     let bytes = std::fs::read(f.dir.join("partial-output/0.mcap")).unwrap();
     assert_eq!(NativeReader::new(&bytes, 8192, 2).unwrap().count(), 1);
+}
+
+/// A file a crash interrupted is `recovered`, a result of its own (exit 5),
+/// however its end looks; the later sources are recovered as well. A source
+/// that gives nothing makes the whole job `invalid_data`.
+#[cfg(any(unix, windows))]
+#[test]
+fn an_interrupted_file_is_reported_as_recovered_and_the_rest_goes_on() {
+    let f = mixed_revision_fixture();
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&f.manifest).unwrap()).unwrap();
+    let first = f.dir.join(manifest["sources"][0]["path"].as_str().unwrap());
+    let whole = std::fs::read(&first).unwrap();
+    // The end of the first chunk (opcode 6) after the magic.
+    let mut at = 8;
+    let chunk = loop {
+        let end = at + 9 + u64::from_le_bytes(whole[at + 1..at + 9].try_into().unwrap()) as usize;
+        if whole[at] == 6 {
+            break at..end;
+        }
+        at = end;
+    };
+    let kept = &whole[..chunk.end];
+    // A chunk being written has a placeholder length until it ends.
+    let unfinished = [kept, &[6], &u64::MAX.to_le_bytes(), &[0; 200]].concat();
+    let mut damaged = [kept, &whole[chunk.clone()]].concat();
+    *damaged.last_mut().unwrap() ^= 1;
+    let nothing = &whole[..chunk.start + 20];
+    for (name, bytes, stop, result, code, outcome) in [
+        ("whole", &whole[..], "DataEnd", "complete", 0, "complete"),
+        ("boundary", kept, "EndOfInput", "recovered", 5, "recovered"),
+        (
+            "short",
+            &whole[..chunk.end + 4],
+            "Truncated",
+            "recovered",
+            5,
+            "recovered",
+        ),
+        (
+            "unfinished",
+            &unfinished,
+            "InvalidRecord",
+            "recovered",
+            5,
+            "recovered",
+        ),
+        ("damaged", &damaged, "Checksum", "recovered", 5, "recovered"),
+        (
+            "nothing",
+            nothing,
+            "Truncated",
+            "nothing_recovered",
+            4,
+            "invalid_data",
+        ),
+    ] {
+        std::fs::write(&first, bytes).unwrap();
+        let output = f.dir.join(name);
+        let run = run([
+            std::ffi::OsStr::new("recover"),
+            "--manifest".as_ref(),
+            f.manifest.as_os_str(),
+            "--output".as_ref(),
+            output.as_os_str(),
+        ]);
+        assert_outcome(&run, code, outcome);
+        let rows: Vec<_> = run.1.iter().filter(|r| r["kind"] == "recovery").collect();
+        let shown = |row: &Value| (row["data"]["stop"].clone(), row["data"]["result"].clone());
+        assert_eq!(shown(rows[0]), (json!(stop), json!(result)), "{name}");
+        assert_eq!(shown(rows[1]), (json!("DataEnd"), json!("complete")));
+        for (sequence, records) in [(0, usize::from(code != 4)), (1, 1)] {
+            let bytes = std::fs::read(output.join(format!("{sequence}.mcap"))).unwrap();
+            let reader = NativeReader::new(&bytes, 8192, 2).unwrap();
+            assert_eq!(reader.count(), records, "{name} {sequence}");
+        }
+        if code != 4 {
+            let summary = &run.1.last().unwrap()["data"];
+            assert_eq!(summary["files"], 2);
+            assert_eq!(summary["recovered_files"], usize::from(code == 5));
+        }
+    }
 }
 
 #[test]
@@ -2576,7 +2659,7 @@ fn native_header_without_file_identity_cannot_be_accepted_as_an_empty_snapshot()
         "--output".as_ref(),
         f.dir.join("header-out.mcap").as_os_str(),
     ]);
-    assert_outcome(&result, 3, "limit");
+    assert_outcome(&result, 4, "invalid_data");
     assert_eq!(result.1[0]["data"]["stop"], "InvalidRecord");
 }
 

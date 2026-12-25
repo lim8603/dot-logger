@@ -493,8 +493,8 @@ No feature is enabled by default.
 - **Killed writers** (on 0.2, Linux): after `SIGKILL` under load, with normal
   and with slowed synchronization, `recover` restored every unfinished file up
   to its last complete chunk, and the records of a logger continued without a
-  gap across its files. `recover` ends with `limit` (exit 3) when the crash cut
-  a chunk short; see [Recovery](crates/dot-logger-cli/README.md#recovery).
+  gap across its files. `recover` reports such files as `recovered`
+  (exit 5); see [Recovery](crates/dot-logger-cli/README.md#recovery).
 - **Not yet done:** a production integration, and on 0.2 the 24-hour soak, the
   mixed run and the other fault injections. The network output alone ran for
   4 hours without a loss.

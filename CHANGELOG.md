@@ -5,6 +5,20 @@ All notable changes to this project are documented here. The project follows
 bumps the minor version (0.1 → 0.2) and every workspace crate shares one
 version.
 
+## [Unreleased]
+
+### Changed (breaking for scripts that use the CLI)
+
+- `dot-logger recover` reports `recovered` with exit code 5 when a source was
+  interrupted or damaged and everything before that point was recovered.
+  Before, it ended with `complete` (0) when the file stopped between two chunks
+  and with `limit` (3) otherwise. Such a file no longer ends the job: later
+  sources are recovered too. Every source's row has a `result`, and the summary
+  counts them in `recovered_files`.
+- A source of which nothing could be recovered makes the job `invalid_data`
+  (exit 4) instead of `limit` (exit 3), after the other sources were recovered.
+  `limit` now only means a limit.
+
 ## [0.2.0] — 2026-12-25 (preview)
 
 A logger can now pick its outputs: files, one network output, or both,

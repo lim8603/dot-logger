@@ -164,12 +164,23 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
   source, in sequence order. On Linux each file output of a logger that has a
   `ring` output can leave up to five: the open file and full files still
   waiting for their final name.
-- A damaged file ends the run (`limit`) after its own row, and later sources
-  are not read. Recover those with a manifest without it. The file that was
-  open at the crash can end this way too, inside its last chunk: everything
-  before that is in the output. So list it last, and use one manifest per
-  output. After a power loss, records
-  can be missing between two such files; none of them was confirmed synced.
+- Each source gets a row with its `result`, and the job ends with the outcome
+  and exit code below. An interrupted file does not stop the job: later sources
+  are recovered as well.
+
+  | Row `result` | Meaning | Job outcome (exit) |
+  |---|---|---|
+  | `complete` | The writer had closed the file; all of it was copied | `complete` (0) if every source is |
+  | `recovered` | The file was interrupted or damaged; everything before that point was recovered | `recovered` (5) |
+  | `nothing_recovered` | Not even the first chunk was usable, or the manifest does not describe the file | `invalid_data` (4) |
+  | `stopped` | A limit of the manifest ended the job here; later sources were not read | `limit` (3) |
+  | `failed` | An IO or input error, a limit or a cancellation; the output is not usable | that error (2, 3 or 4) |
+
+- `stop`, `excluded_from` and `excluded_to` tell why and where a recovered file
+  ended. The file that was open at a crash usually ends between two chunks
+  (`EndOfInput`) or inside its last one (`InvalidRecord`, `Truncated`).
+- After a power loss, records can be missing between two `.active` files; none
+  of them was confirmed synced.
 - The recovered range is the whole immutable file, or a `safe_offset` equal to
   its length; recovering a partial active prefix is Unsupported.
 - Each recovery row reports the sequence, revision and the recovered and
@@ -226,7 +237,8 @@ end with a `summary` or `error` row.
 | 0 | The requested bounded task or observation completed |
 | 2 | Input, configuration, permission or unsupported |
 | 3 | Partial result, cancellation, deadline, output or read limit, gone or expired, unknown acknowledgement |
-| 4 | IO, transport or invalid response |
+| 4 | IO, transport or invalid response or data |
+| 5 | `recover` only: interrupted or damaged files were recovered up to that point (`recovered`) |
 
 `gone_or_expired`, `permission_denied`, `incompatible_protocol`,
 `revision_conflict`, `revision_busy` and `restart_required` are reported apart

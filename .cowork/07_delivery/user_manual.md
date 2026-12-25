@@ -277,7 +277,7 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
 - 기존 경로는 덮어쓰지 않는다. 원본은 읽기 전용으로만 연다.
 - 제외 꼬리에는 교체된 index·summary가 포함되므로 그 길이를 손실 메시지 수로 읽으면 안 된다.
 - 복구는 원래 프로세스가 그 기록을 썼거나 동기화했다는 증명이 아니다.
-- 손상된 파일을 만나면 그 파일의 결과 행을 내고 멈추며, 뒤의 파일은 읽지 않는다. 뒤의 파일은 그 파일을 뺀 manifest로 따로 복구한다. 종료 순간에 쓰던 파일도 마지막 chunk가 덜 쓰였으면 이렇게 끝난다(종료 코드 3). 그 앞까지는 모두 결과 파일에 있다. 그래서 manifest는 출력마다 따로 만들고 쓰던 파일을 맨 뒤에 둔다. 정전 뒤에는 `.active` 파일 사이에 빠진 기록이 있을 수 있다(동기화 확인을 받은 적이 없는 기록이다).
+- 결과 행의 `result`: `complete`(온전한 파일을 모두 옮김), `recovered`(끊기거나 손상된 파일에서 그 앞까지 모두 복구), `nothing_recovered`(살린 것이 없음), `stopped`(manifest 한도에 걸림). 전체 종료 코드는 모두 `complete`면 0, `recovered`가 있으면 5, 살린 것이 없는 파일이 있으면 4(`invalid_data`), 한도면 3이다. 끊긴 파일이 있어도 뒤의 파일을 계속 복구한다. 정전 뒤에는 `.active` 파일 사이에 빠진 기록이 있을 수 있다(동기화 확인을 받은 적이 없는 기록이다).
 - 손실 기록이 있는 파일(facade 출력)은 `limits.max_loss_reports`가 0이면(생략 시 기본값) `limit`으로 끝난다. 양수로 준다.
 
 ### 3.8 고급 경로 (advanced path)

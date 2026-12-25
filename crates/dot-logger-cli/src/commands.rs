@@ -1,6 +1,6 @@
 use crate::{
     model::{self, Manifest},
-    output::{self, Failure, Output},
+    output::{self, Failure, Output, RECOVERED},
 };
 use clap::ArgMatches;
 use dot_logger::{
@@ -547,7 +547,8 @@ fn recover(ctx: &Context, out: &mut Output, m: &Manifest, path: &Path) -> Result
     let mut remaining = m.limits().max_records;
     let mut remaining_bytes = m.limits().read_bytes;
     let mut remaining_loss = m.limits().max_loss_reports;
-    let mut recovered_files = 0;
+    let (mut files, mut recovered_files) = (0, 0);
+    let mut unusable = None;
     for source in sources {
         if ctx.cancel.is_cancelled() {
             return Err(Failure::Cancelled);
@@ -588,9 +589,48 @@ fn recover(ctx: &Context, out: &mut Output, m: &Manifest, path: &Path) -> Result
         remaining = remaining
             .checked_sub(report.records)
             .ok_or(Failure::Limit)?;
-        recovered_files += 1;
+        files += 1;
+        match recovered(&report) {
+            Recovered::Complete => {}
+            Recovered::Prefix => recovered_files += 1,
+            Recovered::Nothing => unusable = Some(unusable_source(&report)),
+        }
     }
-    Ok(json!({"files":recovered_files,"file_synced":true,"namespace_synced":false}))
+    if let Some(failure) = unusable {
+        return Err(failure);
+    }
+    let outcome = if recovered_files > 0 {
+        RECOVERED
+    } else {
+        "complete"
+    };
+    Ok(
+        json!({"files":files,"recovered_files":recovered_files,"outcome":outcome,"file_synced":true,"namespace_synced":false}),
+    )
+}
+/// What one source gave. A file its writer closed is copied to its end; one a
+/// crash or damage interrupted is recovered up to there, which is a result of
+/// its own and neither a plain success nor a failure.
+#[derive(Clone, Copy)]
+enum Recovered {
+    Complete,
+    Prefix,
+    Nothing,
+}
+fn recovered(report: &RecoveryReport) -> Recovered {
+    match report.stop {
+        RecoveryStop::DataEnd => Recovered::Complete,
+        // It ends between two records: nothing in it was unreadable.
+        RecoveryStop::EndOfInput => Recovered::Prefix,
+        _ if report.chunks > 0 => Recovered::Prefix,
+        _ => Recovered::Nothing,
+    }
+}
+fn unusable_source(report: &RecoveryReport) -> Failure {
+    match report.stop {
+        RecoveryStop::UnsupportedCompression => Failure::Unsupported,
+        _ => Failure::Corrupt,
+    }
 }
 fn recover_one(
     ctx: &Context,
@@ -681,17 +721,25 @@ fn recover_one(
                     "sequence": source.sequence.to_string(), "revision": source.revision.to_string(), "target":source.target.map(|id|id.to_string()),
                     "records": report.records, "loss_reports":report.loss_reports,"chunks": report.chunks,
                     "verified_end": report.verified_end, "excluded_from": report.excluded.0,
-                    "excluded_to": report.excluded.1, "stop": format!("{:?}", report.stop), "published": false,
+                    "excluded_to": report.excluded.1, "stop": format!("{:?}", report.stop), "published": false, "result": "failed",
                 }))?;
                 Err(match report.stop { RecoveryStop::Cancelled=>Failure::Cancelled, RecoveryStop::Limit=>Failure::Limit, _=>Failure::Io })
             }
         }
     })?;
-    out.emit("recovery",json!({"sequence":source.sequence.to_string(),"revision":source.revision.to_string(),"target":source.target.map(|id|id.to_string()),"records":report.records,"loss_reports":report.loss_reports,"chunks":report.chunks,"verified_end":report.verified_end,"excluded_from":report.excluded.0,"excluded_to":report.excluded.1,"stop":format!("{:?}",report.stop),"file_synced":true,"namespace_synced":false}))?;
-    if !matches!(
+    // A bound of the job is no property of the source: it stops the job.
+    let limited = matches!(
         report.stop,
-        RecoveryStop::DataEnd | RecoveryStop::EndOfInput
-    ) {
+        RecoveryStop::Limit | RecoveryStop::Cancelled | RecoveryStop::Failed
+    );
+    let result = match recovered(&report) {
+        _ if limited => "stopped",
+        Recovered::Complete => "complete",
+        Recovered::Prefix => RECOVERED,
+        Recovered::Nothing => "nothing_recovered",
+    };
+    out.emit("recovery",json!({"sequence":source.sequence.to_string(),"revision":source.revision.to_string(),"target":source.target.map(|id|id.to_string()),"result":result,"records":report.records,"loss_reports":report.loss_reports,"chunks":report.chunks,"verified_end":report.verified_end,"excluded_from":report.excluded.0,"excluded_to":report.excluded.1,"stop":format!("{:?}",report.stop),"file_synced":true,"namespace_synced":false}))?;
+    if limited {
         return Err(Failure::Limit);
     }
     Ok(report)

@@ -46,7 +46,7 @@ def rest(): os.sync(); time.sleep(0.5 if SMOKE else 4)
 
 def others():
     n = 1 if SMOKE else 5
-    sh("python3", W / "cmp/run.py", SSD, n, OUT / "cmp-ssd.jsonl", 35, *(["lat"] if SMOKE else ["sync", "lat"]), timeout=1800)
+    sh("python3", W / "cmp/run.py", SSD, n, OUT / "cmp-ssd.jsonl", 42, *(["lat"] if SMOKE else ["sync", "lat"]), timeout=1800)
     if not SMOKE: sh("python3", W / "cmp/run.py", MEM, n, OUT / "cmp-mem.jsonl", 0, "thr", timeout=900)
 def most():
     s = "1" if SMOKE else "2"
@@ -77,7 +77,7 @@ def read_back():
 CELLS = [("net", "size:256", 128, 68000, 3, 0), ("net", "size:4096", 128, 36000, 3, 0), ("net", "size:65536", 128, 14600, 3, 0), ("net", "h6", 128, 8.75, 3, 0),
          ("net", "size:256", 512, 168000, 3, 0), ("net", "size:4096", 512, 81000, 3, 0),
          ("net", "size:64", 128, 68000, 1, 0), ("net", "size:1024", 128, 50000, 1, 0), ("net", "size:1048576", 8, 640, 1, 0), ("net", "size:1024", 512, 120000, 1, 0),
-         ("file-net", "size:256", 128, 47500, 1, 5), ("file-net", "size:4096", 128, 36000, 1, 30), ("file-net", "size:65536", 128, 1935, 1, 25)]
+         ("file-net", "size:256", 128, 47500, 1, 5), ("file-net", "size:4096", 128, 36000, 1, 38), ("file-net", "size:65536", 128, 1935, 1, 32)]
 class Budget(Exception): pass
 def lossless():
     for cell in CELLS[::6] if SMOKE else CELLS:

@@ -20,7 +20,7 @@
 - 미니PC: Ryzen 7 H 255(16스레드), Linux `7.0.0-44-realtime`, HP SSD EX950 512 GB(`/data/db`, ext4). 주파수 `amd-pstate-epp`, governor `powersave`, 선호 `balance_performance`, boost 켬, CPU 고정 없음. 배포판의 기본 설정이라 바꾸지 않고 문서에 적는다(`env.txt`). `performance`로는 재지 않는다.
 - `s6.py`가 측정 잠금을 직접 잡고, 자기만의 제어 그룹이 아니면 시작하지 않는다(`systemd-run --user`로 띄운다. Orca 세션의 그룹은 다른 세션과 함께 써서 밖의 CPU를 가를 수 없다). 도는 동안 5초마다 이 측정 밖에서 쓴 CPU, SSD에 쓴 양, 온도를 남긴다(`load.jsonl`). 쉴 때 밖의 CPU는 0.1코어 안팎이다.
 - 순서는 A → C → D → B이고 `s6.py` 하나가 한다. 도구가 오류를 내면 거기서 전체가 멈춘다.
-- 예상: 약 80분(60 ~ 120분), SSD 쓰기 약 80 GB(65 ~ 100 GB). 상한은 A 35 GB, B 60 GB(칸마다 5 · 30 · 25 GB)이고 SSD의 실제 쓰기로 센다.
+- 예상: 약 80분(60 ~ 120분), SSD 쓰기 약 80 GB(65 ~ 100 GB). 상한은 A 42 GB, B 75 GB(칸마다 5 · 38 · 32 GB)이고 SSD의 실제 쓰기로 센다. 리뷰 때의 35 · 60 GB에서 늘렸다(2026-12-26 Human 「SSD쓰기가 살짝 넘어가도 중지하지말고 그대로 진행해」). 재는 방법은 같다.
 
 ## A. 로거 비교 (`cmp/run.py`, 나머지 소스는 `task061-compare-2026-12-25/s4`)
 

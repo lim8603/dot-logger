@@ -2,10 +2,10 @@
 
 | 항목 | 내용 |
 |---|---|
-| 일자 / 리뷰어 | 2026-12-25 / Claude Opus 5.6 (독립 리뷰 전용 세션 `20fd2703`, `orca_session_id:20fd2703-5b1f-44db-a61f-30ededa15e10`). 다른 회사 모델이 한도에 막혀 Human이 이번만 Claude 리뷰를 허락했다(2026-12-25 「예외적으로 마스터 권한으로 클로드가 진행해도 되」). 구현과 리뷰가 같은 계열 모델이다 |
-| 대상 | [요청서](REV-122_REQUEST.md), 브랜치 `feature/task-061-ssd-cause`, `git diff f9ce5a65..fd8754c3`(제품 코드 끝 `bd1e566a`). [retention.rs](../../../crates/dot-logger/src/storage/retention.rs), [deleter.rs](../../../crates/dot-logger/src/logger/deleter.rs), [host.rs](../../../crates/dot-logger/src/logger/host.rs), 시험, [EV-192](../verification_evidence.md#ev-192)·[EV-193](../verification_evidence.md#ev-193), 복구 문서, [SSD 보고서](../perf_runs/task061-ssd-2026-12-25/report.md) |
-| 종합 판정 | 최초 Conditional (P1 0, P2 1, P3 6) → **1차 재확인 Pass** (`ff759449..8cb6b948`, 신규·잔여 0건) |
-| 상태 | **Resolved** (2026-12-25, 1차 재확인 Pass. 브랜치 CI와 Human 확인 대기) |
+| 일자 / 리뷰어 | 최초 · 1차 재확인: 2026-12-25 / Claude Opus 5.6 (독립 리뷰 전용 세션 `20fd2703`, Human 예외 허락 — 구현과 리뷰가 같은 계열). 2차 재확인: 2026-12-25 / Gemini Neon (High) (독립 리뷰 전용 세션 `7953b2f3`, `orca_session_id:7953b2f3-4ad9-4d88-a152-e04cefda4b85`) |
+| 대상 | [요청서](REV-122_REQUEST.md), 브랜치 `feature/task-061-ssd-cause`, `git diff f9ce5a65..fd8754c3`(제품 코드 끝 `bd1e566a`). [retention.rs](../../../crates/dot-logger/src/storage/retention.rs), [deleter.rs](../../../crates/dot-logger/src/logger/deleter.rs), [host.rs](../../../crates/dot-logger/src/logger/host.rs), 시험, [EV-192](../verification_evidence.md#ev-192)·[EV-193](../verification_evidence.md#ev-193), 복구 문서, [SSD 보고서](../perf_runs/task061-ssd-2026-12-25/report.md). 2차 재확인 추가 범위: `3b587db7`(`dashboard_tests.rs` `closing_upstream`, 제품 코드 변경 없음) |
+| 종합 판정 | 최초 Conditional (P1 0, P2 1, P3 6) → 1차 재확인 Pass (`ff759449..8cb6b948`) → **2차 재확인 Pass** (`3b587db7`, 신규·잔여 0건) |
+| 상태 | **Resolved** (2026-12-25, 2차 재확인 Pass. 브랜치 CI와 Human 확인 대기) |
 
 ## 1. 요약정리
 
@@ -179,3 +179,21 @@
 
 - `Ahead::file`의 주석 「which it synced then」은 넘긴 파일에는 맞지 않는다. 그 파일은 `Publish`가 동기화한다.
 - CHANGELOG의 「Measured before and after all of this」에 든 네트워크 값(341 → 784 MB/s)은 이 변경 전에 잰 값이다(EV-189).
+
+## 8. 2차 재확인 (2026-12-25, `3b587db7` — `dashboard_tests.rs` `closing_upstream`)
+
+**Pass (Resolved 유지).** 브랜치 CI `51701337299`(`macos-15`)에서 시간 초과(`Elapsed(())`, `WAIT = 5 s`)로 실패한 viewer 시험 2개의 `refused()`를 `closing_upstream()`으로 바꾼 수정(`3b587db7`, 제품 코드 변경 없음)을 검토했다. 잔여 · 신규 지적은 0건이다.
+
+| 검토 항목 | 확인 결과 |
+|---|---|
+| 두 시험의 검증 목적 유지 | **유지됨.** `http_serves_only_loopback_get_requests_with_a_restrictive_policy`(실패 시 0을 지어내지 않고 `poll.state == "failed"`, `last == null`, `reason` 보고 + 보안 헤더 · 거부 7종)와 `lookup_paths_reject_malformed_ids_before_asking_the_upstream`(잘못된 쿼리 8종 400 거부 + 정상 `/api/plan?id=7` 실패 시 `outcome == "failed"` · `reason` 문자열) 모두 동일한 계약을 그대로 검증한다. `RemoteClient::connect` · `dashboard::ask` 경로에서 수락 직후 닫힌 TCP 스트림은 HTTP/2 핸드셰이크/요청에서 즉시 전송 오류(`Transport`/`Disconnected`)로 귀결되며 `broken()` 판정으로 연결을 비운다 |
+| 포트 경합 | **없음.** `TcpListener::bind("127.0.0.1:0")`로 커널 빈 포트를 잡아 `tokio::spawn` 태스크가 `#[tokio::test]` 런타임 종료 시까지 보유하므로, 시험 실행 중 다른 병렬 시험에 포트가 재할당되지 않는다 |
+| 시간 의존성 · 종료 정리 | **개선됨.** 이전 `refused()`는 macOS에서 `listen()` 없는 소켓 연결이 대기하며 `RemoteConfig::timeout`(5 s)과 시험 `WAIT`(5 s)이 맞물려 시간 초과가 발생했다(CI `51701337299` 로그 `dashboard_tests.rs:168`, `129` `Elapsed(())` 확인). `closing_upstream()`은 수락 즉시 스트림을 drop해 닫으므로 OS의 연결 거절 여부에 기대지 않고 즉시 실패로 끝난다(Linux 두 시험 5회 연속 각 0.03 s 통과). `accept()` 루프는 순수 비동기 태스크라 `#[tokio::test]` 런타임 종료 시 즉시 취소 · 해제된다 |
+| 같은 패턴 잔여 여부 | 워크스페이스 `crates/` 전체에 `TcpSocket`으로 묶기만 하고 듣지 않는 소켓은 더 이상 없다(0건) |
+
+**검증 경계 (2차 재확인)**
+
+- **직접 실행 확인:** Linux, Rust 1.96.0에서 `cargo fmt --check`, `cargo clippy -p dot-logger-viewer --all-targets --all-features -- -D warnings`, `cargo test -p dot-logger-viewer --all-features`(23 Pass, 0 failed), 대상 2개 시험 5회 연속 실행(각 0.03 s Pass). CI `51701337299` 실패 로그 확인.
+- **확인하지 않은 것(미실행):** macOS · Windows 실측 실행(세 번째 브랜치 CI에서 확인 필요), Rust 1.85.
+
+**참고(지적 아님):** `closing_upstream()`의 `tokio::spawn`은 현재 독립 `#[tokio::test]` 런타임 종료로 정리되므로 문제없다. 향후 한 런타임 안에서 여러 번 부르는 용도로 재사용할 때만 `AbortOnDrop` 반환을 고려하면 된다.

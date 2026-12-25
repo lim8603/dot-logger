@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 
 const MEMORY: usize = 512 << 20;
 const SMALL_SLOTS: usize = 16_384;
-const RAW_SLOTS: usize = 64;
 const SYNC_EVERY: Duration = Duration::from_millis(100);
 const START_DELAY: Duration = Duration::from_millis(300);
 /// Largest subscription window the default limits allow (8 MiB since
@@ -32,9 +31,9 @@ const WINDOW_BYTES: usize = 8 << 20;
 const RECEIVE_RECORDS: usize = 128;
 
 /// The writer quota of one class (the builder and `limits` share it).
-fn quota(class: &Class) -> WriterQuota {
+fn quota(class: &Class, schedule: &Schedule) -> WriterQuota {
     if class.raw {
-        WriterQuota::small(4, 256).with_raw(RAW_SLOTS, class.bytes)
+        WriterQuota::small(schedule.raw_queue, 256).with_raw(schedule.raw_slots, class.bytes)
     } else {
         WriterQuota::small(SMALL_SLOTS, class.bytes)
     }
@@ -46,7 +45,11 @@ fn quota(class: &Class) -> WriterQuota {
 /// only the subscription byte window replaced (`--window-mib`). The derivation
 /// is crate-private, so this copies it; the JSON records the values used.
 fn limits(schedule: &Schedule, subscription_bytes: Option<usize>) -> RemoteLimits {
-    let quotas: Vec<WriterQuota> = schedule.classes.iter().map(quota).collect();
+    let quotas: Vec<WriterQuota> = schedule
+        .classes
+        .iter()
+        .map(|class| quota(class, schedule))
+        .collect();
     let record = quotas
         .iter()
         .map(|q| q.small_slot_bytes.max(q.raw_slot_bytes))
@@ -166,6 +169,12 @@ fn measure(cfg: &Config) -> Result<Value, String> {
     if cfg.mode.has_file() {
         budget = budget.sync_every(SYNC_EVERY).io_threads(1);
     }
+    if let Some(us) = cfg.idle_wait_us {
+        budget = budget.idle_wait(Duration::from_micros(us));
+    }
+    if let Some(ms) = cfg.batch_wait_ms {
+        budget = budget.batching(256, Duration::from_millis(ms));
+    }
     if !cfg.worker_cpus.is_empty() {
         budget = budget.worker_cpus(&cfg.worker_cpus, Requirement::Optional);
     }
@@ -202,11 +211,11 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         builder = if class.raw {
             builder
                 .channel_with::<Raw>(&topic, options)
-                .writer_with(class.name, quota(class))
+                .writer_with(class.name, quota(class, &schedule))
         } else {
             builder
                 .channel_with::<Small>(&topic, options)
-                .writer_with(class.name, quota(class))
+                .writer_with(class.name, quota(class, &schedule))
         };
     }
     let plan = builder.plan().map_err(|e| format!("plan: {e:?}"))?;
@@ -247,7 +256,14 @@ fn measure(cfg: &Config) -> Result<Value, String> {
         // The legacy tap has no End event or markers: a plain subscription.
         let markers = cfg.markers && cfg.mode.has_network_output();
         for id in 0..cfg.subscribers {
-            children.push(Child::spawn(&address, ack_window, max_bytes, id, markers)?);
+            children.push(Child::spawn(
+                &address,
+                ack_window,
+                max_bytes,
+                id,
+                markers,
+                cfg.client_threads,
+            )?);
         }
         for child in &mut children {
             child.wait_ready(Duration::from_secs(30))?;
@@ -473,8 +489,7 @@ fn measure(cfg: &Config) -> Result<Value, String> {
     let file_json = file_json(cfg, report.as_ref(), &tel_in_window, window_s, &results);
 
     let uname = std::fs::read_to_string("/proc/sys/kernel/osrelease")
-        .map(|s| s.trim().to_owned())
-        .unwrap_or_default();
+        .map_or_else(|_| std::env::consts::OS.to_owned(), |s| s.trim().to_owned());
     let now_s = start_unix_ns / 1_000_000_000;
     let result = json!({
         "harness": "dot-logger-throughput",
@@ -542,7 +557,11 @@ fn measure(cfg: &Config) -> Result<Value, String> {
             "memory_mib": MEMORY >> 20,
             "required_bytes": required_bytes,
             "small_slots": SMALL_SLOTS,
-            "raw_slots": RAW_SLOTS,
+            "raw_slots": cfg.raw_slots,
+            "raw_queue": cfg.raw_queue,
+            "client_threads": cfg.client_threads,
+            "idle_wait_us": cfg.idle_wait_us,
+            "batch_wait_ms": cfg.batch_wait_ms,
             "sync_every_ms": cfg.mode.has_file().then(|| SYNC_EVERY.as_millis() as u64),
             "io_threads": cfg.mode.has_file().then_some(1),
             "ring_mib": cfg.mode.has_file().then_some(cfg.ring_mib),
@@ -781,16 +800,7 @@ fn profiling_json() -> Value {
     let oc = timing(Section::ObserveCopy);
     let sections: Vec<Value> = Section::ALL
         .iter()
-        .map(|s| {
-            let t = timing(*s);
-            json!({
-                "section": format!("{s:?}"),
-                "count": t.count,
-                "total_ns": t.total_ns,
-                "max_ns": t.max_ns,
-                "mean_ns": t.total_ns.checked_div(t.count),
-            })
-        })
+        .map(|s| crate::client::section_json(*s))
         .collect();
     let counters: serde_json::Map<String, Value> = Counter::ALL
         .iter()
@@ -852,11 +862,11 @@ mod tests {
             builder = if class.raw {
                 builder
                     .channel_with::<Raw>(&topic, ChannelOptions::new())
-                    .writer_with(class.name, quota(class))
+                    .writer_with(class.name, quota(class, schedule))
             } else {
                 builder
                     .channel_with::<Small>(&topic, ChannelOptions::new())
-                    .writer_with(class.name, quota(class))
+                    .writer_with(class.name, quota(class, schedule))
             };
         }
         builder

@@ -152,9 +152,29 @@ impl ConnectionState {
         }
     }
 }
+/// Reads the connection does in one go before the subscriber gets a turn.
+///
+/// The HTTP/2 connection reads until the socket is empty and only then sends.
+/// With a server that keeps sending, that was up to Tokio's 128 reads, about
+/// 500 KiB, during which the subscriber took no record and no ACK left; a
+/// receive window of 128 records of 4 KiB filled up meanwhile and the server
+/// reported a Gap. With 4 KiB records, 4 reads lost fewer than 8 or 16, and 2
+/// no fewer than 4 for twice the task switches.
+const READ_BURST: usize = 4;
 struct ConnectionIo {
     stream: TcpStream,
     state: Arc<ConnectionState>,
+    /// Reads since the socket was last found empty or the last yield.
+    burst: usize,
+}
+impl ConnectionIo {
+    fn new(stream: TcpStream, state: Arc<ConnectionState>) -> Self {
+        Self {
+            stream,
+            state,
+            burst: 0,
+        }
+    }
 }
 impl Drop for ConnectionIo {
     fn drop(&mut self) {
@@ -170,8 +190,18 @@ impl AsyncRead for ConnectionIo {
         if let Err(e) = self.state.register(cx, false) {
             return Poll::Ready(Err(e));
         }
+        if self.burst >= READ_BURST {
+            self.burst = 0;
+            // `yield_now` wakes this task after the ready ones have run. Waking
+            // it directly would queue it at once, and a current-thread runtime
+            // runs the future given to `block_on`, often the subscriber, only
+            // when its queue is empty (or every 61 tasks).
+            let _ = std::pin::pin!(tokio::task::yield_now()).poll(cx);
+            return Poll::Pending;
+        }
         let before = buf.filled().len();
         let result = Pin::new(&mut self.stream).poll_read(cx, buf);
+        self.burst = if result.is_ready() { self.burst + 1 } else { 0 };
         if matches!(&result, Poll::Ready(Err(_)))
             || (matches!(&result, Poll::Ready(Ok(()))) && buf.filled().len() == before)
         {
@@ -351,10 +381,7 @@ impl RemoteClient {
                 stream
                     .set_nodelay(true)
                     .map_err(|_| ClientError::Remote(RemoteError::Transport))?;
-                let io = Arc::new(Mutex::new(Some(ConnectionIo {
-                    stream,
-                    state: state_io,
-                })));
+                let io = Arc::new(Mutex::new(Some(ConnectionIo::new(stream, state_io))));
                 let connector = tower::service_fn(move |_uri: Uri| {
                     let next = io.lock().ok().and_then(|mut io| io.take());
                     async move {
@@ -546,6 +573,8 @@ impl RemoteClient {
             confirmed: Arc::new(AtomicU64::new(0)),
             #[cfg(test)]
             ack_script: None,
+            #[cfg(feature = "profiling")]
+            prof: ack_profile::Stamps::default(),
         })
     }
 }
@@ -712,6 +741,151 @@ const ACK_BATCH: usize = 64;
 const ACK_DELAY: Duration = Duration::from_millis(5);
 const ACK_IN_FLIGHT: usize = 4;
 type AckRpc = tokio::task::JoinHandle<Result<(), ClientError>>;
+
+/// Per-stage times of the ACK cycle (feature `profiling`): an ACK RPC's
+/// stamps are kept by its task id from send until it is reaped.
+#[cfg(feature = "profiling")]
+mod ack_profile {
+    use dot_logger::profiling::{Section, now_ns, record};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// Stamps the subscription itself keeps (0 = none).
+    #[derive(Default)]
+    pub(super) struct Stamps {
+        /// The last record's frame was received.
+        pub(super) frame_ns: u64,
+        /// The oldest ACK still queued was queued.
+        pub(super) queued_ns: u64,
+    }
+
+    struct Sent {
+        queued_ns: u64,
+        sent_ns: u64,
+        done_ns: Arc<AtomicU64>,
+    }
+
+    static SENT: Mutex<Option<HashMap<tokio::task::Id, Sent>>> = Mutex::new(None);
+
+    /// An ACK RPC left: counts its queue wait and returns the cell its task
+    /// sets when it finishes.
+    pub(super) fn sent(
+        id: tokio::task::Id,
+        queued_ns: u64,
+        sent_ns: u64,
+        done_ns: &Arc<AtomicU64>,
+    ) {
+        record(Section::ClientAckQueue, sent_ns.saturating_sub(queued_ns));
+        let mut map = SENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.get_or_insert_with(HashMap::new).insert(
+            id,
+            Sent {
+                queued_ns,
+                sent_ns,
+                done_ns: done_ns.clone(),
+            },
+        );
+    }
+
+    /// The client took the RPC's result: counts the RPC, its reap lag and the
+    /// whole cycle.
+    pub(super) fn reaped(id: tokio::task::Id) {
+        let now = now_ns();
+        let entry = SENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+            .and_then(|map| map.remove(&id));
+        let Some(sent) = entry else { return };
+        let done = sent.done_ns.load(Ordering::Acquire);
+        // A task not finished yet (awaited right now) is done at this moment.
+        let done = if done == 0 { now } else { done };
+        record(Section::ClientAckRpc, done.saturating_sub(sent.sent_ns));
+        record(Section::ClientAckReapLag, now.saturating_sub(done));
+        record(Section::ClientAckCycle, now.saturating_sub(sent.queued_ns));
+    }
+
+    /// Whether stamps of `id` are still kept.
+    #[cfg(test)]
+    pub(super) fn tracked(id: tokio::task::Id) -> bool {
+        SENT.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|map| map.contains_key(&id))
+    }
+
+    /// The RPC was aborted: forget its stamps.
+    pub(super) fn forget(id: tokio::task::Id) {
+        if let Some(map) = SENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            map.remove(&id);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #![allow(clippy::unwrap_used)]
+        use super::*;
+        use dot_logger::profiling::timing;
+
+        /// Sections are process-wide and other tests add to them, so the
+        /// checks are lower bounds on differences.
+        #[test]
+        fn a_reaped_rpc_splits_into_queue_rpc_lag_and_cycle() {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let id = runtime.block_on(async { tokio::spawn(async {}).id() });
+            let sections = [
+                Section::ClientAckQueue,
+                Section::ClientAckRpc,
+                Section::ClientAckReapLag,
+                Section::ClientAckCycle,
+            ];
+            let before = sections.map(timing);
+            let nap = || std::thread::sleep(std::time::Duration::from_millis(3));
+            let queued = now_ns();
+            nap();
+            let done = Arc::new(AtomicU64::new(0));
+            sent(id, queued, now_ns(), &done);
+            nap();
+            done.store(now_ns(), Ordering::Release);
+            nap();
+            reaped(id);
+            let after = sections.map(timing);
+            for ((section, b), a) in sections.iter().zip(before).zip(after) {
+                assert!(a.count > b.count, "{section:?} counted");
+                assert!(
+                    a.total_ns >= b.total_ns + 3_000_000,
+                    "{section:?} holds a nap"
+                );
+            }
+            // The whole cycle holds the three naps; a second reap finds nothing.
+            assert!(after[3].total_ns >= before[3].total_ns + 9_000_000);
+            let counted = timing(Section::ClientAckCycle).count;
+            reaped(id);
+            assert!(timing(Section::ClientAckCycle).count - counted <= 1);
+        }
+
+        #[test]
+        fn a_task_not_finished_at_reap_counts_as_done_now() {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let id = runtime.block_on(async { tokio::spawn(async {}).id() });
+            let before = timing(Section::ClientAckReapLag);
+            sent(id, now_ns(), now_ns(), &Arc::new(AtomicU64::new(0)));
+            reaped(id);
+            assert!(timing(Section::ClientAckReapLag).count > before.count);
+        }
+    }
+}
 type AckResult = Result<Result<(), ClientError>, tokio::task::JoinError>;
 // Test-only ACK RPC stand-in: each RPC sends its record count and a reply slot.
 #[cfg(test)]
@@ -756,6 +930,9 @@ pub struct RemoteSubscription {
     // and a reply slot, so the test fixes the reply's timing and outcome.
     #[cfg(test)]
     ack_script: Option<AckScript>,
+    // Stamps of the ACK cycle measurement (feature `profiling`).
+    #[cfg(feature = "profiling")]
+    prof: ack_profile::Stamps,
 }
 impl Drop for RemoteSubscription {
     fn drop(&mut self) {
@@ -772,6 +949,12 @@ impl RemoteSubscription {
         }
         self.acks.clear();
         self.oldest = None;
+        // Every close path (drop, plain end, failure) passes here; an RPC
+        // not reaped by now never will be, so its stamps must not stay.
+        #[cfg(feature = "profiling")]
+        for rpc in &self.in_flight {
+            ack_profile::forget(rpc.id());
+        }
         let _ = self.receiver.end_connection(&self.id);
     }
     // Any failed ACK RPC makes its records' outcome unknown and ends the stream.
@@ -830,6 +1013,8 @@ impl RemoteSubscription {
             let Some(mut rpc) = self.in_flight.remove(index) else {
                 break;
             };
+            #[cfg(feature = "profiling")]
+            ack_profile::reaped(rpc.id());
             // A finished JoinHandle is ready; a no-op waker is never stored.
             let mut cx = Context::from_waker(Waker::noop());
             let Poll::Ready(result) = std::future::Future::poll(Pin::new(&mut rpc), &mut cx) else {
@@ -845,7 +1030,11 @@ impl RemoteSubscription {
         let Some(rpc) = self.in_flight.front_mut() else {
             return Ok(());
         };
+        #[cfg(feature = "profiling")]
+        let id = rpc.id();
         let result = rpc.await;
+        #[cfg(feature = "profiling")]
+        ack_profile::reaped(id);
         self.in_flight.pop_front();
         self.settle(result)
     }
@@ -895,7 +1084,11 @@ impl RemoteSubscription {
         let mut grpc = self.grpc.clone();
         let request = auth(request, &self.token, self.timeout);
         let timeout = self.timeout;
-        let rpc = tokio::spawn(async move {
+        #[cfg(feature = "profiling")]
+        let done_ns = Arc::new(AtomicU64::new(0));
+        #[cfg(feature = "profiling")]
+        let task_done = done_ns.clone();
+        let task = async move {
             tokio::time::timeout(timeout, async move {
                 grpc.ready()
                     .await
@@ -918,7 +1111,20 @@ impl RemoteSubscription {
             })
             .await
             .map_err(|_| ClientError::Remote(RemoteError::TimedOut))?
-        });
+        };
+        #[cfg(feature = "profiling")]
+        let task = async move {
+            let result = task.await;
+            task_done.store(dot_logger::profiling::now_ns(), Ordering::Release);
+            result
+        };
+        // Stamped before the spawn: the task can finish on another worker
+        // before this thread resumes, and its end must never precede it.
+        #[cfg(feature = "profiling")]
+        let sent_ns = dot_logger::profiling::now_ns();
+        let rpc = tokio::spawn(task);
+        #[cfg(feature = "profiling")]
+        ack_profile::sent(rpc.id(), self.prof.queued_ns, sent_ns, &done_ns);
         self.in_flight.push_back(rpc);
         Ok(())
     }
@@ -931,6 +1137,8 @@ impl RemoteSubscription {
         let acknowledged = self.confirmed.load(Ordering::Relaxed);
         let ack_unknown = self.handed.saturating_sub(acknowledged);
         for rpc in self.in_flight.drain(..) {
+            #[cfg(feature = "profiling")]
+            ack_profile::forget(rpc.id());
             rpc.abort();
         }
         self.acks.clear();
@@ -1144,26 +1352,40 @@ impl RemoteSubscription {
             };
             // Streaming::message keeps its decoder state in the stream, so the
             // ACK timer may drop the wait future (tonic 0.13.1). While an ACK
-            // RPC is outstanding, wait for it too so its failure surfaces now,
-            // not after the next frame or the local timeout (REV-071 RV-177).
+            // RPC is outstanding, wait for it too: its failure surfaces now, not
+            // after the next frame or the local timeout (REV-071 RV-177), and
+            // its success sends the queued ACKs now. With the server's window
+            // full no frame comes until they are sent.
             let mut settled = None;
-            let message = match (deadline, self.in_flight.front_mut()) {
-                (Some(deadline), _) => tokio::select! {
-                    biased;
-                    message = stream.message() => Some(message),
-                    () = tokio::time::sleep_until(deadline) => None,
-                },
-                (None, Some(rpc)) => tokio::select! {
-                    biased;
-                    message = stream.message() => Some(message),
-                    result = rpc => {
-                        settled = Some(result);
-                        None
-                    }
-                },
-                (None, None) => Some(stream.message().await),
+            #[cfg(feature = "profiling")]
+            let front = self.in_flight.front().map(|rpc| rpc.id());
+            let rpc = self.in_flight.front_mut();
+            let rpc = async {
+                match rpc {
+                    Some(rpc) => rpc.await,
+                    None => std::future::pending().await,
+                }
+            };
+            let due = async {
+                match deadline {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            let message = tokio::select! {
+                biased;
+                message = stream.message() => Some(message),
+                result = rpc => {
+                    settled = Some(result);
+                    None
+                }
+                () = due => None,
             };
             if let Some(result) = settled {
+                #[cfg(feature = "profiling")]
+                if let Some(id) = front {
+                    ack_profile::reaped(id);
+                }
                 self.in_flight.pop_front();
                 self.settle(result)?;
                 continue;
@@ -1212,6 +1434,10 @@ impl RemoteSubscription {
                         codec::chunk(frame).map_err(ClientError::Remote)?,
                         Instant::now(),
                     )? {
+                        #[cfg(feature = "profiling")]
+                        {
+                            self.prof.frame_ns = dot_logger::profiling::now_ns();
+                        }
                         return Ok(Some(RemoteEvent::Record(record)));
                     }
                 }
@@ -1292,6 +1518,21 @@ impl RemoteSubscription {
             return Err(self.unknown());
         }
         self.acks.push(codec::ack_item(ack));
+        #[cfg(feature = "profiling")]
+        {
+            use dot_logger::profiling::{Section, now_ns, record};
+            let now = now_ns();
+            if self.oldest.is_none() {
+                self.prof.queued_ns = now;
+            }
+            if self.prof.frame_ns != 0 {
+                record(
+                    Section::ClientFrameToAck,
+                    now.saturating_sub(self.prof.frame_ns),
+                );
+                self.prof.frame_ns = 0;
+            }
+        }
         self.oldest.get_or_insert_with(tokio::time::Instant::now);
         #[cfg(feature = "profiling")]
         drop(handoff);
@@ -1349,6 +1590,8 @@ mod tests {
             handed: 0,
             confirmed: Arc::new(AtomicU64::new(0)),
             ack_script: None,
+            #[cfg(feature = "profiling")]
+            prof: ack_profile::Stamps::default(),
         }
     }
     fn finished(result: Result<(), ClientError>) -> AckRpc {
@@ -1394,6 +1637,46 @@ mod tests {
                 confirmed.next(&cancel).await.map(|_| ()),
                 Err(ClientError::Disconnected)
             );
+        });
+    }
+    // The ACK stamps of an RPC still in flight are dropped when the stream
+    // closes, whichever way it closes; the process-wide map must not grow.
+    #[cfg(feature = "profiling")]
+    #[test]
+    fn closing_a_subscription_forgets_the_stamps_of_its_ack_rpcs() {
+        runtime().block_on(async {
+            let mut plain = detached();
+            let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), ClientError>>();
+            let rpc = tokio::spawn(async move { rx.await.unwrap_or(Ok(())) });
+            let id = rpc.id();
+            ack_profile::sent(
+                id,
+                dot_logger::profiling::now_ns(),
+                dot_logger::profiling::now_ns(),
+                &Arc::new(AtomicU64::new(0)),
+            );
+            plain.in_flight.push_back(rpc);
+            assert!(ack_profile::tracked(id));
+            plain.close();
+            assert!(!ack_profile::tracked(id), "close forgets the stamps");
+            drop(tx);
+
+            // The error path closes through `unknown`, dropping the same way.
+            let mut failed = detached();
+            let rpc = tokio::spawn(std::future::pending::<Result<(), ClientError>>());
+            let id = rpc.id();
+            ack_profile::sent(id, 1, 2, &Arc::new(AtomicU64::new(0)));
+            failed.in_flight.push_back(rpc);
+            let _ = failed.unknown();
+            assert!(!ack_profile::tracked(id), "unknown forgets the stamps");
+
+            let mut dropped = detached();
+            let rpc = tokio::spawn(std::future::pending::<Result<(), ClientError>>());
+            let id = rpc.id();
+            ack_profile::sent(id, 1, 2, &Arc::new(AtomicU64::new(0)));
+            dropped.in_flight.push_back(rpc);
+            drop(dropped);
+            assert!(!ack_profile::tracked(id), "drop forgets the stamps");
         });
     }
     // A record ready for handoff on `sub`'s own receiver connection.
@@ -1523,6 +1806,63 @@ mod tests {
                 Err(ClientError::AcknowledgementUnknown)
             );
         });
+    }
+    // A socket that always has more to read lets the caller run every few
+    // reads. The caller is the future given to `block_on` on a default
+    // current-thread runtime, which runs it only once no task is ready: a
+    // connection that woke itself directly would still keep it waiting.
+    #[test]
+    fn a_socket_with_a_backlog_lets_the_blocked_on_caller_run() {
+        use std::{cell::Cell, future::poll_fn};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const BYTES: usize = 10 * READ_BURST;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let stream = TcpStream::connect(listener.local_addr().unwrap())
+                    .await
+                    .unwrap();
+                let (mut server, _) = listener.accept().await.unwrap();
+                server.write_all(&[7; BYTES]).await.unwrap();
+                loop {
+                    let arrived = stream.peek(&mut [0; BYTES]).await.unwrap();
+                    assert!(arrived > 0, "the server closed the connection");
+                    if arrived == BYTES {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                let mut io = ConnectionIo::new(stream, Arc::new(ConnectionState::new()));
+                let read = Arc::new(AtomicU64::new(0));
+                let count = read.clone();
+                let connection = tokio::spawn(async move {
+                    for _ in 0..BYTES {
+                        assert_eq!(io.read_u8().await.unwrap(), 7);
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+                let seen = Cell::new(0);
+                let most = Cell::new(0);
+                poll_fn(|cx| {
+                    let now = read.load(Ordering::Relaxed);
+                    most.set(most.get().max(now - seen.replace(now)));
+                    if now == BYTES as u64 || connection.is_finished() {
+                        return Poll::Ready(());
+                    }
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                })
+                .await;
+                connection.await.unwrap();
+                assert!(
+                    most.get() <= READ_BURST as u64,
+                    "{} reads between two turns of the caller",
+                    most.get()
+                );
+            });
     }
     // RV-166 (REV-070): the endpoint a viewer may display is the validated
     // scheme, host and port only; userinfo, path, query and other schemes fail.

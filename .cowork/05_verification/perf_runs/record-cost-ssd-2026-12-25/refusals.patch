@@ -1,0 +1,102 @@
+diff -ruN '--exclude=target' '--exclude=Cargo.lock' a/crates/dot-logger/src/capture/mod.rs b/crates/dot-logger/src/capture/mod.rs
+--- a/crates/dot-logger/src/capture/mod.rs	2026-12-22 19:15:58.067320615 +0900
++++ b/crates/dot-logger/src/capture/mod.rs	2026-12-25 01:28:59.737442985 +0900
+@@ -878,6 +878,7 @@
+             || (importance == Importance::Normal
+                 && queued(self.write.normal_accepted, &self.consumed.normal) >= self.normal_limit)
+         {
++            crate::diag::hit(0, self.write.small_accepted.wrapping_sub(self.consumed.small.load(Ordering::Acquire)) as u64, 0, 0);
+             return Err(CaptureError::Capacity);
+         }
+         let sequence = self
+@@ -891,12 +892,12 @@
+             .write
+             .records
+             .write_chunk_uninit(1)
+-            .map_err(|_| CaptureError::Capacity)?;
++            .map_err(|_| { crate::diag::hit(1, 0, 0, 0); CaptureError::Capacity })?;
+         let bytes = self
+             .write
+             .bytes
+             .write_chunk_uninit(payload.len())
+-            .map_err(|_| CaptureError::Capacity)?;
++            .map_err(|_| { crate::diag::hit(2, 0, 0, 0); CaptureError::Capacity })?;
+         let tracking = self
+             .completion
+             .map(|completion| {
+diff -ruN '--exclude=target' '--exclude=Cargo.lock' a/crates/dot-logger/src/completion/mod.rs b/crates/dot-logger/src/completion/mod.rs
+--- a/crates/dot-logger/src/completion/mod.rs	2026-12-24 23:38:23.012683750 +0900
++++ b/crates/dot-logger/src/completion/mod.rs	2026-12-25 01:28:59.737742697 +0900
+@@ -823,6 +823,7 @@
+         }
+         let phase = slot.phase.load(Ordering::Acquire);
+         if phase != EMPTY && phase != TERMINAL {
++            crate::diag::hit(3, u64::from(phase), slot.sequence.load(Ordering::Acquire), sequence);
+             return Err(CompletionError::Busy);
+         }
+         let route = self
+@@ -833,7 +834,7 @@
+             .ok_or(CompletionError::InvalidConfig)?;
+         slot.phase
+             .compare_exchange(phase, INITIALIZING, Ordering::AcqRel, Ordering::Relaxed)
+-            .map_err(|_| CompletionError::Busy)?;
++            .map_err(|p| { crate::diag::hit(4, u64::from(p), slot.sequence.load(Ordering::Acquire), sequence); CompletionError::Busy })?;
+         Ok(Reservation {
+             registry: self.registry,
+             producer: state,
+diff -ruN '--exclude=target' '--exclude=Cargo.lock' a/crates/dot-logger/src/diag.rs b/crates/dot-logger/src/diag.rs
+--- a/crates/dot-logger/src/diag.rs	1970-01-01 09:00:00.000000000 +0900
++++ b/crates/dot-logger/src/diag.rs	2026-12-25 01:28:59.737832412 +0900
+@@ -0,0 +1,16 @@
++//! scratch
++use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
++static C: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
++static N: AtomicUsize = AtomicUsize::new(0);
++static E: [[AtomicU64; 5]; 64] = [const { [const { AtomicU64::new(0) }; 5] }; 64];
++static T: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
++pub(crate) fn hit(k: usize, a: u64, b: u64, c: u64) {
++    C[k].fetch_add(1, Relaxed);
++    let n = N.fetch_add(1, Relaxed);
++    if let Some(e) = E.get(n) { for (x, v) in e.iter().zip([k as u64, a, b, c, T.elapsed().as_nanos() as u64]) { x.store(v, Relaxed); } }
++}
++/// scratch
++pub fn dump() {
++    eprintln!("quota,records,bytes,phase,cas = {:?}", C.iter().map(|c| c.load(Relaxed)).collect::<Vec<_>>());
++    for e in E.iter().take(N.load(Relaxed).min(64)) { let v: Vec<u64> = e.iter().map(|x| x.load(Relaxed)).collect(); eprintln!("kind {} a {} slot_seq {} seq {} lag {} t_us {}", v[0], v[1], v[2], v[3], v[3].wrapping_sub(v[2]) as i64, v[4] / 1000); }
++}
+diff -ruN '--exclude=target' '--exclude=Cargo.lock' a/crates/dot-logger/src/lib.rs b/crates/dot-logger/src/lib.rs
+--- a/crates/dot-logger/src/lib.rs	2026-12-18 22:10:50.592581737 +0900
++++ b/crates/dot-logger/src/lib.rs	2026-12-25 01:28:59.738001243 +0900
+@@ -110,3 +110,6 @@
+         Shutdown, Sizing, Writer, WriterQuota,
+     };
+ }
++
++/// scratch
++pub mod diag;
+diff -ruN a/tests/throughput/src/main.rs b/tests/throughput/src/main.rs
+--- a/tests/throughput/src/main.rs	2026-12-23 21:23:53.979938708 +0900
++++ b/tests/throughput/src/main.rs	2026-12-25 01:29:03.797287435 +0900
+@@ -45,7 +45,9 @@
+             }
+         };
+     }
+-    run::main(&args)
++    let code = run::main(&args);
++    dot_logger::diag::dump();
++    code
+ }
+ 
+ #[cfg(not(any(target_os = "linux", windows)))]
+diff -ruN a/tests/throughput/src/run.rs b/tests/throughput/src/run.rs
+--- a/tests/throughput/src/run.rs	2026-12-23 21:23:53.980495865 +0900
++++ b/tests/throughput/src/run.rs	2026-12-25 02:30:07.701851643 +0900
+@@ -167,7 +167,7 @@
+         .memory_bytes(MEMORY)
+         .drop_deadline(Duration::from_secs(3));
+     if cfg.mode.has_file() {
+-        budget = budget.sync_every(SYNC_EVERY).io_threads(1);
++        budget = budget.sync_every(std::env::var("DIAG_SYNC_MS").ok().and_then(|v| v.parse().ok()).map_or(SYNC_EVERY, Duration::from_millis)).io_threads(1);
+     }
+     if let Some(us) = cfg.idle_wait_us {
+         budget = budget.idle_wait(Duration::from_micros(us));

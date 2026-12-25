@@ -206,10 +206,19 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
             cancel.cancel();
         });
     }
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("runtime: {e}"))?;
+    let threads: usize = arg(args, "--threads")?
+        .parse()
+        .map_err(|_| "bad --threads")?;
+    let rt = if threads <= 1 {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        builder.worker_threads(threads);
+        builder
+    }
+    .enable_all()
+    .build()
+    .map_err(|e| format!("runtime: {e}"))?;
     let mut tally = Tally::default();
     let (end, flush, markers) = rt.block_on(async {
         let mut config = RemoteConfig::new(format!("http://{address}"));
@@ -301,10 +310,6 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
         };
         Ok::<_, String>((end, flush, markers))
     })?;
-    let section = |s: Section| {
-        let t = dot_logger::profiling::timing(s);
-        serde_json::json!({"count": t.count, "total_ns": t.total_ns, "max_ns": t.max_ns})
-    };
     let result = serde_json::json!({
         "result": true,
         "id": id,
@@ -328,8 +333,11 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
         "last_rx_unix_ns": tally.last_rx_unix_ns,
         "end_unix_ns": unix_ns(),
         "profiling": {
-            "ClientFrame": section(Section::ClientFrame),
-            "ClientHandoff": section(Section::ClientHandoff),
+            "sections": Section::ALL
+                .iter()
+                .filter(|s| format!("{s:?}").starts_with("Client"))
+                .map(|s| section_json(*s))
+                .collect::<Vec<_>>(),
             "client_frames": dot_logger::profiling::count(Counter::ClientFrames),
             "client_ack_requests": dot_logger::profiling::count(Counter::ClientAckRequests),
             "client_acks": dot_logger::profiling::count(Counter::ClientAcks),
@@ -337,6 +345,22 @@ pub fn child_main(args: &[String]) -> Result<(), String> {
     });
     println!("{result}");
     Ok(())
+}
+
+/// One profiling section as JSON: count, total, mean, quantile upper bounds
+/// (power-of-two buckets, so at most 2x above the true value) and the maximum.
+pub fn section_json(s: Section) -> serde_json::Value {
+    let t = dot_logger::profiling::timing(s);
+    serde_json::json!({
+        "section": format!("{s:?}"),
+        "count": t.count,
+        "total_ns": t.total_ns,
+        "mean_ns": t.total_ns.checked_div(t.count),
+        "p50_ns": t.quantile_ns(0.5),
+        "p90_ns": t.quantile_ns(0.9),
+        "p99_ns": t.quantile_ns(0.99),
+        "max_ns": t.max_ns,
+    })
 }
 
 /// The parent's handle on one subscriber process.
@@ -353,6 +377,7 @@ impl Child {
         record_bytes: usize,
         id: usize,
         markers: bool,
+        threads: usize,
     ) -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
         let mut process = Command::new(exe)
@@ -368,6 +393,8 @@ impl Child {
                 &id.to_string(),
                 "--markers",
                 if markers { "1" } else { "0" },
+                "--threads",
+                &threads.to_string(),
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -19,7 +19,7 @@ use crate::completion::{
 };
 use crate::config::{ConfigError, Resource, ValidatedConfig};
 use crate::routing::Dispatcher;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 /// Explicit two-generation filter, sampling and existing-target route updates.
 pub mod config_update;
@@ -51,6 +51,9 @@ struct AtomicRange {
 struct SyncTarget {
     state: AtomicU8,
     cursor: AtomicUsize,
+    /// Physical slot where the sweep of the cursor's producer started. 32 bits
+    /// fit the padding, so a plan needs no more memory for it.
+    start: AtomicU32,
 }
 struct SyncSlot {
     phase: AtomicU8,
@@ -235,6 +238,7 @@ impl<'owner> ControlOwner<'owner> {
                     .map(|_| SyncTarget {
                         state: AtomicU8::new(NONE),
                         cursor: AtomicUsize::new(0),
+                        start: AtomicU32::new(0),
                     })
                     .collect(),
             })
@@ -520,8 +524,8 @@ impl<'owner> ControlOwner<'owner> {
         let tick = self.now(now)?;
         self.tighten_emergency_deadline();
         let mut out = ControlProgress::default();
-        let total =
-            self.completion.registry.producers.len() * self.completion.registry.limits.window;
+        let window = self.completion.registry.limits.window;
+        let total = self.completion.registry.producers.len() * window;
         for slot in &self.slots {
             let generation = slot.generation.load(Ordering::Acquire);
             let Ok(_publication) = slot.claim(generation) else {
@@ -556,10 +560,18 @@ impl<'owner> ControlOwner<'owner> {
                 {
                     let cursor = target.cursor.load(Ordering::Relaxed);
                     out.examined += 1;
+                    let (producer, offset) = (cursor / window, cursor % window);
+                    if offset == 0 {
+                        target
+                            .start
+                            .store(self.completion.sweep_start(producer), Ordering::Relaxed);
+                    }
+                    let start = target.start.load(Ordering::Relaxed) as usize;
+                    let physical = producer * window + (start + offset) % window;
                     let receipt = self
                         .completion
-                        .awaits_sync(cursor, index)
-                        .then(|| self.completion.receipt_at(cursor))
+                        .awaits_sync(physical, index)
+                        .then(|| self.completion.receipt_at(physical))
                         .flatten();
                     if let Some(receipt) = receipt {
                         let range = ProducerRange {

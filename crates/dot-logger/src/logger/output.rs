@@ -287,7 +287,10 @@ impl NetworkOutput {
     /// [`limits`](Self::limits), in either call order — and the copy ring
     /// follows unless [`ring`](Self::ring) is set. Use it to trade throughput
     /// for memory: the derived default admits 128 records of up to 64 KiB
-    /// (8 MiB) per subscription. `records` ≥ 1 and `bytes` ≥ the record
+    /// (8 MiB) per subscription. A window has to last longer than the pauses
+    /// of either side: at 73,500 records/s, 128 records last 1.7 ms and 256
+    /// last 3.5 ms. The subscriber must ask for a larger one as well
+    /// (`ReceiverConfig::records`). `records` ≥ 1 and `bytes` ≥ the record
     /// limit (`record_bytes`), or [`StartError::InvalidBudget`].
     pub fn window(mut self, records: usize, bytes: usize) -> Self {
         self.window = Some((records, bytes));

@@ -29,6 +29,7 @@ use crate::storage::{log_required, smallest_rotated_segment};
 use crate::telemetry::Bank;
 
 use super::event::EventSpec;
+use super::host::RawHold;
 use super::output::Selection;
 use super::writer::Owned;
 use super::{Missing, StartError};
@@ -38,6 +39,10 @@ pub(crate) const NETWORK_OBSERVER: u32 = 0;
 
 /// Stack reserved for every facade thread, counted in the worker partition.
 pub(crate) const STACK_BYTES: usize = 2 * 1024 * 1024;
+/// Stack of the thread that closes deleted files, and syncs and renames full
+/// ones. It only makes a few file calls, and is charged beside the
+/// `STACK_BYTES` threads.
+pub(crate) const DELETION_STACK_BYTES: usize = 256 * 1024;
 /// Queued deliveries older than this are dropped; only reachable on an IO stall.
 const MAX_QUEUE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const SEGMENT_CEILING: u64 = 256 * 1024 * 1024;
@@ -45,6 +50,10 @@ const SEGMENT_FLOOR: u64 = 8 * 1024 * 1024;
 
 /// Fixed ingress slots of one writer. Slot counts bound how much a burst can
 /// queue before RT admission is rejected, so they are loss values.
+///
+/// They must last through the longest pause of the file output. A file
+/// synchronization is one, and it grows with the data written since the last
+/// one: a longer [`Budget::sync_every`] needs more slots.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WriterQuota {
     /// Small-record slots copied by `try_log`.
@@ -72,7 +81,8 @@ impl WriterQuota {
         }
     }
 
-    /// Add a zero-copy original pool.
+    /// Add a zero-copy original pool. Its slots alone bound the raw records a
+    /// burst can queue; they take nothing from the small slots.
     pub const fn with_raw(mut self, slots: usize, slot_bytes: usize) -> Self {
         self.raw_slots = slots;
         self.raw_slot_bytes = slot_bytes;
@@ -172,13 +182,14 @@ const WORKER_CPUS: usize = 7;
 
 impl Budget {
     /// Empty budget: loss values unset, performance values at facade defaults
-    /// (one IO thread, 256-record batches held at most 10 ms, 1 ms idle wait).
+    /// (one IO thread, 256-record batches held at most 10 ms, 500 µs idle
+    /// wait).
     pub fn new() -> Self {
         Self {
             io_threads: 1,
             batch_records: 256,
             batch_wait: Duration::from_millis(10),
-            idle_wait: Duration::from_millis(1),
+            idle_wait: Duration::from_micros(500),
             ..Self::default()
         }
     }
@@ -190,6 +201,13 @@ impl Budget {
     }
     /// Period of the ordinary file synchronization barrier. Records accepted
     /// after the last barrier can be lost on power failure.
+    ///
+    /// A longer period also makes each barrier longer: more unwritten data
+    /// waits for it, and meanwhile the output returns no slots. Writers whose
+    /// slots last less than that are refused with `Capacity`. One SSD took 64
+    /// to 85 ms for 1 s of 64 KiB records at 100 MB/s; with 64 raw slots
+    /// (42 ms) 2 % of them were refused, and none at 100 ms (9 s runs). Shorten the
+    /// period or add slots ([`WriterQuota`]).
     /// Required with a file output; a network-only logger has no periodic
     /// sync and reports a given value as `PlanWarning::Unused`.
     pub fn sync_every(mut self, period: Duration) -> Self {
@@ -218,22 +236,29 @@ impl Budget {
     }
     /// Largest write batch and longest hold before flushing it. The batch is
     /// capped at half of a target's record budget (all writers' slots); see
-    /// `Plan::batch_records`.
+    /// `Plan::batch_records`. It is also flushed early once it holds a
+    /// writer's share of raw originals: half of that writer's raw slots,
+    /// divided by the number of file outputs (at least one).
     pub fn batching(mut self, records: usize, wait: Duration) -> Self {
         self.batch_records = records;
         self.batch_wait = wait;
         self.given |= 1 << BATCHING;
         self
     }
-    /// Longest sleep of an idle worker. RT writers never wake workers.
+    /// Longest sleep of an idle worker (the host thread and each file IO
+    /// thread). Default 500 µs. RT writers never wake workers, so a record can
+    /// wait this long in its slot before the worker sees it, and as long again
+    /// before a raw slot is free: a shorter wait needs fewer slots for the same
+    /// rate, a longer one costs less CPU while idle. A thread sleep can last
+    /// longer than asked; how much depends on the system's timer resolution.
     pub fn idle_wait(mut self, wait: Duration) -> Self {
         self.idle_wait = wait;
         self.given |= 1 << IDLE_WAIT;
         self
     }
-    /// Restrict every worker thread (host and IO) to these CPUs to reduce
-    /// interference with RT threads; this is not isolation. Default: no
-    /// restriction. An unknown or duplicate CPU always rejects `start()`. An
+    /// Restrict every worker thread (host, IO and the one that closes deleted
+    /// files) to these CPUs to reduce interference with RT threads; this is
+    /// not isolation. Default: no restriction. An unknown or duplicate CPU always rejects `start()`. An
     /// `Optional` placement that the platform cannot apply is reported by
     /// `Health::affinity`; a `Required` one rejects `start()`.
     pub fn worker_cpus(mut self, cpus: &[usize], requirement: Requirement) -> Self {
@@ -380,6 +405,11 @@ impl EventWindow {
 impl Retention {
     /// Delete the oldest closed files to stay within `bytes`.
     ///
+    /// A deleted file leaves the directory at once; its space follows within
+    /// tens of milliseconds, so the disk can hold up to one file more than
+    /// `bytes` for that long. On Windows before version 1909, or on a file
+    /// system other than NTFS there, its name goes with the space.
+    ///
     /// `bytes` must hold two segments (at least 16 MiB); a smaller ring could
     /// never rotate, so start rejects it with [`StartError::Retention`].
     ///
@@ -496,7 +526,8 @@ pub(crate) const HOST_EVENTS: usize = 256;
 /// Heap the facade itself preallocates beside the core (ADR-012, REV-051
 /// RV-124): per writer the encode scratch (one small slot) and the 1-slot
 /// return mailbox; per output the IO write batch and, for `events` event
-/// slots in total, the mark map of its IO thread; on the host the dispatch
+/// slots in total, the mark map of its IO thread and, when any writer has a
+/// raw pool, the raw count of each writer; on the host the dispatch
 /// event buffer and three per-producer sync range arrays; and the facade's
 /// own locks (writer table, telemetry history, tracing sink), which Apple
 /// allocates on first lock (REV-072 RV-199). Thread stacks, channel queues
@@ -515,6 +546,13 @@ pub(crate) fn facade_bytes(
     let batches = outputs
         .checked_mul(batch_records)?
         .checked_mul(size_of::<Delivery<'static>>())?;
+    let raw_holds = if quotas.iter().any(|q| q.raw_slots > 0) {
+        outputs
+            .checked_mul(quotas.len())?
+            .checked_mul(size_of::<RawHold>())?
+    } else {
+        0
+    };
     let host = HOST_EVENTS
         .checked_mul(size_of::<Option<DispatchEvent>>())?
         .checked_add(
@@ -525,6 +563,7 @@ pub(crate) fn facade_bytes(
         )?;
     writers
         .checked_add(batches)?
+        .checked_add(raw_holds)?
         .checked_add(host)?
         .checked_add(super::event::held_bytes(events)?)?
         .checked_add(FACADE_LOCKS.checked_mul(crate::sync::MUTEX_BYTES)?)
@@ -711,7 +750,7 @@ pub(crate) fn derive(
     let mut input = 0usize;
     for p in &producers {
         input = input
-            .checked_add(CaptureOwner::input_entry_bytes(&p.small).ok_or_else(overflow)?)
+            .checked_add(CaptureOwner::input_entry_bytes(p).ok_or_else(overflow)?)
             .ok_or_else(overflow)?;
         if let Some(r) = &p.raw {
             raw = raw
@@ -739,8 +778,17 @@ pub(crate) fn derive(
         .filter_map(|r| r.events.and_then(|w| w.limits))
         .try_fold(0usize, |sum, (n, _)| sum.checked_add(n))
         .ok_or_else(overflow)?;
+    let deletion = if retention
+        .iter()
+        .any(|r| r.mode != RetentionMode::Continuous)
+    {
+        DELETION_STACK_BYTES
+    } else {
+        0
+    };
     let worker = threads
         .checked_mul(STACK_BYTES)
+        .and_then(|n| n.checked_add(deletion))
         .and_then(|n| {
             n.checked_add(facade_bytes(
                 &quotas,

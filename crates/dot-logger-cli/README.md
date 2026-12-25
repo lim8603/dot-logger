@@ -160,6 +160,16 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
   file. One source writes `--output NEW_FILE`; several sources write
   `<sequence>.mcap` (or `<target>-<sequence>.mcap` when sequences repeat)
   under `--output NEW_DIRECTORY`. Existing paths are never overwritten.
+- After a crash or a power loss, list every `.active` file of the output as a
+  source, in sequence order. On Linux each file output of a logger that has a
+  `ring` output can leave up to five: the open file and full files still
+  waiting for their final name.
+- A damaged file ends the run (`limit`) after its own row, and later sources
+  are not read. Recover those with a manifest without it. The file that was
+  open at the crash can end this way too, inside its last chunk: everything
+  before that is in the output. So list it last, and use one manifest per
+  output. After a power loss, records
+  can be missing between two such files; none of them was confirmed synced.
 - The recovered range is the whole immutable file, or a `safe_offset` equal to
   its length; recovering a partial active prefix is Unsupported.
 - Each recovery row reports the sequence, revision and the recovered and
@@ -167,7 +177,8 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
   so it is not a count of lost messages.
 - `max_segments` limits the files, `max_source_bytes` each file, `read_bytes`
   the total source length, `max_records` the recovered user records and
-  `limits.max_loss_reports` the recovered loss parts. Exceeding a budget is
+  `limits.max_loss_reports` the recovered loss parts (0 when left out, which
+  a file with loss counters exceeds at once). Exceeding a budget is
   never reported as success.
 - If a later file fails, earlier outputs and the partial output stay for
   inspection; nothing is retried, merged, overwritten or deleted.

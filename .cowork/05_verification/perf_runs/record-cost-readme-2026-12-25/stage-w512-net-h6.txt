@@ -1,0 +1,4 @@
+plan: 1 cells x up to 14 runs x (20 s + 10 s)
+estimated total time (worst case): 7 min  (420 s)
+estimated bytes written to - (worst case, file modes, 300 MB/s cap): 0 GB
+harness could not run: --ack-window 512 x 65536 B exceeds the server's 8388608 B subscription window (--window-mib)

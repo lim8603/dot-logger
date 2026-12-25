@@ -479,6 +479,17 @@ impl<'owner> Completion<'owner> {
         target: u32,
         update: Update,
     ) -> Result<(), CompletionError> {
+        self.report_at(receipt, target, update, Instant::now())
+    }
+    /// [`report`](Self::report) with a clock reading the caller took shortly
+    /// before, so a batch of reports reads the clock once.
+    pub(crate) fn report_at(
+        self,
+        receipt: CaptureReceipt,
+        target: u32,
+        update: Update,
+        now: Instant,
+    ) -> Result<(), CompletionError> {
         let index = self.registry.target(target)?;
         let confirmed = if let Update::Confirmed(boundary) = update {
             if !self.registry.targets[index].supported.contains(boundary) {
@@ -503,13 +514,20 @@ impl<'owner> Completion<'owner> {
         let _publication = Publication {
             registry: self.registry,
             slot,
+            now,
         };
         if slot.sequence.load(Ordering::Acquire) != receipt.accepted_seq {
             return Err(CompletionError::Expired);
         }
+        #[cfg(test)]
+        WHILE_REPORTING.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().as_mut() {
+                hook(receipt);
+            }
+        });
         if self
             .registry
-            .expired(slot.terminal_at.load(Ordering::Acquire), Instant::now())
+            .expired(slot.terminal_at.load(Ordering::Acquire), now)
         {
             return Err(CompletionError::Expired);
         }
@@ -615,7 +633,7 @@ impl<'owner> Completion<'owner> {
                 ACTIVE
             };
             if phase == TERMINAL {
-                self.registry.stamp(slot);
+                self.registry.stamp(slot, Instant::now());
             }
             slot.phase.store(phase, Ordering::Release);
         }
@@ -752,6 +770,33 @@ impl<'owner> Completion<'owner> {
             && confirmed.contains(Boundary::Written)
             && !confirmed.contains(Boundary::Synced)
     }
+    /// Physical slot at which a sweep over `producer`'s window starts: the oldest
+    /// record, less the few the producer needs next.
+    ///
+    /// Marking a record holds its slot for a moment, and a producer that needs
+    /// the slot then is refused. A sweep in slot order overtook a busy producer
+    /// and met it there. From here the sweep moves away from the producer and
+    /// normally ends before the producer comes around; it reaches the skipped
+    /// slots last. A Normal record also needs the slots of the Important
+    /// reserve behind its own (see `reserve`), so those are skipped as well.
+    pub(crate) fn sweep_start(self, producer: usize) -> u32 {
+        let window = self.registry.limits.window as u64;
+        let state = &self.registry.producers[producer];
+        let reserve = (state.important_reserve as u64).min(window - 1);
+        let lead = (window / 256).max(1).min(window - 1 - reserve);
+        let next = state.accepted.load(Ordering::Acquire) % window + 1;
+        // Any start is correct; a window too large for it would start at slot 0.
+        u32::try_from((next + reserve + lead) % window).unwrap_or(0)
+    }
+    /// Swap a record's phase, as an update that was preempted would leave it.
+    #[cfg(test)]
+    pub(crate) fn swap_phase(self, receipt: CaptureReceipt, phase: Option<u8>) -> u8 {
+        self.registry
+            .locate(receipt)
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .phase
+            .swap(phase.unwrap_or(UPDATING), Ordering::AcqRel)
+    }
     pub(crate) fn receipt_at(self, index: usize) -> Option<CaptureReceipt> {
         let producer = self
             .registry
@@ -858,7 +903,11 @@ impl<'owner> Completion<'owner> {
             armed: true,
         })
     }
-    pub(crate) fn apply_dispatch(self, event: DispatchEvent) -> Result<(), CompletionError> {
+    pub(crate) fn apply_dispatch(
+        self,
+        event: DispatchEvent,
+        now: Instant,
+    ) -> Result<(), CompletionError> {
         if event.revision
             != self
                 .registry
@@ -869,15 +918,17 @@ impl<'owner> Completion<'owner> {
             return Err(CompletionError::InvalidReceipt);
         }
         match event.outcome {
-            DispatchOutcome::Enqueued => self.report(
+            DispatchOutcome::Enqueued => self.report_at(
                 event.receipt,
                 event.target_id.ok_or(CompletionError::InvalidTarget)?,
                 Update::Confirmed(Boundary::Enqueued),
+                now,
             ),
-            DispatchOutcome::Dropped(reason) => self.report(
+            DispatchOutcome::Dropped(reason) => self.report_at(
                 event.receipt,
                 event.target_id.ok_or(CompletionError::InvalidTarget)?,
                 Update::Dropped(reason),
+                now,
             ),
             DispatchOutcome::Unrouted => {
                 let slot = self.registry.locate(event.receipt)?;
@@ -887,6 +938,7 @@ impl<'owner> Completion<'owner> {
                 let _publication = Publication {
                     registry: self.registry,
                     slot,
+                    now,
                 };
                 if slot.sequence.load(Ordering::Acquire) != event.receipt.accepted_seq {
                     return Err(CompletionError::Expired);
@@ -1077,11 +1129,13 @@ fn classify(word: u32, boundary: Boundary) -> RecordStatus {
 struct Publication<'a> {
     registry: &'a Registry,
     slot: &'a RecordSlot,
+    /// The update's time, the origin of the record's retention once terminal.
+    now: Instant,
 }
 impl Drop for Publication<'_> {
     fn drop(&mut self) {
         let phase = if self.registry.settled(self.slot) {
-            self.registry.stamp(self.slot);
+            self.registry.stamp(self.slot, self.now);
             TERMINAL
         } else {
             ACTIVE
@@ -1113,10 +1167,9 @@ impl Registry {
             );
         }
     }
-    fn stamp(&self, slot: &RecordSlot) {
-        let elapsed = self
-            .origin
-            .elapsed()
+    fn stamp(&self, slot: &RecordSlot, now: Instant) {
+        let elapsed = now
+            .saturating_duration_since(self.origin)
             .as_nanos()
             .min(u128::from(u64::MAX - 1)) as u64;
         let _ = slot.terminal_at.compare_exchange(
@@ -1158,6 +1211,10 @@ mod tests;
 #[cfg(test)]
 thread_local! {
     static TOTALS_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Runs inside `report_at` while it holds the record's slot.
+    #[allow(clippy::type_complexity)]
+    pub(crate) static WHILE_REPORTING: std::cell::RefCell<Option<Box<dyn FnMut(CaptureReceipt)>>> =
+        const { std::cell::RefCell::new(None) };
     /// Runs inside `reconcile` just before it stores the sweep remainder, so a
     /// test can pause one reconciler there (REV-053 RV-131).
     pub(crate) static BEFORE_SWEEP_STORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =

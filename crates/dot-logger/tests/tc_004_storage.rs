@@ -869,7 +869,9 @@ fn small() -> WriterConfig {
     WriterConfig {
         max_loss_reports: 0,
         max_payload_bytes: 64,
-        write_buffer_bytes: 1024,
+        // Two of these writers share the plan's output budget; on macOS, where
+        // a lock takes 64 bytes more, 1024 did not fit.
+        write_buffer_bytes: 512,
         chunk_target_bytes: 1024,
         max_records: 8,
         max_chunks: 8,

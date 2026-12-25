@@ -315,10 +315,16 @@ fn raw_loan_rejection_coalesced_return_and_last_handle_drop_never_allocate_or_fr
                 for _ in 0..6 {
                     producer.try_record_small(meta, b"fill").unwrap();
                 }
+                assert_eq!(
+                    producer.try_record_small(meta, b"full"),
+                    Err(CaptureError::Capacity)
+                );
+                // A full small quota does not refuse a raw original.
                 let loan = producer.try_acquire(4096, Importance::Normal).unwrap();
-                let error = producer.try_record_raw(meta, loan).unwrap_err();
-                assert_eq!(error.reason, CaptureError::Capacity);
-                drop(error.loan);
+                assert!(matches!(
+                    producer.try_record_raw(meta, loan),
+                    Ok(RawRecordOutcome::Accepted(_))
+                ));
                 let loan = producer.try_acquire(4096, Importance::Important).unwrap();
                 control.close();
                 let error = producer.try_record_raw(meta, loan).unwrap_err();
@@ -1371,10 +1377,12 @@ fn classified_telemetry_failures_keep_rt_allocation_and_release_zero() {
             for _ in 0..8 {
                 p.try_record_small(tracked_fixtures::meta(), &[1]).unwrap();
             }
-            assert_eq!(
-                p.try_record_small(tracked_fixtures::meta(), &[1]),
-                Err(CaptureError::Capacity)
-            );
+            for _ in 0..2 {
+                assert_eq!(
+                    p.try_record_small(tracked_fixtures::meta(), &[1]),
+                    Err(CaptureError::Capacity)
+                );
+            }
             let loan = p.try_acquire(1, Importance::Normal).unwrap();
             let other = p.try_acquire(1, Importance::Normal).unwrap();
             assert_eq!(
@@ -1385,13 +1393,9 @@ fn classified_telemetry_failures_keep_rt_allocation_and_release_zero() {
                 p.try_acquire(65, Importance::Normal).err(),
                 Some(CaptureError::TooLarge)
             );
-            let error = p
-                .try_record_raw(tracked_fixtures::meta(), loan)
-                .unwrap_err();
-            assert_eq!(error.reason, CaptureError::Capacity);
             let mut wrong = tracked_fixtures::meta();
             wrong.schema_id += 1;
-            let error = p.try_record_raw(wrong, error.loan).unwrap_err();
+            let error = p.try_record_raw(wrong, loan).unwrap_err();
             assert_eq!(error.reason, CaptureError::SchemaMismatch);
             control.close();
             let error = p

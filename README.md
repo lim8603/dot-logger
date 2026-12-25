@@ -8,7 +8,7 @@ Lichtblick and the `mcap` tools read directly. Every queue, pool, file and
 reservation has a declared limit, and every record that does not make it is
 counted rather than silently lost.
 
-> **Status:** pre-release (0.2 alpha). The API may still change. Linux is the
+> **Status:** pre-release (0.2). The API may still change. Linux is the
 > measured platform, and CI passes on Linux, Windows and macOS; see
 > [Verification](#verification). Licensed under MIT or
 > Apache-2.0; see [License](#license).
@@ -19,12 +19,17 @@ counted rather than silently lost.
   queue is a counted rejection. Important records can have reserved slots.
 - **Bounded memory.** Memory partitions, queues and file budgets are declared
   up front. Presets compute them from a control-loop rate.
+- **Choice of outputs.** Files, one network output that streams to gRPC
+  subscribers, or both. The network output counts every copy it could not
+  deliver and can be switched off and on while the logger runs. Settings come
+  from code, a TOML option file, or both.
 - **Standard files.** Records are stored as native MCAP with your own schema
   and encoding (for example protobuf, JSON or raw bytes). Loss counters and
   record metadata are stored in the same file.
 - **Retention.** Ring retention, event windows that keep a period before and
-  after a mark, rotation when the configuration changes, and recovery of
-  interrupted files into new files.
+  after a mark, rotation when the configuration changes, and
+  [recovery](crates/dot-logger-cli/README.md#recovery) of interrupted files
+  into new files.
 - **Live and recorded access.** An optional gRPC server for subscribe, query,
   replay and status; the `dot-logger` CLI; and a Rust client library.
 - **Visualization.** `dot-logger-viewer` streams live or recorded data to
@@ -53,7 +58,7 @@ use it as a git dependency pinned to a release tag (see
 
 ```toml
 [dependencies]
-dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0-alpha.1" }
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0" }
 ```
 
 dot-logger's dependencies are version ranges, so Cargo picks their newest
@@ -279,12 +284,13 @@ A logger writes to file outputs, to one network output
 (`LoggerBuilder::network_output`, feature `remote`), or to both. A network
 output streams copies to gRPC subscribers and counts every copy it could not
 deliver. The older `LoggerBuilder::remote` tap also serves copies next to
-files, without counting them, and cannot be combined with a network output.
+files and cannot be combined with a network output; it counts the copies it
+loses but does not hold shutdown for them.
 
 | Outputs | Durability | By the shutdown deadline | Who knows about losses | `Health::durability` |
 |---|---|---|---|---|
 | Files only | Synchronized every `sync_every` | Records written and synchronized | The logger: shutdown report and the `.logger/loss` topic in the files | `File { sync_every }` |
-| Files + `remote()` tap | Files as above | Files only | Files: the logger. Tap copies: only the subscriber, as gaps | `File { .. }` |
+| Files + `remote()` tap | Files as above | Files only; shutdown does not wait for the tap | Files: the logger. Tap copies: the logger counts the copies dropped on a full window (`gap`), never sent at shutdown (`cut`) and sent without an acknowledgement (`unacked`) in `FacadeReport::tap` and live in `Health::tap` (feature `remote`); the subscriber sees the gaps, a plain subscription is not told of the rest | `File { .. }` |
 | Files + network output | Files as above; copies are not stored | Files written and synchronized. Copies: sent and acknowledged where possible; what is still queued or unacknowledged at the deadline is counted as lost | Files: the logger. Network: `Health::network` and the subscriber's gaps | `File { .. }` |
 | Network output only | None: records live in memory only | Copies sent and acknowledged where possible; at the deadline the rest is counted as lost | `Health::network`, an optional `NetworkOutput::loss_file`, and the subscriber's gaps | `None` |
 
@@ -303,60 +309,83 @@ files, without counting them, and cannot be combined with a network output.
   stages (copy ring, ring items, subscription copies). Each stage adds up
   within each fresh snapshot (`stale == false`); stages are published
   separately, so a live snapshot can be a moment apart between them. The
-  shutdown report's final counts add up across all stages. `NetworkOutput::loss_file` keeps a local JSON Lines
-  summary of losses (time interval, cause, subscription, records, bytes).
+  shutdown report's final counts add up across all stages.
+  `NetworkOutput::loss_file` keeps a local JSON Lines summary of losses (time
+  interval, cause, subscription, records, bytes).
 
 ## Network output throughput
 
-The highest lossless rate per record size, measured 2026-12-20 with the
-default limits (receive window 128 records, subscription up to 8 MiB, copy
-ring following it). Lossless means no real-time refusal, no Gap, nothing
-missing or duplicated, and a queue that does not grow over the 60 s window
-(slope within 3σ of 0). Each step is one 60 s run, so the step next to the
-limit is noise: one record can turn it.
+The highest lossless rate per record size, measured 2026-12-25 unless noted.
+Lossless means no real-time refusal, no Gap, nothing missing or duplicated,
+and a queue that does not grow over the 60 s window (slope within 3σ of 0).
+Every rate in the table held for one 60 s run started on an idle CPU, and is
+rounded down.
 
-| Record | Network only | File and network |
-|---|---|---|
-| 64 B | 53,125 rec/s (3.4 MB/s) | — |
-| 256 B | 50,000 rec/s (12.8 MB/s) | 37,500 rec/s (9.6 MB/s) |
-| 4 KiB | 29,292 rec/s (120 MB/s) | 23,800 rec/s (97.5 MB/s) |
-| 64 KiB | 3,050 rec/s (200 MB/s)¹ | 953 rec/s (62.5 MB/s)¹ |
-| 1 MiB | 575 rec/s (603 MB/s)² | — |
-| mixed: 256 B + 64 KiB frames (h6) | 38,828 rec/s (15.0 MB/s)³ | — |
+| Record | Network only, default window (128 records) | Network only, 512 records | File and network, default window |
+|---|---|---|---|
+| 64 B | 68,281 rec/s (4.4 MB/s)¹ | — | — |
+| 256 B | 68,750 rec/s (17.6 MB/s) | 168,750 rec/s (43.2 MB/s) | 47,500 rec/s (12.2 MB/s)² |
+| 4 KiB | 35,943 rec/s (147 MB/s)¹ | 81,163 rec/s (332 MB/s) | 35,943 rec/s (147 MB/s)² |
+| 64 KiB | 14,640 rec/s (959 MB/s)³ | — | 1,935 rec/s (127 MB/s)⁴ |
+| 1 MiB | 641 rec/s (672 MB/s)¹ ⁵ | — | — |
+| mixed: 256 B + 64 KiB frames (h6) | 43,837 rec/s (16.9 MB/s)⁶ | — | — |
 
-1. The first loss is a real-time refusal (`CaptureError::Capacity`, not
-   `CompletionCapacity`) before any network loss; which pool runs out has
-   not been measured yet.
-2. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
-3. k = 7.75 of 5,000 × 256 B + 10 × 64 KiB per second. Repeated 60 s runs
-   at k = 8–10 lost 1–88 records in 4 of 6 (both at k = 10), so this cell is
-   a lower bound rather than a sharp limit.
+1. The step next to the limit is noise: one pause can turn it. The table of
+   2026-12-23 had 100,000 rec/s of 64 B, 39,056 of 4 KiB and 750 of 1 MiB.
+   Compared in turns near these limits, five 20 s runs of each version
+   (`profiling` off), no loss from the change shows: 64 B was lossless in 2 of
+   5 both before and after, 4 KiB in 5 and 4, 1 MiB in 2 and 4.
+2. Measured 2026-12-23.
+3. The first loss is at 15,250 rec/s: 191 records in 20 s.
+4. Measured 2026-12-24 on ext4, `profiling` off. The first losses are real-time refusals:
+   0.2 % at 2,104 rec/s and 0.007 % at 2,287 rec/s, one 60 s run each. The
+   files were synchronized every 100 ms; a longer `sync_every` needs more than
+   the 64 raw slots used here.
+5. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
+6. Measured 2026-12-23: k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second. On
+   2026-12-25 the lowest rate tried for 60 s, 72,995 rec/s, lost 1 record of
+   4.4 million.
 
-Small records are bounded by the receive window, not CPU (the busiest
-thread of the logger, its server's, used at most 0.20 cores at 64 B–256 B): the default of
-128 records carried 2.0–2.1 times the records of
-64 at 64 B–4 KiB and 1.9 times for the h6 mix. The file side is not slowed
-by the network output: at 0.8 of the file-only limit (200,400 rec/s,
-77 MB/s) with the network output on, three runs had no refusal and no file
-failure, and at 1.5 of that limit the file completion rate fell 0.8–1.8 %
-(three pairs).
+Up to 4 KiB, and in the mix, the first loss is a Gap, and CPU is not the limit
+(the busiest thread of the logger, its server's, used at most 0.33 cores at
+the 2026-12-25 rates in the first column up to 4 KiB). There 128 records last
+1.9 to 3.6 ms, and a longer pause of either side fills the window. A larger
+window rides out more: at 73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost
+0.004 to 0.007 % with 128 records and 0 to 0.003 % with 256, and with 512 the
+table's 332 MB/s held. That rate needs a quiet PC: with every CPU busy 15 to
+25 % was lost (2026-12-24, before the record cost work). The most that
+arrived, with far more offered, was 784 MB/s of 4 KiB and 418,000 rec/s of
+256 B (mean of three 2 s runs, 512 records, `profiling` off).
 
-Conditions: loopback, no TLS, one subscriber, one writer per record class
-(no CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime,
-files on a separate NVMe SSD (ext4), feature `profiling` on. Measured with
-`tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
-method are in `.cowork/05_verification/perf_runs/task053-s3-2026-12-20/`.
+The network output does not slow the file side: at 200,400 rec/s (77 MB/s)
+with the network output on, no record was refused and every one reached the
+file, while the network output, far over its own limit, lost 51 % and counted
+it (2026-12-23). A file alone, one writer of 256 B, took 1.63 million rec/s on
+the SSD with more offered (2026-12-25, mean of three 2 s runs, `profiling`
+off).
+
+Conditions: loopback, no TLS, one subscriber, one writer per record class (no
+CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime, files
+on a separate NVMe SSD (ext4), feature `profiling` on unless noted. Measured
+with `tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
+method are in `.cowork/05_verification/perf_runs/` (`record-cost-*`;
+`task060-s3` for the rates of 2026-12-23, `task061-ssd-2026-12-25` for the file
+alone, `task060-s4-max-2026-12-24` for note 4 and `task060-goal-2026-12-24` for
+the busy PC).
 
 ## Live view and dashboard
 
 Enable the gRPC server on the default path with `LoggerBuilder::remote` or
-`LoggerBuilder::network_output`. It binds to loopback by default, on a port chosen by the system; read the actual
-address from `logger.remote_addr()`. Remote hosts need HTTPS and a token.
+`LoggerBuilder::network_output`. It binds to loopback by default, on a port
+chosen by the system; read the actual address from `logger.remote_addr()`.
+Remote hosts need HTTPS and a token.
 Without explicit `RemoteLimits`, each subscription may hold 128
 unacknowledged records of up to 64 KiB (8 MiB); larger records get as many as
 fit 8 MiB (8 of 1 MiB, at least one). For throughput, subscribe with that
-receive window (see the [client README](crates/dot-logger-client/README.md)); to
-spend less memory, set a smaller one with `NetworkOutput::window(records, bytes)`.
+receive window. Set another one with `NetworkOutput::window(records, bytes)`:
+smaller to spend less memory, larger for tens of thousands of records per
+second or on Windows, where the subscriber has to ask for it too (see
+[Choosing the receive window](crates/dot-logger-client/README.md#choosing-the-receive-window)).
 
 The viewer turns that server into a Foxglove WebSocket and an operations
 dashboard. With the demo host:
@@ -412,6 +441,7 @@ No feature is enabled by default.
 | `compression-zstd` | zstd support in the MCAP dependency (dot-logger itself writes uncompressed chunks) |
 | `calibrate` | Machine calibration and JSON profiles for presets |
 | `config-file` | TOML option files for `LoggerConfig` (`toml` parser) |
+| `profiling` | Cost measurement of the network output (`dot_logger::profiling`); not covered by SemVer |
 
 ## Examples
 
@@ -430,7 +460,7 @@ No feature is enabled by default.
 
 ## Verification
 
-- **Tests.** The workspace has about 1,030 unit and integration tests, run with
+- **Tests.** The workspace has about 1,150 unit and integration tests, run with
   Rust 1.96.0 and the 1.85 MSRV. The library's unit tests and its pool,
   routing, completion, control, retention, storage-fault, query and replay
   tests also run under Miri.
@@ -442,44 +472,49 @@ No feature is enabled by default.
   measured on Windows or macOS.
 - **Power loss** was verified with simulated UPS signals and real file IO,
   not with a physical UPS.
-- **24-hour soak** (on 0.1.1) on the PREEMPT_RT kernel: 432 million records at about
-  2.5 MB/s into a 16 GiB ring, with no loss, no rejected record, no missed
-  control-loop deadline and every remaining file read back intact. Open files
-  and the live heap stayed flat; the resident size rose 1% over 22 hours as
-  the system allocator kept freed pages. It covered recording and rotation;
+- **24-hour soak** (on 0.1.1) on the PREEMPT_RT kernel: 432 million records at
+  about 2.5 MB/s into a 16 GiB ring, with no loss, no rejected record, no
+  missed control-loop deadline and every remaining file read back intact. Open
+  files and the live heap stayed flat; the resident size rose 1% over 22 hours
+  as the system allocator kept freed pages. It covered recording and rotation;
   queries and remote streaming were not running at the same time.
-- **4-hour mixed run** (on 0.1.1) with the same load, adding another process that reads
-  closed files, two remote subscribers, status polling and event protection
-  while the ring deletes old files: no loss, no rejected record, no missed
-  deadline, no allocation on the real-time threads, and every file read was
-  intact.
-- **Fault injection** (on 0.1.1) on the same PC: a slow disk, stalled subscribers, a
-  full disk, a dropped network link and repeated `SIGKILL`, with no missed
-  deadline in any of them. On the slow and full disk the loss report matched
-  the gaps in the files; the other faults lost no record from the files, and
-  after each `SIGKILL` the closed files were intact and the recovered records
-  had no gaps. A connection that stops silently is not detected by a
-  subscriber (no keepalive yet).
-- **Not yet done:** a production integration, long runs and fault injection
-  with the network output added in 0.2 (its lossless throughput is published
-  above).
+- **4-hour mixed run** (on 0.1.1) with the same load, adding another process
+  that reads closed files, two remote subscribers, status polling and event
+  protection while the ring deletes old files: no loss, no rejected record, no
+  missed deadline, no allocation on the real-time threads, and every file read
+  was intact.
+- **Fault injection** (on 0.1.1) on the same PC: a slow disk, stalled
+  subscribers, a full disk, a dropped network link and repeated `SIGKILL`, with
+  no missed deadline in any of them. On the slow and full disk the loss report
+  matched the gaps in the files; the other faults lost no record from the
+  files, and after each `SIGKILL` the closed files were intact and the
+  recovered records had no gaps. A connection that stops silently is not
+  detected by a subscriber (no keepalive yet).
+- **Killed writers** (on 0.2, Linux): after `SIGKILL` under load, with normal
+  and with slowed synchronization, `recover` restored every unfinished file up
+  to its last complete chunk, and the records of a logger continued without a
+  gap across its files. `recover` ends with `limit` (exit 3) when the crash cut
+  a chunk short; see [Recovery](crates/dot-logger-cli/README.md#recovery).
+- **Not yet done:** a production integration, and on 0.2 the 24-hour soak, the
+  mixed run and the other fault injections. The network output alone ran for
+  4 hours without a loss.
 - **Dependencies** are audited with RustSec. One indirect dependency, `paste`,
   is reported as unmaintained.
 
-Results measured on that PC over a wired 1 GbE LAN (not guarantees for other
-hardware):
+Results measured on that PC with 0.1 over a wired 1 GbE LAN (2026-11-21, not
+guarantees for other hardware):
 
 | Scenario | Result |
 |---|---|
 | 256-byte records, 10,000 per second, 60,000 in total | All acknowledged by the receiver; acknowledgement p99 4.12 ms |
 | 8 MiB records over gRPC | 115.9–116.4 MB/s, 99–100 % of a raw TCP baseline |
 
-Latency of `try_log` on the same PC (AMD Ryzen 7 H 255, SMT and boost on,
-`performance` CPU governor). The calling thread runs at `SCHED_FIFO` 70,
-pinned to one core, with its memory locked, and records go to a 1 GiB ring on
-tmpfs. Each figure is the median of three runs; the maximum is the largest of
-the three. Call times include the two clock reads around the call, which take
-about 20 ns.
+Latency of `try_log` with 0.1 (2026-11-25 and 26) on the same PC (AMD Ryzen 7 H
+255, SMT and boost on, `performance` CPU governor). The calling thread runs at
+`SCHED_FIFO` 70, pinned to one core, with its memory locked, and records go to
+a 1 GiB ring on tmpfs. Each figure is the median of three runs; the maximum is
+the largest of the three. Call times include the two clock reads around the
+call, which take about 20 ns.
 
 | Measurement | PREEMPT_RT kernel: p50 / p99 / p99.99 / max | Generic kernel: p50 / p99 / p99.99 / max |
 |---|---|---|

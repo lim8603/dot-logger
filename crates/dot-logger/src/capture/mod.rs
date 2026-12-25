@@ -41,7 +41,9 @@ pub(crate) struct WriteState {
     records: rtrb::Producer<QueuedRecord>,
     bytes: rtrb::Producer<u8>,
     sequence: u64,
+    /// Small records queued so far, Normal ones and all, wrapping.
     normal_accepted: usize,
+    small_accepted: usize,
     raw_cursor: usize,
     sampling: Box<[u32]>,
 }
@@ -50,14 +52,23 @@ pub(crate) struct ReadState {
     records: rtrb::Consumer<QueuedRecord>,
     bytes: rtrb::Consumer<u8>,
     normal_consumed: usize,
+    small_consumed: usize,
     reclaim_cursor: usize,
     last_sequence: u64,
 }
 
+/// Small records the consumer took so far, wrapping. Raw records are not
+/// counted: the slots of their own pool bound them.
+struct Consumed {
+    normal: AtomicUsize,
+    small: AtomicUsize,
+}
+
 /// Producer state shared by its RT writer and management consumer.
 struct Entry {
-    consumed: AtomicUsize,
+    consumed: Consumed,
     slot_bytes: usize,
+    small_slots: usize,
     normal_limit: usize,
     raw: Option<RawPool>,
 }
@@ -132,7 +143,7 @@ impl CaptureOwner {
         let mut raw_reserved_bytes = 0usize;
         let mut raw_metadata_bytes = 0usize;
         for producer in &config.producers {
-            let entry_bytes = Self::input_entry_bytes(&producer.small).ok_or_else(overflow)?;
+            let entry_bytes = Self::input_entry_bytes(producer).ok_or_else(overflow)?;
             input_reserved_bytes = input_reserved_bytes
                 .checked_add(entry_bytes)
                 .ok_or_else(overflow)?;
@@ -195,7 +206,7 @@ impl CaptureOwner {
         for producer in &config.producers {
             let quota = &producer.small;
             let (record_write, record_read) = warm_ring(
-                quota.slots,
+                Self::queue_slots(producer).ok_or_else(overflow)?,
                 QueuedRecord {
                     record: warm_record,
                     raw: None,
@@ -208,6 +219,7 @@ impl CaptureOwner {
                     bytes: byte_write,
                     sequence: 0,
                     normal_accepted: 0,
+                    small_accepted: 0,
                     raw_cursor: 0,
                     sampling: vec![0; channels.len()].into_boxed_slice(),
                 },
@@ -215,13 +227,18 @@ impl CaptureOwner {
                     records: record_read,
                     bytes: byte_read,
                     normal_consumed: 0,
+                    small_consumed: 0,
                     reclaim_cursor: 0,
                     last_sequence: 0,
                 },
             });
             entries.push(Entry {
-                consumed: AtomicUsize::new(0),
+                consumed: Consumed {
+                    normal: AtomicUsize::new(0),
+                    small: AtomicUsize::new(0),
+                },
                 slot_bytes: quota.slot_bytes,
+                small_slots: quota.slots,
                 normal_limit: match config.importance {
                     ImportancePolicy::PrioritizeImportant => quota.slots - quota.important_slots,
                     ImportancePolicy::TreatEqually => quota.slots,
@@ -251,13 +268,23 @@ impl CaptureOwner {
         })
     }
 
-    /// Concrete input reservation of one producer's small ingress: payload bytes,
+    /// Envelope queue length of one producer: every small slot and every raw
+    /// slot at once, so neither kind takes queue room from the other.
+    fn queue_slots(producer: &crate::config::ProducerQuota) -> Option<usize> {
+        let raw = producer.raw.as_ref().map_or(0, |raw| raw.slots);
+        producer.small.slots.checked_add(raw)
+    }
+
+    /// Concrete input reservation of one producer's ingress: small payload bytes,
     /// envelopes, shared entry, endpoints and rtrb descriptors. `None` on overflow
     /// or a layout rtrb/Vec cannot represent. Shared with the facade sizing rule so
     /// the derived budget and the actual reservation cannot diverge.
-    pub(crate) fn input_entry_bytes(small: &crate::config::PoolQuota) -> Option<usize> {
-        let slots = small.slots;
-        let bytes = slots.checked_mul(small.slot_bytes)?;
+    pub(crate) fn input_entry_bytes(producer: &crate::config::ProducerQuota) -> Option<usize> {
+        let slots = Self::queue_slots(producer)?;
+        let bytes = producer
+            .small
+            .slots
+            .checked_mul(producer.small.slot_bytes)?;
         // rtrb uses positions in 0..2*capacity; Vec uses an isize-sized layout.
         if slots > isize::MAX as usize / size_of::<QueuedRecord>() || bytes > isize::MAX as usize {
             return None;
@@ -565,6 +592,7 @@ impl CaptureCore {
             channels: &self.channels,
             closing: &self.closing,
             slot_bytes: entry.slot_bytes,
+            small_slots: entry.small_slots,
             normal_limit: entry.normal_limit,
             session_id: self.session_id,
             producer_id: id as u32,
@@ -593,7 +621,7 @@ impl CaptureCore {
             raw: entry.raw.as_ref(),
             completion: self.completion(),
             memory: &self.memory,
-            slot_bytes: entry.slot_bytes,
+            small_layout: (entry.small_slots, entry.slot_bytes),
             channels: &self.channels,
             session_id: self.session_id,
             producer_id: id as u32,
@@ -731,10 +759,11 @@ impl CaptureControl<'_> {
 /// ```
 pub struct Producer<'owner> {
     write: &'owner mut WriteState,
-    consumed: &'owner AtomicUsize,
+    consumed: &'owner Consumed,
     channels: &'owner [ChannelConfig],
     closing: &'owner AtomicBool,
     slot_bytes: usize,
+    small_slots: usize,
     normal_limit: usize,
     session_id: u128,
     producer_id: u32,
@@ -837,14 +866,19 @@ impl<'owner> Producer<'owner> {
         if skip || self.sampled_out(index.unwrap_or(0), metadata.channel_id, importance) {
             return Ok(RecordOutcome::Skipped);
         }
-        if importance == Importance::Normal {
-            let consumed = self.consumed.load(Ordering::Acquire);
-            // Only this producer increments accepted and only its consumer
-            // increments consumed. Outstanding records never exceed the quota;
-            // wrapping subtraction remains valid across usize counter rollover.
-            if self.write.normal_accepted.wrapping_sub(consumed) >= self.normal_limit {
-                return Err(CaptureError::Capacity);
-            }
+        // Only this producer increments accepted and only its consumer
+        // increments consumed. Outstanding records never exceed the quota;
+        // wrapping subtraction remains valid across usize counter rollover.
+        let queued = |accepted: usize, consumed: &AtomicUsize| {
+            accepted.wrapping_sub(consumed.load(Ordering::Acquire))
+        };
+        // The queue also has room for every raw slot, so its capacity does not
+        // bound small records: count them, or Important ones would take it.
+        if queued(self.write.small_accepted, &self.consumed.small) >= self.small_slots
+            || (importance == Importance::Normal
+                && queued(self.write.normal_accepted, &self.consumed.normal) >= self.normal_limit)
+        {
+            return Err(CaptureError::Capacity);
         }
         let sequence = self
             .write
@@ -888,6 +922,7 @@ impl<'owner> Producer<'owner> {
             tracking.commit();
         }
         self.write.sequence = sequence;
+        self.write.small_accepted = self.write.small_accepted.wrapping_add(1);
         if importance == Importance::Normal {
             self.write.normal_accepted = self.write.normal_accepted.wrapping_add(1);
         }
@@ -967,11 +1002,13 @@ impl<'owner> Producer<'owner> {
         if self.closing.load(Ordering::SeqCst) {
             return Err(CaptureError::Closing);
         }
-        self.raw.ok_or(CaptureError::Unsupported)?.acquire(
-            length,
-            importance,
-            &mut self.write.raw_cursor,
-        )
+        let pool = self.raw.ok_or(CaptureError::Unsupported)?;
+        let result = pool.acquire(length, importance, &mut self.write.raw_cursor);
+        #[cfg(feature = "profiling")]
+        if let Err(error) = &result {
+            count_acquire_refusal(pool, *error);
+        }
+        result
     }
 
     /// Submit an original without copying payload bytes. Failure or intentional
@@ -1040,25 +1077,16 @@ impl<'owner> Producer<'owner> {
         if skip || self.sampled_out(index.unwrap_or(0), metadata.channel_id, importance) {
             return Ok(RawRecordOutcome::Skipped(loan));
         }
-        if importance == Importance::Normal
-            && self
-                .write
-                .normal_accepted
-                .wrapping_sub(self.consumed.load(Ordering::Acquire))
-                >= self.normal_limit
-        {
-            return Err(RawRecordError {
-                reason: CaptureError::Capacity,
-                loan,
-            });
-        }
         let Some(sequence) = self.write.sequence.checked_add(1) else {
             return Err(RawRecordError {
                 reason: CaptureError::SequenceExhausted,
                 loan,
             });
         };
+        // No quota to check: the loan holds one of the raw slots the queue has
+        // room for, and that room is free again before the slot is.
         let Ok(records) = self.write.records.write_chunk_uninit(1) else {
+            crate::profiling::add(crate::profiling::Counter::RawRefusedQueue, 1);
             return Err(RawRecordError {
                 reason: CaptureError::Capacity,
                 loan,
@@ -1080,6 +1108,7 @@ impl<'owner> Producer<'owner> {
         {
             Ok(tracking) => tracking,
             Err(_) => {
+                crate::profiling::add(crate::profiling::Counter::RawRefusedCompletion, 1);
                 return Err(RawRecordError {
                     reason: CaptureError::CompletionCapacity,
                     loan,
@@ -1100,9 +1129,6 @@ impl<'owner> Producer<'owner> {
             tracking.commit();
         }
         self.write.sequence = sequence;
-        if importance == Importance::Normal {
-            self.write.normal_accepted = self.write.normal_accepted.wrapping_add(1);
-        }
         records.fill_from_iter(std::iter::once(QueuedRecord {
             record: CapturedRecord {
                 receipt,
@@ -1119,6 +1145,25 @@ impl<'owner> Producer<'owner> {
     pub fn into_general(self) -> GeneralProducer<'owner> {
         GeneralProducer { producer: self }
     }
+}
+
+/// Count one refused `try_acquire` and, for a full pool, where the slots are.
+#[cfg(feature = "profiling")]
+fn count_acquire_refusal(pool: &RawPool, error: CaptureError) {
+    use crate::profiling::{Counter, add};
+    if error != CaptureError::Capacity {
+        add(Counter::AcquireRefusedOther, 1);
+        return;
+    }
+    let slots = pool.snapshot();
+    add(Counter::AcquireRefusedPool, 1);
+    add(Counter::AcquireRefusedLoaned, slots.loaned as u64);
+    add(Counter::AcquireRefusedQueued, slots.queued as u64);
+    add(Counter::AcquireRefusedInUse, slots.in_use as u64);
+    add(
+        Counter::AcquireRefusedReturnPending,
+        slots.return_pending as u64,
+    );
 }
 
 /// General-path producer; its waiting API never appears on the RT handle.
@@ -1174,11 +1219,11 @@ impl GeneralProducer<'_> {
 /// Single borrowed management consumer, kept separate from any file I/O.
 pub struct CaptureConsumer<'owner> {
     read: &'owner mut ReadState,
-    consumed: &'owner AtomicUsize,
+    consumed: &'owner Consumed,
     raw: Option<&'owner RawPool>,
     completion: Option<Completion<'owner>>,
     memory: &'owner MemoryBudget,
-    slot_bytes: usize,
+    small_layout: (usize, usize),
     channels: &'owner [ChannelConfig],
     session_id: u128,
     producer_id: u32,
@@ -1214,7 +1259,7 @@ impl<'owner> CaptureConsumer<'owner> {
             producer_id: self.producer_id,
             revision: self.revision,
             channels: self.channels,
-            small_layout: (self.read.records.buffer().capacity(), self.slot_bytes),
+            small_layout: self.small_layout,
             raw_layout: self.raw.map(RawPool::layout),
             completion: self.completion,
             memory: self.memory,
@@ -1243,12 +1288,16 @@ impl<'owner> CaptureConsumer<'owner> {
         if destination.len() < record.payload_len {
             return Err(ReadError::BufferTooSmall(record.payload_len));
         }
+        // Kept until the envelope is returned: a slot freed first could be
+        // queued again while this entry still takes its queue room.
+        let mut original = None;
         if let Some(identity) = queued.raw {
             let raw = self
                 .raw
                 .and_then(|pool| pool.take(identity, record))
                 .ok_or(ReadError::InconsistentQueue)?;
             destination[..record.payload_len].copy_from_slice(raw.payload());
+            original = Some(raw);
         } else {
             let bytes = self
                 .read
@@ -1260,9 +1309,10 @@ impl<'owner> CaptureConsumer<'owner> {
             destination[first.len()..record.payload_len].copy_from_slice(second);
             bytes.commit_all();
         }
-        // Return bytes before the envelope, then release the Normal ingress quota.
+        // Return bytes before the envelope, then release the ingress quota.
         records.commit_all();
-        release_normal(self.read, self.consumed, record);
+        drop(original);
+        release(self.read, self.consumed, queued);
         if let Some(u) = self.updates {
             u.consumed(self.producer_id, record.receipt.accepted_seq);
         }
@@ -1283,7 +1333,7 @@ impl<'owner> CaptureConsumer<'owner> {
             .ok_or(ReadError::InconsistentQueue)?;
         raw.plan_guard = self.updates.and_then(|u| u.retain(queued.record.revision));
         records.commit_all();
-        release_normal(self.read, self.consumed, queued.record);
+        release(self.read, self.consumed, queued);
         if let Some(u) = self.updates {
             u.consumed(self.producer_id, queued.record.receipt.accepted_seq);
         }
@@ -1320,10 +1370,18 @@ fn queued_head(
         .ok_or(ReadError::InconsistentQueue)
 }
 
-fn release_normal(read: &mut ReadState, consumed: &AtomicUsize, record: CapturedRecord) {
-    read.last_sequence = record.receipt.accepted_seq;
-    if record.metadata.importance == Some(Importance::Normal) {
-        read.normal_consumed = read.normal_consumed.wrapping_add(1);
-        consumed.store(read.normal_consumed, Ordering::Release);
+/// Account one consumed envelope; a small record returns its ingress quota.
+fn release(read: &mut ReadState, consumed: &Consumed, queued: QueuedRecord) {
+    read.last_sequence = queued.record.receipt.accepted_seq;
+    if queued.raw.is_some() {
+        return;
     }
+    if queued.record.metadata.importance == Some(Importance::Normal) {
+        read.normal_consumed = read.normal_consumed.wrapping_add(1);
+        consumed
+            .normal
+            .store(read.normal_consumed, Ordering::Release);
+    }
+    read.small_consumed = read.small_consumed.wrapping_add(1);
+    consumed.small.store(read.small_consumed, Ordering::Release);
 }

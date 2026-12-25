@@ -580,8 +580,9 @@ pub(crate) fn run(
                 writer.write(&interval)
             };
             if result.is_err() {
-                stats.failed.store(true, Ordering::Release);
+                // Counted first: who sees the failure sees the loss.
                 stats.dropped.fetch_add(1, Ordering::Relaxed);
+                stats.failed.store(true, Ordering::Release);
             }
             // Buffered lines a failed write took with it (RV-306).
             stats

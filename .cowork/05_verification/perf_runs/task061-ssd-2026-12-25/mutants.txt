@@ -1,0 +1,19 @@
+none (the code as it is): passes (51 tests)
+publish_file: no file sync: caught by a_file_that_cannot_be_synced_is_not_published
+publish_file: sync error ignored: caught by a_file_that_cannot_be_synced_is_not_published
+publish_file: renamed before the sync: caught by a_file_that_cannot_be_synced_is_not_published
+publish_file: no directory sync: caught by a_directory_that_cannot_be_synced_fails_the_publication
+thread always answers Ok: caught by a_publication_that_failed_or_broke_off_is_an_error, a_failed_publication_shows_in_a_quiet_logger
+publication without an answer counts as Ok: caught by a_publication_that_failed_or_broke_off_is_an_error
+host does not poll: caught by a_failed_publication_shows_in_a_quiet_logger
+host does not mark the output: caught by a_failed_publication_shows_in_a_quiet_logger
+no 64 MiB limit: caught by four_files_or_64_mib_wait_for_the_disk
+no limit of four files: caught by a_log_waits_only_beyond_four_unpublished_files_and_at_its_end, four_files_or_64_mib_wait_for_the_disk
+a ring deletes an unpublished file: caught by a_ring_never_deletes_a_file_that_is_not_published, a_held_deletion_delays_closed_but_not_the_file_verdict, a_held_deletion_does_not_stop_the_file_thread
+a failure does not stop the log: caught by a_failed_publication_stops_the_log_and_is_not_listed
+the failed file stays listed: caught by a_failed_publication_stops_the_log_and_is_not_listed
+a barrier ignores unpublished files: caught by a_barrier_is_confirmed_only_after_its_files_are_published
+the end does not wait: caught by a_log_waits_only_beyond_four_unpublished_files_and_at_its_end
+a waiting sync ahead keeps the file (RV-515): caught by a_sync_ahead_does_not_hide_the_space_of_a_deleted_file
+a full disk does not wait for a running sync ahead (RV-515): caught by a_sync_ahead_does_not_hide_the_space_of_a_deleted_file
+space not read again after a sync ahead (RV-515): caught by a_sync_ahead_that_ends_during_the_probe_is_not_missed

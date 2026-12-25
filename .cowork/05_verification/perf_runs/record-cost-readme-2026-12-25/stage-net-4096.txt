@@ -1,0 +1,16 @@
+plan: 1 cells x up to 14 runs x (20 s + 10 s)
+estimated total time (worst case): 7 min  (420 s)
+estimated bytes written to - (worst case, file modes, 300 MB/s cap): 0 GB
+  net          4096 rate 4882         lossless
+  net          4096 rate 9764         lossless
+  net          4096 rate 1.953e+04    lossless
+  net          4096 rate 3.906e+04    LOSSY: missing: subscriber 0 got 781051 unique of 781120 accepted; gap: subscriber 0 1 Gap events
+  net          4096 rate 2.929e+04    lossless
+  net          4096 rate 3.417e+04    lossless
+  net          4096 rate 3.662e+04    lossless
+  net          4096 rate 3.784e+04    lossless
+
+mode       profile  highest lossless                             first lossy / why
+net           4096  37836 rec/s (155.0 MB/s)                     3.906e+04  missing: subscriber 0 got 781051 unique of 781120 accepted
+
+log: .cowork/05_verification/perf_runs/record-cost-readme-2026-12-25/throughput-sweep-20261224T163033Z.jsonl

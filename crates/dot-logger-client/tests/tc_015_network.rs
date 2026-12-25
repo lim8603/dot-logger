@@ -290,16 +290,17 @@ fn logger(temp: &Temp) -> Logger {
         .unwrap()
 }
 
-/// Poll `Health` until `ok`, at most five seconds.
+/// Poll `Health` until a fresh reading is `ok`, at most five seconds.
 fn until(logger: &Logger, what: &str, ok: impl Fn(&NetworkHealth) -> bool) -> Health {
     let begun = Instant::now();
     loop {
         let health = logger.health();
         let network = health.network.as_ref().expect("network output declared");
-        assert!(network.ring.is_conserved(), "{network:?}");
+        // The ring adds up with L1 in a fresh reading only.
+        assert!(network.stale || network.ring.is_conserved(), "{network:?}");
         assert!(network.subscriptions.is_conserved(), "{network:?}");
         assert!(network.observed.is_conserved(), "{network:?}");
-        if ok(network) {
+        if !network.stale && ok(network) {
             return health;
         }
         assert!(
@@ -620,8 +621,24 @@ fn profiling_measures_every_point_of_the_network_path() {
         let runs = after.count - before.count;
         let ns = after.total_ns - before.total_ns;
         // Every record passes each section at least once, except the ACK
-        // request, which settles a batch.
-        let floor = if *section == Section::ServerAck { 1 } else { n };
+        // request and the per-RPC client stages, which settle a batch, and
+        // the stages of raw slots and file batches, which this small-record,
+        // network-only run never enters.
+        let floor = match section {
+            Section::ServerAck
+            | Section::ClientAckQueue
+            | Section::ClientAckRpc
+            | Section::ClientAckReapLag
+            | Section::ClientAckCycle => 1,
+            Section::RawLoaned
+            | Section::RawQueued
+            | Section::RawInUse
+            | Section::RawReturnPending
+            | Section::TargetQueue
+            | Section::BatchHold
+            | Section::BatchWrite => 0,
+            _ => n,
+        };
         assert!(runs >= floor, "{section:?}: {runs} runs");
         println!(
             "K14 {section:?}: {runs} runs, {:.0} ns/record, max {} ns",
@@ -632,7 +649,18 @@ fn profiling_measures_every_point_of_the_network_path() {
     for (counter, before) in Counter::ALL.iter().zip(counters) {
         let delta = count(*counter) - before;
         let floor = match counter {
-            Counter::NetworkParks | Counter::HubLockContended => 0,
+            Counter::NetworkParks
+            | Counter::HubLockContended
+            | Counter::AcquireRefusedPool
+            | Counter::AcquireRefusedOther
+            | Counter::AcquireRefusedLoaned
+            | Counter::AcquireRefusedQueued
+            | Counter::AcquireRefusedInUse
+            | Counter::AcquireRefusedReturnPending
+            | Counter::RawRefusedQueue
+            | Counter::RawRefusedCompletion
+            | Counter::FileBatches
+            | Counter::FileBatchRecords => 0,
             Counter::NetworkWakes | Counter::AckRequests | Counter::ClientAckRequests => 1,
             _ => n,
         };
@@ -750,6 +778,37 @@ fn a_smaller_window_is_what_the_server_admits() {
     until(&logger, "joined", |n| n.recent.len() == 1);
     drop(subscriber);
     let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+}
+
+/// A larger window needs both sides: the default refuses 256 records, and
+/// `NetworkOutput::window` admits them.
+#[test]
+fn a_larger_window_admits_what_the_default_refuses() {
+    const RECORD: usize = 4096;
+    let ask = |network: NetworkOutput| {
+        let logger = Logger::builder()
+            .budget(
+                Budget::new()
+                    .memory_bytes(64 * MIB)
+                    .drop_deadline(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(64, RECORD)),
+            )
+            .network_output("n", network)
+            .channel::<[u8]>("net")
+            .writer("w")
+            .start()
+            .unwrap();
+        let answer =
+            Subscriber::connect_mode(&logger, &client_budget(), RECORD, 256, EpochMarkers::Off)
+                .map(drop);
+        let _ = logger.shutdown(Duration::from_secs(10)).unwrap();
+        answer
+    };
+    assert!(matches!(
+        ask(NetworkOutput::new(server())),
+        Err(ClientError::Remote(RemoteError::InvalidInput))
+    ));
+    ask(NetworkOutput::new(server()).window(256, 256 * RECORD)).unwrap();
 }
 
 fn network_only() -> Logger {

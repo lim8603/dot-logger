@@ -1,0 +1,88 @@
+== timer-default-73500-256-r1a1.trace events 4255941 timer resolution 100ns [5000, 5000, 5000, 5000]
+losses 47 records 49644 length n 47 p50/90/99/max 12.47 23.19 41.67 48.31 ms
+  server: silences > 1 ms 61, n 61 p50/90/99/max 12.21 15.69 145.13 301.40 ms
+  net: silences > 1 ms 560, n 560 p50/90/99/max 1.04 1.13 1.30 334.90 ms
+  host: silences > 1 ms 5949, n 5949 p50/90/99/max 1.02 1.04 1.19 1.47 ms
+  client: silences > 1 ms 62, n 62 p50/90/99/max 12.75 15.78 129.01 301.47 ms
+      46 losses: server:parked->u + host:sleep->j + client:parked->U
+       1 losses: server:parked->u + client:parked->U
+    loss 3592 at 1.1485s for 48.3 ms | server +25.96..+40.95 k>u cpu 0>30; net +9.48..+10.51 n>m cpu 7>14; host +39.87..+40.95 H>j cpu 10>7; client +10.60..+25.65 K>U cpu 12>18
+    loss 2564 at 0.3370s for 33.9 ms | server -2.10..+15.78 k>u cpu 2>0; net +25.28..+26.63 n>m cpu 7>7; host +25.19..+26.58 H>j cpu 2>2; client -3.02..+15.74 K>U cpu 2>10
+    loss 2136 at 5.5121s for 28.4 ms | server +12.01..+26.75 k>u cpu 3>3; net +10.57..+11.64 n>m cpu 11>13; host +10.47..+11.54 H>j cpu 6>20; client +11.89..+26.76 K>U cpu 6>10
+    loss 1873 at 0.2989s for 24.5 ms | server +6.64..+22.22 k>u cpu 26>14; net +21.24..+22.32 n>m cpu 3>7; host +21.14..+22.21 H>j cpu 6>18; client +6.43..+22.21 K>U cpu 6>20
+    loss 1833 at 4.3996s for 24.4 ms | server +7.66..+23.21 k>u cpu 7>8; net +6.32..+7.35 n>m cpu 7>14; host +6.23..+7.29 H>j cpu 0>4; client +7.57..+23.19 K>U cpu 10>6
+    loss 1707 at 1.5132s for 22.4 ms | server +4.93..+20.00 k>u cpu 10>31; net +3.21..+4.32 n>m cpu 7>13; host +3.12..+4.19 H>j cpu 0>27; client +4.76..+20.01 K>U cpu 0>2
+  client ACK timer fired 55 late by n 55 p50/90/99/max 8.43 11.05 14.13 14.33 ms | waits dropped past deadline n 57 p50/90/99/max 8.38 11.00 14.13 14.33 ms
+  server wake after client write: n 7333 p50/90/99/max 0.00 0.01 0.01 0.15 ms, > 1 ms 0, > 5 ms 0
+  client wake after server write: n 70031 p50/90/99/max 0.00 0.01 0.01 18.75 ms, > 1 ms 11, > 5 ms 10
+  host idle sleep n 7598 p50/90/99/max 1.02 1.03 1.15 1.47 ms | host batch records max 113
+== timer-default-73500-256-r2a1.trace events 4606797 timer resolution 100ns [5000, 5000, 5000, 5000]
+losses 22 records 20521 length n 22 p50/90/99/max 11.57 23.80 29.45 30.62 ms
+  server: silences > 1 ms 27, n 27 p50/90/99/max 11.50 15.32 233.60 300.78 ms
+  net: silences > 1 ms 565, n 565 p50/90/99/max 1.05 1.15 1.34 335.47 ms
+  host: silences > 1 ms 6300, n 6300 p50/90/99/max 1.02 1.04 1.19 1.50 ms
+  client: silences > 1 ms 26, n 26 p50/90/99/max 12.57 16.12 229.78 300.94 ms
+      22 losses: server:parked->u + host:sleep->j + client:parked->U
+    loss 2295 at 5.8612s for 30.6 ms | server +14.55..+29.31 k>u cpu 11>17; net +28.31..+29.44 n>m cpu 7>3; host +28.23..+29.31 H>j cpu 2>16; client -2.72..+13.58 K>U cpu 10>12
+    loss 1889 at 7.5232s for 25.0 ms | server +9.92..+24.49 k>u cpu 7>25; net +8.34..+9.35 n>m cpu 7>15; host +8.25..+9.30 H>j cpu 0>6; client +9.71..+24.50 K>U cpu 1>18
+    loss 1869 at 6.0401s for 24.7 ms | server +8.20..+23.55 k>u cpu 3>9; net +6.51..+7.59 n>m cpu 3>5; host +22.49..+23.60 H>j cpu 10>5; client +8.00..+23.57 K>U cpu 6>31
+    loss 1166 at 6.1274s for 15.6 ms | server -0.87..+14.42 k>u cpu 13>11; net +13.38..+14.44 n>m cpu 11>9; host +13.29..+14.35 H>j cpu 6>15; client -1.85..+14.34 K>U cpu 19>3
+    loss 1127 at 5.6732s for 14.8 ms | server -0.99..+13.56 k>u cpu 3>3; net +12.61..+13.61 n>m cpu 7>11; host +13.60..+14.63 H>j cpu 12>8; client -2.52..+13.53 K>U cpu 6>5
+    loss 1045 at 0.3262s for 13.6 ms | server -1.91..+11.48 k>u cpu 10>4; net +10.50..+11.55 n>m cpu 7>11; host +10.40..+11.49 H>j cpu 12>13; client -2.68..+11.43 K>U cpu 8>12
+  client ACK timer fired 24 late by n 24 p50/90/99/max 8.16 11.23 11.60 11.62 ms | waits dropped past deadline n 24 p50/90/99/max 8.16 11.23 11.60 11.62 ms
+  server wake after client write: n 8236 p50/90/99/max 0.00 0.01 0.01 0.13 ms, > 1 ms 0, > 5 ms 0
+  client wake after server write: n 79939 p50/90/99/max 0.00 0.00 0.01 16.29 ms, > 1 ms 6, > 5 ms 6
+  host idle sleep n 7595 p50/90/99/max 1.01 1.03 1.18 1.50 ms | host batch records max 113
+== timer-default-73500-256-r3a1.trace events 4443478 timer resolution 100ns [5000, 5000, 5000, 5000]
+losses 32 records 36717 length n 32 p50/90/99/max 12.51 25.64 32.33 34.03 ms
+  server: silences > 1 ms 43, n 43 p50/90/99/max 12.31 16.89 192.23 301.61 ms
+  net: silences > 1 ms 424, n 424 p50/90/99/max 1.04 1.13 1.35 335.31 ms
+  host: silences > 1 ms 6292, n 6292 p50/90/99/max 1.02 1.04 1.18 1.53 ms
+  client: silences > 1 ms 43, n 43 p50/90/99/max 13.21 16.00 183.24 301.67 ms
+      32 losses: server:parked->u + host:sleep->j + client:parked->U
+    loss 2543 at 1.6732s for 34.0 ms | server -1.77..+17.21 k>u cpu 2>2; net +31.84..+32.95 n>m cpu 7>14; host +31.76..+32.83 H>j cpu 2>26; client +1.95..+17.18 K>U cpu 2>10
+    loss 2147 at 0.1758s for 28.6 ms | server +12.30..+27.31 k>u cpu 10>0; net +10.53..+11.54 n>m cpu 7>19; host +10.45..+11.49 H>j cpu 0>7; client +12.03..+27.31 K>U cpu 8>9
+    loss 2091 at 4.8744s for 27.5 ms | server +11.41..+26.41 k>u cpu 0>0; net +25.41..+26.62 n>m cpu 7>7; host +25.33..+26.50 H>j cpu 0>30; client +11.27..+26.35 K>U cpu 2>6
+    loss 1914 at 5.3630s for 25.4 ms | server +8.72..+24.16 k>u cpu 0>1; net +19.94..+21.02 n>m cpu 6>11; host +7.29..+8.34 H>j cpu 0>13; client +8.72..+24.15 K>U cpu 10>3
+    loss 1902 at 0.0219s for 25.7 ms | server +10.38..+24.50 k>u cpu 6>9; net +8.28..+9.32 n>m cpu 9>7; host +23.38..+24.43 H>j cpu 6>4; client +10.34..+24.43 K>U cpu 0>1
+    loss 1730 at 3.7599s for 22.9 ms | server +8.83..+22.79 k>u cpu 5>7; net +21.82..+22.83 n>m cpu 11>1; host +6.19..+7.23 H>j cpu 0>9; client +8.63..+22.79 K>U cpu 0>2
+  client ACK timer fired 38 late by n 38 p50/90/99/max 8.47 11.87 15.06 15.13 ms | waits dropped past deadline n 38 p50/90/99/max 8.47 11.87 15.06 15.13 ms
+  server wake after client write: n 7793 p50/90/99/max 0.00 0.01 0.01 0.07 ms, > 1 ms 0, > 5 ms 0
+  client wake after server write: n 77013 p50/90/99/max 0.00 0.00 0.01 18.26 ms, > 1 ms 7, > 5 ms 7
+  host idle sleep n 7613 p50/90/99/max 1.01 1.03 1.15 1.53 ms | host batch records max 123
+== timer-default-73500-256-r4a1.trace events 4556376 timer resolution 100ns [5000, 5000, 5000, 5000]
+losses 28 records 21411 length n 28 p50/90/99/max 8.53 18.29 20.28 20.46 ms
+  server: silences > 1 ms 30, n 30 p50/90/99/max 8.77 16.94 225.48 301.06 ms
+  net: silences > 1 ms 503, n 503 p50/90/99/max 1.05 1.15 1.33 334.21 ms
+  host: silences > 1 ms 6137, n 6137 p50/90/99/max 1.02 1.04 1.19 1.47 ms
+  client: silences > 1 ms 33, n 33 p50/90/99/max 8.95 15.02 211.06 301.22 ms
+      26 losses: server:parked->u + host:sleep->j + client:parked->U
+       2 losses: host:sleep->j + client:parked->U
+    loss 1540 at 2.5445s for 20.5 ms | server +4.36..+19.34 k>u cpu 6>24; net +18.33..+19.37 n>m cpu 11>3; host +18.25..+19.33 H>j cpu 6>10; client +4.27..+19.29 K>U cpu 2>12
+    loss 1506 at 7.5725s for 19.8 ms | server +3.81..+18.65 k>u cpu 11>19; net +2.12..+3.17 n>m cpu 7>7; host +2.03..+3.08 H>j cpu 0>4; client +3.62..+18.63 K>U cpu 1>15
+    loss 1426 at 1.3230s for 19.1 ms | server -1.95..+16.79 k>u cpu 0>8; net +15.84..+16.90 n>m cpu 7>6; host -0.09..+0.95 H>j cpu 0>1; client -2.68..+16.78 K>U cpu 6>16
+    loss 1364 at 6.2302s for 17.9 ms | server -0.91..+15.83 k>u cpu 11>19; net +7.04..+8.38 n>m cpu 5>9; host +6.95..+8.32 H>j cpu 10>10; client -2.43..+15.85 K>U cpu 6>20
+    loss 1062 at 0.7801s for 13.8 ms | server -1.94..+11.61 k>u cpu 0>6; net +10.62..+11.68 n>m cpu 7>1; host +10.53..+11.58 H>j cpu 0>11; client -2.93..+11.59 K>U cpu 6>22
+    loss 1043 at 1.2663s for 13.7 ms | server -1.94..+10.49 k>u cpu 12>19; host +9.43..+10.49 H>j cpu 8>12; client -2.73..+10.49 K>U cpu 0>1
+  client ACK timer fired 28 late by n 28 p50/90/99/max 5.94 10.28 14.39 14.63 ms | waits dropped past deadline n 29 p50/90/99/max 5.41 10.25 14.38 14.63 ms
+  server wake after client write: n 7764 p50/90/99/max 0.00 0.00 0.01 0.13 ms, > 1 ms 0, > 5 ms 0
+  client wake after server write: n 78199 p50/90/99/max 0.00 0.00 0.01 18.29 ms, > 1 ms 10, > 5 ms 8
+  host idle sleep n 7616 p50/90/99/max 1.01 1.03 1.17 1.47 ms | host batch records max 112
+== timer-default-73500-256-r5a1.trace events 4597977 timer resolution 100ns [5000, 5000, 5000, 5000]
+losses 30 records 24359 length n 30 p50/90/99/max 11.34 14.65 23.80 26.19 ms
+  server: silences > 1 ms 33, n 33 p50/90/99/max 11.21 15.32 217.96 300.91 ms
+  net: silences > 1 ms 473, n 473 p50/90/99/max 1.04 1.15 1.39 335.37 ms
+  host: silences > 1 ms 6247, n 6247 p50/90/99/max 1.01 1.04 1.16 1.46 ms
+  client: silences > 1 ms 32, n 32 p50/90/99/max 12.12 15.24 213.63 301.06 ms
+      30 losses: server:parked->u + host:sleep->j + client:parked->U
+    loss 1977 at 1.4553s for 26.2 ms | server +8.49..+24.01 k>u cpu 10>4; net +23.06..+24.06 n>m cpu 11>9; host +7.19..+8.23 H>j cpu 10>4; client +8.43..+24.01 K>U cpu 8>11
+    loss 1347 at 0.1654s for 17.9 ms | server -1.92..+16.29 k>u cpu 6>18; host -0.08..+0.97 H>j cpu 6>1; client -2.74..+16.28 K>U cpu 6>14
+    loss 1128 at 1.3414s for 14.6 ms | server -1.81..+12.68 k>u cpu 12>12; net +11.60..+12.71 n>m cpu 13>26; host +11.50..+12.59 H>j cpu 4>30; client -2.66..+12.58 K>U cpu 24>21
+    loss 1118 at 0.4041s for 14.7 ms | server -1.96..+12.43 k>u cpu 0>0; net +11.48..+12.53 n>m cpu 7>1; host +11.39..+12.45 H>j cpu 0>9; client -2.71..+12.45 K>U cpu 0>5
+    loss 1012 at 1.1233s for 13.6 ms | server -1.13..+11.44 k>u cpu 6>1; net +10.45..+11.48 n>m cpu 7>9; host +10.36..+11.40 H>j cpu 0>14; client -2.26..+11.40 K>U cpu 0>3
+    loss 991 at 2.5522s for 12.9 ms | server -1.94..+10.78 k>u cpu 2>4; net +7.25..+8.64 n>m cpu 2>7; host +7.17..+8.59 H>j cpu 2>2; client -2.67..+10.78 K>U cpu 6>20
+  client ACK timer fired 28 late by n 28 p50/90/99/max 7.44 10.40 13.23 14.19 ms | waits dropped past deadline n 28 p50/90/99/max 7.45 10.40 13.23 14.19 ms
+  server wake after client write: n 8501 p50/90/99/max 0.00 0.00 0.01 0.14 ms, > 1 ms 0, > 5 ms 0
+  client wake after server write: n 82160 p50/90/99/max 0.00 0.00 0.01 0.34 ms, > 1 ms 0, > 5 ms 0
+  host idle sleep n 7625 p50/90/99/max 1.01 1.03 1.14 1.46 ms | host batch records max 111
+ALL {"server:parked->u + host:sleep->j + client:parked->U": 156, "host:sleep->j + client:parked->U": 2, "server:parked->u + client:parked->U": 1}

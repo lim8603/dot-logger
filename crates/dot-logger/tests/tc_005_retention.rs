@@ -15,6 +15,26 @@ struct State {
     free: u64,
     free_probes: usize,
     fail: Option<&'static str>,
+    /// Free bytes each removed file gives back; counted into `free` only by
+    /// the next directory sync, like a filesystem that frees on commit.
+    gives_back: u64,
+    owed: u64,
+    /// Take finished files over. They are durable once the test moves them on
+    /// with `publish`, or when the log waits for them.
+    later: bool,
+    taken: std::collections::VecDeque<(u64, Vec<u8>)>,
+    done: std::collections::VecDeque<io::Result<()>>,
+}
+impl State {
+    /// The other thread finishes the oldest file, or fails to.
+    fn publish(&mut self, result: io::Result<()>) {
+        let (sequence, data) = self.taken.pop_front().unwrap();
+        self.ops.push(format!("published:{sequence}"));
+        if result.is_ok() {
+            self.files.insert(sequence, data);
+        }
+        self.done.push_back(result);
+    }
 }
 #[derive(Clone)]
 struct Store(Rc<RefCell<State>>);
@@ -79,19 +99,45 @@ impl SegmentStore for Store {
     fn sync_directory(&mut self) -> io::Result<()> {
         let mut s = self.0.borrow_mut();
         s.ops.push("dir".into());
-        if s.fail == Some("dir") {
+        if matches!(s.fail, Some("dir" | "delete:1, dir")) {
             return Err(io::Error::other("dir"));
         }
+        s.free = s.free.saturating_add(std::mem::take(&mut s.owed));
         Ok(())
     }
     fn remove(&mut self, sequence: u64) -> io::Result<()> {
         let mut s = self.0.borrow_mut();
         s.ops.push(format!("delete:{sequence}"));
-        if s.fail == Some("delete") {
+        if s.fail == Some("delete") || (s.fail == Some("delete:1, dir") && sequence == 1) {
             return Err(io::Error::other("delete"));
         }
-        s.files.remove(&sequence);
+        assert!(
+            s.files.remove(&sequence).is_some(),
+            "deleted before it was durable"
+        );
+        s.owed += s.gives_back;
         Ok(())
+    }
+    fn publish_later(&mut self, sequence: u64, file: Sink) -> Result<(), Sink> {
+        let mut s = self.0.borrow_mut();
+        if !s.later {
+            return Err(file);
+        }
+        s.ops.push(format!("later:{sequence}"));
+        s.taken.push_back((sequence, file.data.get_ref().clone()));
+        Ok(())
+    }
+    fn published(&mut self, wait: bool) -> Option<io::Result<()>> {
+        let mut s = self.0.borrow_mut();
+        if s.done.is_empty() && wait {
+            s.ops.push("wait".into());
+            let result = match s.fail {
+                Some("later") => Err(io::Error::other("later")),
+                _ => Ok(()),
+            };
+            s.publish(result);
+        }
+        s.done.pop_front()
     }
 }
 fn writer() -> WriterConfig {
@@ -305,6 +351,111 @@ fn overlapping_events_charge_unique_files_and_protect_future_post_window() {
         assert!(log.protected_bytes() > 0);
         log.release_event(b.event_id).unwrap();
         log.append(record(5, 31), &[1], 31).unwrap();
+    });
+}
+/// Five small closed files (two records each) and an active one holding the
+/// rest of `records`.
+fn five_closed_files(log: &mut SegmentLog<Store>, records: u64) {
+    for n in 1..=records {
+        log.append(record(n, n), &[1], n).unwrap();
+    }
+    assert_eq!(log.segments().len(), 5);
+}
+fn ops_after(state: &Rc<RefCell<State>>, start: usize) -> Vec<String> {
+    state.borrow().ops[start..].to_vec()
+}
+/// One rotation that deletes several files syncs the directory once for all
+/// of them: each sync costs the caller up to a millisecond.
+#[test]
+fn deleting_several_files_syncs_the_directory_once() {
+    let mut cfg = retention(RetentionMode::Circular);
+    cfg.max_age_ns = 1_000;
+    cfg.max_segment_ns = 1_000_000;
+    with_log(cfg, writer(), |mut log, state| {
+        five_closed_files(&mut log, 12);
+        let start = state.borrow().ops.len();
+        // Every closed file has expired.
+        log.append(record(13, 13), &[1], 5_000).unwrap();
+        let ops = ops_after(&state, start);
+        let deletes: Vec<_> = (0..5).map(|n| format!("delete:{n}")).collect();
+        assert_eq!(ops[..5], deletes, "{ops:?}");
+        // Closing the active file makes it an expired one as well.
+        assert_eq!(
+            ops[5..],
+            [
+                "dir", "sync:5", "rename:5", "dir", "delete:5", "dir", "create:6"
+            ],
+            "{ops:?}"
+        );
+        assert!(log.segments().is_empty());
+    });
+}
+/// A directory sync that fails after the names are gone stops the output, and
+/// no deleted file stays in the catalog.
+#[test]
+fn a_failed_sync_after_several_deletions_poisons_and_forgets_the_files() {
+    let mut cfg = retention(RetentionMode::Circular);
+    cfg.max_segment_ns = 1_000_000;
+    with_log(cfg, writer(), |mut log, state| {
+        // The active file has room, so nothing but the deletion syncs.
+        five_closed_files(&mut log, 11);
+        state.borrow_mut().fail = Some("dir");
+        assert!(matches!(
+            log.append(record(12, 12), &[1], 5_000),
+            Err(RetentionError::Io(_))
+        ));
+        assert!(log.segments().is_empty());
+        assert!(matches!(
+            log.append(record(12, 12), &[1], 5_001),
+            Err(RetentionError::Poisoned)
+        ));
+    });
+}
+/// A deletion that fails after another one keeps its own error, although the
+/// directory sync for the first one fails as well.
+#[test]
+fn a_failed_deletion_keeps_its_error_over_the_failed_sync() {
+    let mut cfg = retention(RetentionMode::Circular);
+    cfg.max_segment_ns = 1_000_000;
+    with_log(cfg, writer(), |mut log, state| {
+        five_closed_files(&mut log, 11);
+        let start = state.borrow().ops.len();
+        state.borrow_mut().fail = Some("delete:1, dir");
+        let error = log.append(record(12, 12), &[1], 5_000).unwrap_err();
+        assert!(
+            matches!(&error, RetentionError::Io(e) if e.to_string() == "delete"),
+            "{error:?}"
+        );
+        assert_eq!(ops_after(&state, start), ["delete:0", "delete:1", "dir"]);
+        assert_eq!(log.segments()[0].sequence, 1, "only file 0 is gone");
+        assert!(matches!(
+            log.append(record(12, 12), &[1], 5_001),
+            Err(RetentionError::Poisoned)
+        ));
+    });
+}
+/// Space that comes back only with the directory sync is waited for: a full
+/// disk costs exactly the files it needs, not one more.
+#[test]
+fn a_full_disk_deletes_only_as_many_files_as_it_needs() {
+    let mut cfg = retention(RetentionMode::Circular);
+    cfg.max_segment_ns = 1_000_000;
+    cfg.max_age_ns = 1_000_000;
+    with_log(cfg, writer(), |mut log, state| {
+        five_closed_files(&mut log, 12);
+        let start = state.borrow().ops.len();
+        {
+            // Two files short of `disk_reserve_bytes + max_segment_bytes`.
+            let mut s = state.borrow_mut();
+            s.free = 100_100 - 150;
+            s.gives_back = 100;
+        }
+        log.append(record(13, 13), &[1], 13).unwrap();
+        let deleted = ops_after(&state, start)
+            .iter()
+            .filter(|op| op.starts_with("delete"))
+            .count();
+        assert_eq!(deleted, 2, "{:?}", ops_after(&state, start));
     });
 }
 #[test]
@@ -681,12 +832,13 @@ fn multi_segment_control_sync_preserves_rejected_work_and_reports_directory_fail
 /// REV-052 RV-128: a log dropped with written but unsynced records leaves
 /// them owed; a later log of the same target cannot take a barrier over them
 /// once their Written details expired, unless the dropped log synced first.
+/// A file the store still publishes when the log goes counts as unsynced.
 #[test]
 fn a_dropped_unsynced_log_keeps_its_records_owed_to_a_later_log() {
     use dot_logger::completion::{Boundary, ProducerRange, QueryOutcome, Update};
     use dot_logger::control::{ControlConfig, ControlOwner};
     use std::time::{Duration, Instant};
-    for synced in [false, true] {
+    for (synced, unpublished) in [(false, false), (true, false), (false, true)] {
         let plan = support::plan();
         let route = support::routing();
         let mut tracking = support::tracking(4);
@@ -720,6 +872,7 @@ fn a_dropped_unsynced_log_keeps_its_records_owed_to_a_later_log() {
             let log = |budget| {
                 let state = Rc::new(RefCell::new(State {
                     free: u64::MAX,
+                    later: unpublished,
                     ..State::default()
                 }));
                 SegmentLog::new(
@@ -764,6 +917,9 @@ fn a_dropped_unsynced_log_keeps_its_records_owed_to_a_later_log() {
                 drop(optional);
                 if synced {
                     barrier(&mut first, &mut dispatch).unwrap();
+                }
+                if unpublished {
+                    first.rotate(1).unwrap();
                 }
                 drop(first);
                 std::thread::sleep(Duration::from_millis(10));
@@ -970,6 +1126,112 @@ fn batch_capacity_failure_preserves_accepted_prefix_and_retention_cause() {
             }
         });
     });
+}
+
+/// Write one batch per entry of `batches` (records, free bytes) to a log of
+/// `max_records` a file; returns how often each read the free space. `then`
+/// gets the log afterwards.
+fn free_probes_of_batches(
+    max_records: usize,
+    batches: &[(usize, u64)],
+    then: impl FnOnce(&mut SegmentLog<Store>, &RefCell<State>),
+) -> Vec<usize> {
+    let plan = support::plan();
+    let route = support::routing();
+    let channel = [ChannelConfig::new(7, 99, 1)];
+    let mut owner =
+        CaptureOwner::new_tracked(&plan, 42, 1, &channel, &route, support::tracking(32)).unwrap();
+    owner.scope(|mut scope| {
+        let (mut producer, a) = scope.next().unwrap();
+        let (_, b) = scope.next().unwrap();
+        let mut router = Router::new(&plan, vec![a, b], route).unwrap();
+        let state = Rc::new(RefCell::new(State {
+            free: u64::MAX,
+            ..State::default()
+        }));
+        let mut limits = writer();
+        limits.max_records = max_records;
+        limits.max_chunks = 16;
+        let mut log = SegmentLog::new(
+            router.writer_budget(10).unwrap(),
+            limits,
+            channels(),
+            retention(RetentionMode::Continuous),
+            Store(Rc::clone(&state)),
+            0,
+        )
+        .unwrap();
+        let probes = router.scope(|mut dispatch, mut outputs| {
+            let now = std::time::Instant::now();
+            let mut probes = Vec::new();
+            for &(records, free) in batches {
+                for _ in 0..records {
+                    support::accepted(producer.try_record_small(support::meta(), &[1]).unwrap());
+                    dispatch.turn(now, &mut [None; 8]).unwrap();
+                }
+                let deliveries: Vec<_> = (0..records)
+                    .map(|_| outputs[0].try_next(now).unwrap().unwrap())
+                    .collect();
+                state.borrow_mut().free = free;
+                let before = state.borrow().free_probes;
+                log.write_batch(&deliveries.iter().collect::<Vec<_>>(), 1)
+                    .unwrap();
+                probes.push(state.borrow().free_probes - before);
+            }
+            probes
+        });
+        then(&mut log, &state);
+        probes
+    })
+}
+
+/// One batch reads the free space once and then counts its own bytes against
+/// that reading. It reads again once its records could have used up the room,
+/// and a single append always reads for itself.
+#[test]
+fn a_batch_reads_the_free_space_once_until_its_own_bytes_could_matter() {
+    let cfg = retention(RetentionMode::Continuous);
+    let needed = cfg.disk_reserve_bytes + cfg.max_segment_bytes;
+    // What the log charges a record of one byte: payload, metadata and framing.
+    let charge = 1 + 512 + 2048;
+    let batches = [
+        (3, u64::MAX),
+        // The first two records leave exactly what a segment needs, or a
+        // byte less.
+        (3, needed + 2 * charge),
+        (3, needed + 2 * charge - 1),
+        (3, needed + charge - 1),
+        (3, needed),
+        (3, u64::MAX),
+    ];
+    let probes = free_probes_of_batches(32, &batches, |log, state| {
+        // The last batch's reading is not kept for a later append.
+        state.borrow_mut().free = needed;
+        for seq in [100, 101] {
+            let before = state.borrow().free_probes;
+            log.append(record(seq, 1), &[1], 1).unwrap();
+            assert_eq!(state.borrow().free_probes - before, 1);
+        }
+        state.borrow_mut().free = needed - 1;
+        assert!(matches!(
+            log.append(record(102, 1), &[1], 1),
+            Err(RetentionError::Capacity)
+        ));
+    });
+    assert_eq!(probes, [1, 1, 2, 3, 3, 1]);
+}
+
+/// A batch that rotates checks the new file again: twice for the rotation
+/// itself (before the old file closes and before the new one opens), and once
+/// for the next record after the one that caused it.
+#[test]
+fn a_batch_reads_the_free_space_again_in_a_new_file() {
+    let probes = free_probes_of_batches(3, &[(3, u64::MAX), (4, u64::MAX)], |log, _| {
+        assert_eq!(log.segments().len(), 2);
+    });
+    // The second batch: 2 for its first record's rotation, 1 for the next
+    // record; its fourth record rotates once more.
+    assert_eq!(probes, [1, 5]);
 }
 
 #[test]
@@ -1198,4 +1460,276 @@ fn index_budget_below_one_native_pair_is_rejected_before_creating_a_file() {
             "invalid native budget created a file"
         );
     });
+}
+
+// ---- Files published by another thread (EV-193) ----
+
+/// Append one record per file, `count` of them after the first.
+fn rotate_times(log: &mut SegmentLog<Store>, count: u64) {
+    for seq in 1..=count + 1 {
+        log.append(record(seq, seq), &[1], seq).unwrap();
+    }
+}
+fn one_record_files() -> WriterConfig {
+    WriterConfig {
+        max_records: 1,
+        ..writer()
+    }
+}
+
+/// The next file opens without waiting, up to four files behind; then the log
+/// waits for the oldest only. The end waits for all of them.
+#[test]
+fn a_log_waits_only_beyond_four_unpublished_files_and_at_its_end() {
+    with_log(
+        retention(RetentionMode::Continuous),
+        one_record_files(),
+        |mut log, state| {
+            state.borrow_mut().later = true;
+            rotate_times(&mut log, 4);
+            assert_eq!(state.borrow().taken.len(), 4);
+            assert!(
+                !state
+                    .borrow()
+                    .ops
+                    .iter()
+                    .any(|op| op == "wait" || op.starts_with("sync"))
+            );
+            // The catalog accounts for them already.
+            assert_eq!(log.segments().len(), 4);
+            let start = state.borrow().ops.len();
+            log.append(record(6, 6), &[1], 6).unwrap();
+            assert_eq!(
+                ops_after(&state, start),
+                ["wait", "published:0", "later:4", "create:5"]
+            );
+            let start = state.borrow().ops.len();
+            log.finish(7).unwrap();
+            assert_eq!(
+                ops_after(&state, start),
+                [
+                    "wait",
+                    "published:1",
+                    "wait",
+                    "published:2",
+                    "wait",
+                    "published:3",
+                    "wait",
+                    "published:4",
+                    "sync:5",
+                    "rename:5",
+                    "dir"
+                ]
+            );
+            assert_eq!(state.borrow().files.len(), 6);
+        },
+    );
+}
+
+/// A ring too small for its unpublished files waits for the one it deletes.
+#[test]
+fn a_ring_never_deletes_a_file_that_is_not_published() {
+    let mut config = retention(RetentionMode::Circular);
+    config.max_segments = 3;
+    config.protected_bytes = 0;
+    with_log(config, one_record_files(), |mut log, state| {
+        state.borrow_mut().later = true;
+        // `remove` asserts that the file is durable.
+        rotate_times(&mut log, 9);
+        let ops = state.borrow().ops.clone();
+        for deleted in ops.iter().filter_map(|op| op.strip_prefix("delete:")) {
+            let at = |op: String| ops.iter().position(|o| *o == op).unwrap();
+            assert!(at(format!("published:{deleted}")) < at(format!("delete:{deleted}")));
+        }
+        assert!(ops.iter().any(|op| op.starts_with("delete:")));
+        assert!(log.segments().len() < 3);
+    });
+}
+
+/// A failure reaches the log at its next call and stops it; the failed file and
+/// the ones after it are not listed as closed.
+#[test]
+fn a_failed_publication_stops_the_log_and_is_not_listed() {
+    with_log(
+        retention(RetentionMode::Continuous),
+        one_record_files(),
+        |mut log, state| {
+            state.borrow_mut().later = true;
+            rotate_times(&mut log, 3);
+            state.borrow_mut().publish(Ok(()));
+            state.borrow_mut().publish(Err(io::Error::other("disk")));
+            assert!(matches!(
+                log.append(record(5, 5), &[1], 5),
+                Err(RetentionError::Io(_))
+            ));
+            assert_eq!(
+                log.segments()
+                    .iter()
+                    .map(|s| s.sequence)
+                    .collect::<Vec<_>>(),
+                [0]
+            );
+            assert!(matches!(
+                log.append(record(6, 6), &[1], 6),
+                Err(RetentionError::Poisoned)
+            ));
+            assert!(log.finish(7).is_err());
+        },
+    );
+}
+
+/// What a barrier over three records in three files meets.
+#[derive(Clone, Copy, PartialEq)]
+enum Publication {
+    /// The other thread finishes both closed files.
+    Done,
+    /// Further files are closed and stay unpublished meanwhile.
+    Overtaken,
+    /// It never gets to them, so the barrier publishes them after a while.
+    Stuck,
+    /// The second one fails.
+    Fails,
+}
+
+#[test]
+fn a_barrier_is_confirmed_only_after_its_files_are_published() {
+    use dot_logger::completion::{Boundary, ProducerRange, QueryOutcome};
+    use dot_logger::control::{ControlConfig, ControlOwner};
+    use std::time::{Duration, Instant};
+    for case in [
+        Publication::Done,
+        Publication::Overtaken,
+        Publication::Stuck,
+        Publication::Fails,
+    ] {
+        let (plan, route) = (support::plan(), support::routing());
+        let mut owner = CaptureOwner::new_tracked(
+            &plan,
+            42,
+            1,
+            &[ChannelConfig::new(7, 99, 1)],
+            &route,
+            support::tracking(8),
+        )
+        .unwrap();
+        owner.scope(|mut scope| {
+            let now = Instant::now();
+            let completion = scope.completion().unwrap();
+            let config = ControlConfig {
+                sync_slots: 1,
+                work_per_poll: 32,
+            };
+            let control = ControlOwner::new(&plan, scope.control(), config, now).unwrap();
+            let (mut producer, a) = scope.next().unwrap();
+            let (_, b) = scope.next().unwrap();
+            let mut router = Router::new(&plan, vec![a, b], route).unwrap();
+            let state = Rc::new(RefCell::new(State {
+                free: u64::MAX,
+                later: true,
+                ..State::default()
+            }));
+            let mut log = SegmentLog::new(
+                router.writer_budget(10).unwrap(),
+                one_record_files(),
+                channels(),
+                retention(RetentionMode::Continuous),
+                Store(Rc::clone(&state)),
+                0,
+            )
+            .unwrap();
+            router.scope(|mut dispatch, mut outputs| {
+                let mut write = |dispatch: &mut dot_logger::routing::Dispatcher<'_, '_>,
+                                 log: &mut SegmentLog<Store>| {
+                    let receipt = support::accepted(
+                        producer.try_record_small(support::meta(), &[1]).unwrap(),
+                    );
+                    dispatch.turn(now, &mut [None; 8]).unwrap();
+                    let delivery = outputs[0].try_next(now).unwrap().unwrap();
+                    log.write_batch(&[&delivery], 1).unwrap();
+                    receipt
+                };
+                let receipts: Vec<_> = (0..3).map(|_| write(&mut dispatch, &mut log)).collect();
+                dispatch.turn(now, &mut [None; 8]).unwrap();
+                let mut ranges = [ProducerRange::default(); 2];
+                let frozen = completion.capture_scope(&mut ranges).unwrap();
+                let token = control
+                    .request_sync(frozen, &[10], now, now + Duration::from_secs(1))
+                    .unwrap();
+                let mut work = control
+                    .next_sync(token, 10, now, &mut dispatch, &mut ranges)
+                    .unwrap()
+                    .unwrap();
+                let synced = || {
+                    control.poll(now).unwrap();
+                    receipts
+                        .iter()
+                        .map(|r| completion.poll(*r, 10, Boundary::Synced).unwrap().outcome)
+                        .collect::<Vec<_>>()
+                };
+                let busy = |log: &mut SegmentLog<Store>, work| {
+                    let error = log.sync_work(work).unwrap_err();
+                    assert!(matches!(error.error, StorageError::Busy));
+                    error.work.unwrap()
+                };
+                work = busy(&mut log, work);
+                if case == Publication::Overtaken {
+                    // Its last file closes too, and one more is behind it.
+                    write(&mut dispatch, &mut log);
+                    write(&mut dispatch, &mut log);
+                }
+                if case != Publication::Stuck {
+                    state.borrow_mut().publish(Ok(()));
+                    work = busy(&mut log, work);
+                    assert_eq!(synced(), [QueryOutcome::Pending; 3]);
+                }
+                match case {
+                    Publication::Done => {
+                        state.borrow_mut().publish(Ok(()));
+                        log.sync_work(work).unwrap();
+                        let ops = state.borrow().ops.clone();
+                        assert_eq!(ops[ops.len() - 2..], ["sync:2", "dir"]);
+                    }
+                    Publication::Overtaken => {
+                        state.borrow_mut().publish(Ok(()));
+                        work = busy(&mut log, work);
+                        state.borrow_mut().publish(Ok(()));
+                        let start = state.borrow().ops.len();
+                        log.sync_work(work).unwrap();
+                        // Neither the open file nor the later one matters.
+                        assert!(ops_after(&state, start).is_empty());
+                        assert_eq!(state.borrow().taken.len(), 1);
+                    }
+                    Publication::Stuck => {
+                        let mut tries = 1;
+                        loop {
+                            assert_eq!(synced(), [QueryOutcome::Pending; 3]);
+                            match log.sync_work(work) {
+                                Ok(()) => break,
+                                Err(error) => work = error.work.unwrap(),
+                            }
+                            tries += 1;
+                            assert!(tries < 100, "the barrier never waits");
+                        }
+                        assert!(state.borrow().taken.is_empty());
+                    }
+                    Publication::Fails => {
+                        state.borrow_mut().publish(Err(io::Error::other("disk")));
+                        let error = log.sync_work(work).unwrap_err();
+                        assert!(matches!(error.error, StorageError::Poisoned));
+                        assert_eq!(synced(), [QueryOutcome::Pending; 3]);
+                        error
+                            .work
+                            .unwrap()
+                            .complete(dot_logger::control::SyncResult::Failed);
+                    }
+                }
+                let expected = if case == Publication::Fails {
+                    QueryOutcome::Failed(dot_logger::completion::FailureReason::SyncFailure)
+                } else {
+                    QueryOutcome::Complete
+                };
+                assert_eq!(synced(), [expected; 3]);
+            });
+        });
+    }
 }

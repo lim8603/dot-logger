@@ -1366,6 +1366,134 @@ fn a_closed_hub_ends_a_marker_stream_at_its_next_call() {
     assert_eq!(plain.next(&waker()).err(), Some(RemoteError::Gone));
 }
 
+/// The Subscribe body as the server builds it, with more to send than fits in
+/// one go, gives the thread back every `YIELD_BYTES` and asks to be polled
+/// again, so the connection writes what it has and reads ACKs in between. That
+/// holds for small records, which the encoder joins, and for large ones. No
+/// frame is lost or reordered by it.
+#[test]
+#[cfg(not(miri))]
+fn a_body_with_a_backlog_yields_every_few_pieces() {
+    use super::server::{CopyData, SubscriptionStream, YIELD_BYTES, join_limit, subscribe_encoder};
+    use prost::Message;
+    use std::{sync::atomic, task};
+    use tonic::codegen::Body;
+    struct Wakes(atomic::AtomicUsize);
+    impl task::Wake for Wakes {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, atomic::Ordering::Relaxed);
+        }
+    }
+    let runtime = super::server::serving_runtime().unwrap();
+    let _inside = runtime.enter();
+    let max = 32 * 1024;
+    for size in [1, 256, 1024, 4096, 20_000] {
+        // More than two goes at every size; a frame adds at least 50 bytes.
+        let records = 2 * YIELD_BYTES / (size + 50) + 2;
+        let limits = RemoteLimits {
+            message_bytes: max,
+            subscription_records: records,
+            ..limits(1)
+        };
+        let (hub, _inbox) = RemoteHub::accounting(&budget(), limits, None).unwrap();
+        let s = sub(&hub, None, records, 2 * 1024 * 1024);
+        for seq in 1..=records as u64 {
+            item(&hub, seq, 1, &vec![7; size]);
+        }
+        let (drain, _drained) = tokio::sync::mpsc::channel(1);
+        let stream = SubscriptionStream::new(s, drain, Duration::from_secs(600));
+        let encoder = subscribe_encoder(max);
+        let mut body = std::pin::pin!(CopyData::new(tonic::codec::EncodeBody::new_client(
+            encoder,
+            stream,
+            None,
+            Some(max),
+        )));
+        let wakes = Arc::new(Wakes(atomic::AtomicUsize::new(0)));
+        let waker = Waker::from(wakes.clone());
+        let mut cx = task::Context::from_waker(&waker);
+        let mut sent = Vec::new();
+        let mut yields = 0;
+        loop {
+            let before = sent.len();
+            while let task::Poll::Ready(frame) = body.as_mut().poll_frame(&mut cx) {
+                sent.extend_from_slice(&frame.unwrap().unwrap().into_data().unwrap());
+            }
+            let given = sent.len() - before;
+            assert!(
+                given < YIELD_BYTES + join_limit(max) + max + 5,
+                "{size}: {given}"
+            );
+            // Only a yield wakes the task itself; an empty stream waits.
+            if wakes.0.swap(0, atomic::Ordering::Relaxed) == 0 {
+                break;
+            }
+            assert!(given >= YIELD_BYTES, "{size}: {given}");
+            yields += 1;
+        }
+        assert!(yields >= 1, "{size}: {} bytes in one go", sent.len());
+        let mut sequences = Vec::new();
+        let mut rest = &sent[..];
+        while let [0, a, b, c, d, tail @ ..] = rest {
+            let (frame, tail) = tail.split_at(u32::from_be_bytes([*a, *b, *c, *d]) as usize);
+            let frame = super::wire::Frame::decode(frame).unwrap();
+            sequences.extend(frame.record.map(|r| r.sequence));
+            rest = tail;
+        }
+        assert!(rest.is_empty());
+        assert_eq!(sequences, (1..=records as u64).collect::<Vec<_>>());
+    }
+}
+
+/// Discarding a generation counts its copies like any other end of theirs and
+/// gives their window back.
+#[test]
+fn discarded_generations_are_counted_and_leave_room() {
+    let (hub, _inbox, _b) = hub(1);
+    let s = sub(&hub, None, 2, 8);
+    item(&hub, 1, 1, &[1; 3]);
+    item(&hub, 2, 1, &[2; 5]);
+    let sent = chunk(&s);
+    hub.discard_generations(s.id, sent.generation + 1).unwrap();
+    let totals = hub.counts().totals;
+    assert_eq!(
+        (totals.unacked, totals.cut),
+        (v(1, 3), v(1, 5)),
+        "{totals:?}"
+    );
+    // Both the record count and the bytes of the window are free again.
+    item(&hub, 3, 1, &[3; 8]);
+    assert_eq!(chunk(&s).record.receipt.accepted_seq, 3);
+}
+
+/// A generation discarded once the lease has run out: the lease ends the
+/// stream and counts every copy, and the discard counts none again.
+#[test]
+fn discarding_after_the_lease_ran_out_counts_each_copy_once() {
+    let (hub, _inbox, _b) = hub(1);
+    let age = Duration::from_millis(1);
+    let s = hub
+        .subscribe(peer(), filter(None, OverflowPolicy::Gap), 4, 64, age, false)
+        .unwrap();
+    // The first copy is sent if the lease lasts that long; the end counts it
+    // on one side or the other.
+    item(&hub, 1, 1, &[1; 3]);
+    let _ = s.next(&waker());
+    item(&hub, 2, 1, &[2; 5]);
+    let begun = Instant::now();
+    while begun.elapsed() <= age {}
+    hub.discard_generations(s.id, u64::MAX).unwrap();
+    let counts = hub.counts();
+    let t = &counts.totals;
+    assert_eq!(
+        t.unacked.records + t.cut.records,
+        t.offered.records,
+        "{t:?}"
+    );
+    assert_eq!(t.in_queue.records, 0);
+    assert!(s.next(&waker()).is_err(), "ended by its lease");
+}
+
 /// The server's timer: with nothing to send, `next_due` gives a marker
 /// stream's heartbeat time (the same as `heartbeat_at`) and nothing for a
 /// plain stream; a call that gives an event leaves it empty.

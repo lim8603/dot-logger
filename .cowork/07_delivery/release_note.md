@@ -9,8 +9,8 @@
 | 항목 | 내용 |
 | --- | --- |
 | 프로젝트 | dot-logger |
-| 버전 | 0.2.0-alpha.1 (첫 0.2 alpha, 준비 중 — 태그 전). 이전 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
-| 릴리즈 일자 | 0.2.0-alpha.1: 태그 전([TASK-055](../04_implementation/tasks/TASK-055.md), 태그·pre-release는 Human 확인 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
+| 버전 | 0.2.0 (준비 중 — 태그 전). 이전 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
+| 릴리즈 일자 | 0.2.0: 2026-12-25([TASK-059](../04_implementation/tasks/TASK-059.md), TASK-060 · 061 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
 | 상태 | **초안.** 2026-11-22 TASK-036·T3 결과로 배포 대상·알려진 이슈를 갱신했다. 외부 공개본은 저장소의 `CHANGELOG.md`(영어, FR 번호 없음) |
 
 ---
@@ -30,32 +30,32 @@
 - **버전 규칙:** SemVer. 1.0 전까지 워크스페이스의 공개 crate(`dot-logger`·`-client`·`-cli`·`-viewer`, 그리고 vendor 별칭 crate)는 같은 버전(`workspace.package.version`)을 쓴다. 0.x에서 호환이 깨지는 변경은 minor(0.1 → 0.2), 그 밖은 patch.
 - **형식·프로토콜 버전은 crate 버전과 따로 둔다:** 파일 `dot-logger/standard/2`·manifest v2·손실 보고 v2, 원격 gRPC `PROTOCOL_MAJOR`, viewer WebSocket v1·대시보드 v1. 형식이 바뀌면 형식 버전과 crate minor를 함께 올리고, 각 릴리즈에 호환표를 적는다.
 - **MSRV:** 현재 1.85. 올리면 minor로 취급한다.
-- **배포 형태:** v0.1.x와 0.2 alpha는 GitHub의 미리보기(pre-release)와 주석 태그(`v0.1.0`·`v0.1.1`·`v0.2.0-alpha.1`)로 내고, 사용자는 git `tag = "v0.2.0-alpha.1"`처럼 의존한다. 0.2 alpha 번호는 SemVer 사전 릴리즈(`-alpha.N`)로 붙인다(2026-12-18 TASK-055). crates.io 게시는 TASK-026 뒤. 1.0은 Gate 5 Pass 뒤.
+- **배포 형태:** 1.0 전 릴리즈는 GitHub의 미리보기(pre-release)와 주석 태그(`v0.1.0`·`v0.1.1`·`v0.2.0`)로 내고, 사용자는 git `tag = "v0.2.0"`처럼 의존한다. 버전 문자열은 위 규칙(MAJOR.MINOR.PATCH)대로 붙이고 사전 릴리즈 꼬리표(`-alpha.N` 등)는 쓰지 않는다. 버전 이름은 Human이 정한다(2026-12-21). crates.io 게시는 TASK-026 뒤. 1.0은 Gate 5 Pass 뒤.
 - **저장소 안 변경 기록:** 공개용 `CHANGELOG.md`(영어)를 두고, 이 문서는 한국어 작업 문서로 유지한다.
 
 ---
 
 ## 릴리즈 이력
 
-### v0.2.0-alpha.1 — 2026-12-18 (첫 0.2 alpha)
+### v0.2.0 — 2026-12-25 (미리보기)
 
-- **공개:** 2026-12-18 22:24 UTC(2026-12-19 07:24 KST) [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0-alpha.1), 주석 태그 `v0.2.0-alpha.1` → `8589b3c`(main CI 19/19), 본문 = CHANGELOG `[0.2.0-alpha.1]` 절, 태그 소비자 Pass([EV-168](../05_verification/verification_evidence.md#ev-168)).
+- **공개:** 태그 전([TASK-059](../04_implementation/tasks/TASK-059.md)).
 
 #### 핵심 요약
 
-- MS-013 단계 0~4(TASK-048~052)의 출력 구성 선택을 낸다: 파일·네트워크 출력 하나·둘 다, 파일 없는 네트워크 전용 로거, 구독자 복사의 정산·손실 회계, 실행 중 네트워크 전송 스위치와 표시(epoch marker), 코드 + 옵션 파일 구성.
-- 0.1 코드와 호환이 깨지는 변경이 있어 minor(0.2)이고, DB 조합(FR-019b, TASK-054 — 0.2.0 포함 여부는 설계 게이트 뒤 Human 결정)과 무손실 처리량 공개(NFR-009, TASK-053 — 0.2.0 전 예정) 전이라 alpha다(2026-12-18 Human 「버전 하나 내자」).
+- MS-013 단계 0~5(TASK-048~053)와 정리 TASK-056~058의 출력 구성 선택을 낸다: 파일·네트워크 출력 하나·둘 다, 파일 없는 네트워크 전용 로거, 구독자 복사의 정산·손실 회계, 실행 중 네트워크 전송 스위치와 표시(epoch marker), 코드 + 옵션 파일 구성.
+- 0.1 코드와 호환이 깨지는 변경이 있어 minor(0.2)다. 무손실 처리량은 README 「Network output throughput」에 공개했다(NFR-009, TASK-053 측정 뒤 TASK-060 개선을 반영해 다시 잼). DB 조합(FR-019b, TASK-054)은 들어 있지 않고, 0.2.x에 넣을지는 설계 게이트 뒤 Human 결정.
 - 형식·프로토콜: 파일 `dot-logger/standard/2` 그대로, 원격 `PROTOCOL_MAJOR` 1 그대로(새 필드·frame은 요청한 구독에만 — v0.1.1과 양방향 호환 시험, EV-165).
 
 #### 릴리즈 범위
 
 | 항목 | 내용 |
 | --- | --- |
-| 관련 Milestone / Intent | INT-001 / MS-010 1b(TASK-055). 포함 작업: MS-013 TASK-048~052(REV-084~097) |
-| 배포 대상 | GitHub pre-release와 주석 태그 `v0.2.0-alpha.1`, git 의존성 `tag = "v0.2.0-alpha.1"`. crates.io 미게시 |
-| 버전 | 워크스페이스 공개 crate와 vendor 별칭 crate `dot-logger-mcap` 모두 0.2.0-alpha.1. MCAP 헤더 `library`는 `dot-logger/0.2.0-alpha.1` |
-| 외부 공개본 | `CHANGELOG.md` `[0.2.0-alpha.1]` 절(영어) |
-| 범위 밖 | DB 출력 조합(FR-019b 미수락 — 「DB 조합 미포함」), 무손실 최대 처리량 공개(TASK-053), 네트워크 출력을 넣은 장시간·장애 주입 재실행 |
+| 관련 Milestone / Intent | INT-001 / MS-010 1b(TASK-055 → TASK-059). 포함 작업: MS-013 TASK-048~053(REV-084~097·103·104·108), TASK-056~058(REV-099~102·105~107), TASK-060(REV-110~112·114~121), TASK-061(REV-122·123) |
+| 배포 대상 | GitHub pre-release와 주석 태그 `v0.2.0`, git 의존성 `tag = "v0.2.0"`. crates.io 미게시 |
+| 버전 | 워크스페이스 공개 crate와 vendor 별칭 crate `dot-logger-mcap` 모두 0.2.0. MCAP 헤더 `library`는 `dot-logger/0.2.0` |
+| 외부 공개본 | `CHANGELOG.md` `[0.2.0]` 절(영어) |
+| 범위 밖 | DB 출력 조합(FR-019b 미수락 — 「DB 조합 미포함」), 네트워크 출력을 넣은 장시간·장애 주입 재실행 |
 
 #### 신규 기능 (Features)
 
@@ -67,41 +67,58 @@
 | R18 | 공유 설정 타입·옵션 파일(TOML, feature), `explain()` 출처 | 같은 바이너리를 파일로 구성 | TASK-051 / EV-154~158 |
 | R19 | 실행 중 전송 스위치(`set_output_enabled`·`output_state`·`switch_status`), 원격 표시·heartbeat·End frame, client `EpochMarkers`·`RemoteEvent::Epoch`·`End` | 켜고 끈 경계를 구독자가 생산자별로 안다 | TASK-052 / EV-159~165 / FR-023 |
 | R20 | feature `profiling`(네트워크 경로 비용 계측, SemVer 대상 아님) | 측정 재현 | TASK-050 K14 / EV-148 |
+| R21 | 기본 수신 창 128칸(구독 바이트 최대 8 MiB)·`NetworkOutput::window`·옵션 키 `window` | 작은 기록 처리량 약 2배, 구독당 예약 증가(64 KiB 기록 최대 약 40 MiB) | TASK-058 / EV-174 |
+| R22 | `FacadeReport::tap`·`Health::tap`(`TapReport`: gap·cut·unacked) | `remote()` tap 손실을 세고 드러낸다 | TASK-057 / EV-171 |
+| R23 | 오래된 파일을 닫고(`ring`) 다 쓴 파일을 동기화하는 일(Linux, `ring` 출력이 있는 로거의 모든 파일 출력)을 별도 스레드가 한다 | 오래된 파일을 지울 때 나던 RT 거절이 없어진다(Linux ext4, 64 KiB 100 MB/s, `sync_every` 100 ms, 38 s × 2회에서 280·268건 → 0건). 긴 `sync_every`의 거절은 남는다(K15). SSD에서 256 B 포화가 106만 → 163만 건/s가 된다(2 s × 3회). 포화 때는 동기화 확인이 전보다 늦어질 수 있다. 강제 종료 뒤 `.active`가 출력마다 최대 5개 남는다. `ring` 로거의 필요 메모리 +256 KiB | TASK-060 S4, TASK-061 S2 / EV-187, EV-193 |
 
 #### 개선 사항 (Improvements)
 
 | ID | 내용 | 기대 효과 | 관련 근거 |
 | --- | --- | --- | --- |
-| I7 | 구독 송신을 frame마다 HTTP/2에 넘기고 송신 몫을 예약 산식에 포함(`5 × message_bytes + 20`) | 인코딩 버퍼가 커지지 않고 예약이 실제를 덮는다 | TASK-052 S3 / REV-095 RV-378 |
+| I7 | 구독 송신이 frame 길이를 먼저 예약하고 조각마다 복사해 넘기며, 송신 몫을 예약 산식에 포함(`5 × message_bytes + 20`) | 인코딩 버퍼가 커지지 않고 예약이 실제를 덮는다 | TASK-052 S3 / REV-095 RV-378 |
 | I8 | 프로토콜 검사가 wire 코드표·중첩 타입까지 비교 | 스키마 회귀 검출 | TASK-052 S3 |
+| I9 | 기록 비용 줄이기: 여유 공간을 묶음마다 한 번 조회, MCAP 기록 머리를 한 번에 쓰기, 끝난 기록의 메모리를 dispatcher로 반환 | SSD에서 256 B 포화 38.5만 → 111.4만 건/s(2 s × 3회) | EV-189·191 / REV-120 |
+| I10 | 네트워크 출력이 이미 기다리는 frame을 32 KiB까지 한 번에 쓰고, 64 KiB마다 연결에 양보한다. 창 전체를 기록마다 훑지 않는다 | 4 KiB · 창 512칸에서 341 → 784 MB/s(루프백, 2 s × 3회) | EV-189 / REV-120 |
+| I11 | `Budget::idle_wait` 기본값 1 ms → 500 µs | 새 기록 처리와 raw 슬롯 반환이 빨라진다. 쉴 때 CPU 2.0 → 3.4%(코어 하나 기준) | EV-179 |
 
 #### 버그 수정 (Bug Fixes)
 
 | ID | 내용 | 영향 범위 | 관련 이슈 |
 | --- | --- | --- | --- |
 | S2 | 보안: `Cargo.lock` `serde_json` 1.0.157(RUSTSEC-2026-0649·0650, `6c33e33`). 의존성은 범위라 자체 lock이 있는 사용자는 `cargo update -p serde_json` | `serde_json` 경유 전부 | `6c33e33` / main CI `47851855730` audit |
+| F5 | `remote()` tap이 느린 구독자 Gap·종료 때 꼬리 잘림을 어디에도 세지 않던 것(동작은 그대로, 세고 드러냄) | `remote()` 구독 | TASK-057 / EV-171 |
 | F4 | 기본 `Logger` `remote()` 구독자가 연속 보존이 꽉 차 묶음 일부가 실패할 때 그 뒤 파일에 들어간 기록을 못 받고 Gap도 없던 것 | `remote()` 구독 | TASK-048 S1 / EV-138 |
+| F6 | raw 원본이 작성자의 small 슬롯 수에 묶여 raw 슬롯이 남아도 `Capacity`로 거절되던 것 | raw 기록 | TASK-060 / `3b437a05` |
+| F7 | 파일 쓰기 묶음이 작성자의 raw 슬롯을 모두 쥐던 것, 종료가 묶음 대기 시간을 기다리던 것 | raw 기록 · 종료 | TASK-060 / `1e1d851d` |
+| F8 | 원격 구독이 ACK를 늦게 읽어 감당할 수 있는 속도에서도 Gap이 나던 것(서버 · client 양쪽) | 원격 구독 | TASK-060 / EV-180·181 |
+| F9 | 동기화 표시와 작성자의 추적 슬롯이 부딪혀 자리가 있는데 `Capacity`로 거절되던 것(초당 100만 건에서 약 200만 건에 하나) | 작은 기록 고속 수집 | EV-190 / REV-121 |
+| F10 | `Health::network`의 `ring`이 최신 값에서도 한 건 모자라 보이던 것 | 상태 조회 | `7030d326` |
 
 #### Breaking Changes
 
 - client: `RemoteEvent`·`ClientError` `#[non_exhaustive]`.
+- 필요 메모리(`plan().required_bytes`) 증가: raw 접수 큐(작성자당 40 B, raw 슬롯당 160 B, raw가 있으면 작성자 × 파일 출력마다 16 B — `CaptureOwner::input_reserved_bytes()`도 는다), 끝난 기록의 반환(32 B + 출력당 8 B, macOS 64 B 더), `ring` 로거의 스레드 하나(256 KiB). 딱 맞춘 `memory_bytes`는 `StartError::Budget`이 될 수 있다.
+- 동작: `Budget::idle_wait` 기본값 500 µs. `ring` 로거의 `Closed`는 지운 파일이 모두 닫힐 때까지 기다린다.
 - core routing: `Route.observe`·`RoutingConfig.observer` 필드, `config::Resource::External`. (`QueryBudget`의 `Clone`·`Debug`와 0.2 새 타입 `ObserverCounts`의 `#[non_exhaustive]`는 깨지지 않는 추가라 Breaking이 아니다 — REV-098 RV-393)
-- facade: `is_success()` 의미 강화(파일 게시 기한), `budget()` 병합, 시작 오류 순서(이름 먼저), `Missing::Output`·`StartError::Conflict`·`Undeclared`, `Health` 새 필드·`Degradation::OutputLosing`·`PlanWarning::Unused`, 보고·오류 타입 15개 `#[non_exhaustive]`. 목록은 `CHANGELOG.md` 세 Changed 절.
+- facade: `is_success()` 의미 강화(파일 게시 기한), `budget()` 병합, 시작 오류 순서(이름 먼저), `Missing::Output`·`StartError::Conflict`·`Undeclared`, `Health` 새 필드(`durability`·`network`·`tap`)·`Degradation::OutputLosing`·`PlanWarning::Unused`, 보고·오류 타입 15개 `#[non_exhaustive]`. 목록은 `CHANGELOG.md` 세 Changed 절.
 - 원격 예약 증가: `RemoteLimits::reservation()` 구독당 송신 몫 `2 × message_bytes` → `5 × message_bytes + 20`. 0.1부터 있던 `remote()` tap·고급 경로 `RemoteHub`에도 적용되어 기본 한도(구독 4 × 32 KiB)에서 +393,296 B — 0.1.1 예약에 딱 맞춘 예산은 `StartError::Budget`이 될 수 있다(REV-095 RV-378, REV-098 RV-394).
+- 기본 수신 창 128칸(TASK-058): `remote()`·`network_output`의 파생 한도(명시 `RemoteLimits` 없음)가 구독 128칸·최대 8 MiB(0.1.1은 slot 합·최대 4 MiB)로 커져 `plan().required_bytes`가 는다 — 64 KiB 기록·slot 1개에서 네트워크 출력 약 +40 MiB·`remote()` 약 +32 MiB, 4 KiB 기록 약 +3 MiB. 딱 맞춘 예산은 `StartError::Budget` — `NetworkOutput::window` 또는 명시 `RemoteLimits`로 줄인다.
 
 #### 알려진 이슈 (Known Issues)
 
 | ID | 내용 | 심각도 | 우회 방법 |
 | --- | --- | --- | --- |
-| K12 | 네트워크 출력 무손실 처리량 미공개(TASK-053) | 중간 | 링·한도를 여유 있게, `Health::network` 감시 |
+| K12 | 4 KiB 이하 기록의 네트워크 출력 처리량은 CPU가 아니라 수신 창에 묶인다 — 무손실 최고 속도에서 128칸은 1.9~3.6 ms 분량이라 그보다 긴 멈춤에 Gap이 난다. 4 KiB는 기본 창에서 147 MB/s로 내부 목표 300 MB/s에 못 미치고, 512칸이면 332 MB/s다(60 s 한 번, 루프백, 구독자 1, 쉬던 PC, `profiling` 켬) | 중간 | README 표로 크기 산정, 양쪽 창을 키운다(client README 「Choosing the receive window」) |
+| K15 | `sync_every`가 길면 큰 기록이 RT 수집에서 `Capacity`로 거절된다. 한 번의 동기화가 내보낼 양이 많아져 파일 작업 스레드가 raw 슬롯 분량보다 오래 멈춘다(Linux, 64 KiB 100 MB/s, 슬롯 64개, 삭제 없는 9 s: 1 s에서 2.0%, 100 ms·20 ms에서 0건, EV-186). 파일 삭제 때문에 나던 거절은 고쳤다(EV-187) | 중간 | `sync_every`를 줄이거나 raw 슬롯을 늘린다. 거절은 계수로 보인다 |
+| K16 | 강제 종료 순간에 쓰던 파일이 chunk 중간에서 끊기면 CLI `recover`가 앞부분을 모두 복구하고도 `limit`(종료 코드 3)으로 끝난다(EV-193) | 낮음 | 쓰던 파일을 manifest 맨 뒤에 둔다 |
 | K13 | DB 출력은 기본 `Logger` 출력과 조합 불가(FR-019b, TASK-054) | 낮음 | 고급 경로 `adapters::influxdb` |
-| K14 | 24h·4시간 혼합·장애 주입은 0.1.1 근거(파일 경로)이고 네트워크 출력으로는 다시 하지 않음 | 중간 | 운영 전 자체 확인. 1.0.0 직전 재검증(T8) |
+| K14 | 24h·4시간 혼합·장애 주입은 0.1.1 근거(파일 경로)이고 네트워크 출력으로는 다시 하지 않음. 네트워크 출력만 켠 4시간 시험 1회는 유실 0(h6 섞음 20,040건/s·7.7 MB/s, 창 128칸, 루프백·TLS 없음·구독자 1, Linux, EV-184) | 중간 | 운영 전 자체 확인. 1.0.0 직전 재검증(T8) |
 | K9' | 어떤 구독도 조용한 단절을 감지하지 못한다(keepalive 없음, 0.1.1과 같음). 표시 구독이 받는 서버 유휴 heartbeat는 서버 유휴 lease 유지용이고 단절 감지에 쓰지 않는다 | 중간 | 명령 기한 |
 | K3·K4·K5·K6·K7·K10·K11 | 0.1.1과 같음 | — | 0.1.1 표 |
 
 #### 업그레이드 / 배포 메모
 
-- `tag = "v0.1.1"` → `tag = "v0.2.0-alpha.1"`. 태그 옆에 `version`을 쓰지 않거나 `"0.2.0-alpha.1"`로 쓴다(`"0.2"`는 사전 릴리즈와 맞지 않음). 0.1 코드는 Breaking Changes에 따라 고쳐야 할 수 있다(와일드카드 팔, 구조체 리터럴, `is_success()`·`budget()` 의미, `remote()` 예약 +393,296 B).
+- `tag = "v0.1.1"` → `tag = "v0.2.0"`(`version = "0.2"`를 함께 써도 맞는다). 0.1 코드는 Breaking Changes에 따라 고쳐야 할 수 있다(와일드카드 팔, 구조체 리터럴, `is_success()`·`budget()` 의미, `remote()` 예약 +393,296 B, 기본 창 128칸 예약 증가, 위 필요 메모리 증가 · `idle_wait` 기본값).
 - 자체 `Cargo.lock`이 있으면 `cargo update -p serde_json`(S2).
 - v0.1.1 client·서버와 섞어 써도 된다(표시 없이 동작, Required만 거절).
 

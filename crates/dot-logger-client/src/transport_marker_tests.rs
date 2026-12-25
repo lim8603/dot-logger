@@ -211,6 +211,8 @@ fn script(markers: bool) -> Script {
             handed: 0,
             confirmed: Arc::new(AtomicU64::new(0)),
             ack_script: Some(rpcs),
+            #[cfg(feature = "profiling")]
+            prof: Default::default(),
         },
         frames,
         acks,
@@ -889,6 +891,44 @@ fn a_full_ack_window_does_not_hold_back_end() {
         assert_eq!(s.next().await, ended(EndReason::Shutdown, 0, 5, 5));
         assert_eq!(start.elapsed(), Duration::ZERO);
         assert!(s.acks.try_recv().is_err(), "no fifth RPC");
+    });
+}
+
+// An ACK RPC that finishes while later ACKs are queued and no frame arrives
+// (the server's window is full) is observed at once: the queued ACKs go out
+// then, not when the ACK delay ends, and a failure is reported then too.
+#[test]
+fn a_finished_ack_rpc_is_observed_while_queued_acks_wait() {
+    paused().block_on(async {
+        for (reply, fails) in [
+            (Ok(()), false),
+            (Err(ClientError::Remote(RemoteError::Transport)), true),
+        ] {
+            let mut s = script(false);
+            for record in s.records(3).await {
+                assert_eq!(s.handoff(record).await.0, Ok(()));
+            }
+            let (n, first) = s.rpc().await;
+            assert_eq!((n, s.sub.acks.len()), (1, 2));
+            let start = tokio::time::Instant::now();
+            let Script {
+                sub, acks, cancel, ..
+            } = &mut s;
+            let (event, second) = tokio::join!(sub.next(cancel), async {
+                first.send(reply).unwrap();
+                if fails {
+                    return None;
+                }
+                let (n, slot) = acks.recv().await.unwrap();
+                let waited = start.elapsed();
+                slot.send(Err(ClientError::Remote(RemoteError::Transport)))
+                    .unwrap();
+                Some((n, waited))
+            });
+            assert_eq!(show(event), "AcknowledgementUnknown");
+            assert_eq!(start.elapsed(), Duration::ZERO, "fails: {fails}");
+            assert_eq!(second, (!fails).then_some((2, Duration::ZERO)));
+        }
     });
 }
 

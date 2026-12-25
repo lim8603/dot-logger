@@ -1,0 +1,86 @@
+2026-12-25 01:30:33 KST start at f59dae0c, /dev/nvme1n1p1 (nvme1n1), budget 5 GB
+2026-12-25 01:30:33 KST stage net-4096 start: load 2.17 3.00 3.26, 0 GB used
+2026-12-25 01:33:16 KST stage net-4096 end rc=0: 0e8 B
+2026-12-25 01:33:16 KST net-4096: 20 s limit 37835.50
+2026-12-25 01:33:16 KST stage net-4096-60s-1 start: load 2.67 2.75 3.12, 0 GB used
+2026-12-25 01:34:17 KST stage net-4096-60s-1 end rc=0: 0e8 B
+2026-12-25 01:34:17 KST net-4096: lossy 60 s at 37835.50
+2026-12-25 01:34:17 KST stage net-4096-60s-2 start: load 2.54 2.71 3.08, 0 GB used
+2026-12-25 01:35:18 KST stage net-4096-60s-2 end rc=0: 0e8 B
+2026-12-25 01:35:18 KST net-4096: lossless 60 s at 35943.72
+2026-12-25 01:35:18 KST stage net-256 start: load 2.45 2.67 3.04, 0 GB used
+2026-12-25 01:37:20 KST stage net-256 end rc=0: 0e8 B
+2026-12-25 01:37:20 KST net-256: 20 s limit 68750.00
+2026-12-25 01:37:20 KST stage net-256-60s-1 start: load 2.05 2.44 2.91, 0 GB used
+2026-12-25 01:38:21 KST stage net-256-60s-1 end rc=0: 0e8 B
+2026-12-25 01:38:21 KST net-256: lossless 60 s at 68750.00
+2026-12-25 01:38:21 KST stage net-h6 start: load 2.04 2.40 2.87, 0 GB used
+2026-12-25 01:42:05 KST stage net-h6 end rc=0: 0e8 B
+2026-12-25 01:42:05 KST net-h6: 20 s limit 17.00
+2026-12-25 01:42:05 KST stage net-h6-60s-1 start: load 1.88 2.09 2.63, 0 GB used
+2026-12-25 01:43:05 KST stage net-h6-60s-1 end rc=0: 0e8 B
+2026-12-25 01:43:05 KST net-h6: lossy 60 s at 17.00
+2026-12-25 01:43:05 KST stage net-h6-60s-2 start: load 1.63 1.98 2.56, 0 GB used
+2026-12-25 01:44:06 KST stage net-h6-60s-2 end rc=0: 0e8 B
+2026-12-25 01:44:06 KST net-h6: lossy 60 s at 16.15
+2026-12-25 01:44:06 KST stage net-h6-60s-3 start: load 1.81 1.99 2.52, 0 GB used
+2026-12-25 01:45:06 KST stage net-h6-60s-3 end rc=0: 0e8 B
+2026-12-25 01:45:06 KST net-h6: lossy 60 s at 15.34
+2026-12-25 01:45:06 KST stage net-h6-60s-4 start: load 1.81 1.97 2.49, 0 GB used
+2026-12-25 01:46:07 KST stage net-h6-60s-4 end rc=0: 0e8 B
+2026-12-25 01:46:07 KST net-h6: lossy 60 s at 14.57
+2026-12-25 01:46:07 KST stage net-64 start: load 1.95 1.98 2.45, 0 GB used
+2026-12-25 01:48:09 KST stage net-64 end rc=0: 0e8 B
+2026-12-25 01:48:09 KST net-64: 20 s limit 71875.00
+2026-12-25 01:48:09 KST stage net-64-60s-1 start: load 2.05 1.97 2.38, 0 GB used
+2026-12-25 01:49:10 KST stage net-64-60s-1 end rc=0: 0e8 B
+2026-12-25 01:49:10 KST net-64: lossy 60 s at 71875.00
+2026-12-25 01:49:10 KST stage net-64-60s-2 start: load 2.13 2.02 2.37, 0 GB used
+2026-12-25 01:50:10 KST stage net-64-60s-2 end rc=0: 0e8 B
+2026-12-25 01:50:10 KST net-64: lossless 60 s at 68281.25
+2026-12-25 01:50:10 KST stage net-65536 start: load 2.47 2.09 2.37, 0 GB used
+2026-12-25 01:53:55 KST stage net-65536 end rc=0: 0e8 B
+2026-12-25 01:53:55 KST net-65536: 20 s limit 14640.00
+2026-12-25 01:53:55 KST stage net-65536-60s-1 start: load 3.00 2.21 2.32, 0 GB used
+2026-12-25 01:54:55 KST stage net-65536-60s-1 end rc=0: 0e8 B
+2026-12-25 01:54:55 KST net-65536: lossless 60 s at 14640.00
+2026-12-25 01:54:55 KST stage net-1048576 start: load 3.00 2.36 2.37, 0 GB used
+2026-12-25 01:57:58 KST stage net-1048576 end rc=0: 0e8 B
+2026-12-25 01:57:58 KST net-1048576: 20 s limit 675.00
+2026-12-25 01:57:58 KST stage net-1048576-60s-1 start: load 1.19 1.76 2.12, 0 GB used
+2026-12-25 01:58:59 KST stage net-1048576-60s-1 end rc=0: 0e8 B
+2026-12-25 01:58:59 KST net-1048576: lossy 60 s at 675.00
+2026-12-25 01:58:59 KST stage net-1048576-60s-2 start: load 1.26 1.68 2.07, 0 GB used
+2026-12-25 01:59:59 KST stage net-1048576-60s-2 end rc=0: 0e8 B
+2026-12-25 01:59:59 KST net-1048576: lossless 60 s at 641.25
+2026-12-25 01:59:59 KST stage T-target start: load 2.02 1.79 2.08, 0 GB used
+2026-12-25 02:06:02 KST stage T-target end rc=0: 0e8 B
+2026-12-25 02:06:02 KST stage file-net-256 start: load 1.78 2.10 2.16, 0 GB used
+2026-12-25 02:08:26 KST stage file-net-256 end rc=0: 34e8 B
+2026-12-25 02:08:26 KST file-net-256: 20 s limit 51562.50
+2026-12-25 02:08:26 KST stage file-net-256-60s-1 start: load 2.09 2.26 2.22, 3 GB used
+2026-12-25 02:09:28 KST stage file-net-256-60s-1 end rc=0: 11e8 B
+2026-12-25 02:09:28 KST file-net-256: lossy 60 s at 51562.50
+2026-12-25 02:09:28 KST stage file-net-256-60s-2 start: load 1.97 2.18 2.19, 4 GB used
+2026-12-25 02:10:00 KST removing leftover /data/db/dot-logger-throughput-1283736-1798132168070573777
+2026-12-25 02:10:00 KST stage file-net-256-60s-2 end rc=143 CUT at the disk budget: 5e8 B
+2026-12-25 02:10:00 KST done: 5 GB written; /data/db: docker lost+found 
+2026-12-25 02:10:02 KST start at f59dae0c, /dev/nvme1n1p1 (nvme1n1), budget 5 GB
+2026-12-25 02:10:02 KST stage net-256 start: load 2.33 2.24 2.21, 0 GB used
+2026-12-25 02:12:25 KST stage net-256 end rc=0: 0e8 B
+2026-12-25 02:12:25 KST net-256: 20 s limit 168750.00
+2026-12-25 02:12:25 KST stage net-256-60s-1 start: load 3.43 2.60 2.33, 0 GB used
+2026-12-25 02:13:25 KST stage net-256-60s-1 end rc=0: 0e8 B
+2026-12-25 02:13:26 KST net-256: lossless 60 s at 168750.00
+2026-12-25 02:13:26 KST stage net-4096 start: load 2.85 2.62 2.36, 0 GB used
+2026-12-25 02:17:10 KST stage net-4096 end rc=0: 0e8 B
+2026-12-25 02:17:10 KST net-4096: 20 s limit 85435.00
+2026-12-25 02:17:10 KST stage net-4096-60s-1 start: load 2.45 2.37 2.29, 0 GB used
+2026-12-25 02:18:11 KST stage net-4096-60s-1 end rc=0: 0e8 B
+2026-12-25 02:18:11 KST net-4096: lossy 60 s at 85435.00
+2026-12-25 02:18:11 KST stage net-4096-60s-2 start: load 2.66 2.47 2.34, 0 GB used
+2026-12-25 02:19:13 KST stage net-4096-60s-2 end rc=0: 0e8 B
+2026-12-25 02:19:13 KST net-4096: lossless 60 s at 81163.25
+2026-12-25 02:19:13 KST stage net-h6 start: load 2.67 2.49 2.35, 0 GB used
+2026-12-25 02:19:14 KST stage net-h6 end rc=1: 0e8 B
+2026-12-25 02:19:14 KST done: 0 GB written; /data/db: docker lost+found 

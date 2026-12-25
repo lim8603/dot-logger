@@ -1,0 +1,120 @@
+diff --git a/crates/dot-logger/src/storage/retention.rs b/crates/dot-logger/src/storage/retention.rs
+index 300e8fce..69cd7f2b 100644
+--- a/crates/dot-logger/src/storage/retention.rs
++++ b/crates/dot-logger/src/storage/retention.rs
+@@ -491,7 +491,7 @@ impl<S: SegmentStore> SegmentLog<S> {
+             let count = self.catalog.closed.len()
+                 + usize::from(self.active.is_some())
+                 + usize::from(self.active.is_none() || rotating);
+-            let free = self.store.available_bytes()?;
++            let free = rotprobe::step("statfs", || self.store.available_bytes())?;
+             let fits = closed
+                 .checked_add(active)
+                 .and_then(|n| n.checked_add(needed))
+@@ -521,14 +521,14 @@ impl<S: SegmentStore> SegmentLog<S> {
+             };
+             if let Some(index) = delete {
+                 let seq = self.catalog.closed[index].sequence;
+-                if let Err(e) = self.store.remove(seq) {
++                if let Err(e) = rotprobe::step("unlink", || self.store.remove(seq)) {
+                     self.poisoned = true;
+                     return Err(e.into());
+                 }
+                 // Unlink already changed the live namespace. Do not offer a pin
+                 // to a missing file when the subsequent durability step fails.
+                 self.catalog.closed.remove(index);
+-                if let Err(e) = self.store.sync_directory() {
++                if let Err(e) = rotprobe::step("dirsync_after_unlink", || self.store.sync_directory()) {
+                     self.poisoned = true;
+                     return Err(e.into());
+                 }
+@@ -545,7 +545,7 @@ impl<S: SegmentStore> SegmentLog<S> {
+         self.room(now, false)?;
+         let sequence = self.next;
+         let next = sequence.checked_add(1).ok_or(RetentionError::Capacity)?;
+-        let sink = self.store.create(sequence)?;
++        let sink = rotprobe::step("create", || self.store.create(sequence))?;
+         let writer = SegmentWriter::with_target(
+             self.budget.clone(),
+             self.config,
+@@ -770,17 +770,17 @@ impl<S: SegmentStore> SegmentLog<S> {
+             return Ok(());
+         };
+         self.poisoned = true;
+-        let finished = writer.finish()?;
++        let finished = rotprobe::step("finish_write", || writer.finish())?;
+         let bytes = finished.safe_offset();
+         let mut sink = finished.into_inner();
+-        sink.sync_all()?;
++        rotprobe::step("fsync_file", || sink.sync_all())?;
+         drop(sink);
+         let a = self.active.as_ref().ok_or(RetentionError::Poisoned)?;
+         if bytes > a.upper || bytes > self.catalog.config.max_segment_bytes {
+             return Err(RetentionError::InvalidConfig);
+         }
+-        self.store.finalize(a.sequence)?;
+-        self.store.sync_directory()?;
++        rotprobe::step("rename", || self.store.finalize(a.sequence))?;
++        rotprobe::step("dirsync_after_rename", || self.store.sync_directory())?;
+         self.catalog.closed.push(SegmentInfo {
+             revision: self.budget.revision,
+             sequence: a.sequence,
+@@ -805,6 +805,8 @@ impl<S: SegmentStore> SegmentLog<S> {
+     fn rotate_to(&mut self, budget: WriterBudget, now: u64) -> Result<(), RetentionError> {
+         self.healthy()?;
+         self.clock(now)?;
++        let total = std::time::Instant::now();
++        rotprobe::clear();
+         self.room(now, true)?;
+         self.publish(now)?;
+         self.budget = budget;
+@@ -812,6 +814,7 @@ impl<S: SegmentStore> SegmentLog<S> {
+             self.poisoned = true;
+             return Err(e);
+         }
++        rotprobe::print(total);
+         Ok(())
+     }
+     /// Close and publish the last file; retain this catalog for event/pin access.
+@@ -1046,3 +1049,25 @@ impl<S: SegmentStore> SegmentLog<S> {
+         Ok(())
+     }
+ }
++
++/// Scratch probe: step times of one file change, printed when it ends.
++#[allow(missing_docs, clippy::print_stderr)]
++pub mod rotprobe {
++    use std::{cell::RefCell, time::{Instant, SystemTime, UNIX_EPOCH}};
++    thread_local!(static STEPS: RefCell<Vec<(&'static str, u64)>> = const { RefCell::new(Vec::new()) });
++    pub fn step<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
++        let t = Instant::now();
++        let out = f();
++        STEPS.with(|s| s.borrow_mut().push((name, t.elapsed().as_micros() as u64)));
++        out
++    }
++    pub fn clear() { STEPS.with(|s| s.borrow_mut().clear()); }
++    fn unix_ms() -> u128 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis()) }
++    pub fn print(total: Instant) {
++        STEPS.with(|s| eprintln!("ROT {} total_us={} {:?}", unix_ms(), total.elapsed().as_micros(), s.borrow()));
++    }
++    pub fn slow(name: &str, t: Instant) {
++        let us = t.elapsed().as_micros();
++        if us > 5000 { eprintln!("SLOW {} {name} us={us}", unix_ms()); }
++    }
++}
+diff --git a/crates/dot-logger/src/storage/writer.rs b/crates/dot-logger/src/storage/writer.rs
+index 77438918..0e3416e8 100644
+--- a/crates/dot-logger/src/storage/writer.rs
++++ b/crates/dot-logger/src/storage/writer.rs
+@@ -14,7 +14,10 @@ pub trait SyncSink: Write + Seek {
+ }
+ impl SyncSink for std::fs::File {
+     fn sync_all(&mut self) -> std::io::Result<()> {
+-        std::fs::File::sync_all(self)
++        let t = std::time::Instant::now();
++        let out = std::fs::File::sync_all(self);
++        super::retention::rotprobe::slow("sync_all", t);
++        out
+     }
+ }
+ struct Signals {

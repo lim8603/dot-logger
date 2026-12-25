@@ -1,0 +1,59 @@
+use dot_logger::logger::*;
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+struct Payload(Msg);
+impl Payload {
+    fn new() -> Self { let mut b = [0; 256]; for (i, x) in b.iter_mut().enumerate() { *x = b'a' + (i % 26) as u8; } Self(Msg(b)) }
+    fn next(&mut self, mut i: u64) -> &Msg { for k in (0..8).rev() { self.0.0[k] = b'0' + (i % 10) as u8; i /= 10; } &self.0 }
+}
+fn bench(name: &str, a: &[String], mut log: impl FnMut(&Msg) -> u64, done: impl FnOnce(u64)) {
+    let mut p = Payload::new();
+    let mut retries = 0;
+    for i in 0..2000 { retries += log(p.next(i)); }
+    let arg: u64 = a[2].parse().unwrap();
+    if a[1] == "lat" {
+        let n = if arg >= 1000 { 3000 } else { 200_000 };
+        let mut v = Vec::with_capacity(n);
+        let mut due = Instant::now() + Duration::from_millis(50);
+        for i in 0..n { due += Duration::from_micros(arg); while Instant::now() < due {} let m = p.next(i as u64); let t = Instant::now(); retries += log(m); v.push(t.elapsed().as_nanos() as u64); }
+        done(n as u64 + 2000); v.sort();
+        println!("{{\"logger\":\"{name}\",\"mode\":\"lat\",\"period_us\":{arg},\"n\":{n},\"p50\":{},\"p99\":{},\"p999\":{},\"max\":{},\"records\":{},\"retries\":{retries}}}", v[n / 2], v[n * 99 / 100], v[n * 999 / 1000], v[n - 1], n + 2000);
+    } else {
+        let t = Instant::now();
+        for i in 0..arg { retries += log(p.next(i)); }
+        let c = t.elapsed(); done(arg + 2000); let f = t.elapsed();
+        println!("{{\"logger\":\"{name}\",\"mode\":\"thr\",\"n\":{arg},\"calls_s\":{:.4},\"file_s\":{:.4},\"records\":{},\"retries\":{retries}}}", c.as_secs_f64(), f.as_secs_f64(), arg + 2000);
+    }
+}
+struct Msg([u8; 256]);
+impl Record for Msg {
+    const SCHEMA: Schema = Schema::new(77, 1, "msg");
+    fn encode(&self, out: &mut [u8]) -> Result<usize, EncodeError> { out.get_mut(..256).ok_or(EncodeError)?.copy_from_slice(&self.0); Ok(256) }
+}
+static LINES: AtomicU64 = AtomicU64::new(0);
+struct Count(std::fs::File);
+impl Write for Count {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.write(b) }
+    fn write_all(&mut self, b: &[u8]) -> std::io::Result<()> { self.0.write_all(b)?; LINES.fetch_add(1, Ordering::Release); Ok(()) }
+    fn flush(&mut self) -> std::io::Result<()> { self.0.flush() }
+}
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    if a[4] == "tracing" {
+        let (w, _guard) = tracing_appender::non_blocking::NonBlockingBuilder::default().lossy(false).finish(Count(std::fs::File::create(&a[3]).unwrap()));
+        tracing_subscriber::fmt().with_writer(w).with_ansi(false).init();
+        bench("tracing", &a, |m| { tracing::info!("{}", std::str::from_utf8(&m.0).unwrap()); 0 }, |n| while LINES.load(Ordering::Acquire) < n { std::thread::sleep(Duration::from_micros(50)); });
+        return;
+    }
+    // The harness settings of the published figures: 16,384 slots, synchronized every 100 ms.
+    let l = Logger::builder().budget(Budget::new().memory_bytes(512 << 20).sync_every(Duration::from_millis(100)).drop_deadline(Duration::from_secs(3)))
+        .file_output(&a[3], Retention::ring(4 << 30).reserve(256 << 20)).channel::<Msg>("m").writer_with("w", WriterQuota::small(16384, 256)).start().unwrap();
+    let ch = l.channel::<Msg>("m").unwrap();
+    let mut w = Some(l.take_writer("w").unwrap());
+    let w2 = std::cell::RefCell::new(w.take());
+    bench("dot-logger", &a, |m| { let mut g = w2.borrow_mut(); let w = g.as_mut().unwrap(); let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; std::hint::spin_loop(); } r }, |n| {
+        w2.borrow_mut().take();
+        match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } _ => panic!("not closed") }
+    });
+}

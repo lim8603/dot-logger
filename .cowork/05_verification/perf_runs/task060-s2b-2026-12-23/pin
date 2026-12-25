@@ -1,0 +1,5 @@
+#!/bin/bash
+# y1 with its serving thread alone on core 7 (CPU 7; nothing else on 7/15)
+taskset -c 0-6,8-14 /data/build/s1cmp/${PB:-fix} "$@" & p=$!
+for i in $(seq 200); do for t in /proc/$p/task/*; do [ "$(cat $t/comm 2>/dev/null)" = dot-logger-remo ] && { taskset -cp 7 ${t##*/} >/dev/null; echo "pinned ${t##*/}" >&2; break 2; }; done; sleep 0.005; done
+wait $p

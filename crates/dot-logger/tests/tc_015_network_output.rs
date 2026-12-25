@@ -502,8 +502,10 @@ fn a_network_only_logger_runs_and_closes_without_files() {
     loop {
         let n = logger.health().network.unwrap();
         let l1 = n.observed;
-        assert!(l1.is_conserved() && n.ring.is_conserved(), "{n:?}");
-        if l1.observed.records == 100 && n.ring.no_subscriber == l1.copied {
+        // The ring adds up with L1 in a fresh reading only.
+        assert!(l1.is_conserved(), "{n:?}");
+        assert!(n.stale || n.ring.is_conserved(), "{n:?}");
+        if !n.stale && l1.observed.records == 100 && n.ring.no_subscriber == l1.copied {
             assert_eq!(l1.copied.records + l1.ring_full.records, 100, "{n:?}");
             break;
         }
@@ -527,23 +529,35 @@ fn a_network_only_logger_runs_and_closes_without_files() {
 
 /// A network-only plan has no IO thread: its worker partition lacks the IO
 /// thread stack (and that output's IO batch) of the same plan with a file
-/// output (MS-013 §5.10: host, listener and network thread).
+/// output (MS-013 §5.10: host, listener and network thread). Only a `ring`
+/// output, which deletes files, adds the stack of the deletion thread.
 #[test]
 fn a_network_only_plan_reserves_no_io_thread() {
     let dir = Temp::new();
-    let only = network_only().plan().unwrap();
-    let with_file = Logger::builder()
-        .budget(network_only_budget().sync_every(Duration::from_millis(20)))
-        .file_output(&dir.0, Retention::ring(256 * MIB as u64))
-        .network_output("n", network())
-        .channel::<Pose>("pose")
-        .writer("w")
-        .plan()
-        .unwrap();
-    let extra = with_file.memory.worker_bytes - only.memory.worker_bytes;
+    let worker = |retention: &[Retention]| {
+        let mut builder = Logger::builder()
+            .budget(network_only_budget().sync_every(Duration::from_millis(20)))
+            .network_output("n", network())
+            .channel::<Pose>("pose")
+            .writer("w");
+        for &r in retention {
+            builder = builder.file_output(&dir.0, r);
+        }
+        builder.plan().unwrap().memory.worker_bytes
+    };
+    let continuous = Retention::continuous(256 * MIB as u64);
+    let ring = Retention::ring(256 * MIB as u64);
+    let only = network_only().plan().unwrap().memory.worker_bytes;
+    let extra = worker(&[continuous]) - only;
     assert!(
         (2 * MIB..2 * MIB + 64 * 1024).contains(&extra),
         "one IO thread stack and one output's batch: {extra}"
+    );
+    assert_eq!(worker(&[ring]) - worker(&[continuous]), 256 * 1024);
+    // One deletion thread serves every ring output.
+    assert_eq!(
+        worker(&[ring, ring]) - worker(&[continuous, continuous]),
+        256 * 1024
     );
 }
 

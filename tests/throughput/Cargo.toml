@@ -13,8 +13,8 @@ dot-logger-client = { path = "../../crates/dot-logger-client", features = ["remo
 tokio.workspace = true
 serde_json.workspace = true
 
-# The directory safety check reads statfs; Linux only (the harness is Tier 1
-# Linux, other targets get a stub binary).
+# The directory safety check reads statfs. Only Linux writes files; Windows runs
+# the network mode and refuses every directory.
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix.workspace = true
 

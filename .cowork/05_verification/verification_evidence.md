@@ -2907,7 +2907,7 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 <a id="ev-168"></a>
 ### EV-168 — TASK-055 S4: v0.2.0-alpha.1 태그·pre-release·태그 소비자
 
-- **태그·pre-release(2026-12-19 07:24 KST, Human 「권고대로, 태그 달고 pre-release 올려」):** 주석 태그 `v0.2.0-alpha.1`(태그 객체 `1187583`, 커밋 `8589b3c` = 태그 시점 main). 릴리즈 커밋 `5c63d2c`(main CI `50302642968` 19/19) 뒤 커밋은 TASK-056 S1 시험·문서뿐이고, `8589b3c`의 main CI `50324450697`은 첫 실행 실패(Ubuntu 1.96 `transport.rs:1262` 실제 시간 가정, macOS 러너 미배정 취소) → 실패 작업 재실행 **19/19**(2026-12-19 03:02 KST). [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0-alpha.1) 「v0.2.0-alpha.1 (alpha)」, 본문 = `8589b3c`의 CHANGELOG `[0.2.0-alpha.1]` 절. 공개 시각 2026-12-18 22:24 UTC라 CHANGELOG 날짜(2026-12-18)와 같아 날짜 확정 커밋 없음(v0.1.1 선례와 같음).
+- **태그·pre-release(2026-12-19 07:24 KST, Human 「권고대로, 태그 달고 pre-release 올려」):** 주석 태그 `v0.2.0-alpha.1`(태그 객체 `1187583`, 커밋 `8589b3c` = 태그 시점 main). 릴리즈 커밋 `5c63d2c`(main CI `50302642968` 19/19) 뒤 커밋은 TASK-056 S1 시험·문서뿐이고, `8589b3c`의 main CI `50324450697`은 첫 실행 실패(Ubuntu 1.96 `transport.rs:1262` 실제 시간 가정, macOS 러너 미배정 취소) → 실패 작업 재실행 **19/19**(2026-12-19 03:02 KST). GitHub pre-release(2026-12-21 삭제) 「v0.2.0-alpha.1 (alpha)」, 본문 = `8589b3c`의 CHANGELOG `[0.2.0-alpha.1]` 절. 공개 시각 2026-12-18 22:24 UTC라 CHANGELOG 날짜(2026-12-18)와 같아 날짜 확정 커밋 없음(v0.1.1 선례와 같음).
 - **태그 소비자:** 워크스페이스 밖 임시 프로젝트(edition 2024, lock 없음)가 `dot-logger = { git = …, tag = "v0.2.0-alpha.1", default-features = false }`로 `tests/api-consumer`의 `main.rs`를 Rust 1.96.0에서 `run`·`run --features remote` 모두 exit 0(lock 출처 `?tag=v0.2.0-alpha.1#8589b3c`, `dot-logger`·`dot-logger-mcap` 0.2.0-alpha.1, 25초). 임시 빌드 출력은 지웠다.
 - **미확인:** 태그 소비자는 Linux·Rust 1.96.0만(MSRV 1.85·다른 OS는 같은 커밋 main CI의 `check-external-consumer.py` 작업 — 태그가 아니라 경로 의존 — 으로 갈음). 성능·장시간은 새로 재지 않았다(범위는 CHANGELOG Verified 절).
 
@@ -2984,3 +2984,155 @@ REV-018 Resolved·TASK-012 최종 구현 Human 리뷰 대기, Task/MS In Progres
 - **쓰기량:** `/dev/nvme1n1`(= `/data/db`) 213.0 GB(A 0·B 124.9·C 38.2·D 0.02·C-4096 보충 49.8, 소수 첫째 자리). 루트 장치 미기록.
 - **리뷰·CI:** [REV-108](reviews/REV-108_TASK053_S3_REVIEW.md) Conditional(P2 2·P3 2) → `264499f`·`0e1770a` → 1차 재확인 Pass(`7974062`), 브랜치 CI `50596034853`(`7974062`) 19/19(16:22~17:36 KST).
 - **남은 것:** 64 KiB RT 거절은 `Capacity`(완료 용량 아님)까지만 확인 — 어느 풀·슬롯 보유 시간 미측정. 작은 기록 상한 기전(ACK 순환·batch = 창)은 기능 논의 안건. 측정 방법 실수 1건(C 상한이 드라이버 동작과 맞지 않아 보충 측정).
+
+### EV-176 — TASK-059 S1: v0.2.0 버전·공개 문서(0.2.0-alpha.1 철회·통합)
+
+- **대상:** 브랜치 `task-059`(2026-12-21, main `4da4a23b` 위). `workspace.package.version`·`mcap` 의존 `version`·vendor 별칭 crate 0.2.0-alpha.1 → 0.2.0, `Cargo.lock`(`cargo update --workspace --offline` — 워크스페이스 crate 9개만, 외부 의존 불변), `CHANGELOG.md` `[Unreleased]`+`[0.2.0-alpha.1]` → `[0.2.0]`, README 상태·설치 태그·시험 수, 릴리즈 노트 배포 형태·v0.2.0 절. 저장소(`.cowork` 제외)에 `0.2.0-alpha` 0건(`git grep`), `dot-logger/0.` 문자열은 MCAP 시험 fixture 바이너리 1개뿐(옛 판 기록 데이터).
+- **선행 삭제(2026-12-21 21:5x KST, Human 「응 지우고, 하나로 정리하자」):** `gh release delete v0.2.0-alpha.1 --cleanup-tag` → 원격 태그 목록에 alpha 0, 릴리즈 목록 `v0.1.1`·`v0.1.0`만. 삭제 전 dot-probe 저장소 3개 원격 기본 브랜치에 dot-logger 태그 의존 없음, 릴리즈 첨부 0.
+- **검사(21:59~22:04 KST, 두 Rust 각각):** fmt, Clippy 워크스페이스 `--all-targets --all-features --locked -D warnings` 0, Clippy `-p dot-logger --all-targets --locked`(기본 feature) 0, 워크스페이스 `--all-features --locked` 시험 **1074 Pass**·0 실패·5 ignored(1.96.0·1.85.0 같음, EV-174와 같은 수), 외부 소비자(TC-001) Pass, rustdoc(1.96.0) Pass.
+- **미확인:** Windows·macOS·feature 행렬·Miri·OS 간 교환(main CI 전), 태그 소비자 빌드(S4).
+
+### EV-177 — TASK-060 S0: 처리량 상한 원인 계측
+
+- **대상:** 브랜치 `feature/task-060-s0-cause`(`8dabf91e..e0bdfda8`). `profiling` feature 안 계측(슬롯 단계 보유, 거절 풀 분류, 파일 묶음, client ACK 순환), 하네스 플래그(`--idle-wait-us`·`--batch-wait-ms`·`--raw-slots`·`--raw-queue`·`--client-threads`).
+- **검사(1.96.0):** fmt, Clippy 워크스페이스 all-features·`-p dot-logger` 기본 0, 워크스페이스 all-features 시험 1087 Pass·0 실패·5 ignored. **1.85.0** 같은 시험 1087 Pass·0 실패·5 ignored.
+- **실험:** 20 s × 기록 44회(net, tmpfs file-net), SSD 쓰기 0, 원자료 `perf_runs/task060-s0-2026-12-21/`. 결과는 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S0 결과」.
+- **미확인:** 60 s 한계 이분 탐색, SSD file-net 슬롯 보유, 4 KiB 잔여 Gap 원인, 다른 OS(CI 전).
+
+### EV-178 — TASK-060 S1: raw 접수 한도 분리와 파일 묶음의 raw 보유 제한
+
+- **대상:** 브랜치 `feature/task-060-s1-raw-queue-batch`(`95798bef..3b437a05`의 코드, S0 브랜치 위).
+- **실패 먼저(1.96.0):** `tc_002_pool` `every_raw_slot_can_be_queued_whatever_the_small_quota`(`round 0, raw record 3: Capacity`)·`a_full_small_quota_and_queued_raw_originals_do_not_refuse_each_other`, `tc_013_facade` `write_batches_never_hold_a_whole_raw_pool`(`1 writers, 1 outputs: writer 0 has no raw slot for record 8`, 20 s 기한) → 고친 뒤 Pass.
+- **바꾼 기존 시험:** raw가 small 한도로 거절된다는 전제를 쓰던 5개 — `tc_002_pool` 2개(1개 대체, `profiling` 거절 분류 1개 삭제), `tc_009_telemetry` 1개, `rt-allocation` 2개. 골든 `Plan` 전체 갱신(작성자당 입력 32 B + 작업자 8 B, raw 슬롯당 160 B, raw가 있으면 작성자 × 파일 출력당 16 B). Apple 줄은 계산값이다.
+- **검사(18:33~18:58 KST, 1.96.0·1.85.0 각각 CI `contracts` 작업과 같은 단계):** fmt(1.96), feature 조합 23개 행렬·프로토콜·소비자, 외부 소비자, client·CLI·viewer, network-heap, 하네스 시험, Clippy(워크스페이스 all-features·`-p dot-logger` 기본), rustdoc 2종 — 모두 exit 0, 실패 0.
+- **Miri(nightly-2026-10-26, CI와 같은 `MIRIFLAGS`·시험 묶음):** exit 0.
+- **효과:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S1 구현」 표, 원자료·스크립트 `perf_runs/task060-s1-2026-12-22/`(20 s × 20회, SSD 쓰기 0).
+- **REV-111 조치(`1e1d851d`):** 시험 보강 — `write_batches_never_hold_a_whole_raw_pool` 5개 구성(교차 입력·8/64슬롯·출력 2 × IO 스레드 2), `a_consumed_important_record_frees_no_normal_slot`, `shutdown_does_not_wait_for_the_batch_hold`. 돌연변이 3종(전체 raw 합 한도·Normal 구분 없는 반납·종료 표시 무시) 모두 검출.
+- **조치 뒤 재검사(`1e1d851d`, 19:17~19:40 KST):** 위와 같은 단계. 1.85.0 모두 exit 0. 1.96.0은 기능 조합 20번째(`remote,profiling`)에서 기존 시험 `stalled_callers_do_not_delay_the_next_caller` 1건 실패, 나머지 단계 exit 0. 원인은 시험의 대기 조건이 `COMMITTED`를 끝으로 본 경합(S1과 무관) — `APPLIED` 직전에 5 ms 지연을 넣으면 옛 시험은 실패, 고친 시험(`1b423cef`)은 통과. 고친 뒤 1.96.0 기능 조합 23개 exit 0(3분할), 1.85.0은 스위치 시험만 다시 Pass.
+- **리뷰:** [REV-111](reviews/REV-111_TASK060_S1_REVIEW.md) Pass(1차 `804aafca`, 2차 `ca29cd17`).
+- **미확인:** Windows·macOS(브랜치 CI 전), Apple 골든 값, 60 s 한계, SSD file-net.
+
+### EV-179 — TASK-060 S1b: `Budget::idle_wait` 기본값 500 µs
+
+- **대상:** 브랜치 `feature/task-060-s1b-idle-wait`(S1 브랜치 `44ed1fa8` 위, 코드 `38a8006c`, 주석·CHANGELOG `0cc95ce8`). Human 결정 2026-12-22.
+- **근거 측정(이 Linux PC, RT 커널):** 유휴(1건/s) 15 s × 4값 각 1회, file-net 64 KiB 4,000건/s 20 s(tmpfs) — 500 µs 3회 거절 0, 1 ms 3회 65·48·55. 표는 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S1 구현」, 원자료 `perf_runs/task060-s1-2026-12-22/runs.jsonl` 21~29번 줄.
+- **검사(19:58~20:19 KST, 1.96.0·1.85.0 각각):** 기능 조합 23개 행렬(3분할)·소비자·client·CLI·viewer·network-heap·하네스 시험·Clippy·rustdoc 2종 모두 exit 0, 실패 0. fmt, Clippy `-p dot-logger` 기본 기능(1.96.0) 0.
+- **리뷰:** [REV-112](reviews/REV-112_TASK060_S1B_REVIEW.md) Pass(`e7ae9769`).
+- **브랜치 CI:** `51044242946`(`db29374d`, S0·S1·S1b 전체) 19/19 — Windows·macOS·Apple 골든·Miri 포함. macOS 2개는 러너 부족으로 취소돼 재실행.
+- **미확인:** Windows·macOS의 실제 수면 길이·유휴 CPU, 60 s 한계, SSD file-net.
+
+### EV-180 — TASK-060 S2: 수신 창 정체(ACK) 수정
+
+- **대상:** 브랜치 `feature/task-060-s2-client-ack`(develop `d4067224` 위). `2e2c4161` client ACK RPC 회수, `5e87ead2` 서버 `event_interval(1)`·vectored write, `c2983bef` 스트림 8프레임 양보, `99ae1556` REV-114 조치.
+- **실패 먼저:** `a_finished_ack_rpc_is_observed_while_queued_acks_wait`(5 ms → 0), `a_busy_serving_thread_still_reads_what_arrived`(61턴 뒤 읽음), `an_accepted_connection_writes_several_buffers_at_once`, `a_stream_with_a_backlog_yields_every_few_frames`(21프레임 연속) — 각 수정을 빼면 실패.
+- **검사:** `f0a19461`에서 22:49~23:10 KST, 1.96.0·1.85.0 각각 기능 조합 23개 행렬·소비자·client·CLI·viewer·network-heap·하네스·Clippy·rustdoc 2종 모두 exit 0. REV-114 조치 뒤(`99ae1556`)에는 두 Rust 워크스페이스 all-features 시험 각 1,095 Pass·0 실패, fmt·Clippy·rustdoc 2종(1.96.0).
+- **효과·한계:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S2 구현」, 원자료 `perf_runs/task060-s2-2026-12-22/`. 모두 20 s, 네트워크 전용.
+- **미확인:** Windows·macOS(브랜치 CI 전), Miri(CI), 60 s 한계, file-net, 목표 속도(73,500건/s)에 남은 Gap 0.2~0.3%의 원인.
+
+### EV-181 — TASK-060 S2b: client 읽기 양보와 목표 속도에 남은 Gap
+
+- **대상:** 브랜치 `feature/task-060-s2b-client-read-yield`(S2 `8b5b5b5d` 위), `ConnectionIo`의 읽기 4회 양보.
+- **실패 먼저:** `a_socket_with_a_backlog_lets_the_blocked_on_caller_run` — 양보 없음과 바로 깨우는 양보 모두 「40 reads between two turns of the caller」로 실패, 수정 뒤 통과.
+- **검사(2026-12-23 19:21~19:42 KST, `6fb3eb8a`, Linux):** 1.96.0·1.85.0 각각 fmt, 기능 조합 행렬(각 누적 16,101 Pass·0 실패), 외부 소비자, client·CLI·viewer all-features 194 Pass·0 실패, client 기본 feature 없음, network-heap, 워크스페이스 all-features Clippy, rustdoc 2종 모두 exit 0. 표면·프로토콜·soak 스크립트 검사 4종 exit 0. 리뷰: [REV-115](reviews/REV-115_TASK060_S2B_REVIEW.md) Resolved.
+- **효과·한계:** [TASK-060](../04_implementation/tasks/TASK-060.md) 「S2b」. 회차마다 흔들림이 커서 한 회 비교로 판정하지 않는다.
+- **미확인:** Windows·macOS·Miri(CI 전), file-net, 창 256건의 멈춤 때 CPU를 쓴 프로세스 이름, 윈도우 루프백 TCP가 멈추는 커널 안의 이유와 실제 네트워크에서의 재현, `performance` governor에서의 첫 1초, `ledger` 락 대기의 유실 기여.
+
+### EV-182 — TASK-060 S2c: 수신 창 안내와 하네스 윈도우 지원
+
+- **대상:** 브랜치 `feature/task-060-s2c-window-256`(S2b 위). 제품 동작 변경 없음 — 기본 수신 창은 128칸·8 MiB.
+- **시험:** `a_larger_window_admits_what_the_default_refuses` — 기본값은 256칸 요청을 거절하고 `NetworkOutput::window(256, …)`는 받는다.
+- **검사(2026-12-23 21:23~21:45 KST, `0c4cfab8`, Linux):** 1.96.0·1.85.0 각각 fmt, 기능 조합 행렬(누적 16,101 Pass·0 실패), 외부 소비자, client·CLI·viewer all-features 195 Pass·0 실패, network-heap, 하네스, Clippy, rustdoc 2종 모두 exit 0. 스크립트 검사 4종 exit 0. 리뷰: [REV-116](reviews/REV-116_TASK060_S2C_REVIEW.md).
+- **256칸을 기본으로 했을 때(채택 안 함):** client all-features 시험 2개(`f13_tap_copies_every_record_the_file_holds_after_a_full_retention`·`tap_counts_the_tail_cut_at_shutdown`)가 `StartError::Budget`(필요 87.8·94.9 MB, 예산 64 MiB). 창 256칸의 측정값은 `perf_runs/task060-s2b-2026-12-23/default-window-256.jsonl`.
+- **윈도우:** 하네스 네트워크 모드를 윈도우에서 실행, 결과 `perf_runs/task060-windows-2026-12-23/`(PC 한 대, 루프백).
+- **미확인:** 안내한 창 크기 계산을 윈도우 20,000건/s 이상에서 재지 않았다. 실제 네트워크 카드.
+
+### EV-183 — TASK-060 S3: 처리량 재측정과 README 표
+
+- **대상:** 브랜치 `feature/task-060-s3-remeasure`. 제품 코드는 develop `9ec5d34b`와 같다(문서·측정 스크립트만 변경).
+- **측정(2026-12-23 22:19~23:48 KST, Linux `7.0.0-44-realtime`, `/data/db` 100 GB 쓰기):** [보고서](perf_runs/task060-s3/report.md). 네트워크 전용은 60 s 탐색, 파일 + 네트워크는 20 s 탐색 뒤 60 s 확인. 1차가 도중에 끊겨 4 KiB부터 이어서 쟀다.
+- **결과:** README 「Network output throughput」 표. 내부 목표 300 MB/s는 64 KiB·1 MiB 충족, 4 KiB 미달(160 MB/s).
+- **머지:** S2b·S2c를 develop `9ec5d34b`로 반영. 브랜치 CI `51337718653` 19/19(macOS 2개는 러너 배정 실패로 취소 뒤 재실행), 머지 결과 트리가 CI 통과 커밋 `d0a6a142`와 같다.
+- **미확인:** 64 KiB + 파일의 RT 거절에서 삭제·디렉터리 동기화·쓰던 파일 마감·새 파일 열기 중 무엇이 오래 걸리는지. 각 속도는 60 s 1회(4 KiB 네트워크 전용만 탐색 2회)다. file-net h6의 포화 비교는 상한에 걸려 재지 못했다.
+
+### EV-184 — TASK-060: 네트워크 전용 4시간 시험과 락 줄이기 시제품 비교
+
+- **4시간 시험(2026-12-23 23:48~12-24 03:48 KST, Linux, 제품 코드 develop `9ec5d34b`):** h6 섞음 20,040건/s, 창 128칸, 288,576,000건. Gap·거절·중복·미확인 0, 확인 안 된 기록 최대 14건. [보고서](perf_runs/task060-soak-2026-12-23/report.md).
+- **시제품 비교(2026-12-24 03:51~04:09 KST):** 번갈아 10 s, 부하 셋 10회씩과 확인 묶음 둘 10회씩. 64 B는 유실 감소가 재현되고 4 KiB는 재현되지 않았다. 시제품 시험 977 Pass·0 실패. 제품에 넣지 않음. [보고서](perf_runs/task060-lock-2026-12-24/report.md).
+- **미확인:** 파일 출력을 함께 켠 장시간 시험, TLS·실제 네트워크의 장시간 시험, 시제품의 여러 구독·64 KiB·60 s 한계.
+
+### EV-185 — TASK-060: 64 KiB + 파일 출력의 RT 거절 원인
+
+- **측정(2026-12-24 05:28 KST, Linux, ext4, develop `c096b41a` + 임시 계측):** 64 KiB 1,525건/s, 38 s × 2회, 쓰기 7.6 GB(Human 「잰다」). [보고서](perf_runs/task060-rotation-2026-12-24/report.md).
+- **결과:** 삭제가 있는 파일 교체 14회 모두 `unlink`가 43.0~44.9 ms, 교체마다 거절 31~43건. 삭제가 없는 교체 14회는 전체 3.9~9.2 ms, 거절 0건.
+- **미확인:** `unlink` 안의 이유, 다른 파일 시스템·파일 크기, 수정 방법의 효과. 독립 리뷰 전.
+
+### EV-186 — TASK-060 S4 설계 실험: 파일 삭제와 동기화 간격
+
+- **측정(2026-12-24 18:3x KST, Linux, `/data/db` ext4, 쓰기 약 17.7 GB):** [보고서](perf_runs/task060-s4-design-2026-12-24/report.md). 제품 코드는 develop `c096b41a`와 같다.
+- **삭제:** 256 MiB 파일을 지우는 37 ~ 38 ms는 거의 전부 마지막 핸들을 닫을 때(페이지 캐시 해제) 든다. 이름만 지우면 0.04 ms 이하. 닫기를 다른 스레드로 넘기면 교체의 삭제 단계가 38 ~ 52 ms → 0.4 ~ 0.6 ms(제품이 아닌 모의 쓰기, 삭제 12번씩).
+- **동기화 간격:** 삭제가 없어도 64 KiB 1,525건/s, raw 슬롯 64개에서 `sync_every` 1 s는 2.0% 거절(2회), 100 ms·20 ms는 0건(각 1회).
+- **미확인:** 다른 디스크·파일 시스템·OS, 제품에서의 효과, 동기화와 닫기가 겹칠 때. 독립 리뷰 전.
+
+### EV-187 — TASK-060 S4: 삭제한 파일의 닫기를 별도 스레드로
+
+- **구현:** `logger/deleter.rs`(제거자 모듈). 설계와 시험 목록은 [TASK-060](../04_implementation/tasks/TASK-060.md) 「S4 설계」.
+- **실패 먼저:** 삭제를 붙잡으면 raw 슬롯이 돌아오지 않는 시험 2개, 디렉터리 동기화 횟수·실패 시험 2개, 여유 공간 시험 2개가 고치기 전에 실패했다. 코드를 하나씩 망가뜨린 20가지를 시험이 모두 잡는다(처음에 2가지를 놓쳐 시험을 더했다). REV-119가 찾은 IO 스레드가 둘 이상일 때의 경합도 실패 시험으로 재현한 뒤 고쳤다.
+- **재측정(2026-12-24 19:3x KST, Linux, `/data/db` 7.6 GB):** 64 KiB 1,525건/s, 38 s × 2회 거절 0건(고치기 전 280·268건). 삭제가 있는 교체 47~49 ms → 3~10 ms. [보고서](perf_runs/task060-s4-2026-12-24/report.md).
+- **최고 속도(2026-12-24 20:44 KST, 커밋 `b860798d`, `/data/db` 41.9 GB):** 60 s 무손실 1,935건/s(127 MB/s), 다음 단계 2,104건/s는 0.20% 거절. 남은 거절은 삭제가 있는 교체와 없는 교체에서 똑같이 난다. [보고서](perf_runs/task060-s4-max-2026-12-24/report.md).
+- **독립 리뷰:** REV-119 Pass(지적 14건 해소).
+- **다른 OS(브랜치 CI `51578010868`):** `windows-2025` 6개 작업과 `macos-15`(1.85.0)에서 제거자·종료·강제 종료 시험 통과, 골든 Apple 계산값도 실측과 일치.
+- **미확인:** 윈도우·macOS에서 빨라지는지(동작만 확인), 전원 차단, 속도마다 한 번만 쟀다.
+
+### EV-188 — NFR-009 내부 목표(4 KiB 300 MB/s)가 가능한 속도인지
+
+- **측정(2026-12-24 21:3x KST, Linux 루프백, 네트워크 전용):** 301 MB/s 60 s에서 수신 창 512칸·1,024칸 각 3회 모두 첫 0.03 s 뒤의 유실 0. 시작 순간에 최대 953건, 1,024칸 1회는 전 구간 0. [보고서](perf_runs/task060-goal-2026-12-24/report.md).
+- **천장:** 실제 전달 최고 384 MB/s. 모든 논리 CPU가 바쁘면 301 MB/s에서 14.6~24.8% 유실.
+- **미확인:** 시작 순간 유실의 원인(CPU 클럭 상승만으로 설명되는지). 독립 리뷰 전.
+
+### EV-189 — 기록 하나를 처리하는 비용 줄이기
+
+- **대상:** 브랜치 `feature/record-cost` `96668455`, 비교 기준 `fbd357d9`(코드는 develop `1c4537b7`과 같음). 2026-12-25 01:05~01:08 KST, Linux tmpfs·루프백, 한 번 2~5 s, 전후 번갈아 각 3회. SSD 쓰기 없음. [보고서](perf_runs/record-cost-2026-12-24/report.md).
+- **결과(평균):** 256 B 파일 포화 46.4만 → 217.8만 건/s, 거절이 거의 없는 속도 40만(거절 0~1건) → 180만 건/s(거절 3~7건). 4 KiB 네트워크 341 → 784 MB/s, 256 B 네트워크 9.3만 → 41.8만 건/s, 64 KiB 네트워크는 차이 없음. 4 KiB 301 MB/s(창 512칸) 유실 426~494건 → 3회 모두 0.
+- **원인:** 기록마다 여유 공간 조회(IO 스레드의 59%), 기록마다 소켓 쓰기(서버 스레드의 57%), 창 전체 훑기(네트워크 스레드의 44%), host와 IO 스레드의 할당기 잠금 경합.
+- **검사:** 로컬 시험 dot-logger 763개, clippy, Miri(routing) 통과. 새 시험은 코드를 망가뜨려 잡는지 확인했다. 나머지 크레이트 241개, rustdoc, Rust 1.85(라이브러리·보관 시험)도 통과했다.
+- **독립 리뷰:** [REV-120](reviews/REV-120_RECORD_COST_REVIEW.md).
+- **macOS·Windows(CI `51633148892`):** Linux·Windows는 모두 통과했다. macOS는 `tc_004_storage` 5개가 시험의 고정 예산에서 88 B 모자라 실패했다(이 변경의 잠금이 macOS에서 64 B 더 크다). 시험의 쓰기 버퍼를 1,024 → 512 B로 줄였다. macOS 잠금 크기를 흉내 낸 Linux 실행에서 같은 5개가 재현되고 고친 뒤 통과한다. 뒤에 가려진 실패는 찾지 못했다. 필요 메모리 골든의 Apple 값은 이전 값과 같은 차이로 맞는다.
+- **다음 CI(`51649223902`, `32baa152`):** macOS 1.85·1.96 통과. Linux 1.96에서 `a_network_only_logger_runs_and_closes_without_files`가 실패했다. 상태 조회가 쓰는 쪽과 세 번 겹치면 이전 값을 `stale`로 주는데(계약), 시험이 `stale`을 보지 않고 L1과 L2의 합을 단언했다. 같은 자리 세 곳을 고쳤다(`tc_015_network_output`, 클라이언트 `tc_015_network`의 `until`, `logger::tests`). 조회 세 번 중 두 번을 `stale`로 만든 임시 사본에서 고치기 전 9개 실패, 고친 뒤 모두 통과. 실패 때의 조회는 `stale: true`였다.
+- **리뷰에서 찾은 같은 계열(RV-510~513, `7030d326`):** 기록을 링에 넣은 뒤에 세고 있어서, `stale`이 아닌 조회에서도 합이 1건 어긋날 수 있었다(이전부터 있던 순서). 넣기 전에 세도록 고치고 시험을 더했다. 손실 파일의 실패 표시도 손실을 센 뒤에 올린다. 남은 시험 두 곳(`network-heap`, `tc_015_wire_compat`)도 새 값을 기다린다. 로컬 contracts 전체(1.96·1.85) 통과. Miri에서는 EV-190의 새 시험 2개가 완료 이력 보관(실제 시계 60 s)을 넘겨 실패해, 시험의 보관 시간을 늘리고 Miri의 창을 64칸으로 줄였다(`control::tests` 시드 8개 통과).
+- **SSD와 5분 실행:** EV-191.
+
+### EV-190 — 자리가 있는데 거절되던 기록
+
+- **대상:** 브랜치 `feature/sync-mark-collision`. 약 33만 건/s 위에서 가끔 1건씩 `Capacity`로 거절됐다(tmpfs 100만 건/s 300 s에서 3억 건 중 152건, 이전 코드에도 있음).
+- **원인:** 동기화 뒤 기록마다 `Synced`를 적는 훑기가 생산자가 다음에 쓸 칸을 잡고 있었다. 자리별 계수를 넣은 임시 빌드에서 거절은 모두 이 자리였고, 동기화 주기 1 s · 100 ms · 20 ms에서 1 · 16, 34 · 64건으로 주기를 따라간다. [보고서](perf_runs/record-cost-ssd-2026-12-25/report.md).
+- **고침:** 훑는 시작점을 생산자가 곧 쓸 칸과 중요 기록 예약만큼의 칸을 건너뛴 곳으로 옮겼다(`Completion::sweep_start`). 실시간 경로와 메모리 순서는 그대로다. 같은 조건에서 100 ms 0, 0 · 20 ms 0건, 최종 코드로 다시 세어도 180만·100만 건/s 모두 0건.
+- **시험:** `marking_synced_records_never_refuses_a_writer_that_keeps_writing`·`marking_resumes_where_a_busy_record_stopped_it` — 칸을 잡고 있는 동안 실제로 쓴다(예약 0·2칸, 생산자 1·2, 창 256·16칸, 멈췄다 잇기). 고치기 전 순서, 예약을 건너뛰지 않은 첫 고침, 작은 창의 여유 없음, 시작점 다시 읽기, 멈춘 기록 건너뛰기로 망가뜨리면 모두 실패한다.
+- **검사:** CI contracts 단계를 로컬에서 1.96·1.85로 모두 통과(기능 조합 시험, 클라이언트·CLI·뷰어, 힙, clippy, rustdoc, 외부 소비자), Miri(seed 8개) 통과. 필요 메모리는 그대로다(골든 시험).
+- **남는 것:** host가 훑는 중에 멈춰 생산자가 따라잡거나, 훑는 동안 생산자가 건너뛴 칸(예약 + 창의 1/256)만큼도 나아가지 못하면 부딪칠 수 있다. 거절은 host가 그 칸을 놓을 때까지 이어질 수 있고 모두 센다.
+
+### EV-191 — 기록 비용 줄이기의 SSD·5분·README 확인
+
+- **대상:** `96668455`(EV-189와 같은 코드). [SSD와 5분](perf_runs/record-cost-ssd-2026-12-25/report.md), [README 표](perf_runs/record-cost-readme-2026-12-25/report.md).
+- **SSD(각 3회 평균):** 256 B 포화 38.5만 → 111.4만 건/s, h6 포화 34.9만 → 87.2만 건/s.
+- **5분:** 파일 + 네트워크 10만 건/s에서 거절·유실 0. 파일 100만 건/s에서 메모리가 늘지 않음, 거절 152건(EV-190).
+- **README:** 기본 창의 무손실 최고 속도는 대체로 그대로(4 KiB 147 MB/s). 창 512칸이면 4 KiB 332 MB/s, 256 B 168,750건/s. NFR-009는 기본 창에서 미달, 512칸에서 충족.
+- **미확인:** README의 파일과 함께 쓰는 열은 256 B·4 KiB·64 KiB 모두 이전 값이다(256 B는 다시 쟀지만 51,562건/s에서 25건을 잃었고, 다음 실행은 쓰기 상한에 끊겼다). SSD에서 5분 이상은 재지 않았다.
+
+### EV-192 — SSD에서 처리량이 절반으로 떨어지는 원인
+
+- **대상:** develop `f9ce5a65`, TASK-061 S1. [보고서](perf_runs/task061-ssd-2026-12-25/report.md).
+- **원인:** 파일 스레드가 `fsync`를 기다린다(2 s 중 0.78 s). 동기화를 다른 스레드에서 하는 시제품은 같은 양을 동기화하고도 106.7만 → 171.8만 건/s(3회 평균). 동기화를 아예 안 하면 175.3만, tmpfs는 203.0만.
+- **아닌 것:** 동기화 주기(100 ms → 10 s)와 파일 교체 횟수(상한 16,384 → 1,048,576건)는 3 ~ 8%만 바꾼다.
+- **미확인:** 64 KiB 섞음, 긴 실행, 다른 디스크. 시제품은 완료를 미리 알리므로 제품에 넣을 수 없다. 독립 리뷰 전.
+
+### EV-193 — 다 쓴 파일의 동기화를 파일 스레드 밖으로
+
+- **대상:** 브랜치 `feature/task-061-ssd-cause`, `1caebe9a`(쓰는 중인 파일을 1 MiB마다 미리 동기화)와 `bd1e566a`(다 쓴 파일의 동기화 · 이름 바꾸기를 삭제 스레드로). Linux에서 `ring` 출력이 있는 로거의 모든 파일 출력에 적용된다. 새 스레드와 메모리 예산 변경은 없다.
+- **지키는 것:** 주기 동기화는 그 시점까지의 파일이 모두 내구해진 것을 파일 스레드가 확인한 뒤에만 `Synced`로 알린다. 넘긴 파일은 4개 · 64 MiB까지이고, 삭제하지 않으며, 실패하면 로그가 멈춘다. 기다려야 하는데 보조 스레드가 시작하지 않았으면 파일 스레드가 도로 가져와 한다. 미리 하는 동기화는 따로 연 파일 기술자를 쓴다(Linux는 쓰기 오류를 열린 파일마다 한 번 알린다).
+- **효과(SSD, 2 s):** 256 B 포화 106.0만 → 163.0만 건/s(각 3회 평균), h6 100.2만 건/s에서 거절 33만 → 0건. [보고서](perf_runs/task061-ssd-2026-12-25/report.md).
+- **시험:** `tc_005_retention`에 4개(기다리는 조건, 저장 안 된 파일을 지우지 않음, 실패, 장벽 4가지 경우)와 기존 시험의 경우 1개, `deleter`에 4개. REV-122 뒤에 `deleter` 5개, facade 1개, `retention` 1개를 더했다. 보장을 깨는 변형 18개를 모두 잡는다([mutants.py](perf_runs/task061-ssd-2026-12-25/mutants.py) · [결과](perf_runs/task061-ssd-2026-12-25/mutants.txt)).
+- **검사:** 라이브러리 281개와 `tc_005_retention` 31개, clippy 통과. CI contracts와 같은 전체 로컬 검사 26항목 통과(`bd1e566a`, 리뷰 처리 뒤 `8cb6b948`에서 다시 26항목 통과, Rust 1.96.0 · 1.85.0, 기능 조합 시험과 시드 8개 Miri 포함). 파일을 실제로 쓰는 시험은 Miri에서 제외된다.
+- **강제 종료 뒤 복구(2026-12-25, SSD, [crash.py](perf_runs/task061-ssd-2026-12-25/crash/crash.py) · [결과](perf_runs/task061-ssd-2026-12-25/crash/runs.jsonl)):** `fsync`를 0.4초 늦춘 `SIGKILL` 3회는 닫힌 파일 1개와 `.active` 2개, 늦추지 않은 3회는 `.active` 1개가 남았다. 모두 CLI `recover`로 살렸고, 닫힌 파일과 이은 기록 번호에 빈칸이 없다. 늦추지 않은 3회 중 1회는 마지막 chunk를 쓰던 중이라 `InvalidRecord`(종료 코드 3)로 끝났으며 그 앞까지는 모두 복구됐다(이 변경과 무관한 기존 동작). 앞 파일의 한 바이트를 망가뜨리면 거기서 멈추고 뒤 파일은 따로 복구된다. `.active` 5개의 복구는 [REV-122](reviews/REV-122_PUBLISH_THREAD_REVIEW.md)가 확인했다.
+- **리뷰:** [REV-122](reviews/REV-122_PUBLISH_THREAD_REVIEW.md) Pass(`2827adf1`).
+- **CI:** 브랜치 `51706087563`(`3b587db7`) 19/19. macOS 1.85는 러너 배정 실패로 한 번 다시 돌렸다.
+- **미확인:** 긴 실행, 실제 정전.

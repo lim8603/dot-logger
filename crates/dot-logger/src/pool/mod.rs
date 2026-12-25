@@ -246,6 +246,9 @@ impl RawPool {
     }
 
     pub(crate) fn new(quota: &PoolQuota) -> Self {
+        // Slot stamps read the profiling clock on the RT path: start it here.
+        #[cfg(feature = "profiling")]
+        crate::profiling::warm();
         Self {
             slots: (0..quota.slots)
                 .map(|_| storage::Slot::new(quota.slot_bytes))

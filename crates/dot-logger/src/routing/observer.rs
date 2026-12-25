@@ -384,7 +384,10 @@ impl Observer {
         }
         // Records have their own `ring_records` entries; markers waiting in
         // the control entries do not take them (MS-013 §5.1, RV-367).
-        if self.records_in_ring() >= self.ring_records || self.payload.slots() < len {
+        if self.records_in_ring() >= self.ring_records
+            || self.payload.slots() < len
+            || self.entries.is_full()
+        {
             stats.record(&stats.ring_full, len);
             return;
         }
@@ -402,23 +405,24 @@ impl Observer {
             second.copy_from_slice(&bytes[split..]);
             chunk.commit_all();
         }
-        // The payload is published first; the entry makes it visible.
-        if self
-            .entries
-            .push(Entry::Record {
-                record: *record,
-                original,
-            })
-            .is_err()
-        {
-            // Unreachable: free slots were checked above and only we push.
-            copy_span.cancel();
-            stats.record(&stats.ring_full, len);
-            return;
-        }
+        // The payload is published first; the entry makes it visible. The
+        // record is counted before that: the reader may take and count it at
+        // once, and L1 must not be behind L2 then.
+        stats.record(&stats.copied, len);
+        let pushed = self.entries.push(Entry::Record {
+            record: *record,
+            original,
+        });
+        // A free entry was checked above and only we push.
+        debug_assert!(pushed.is_ok());
+        #[cfg(test)]
+        tests::AFTER_PUSH.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().as_mut() {
+                hook();
+            }
+        });
         drop(copy_span);
         *turn_bytes += len;
-        stats.record(&stats.copied, len);
     }
 }
 
@@ -499,9 +503,8 @@ impl ObserverReader {
     }
     /// Records and payload bytes still in the ring; switch markers are not
     /// records and are not counted (REV-093 RV-371). A sample of two rings:
-    /// while the dispatcher runs, `bytes` can include the payload of an
-    /// entry not yet published, and `records` can miss the record being
-    /// published.
+    /// while the dispatcher runs, both can include a record whose entry is
+    /// not yet published.
     pub fn backlog(&self) -> Volume {
         let pushed = self.shared.stats.copied.records.load(Ordering::Acquire);
         let taken = self.shared.records_taken.load(Ordering::Relaxed);
@@ -536,6 +539,41 @@ mod tests {
     use crate::capture::{CaptureReceipt, Importance, Level, RecordMetadata};
 
     const P: usize = 2;
+
+    thread_local! {
+        /// Runs in `observe` right after the entry became visible.
+        #[allow(clippy::type_complexity)]
+        pub(super) static AFTER_PUSH: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// REV-121 RV-510: a record the reader can take is counted as copied, so
+    /// a fresh reading of L1 after L2 always covers L2.
+    #[test]
+    fn a_record_is_counted_before_the_reader_can_take_it() {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                AFTER_PUSH.with(|hook| *hook.borrow_mut() = None);
+            }
+        }
+        let (mut o, mut r) = ring();
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0_u64));
+        let _clear = Clear;
+        let seen = std::rc::Rc::clone(&calls);
+        AFTER_PUSH.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                seen.set(seen.get() + 1);
+                assert_eq!(next(&mut r), Some(Ok(seen.get())));
+                assert_eq!(r.counts().copied.records, seen.get());
+            }));
+        });
+        for seq in 1..=20 {
+            copy_len(&mut o, seq, 4);
+        }
+        assert_eq!(calls.get(), 20);
+        assert_eq!(o.counts().ring_full.records, 0);
+    }
 
     fn ring() -> (Observer, ObserverReader) {
         ring_of(8)

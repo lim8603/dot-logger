@@ -1,0 +1,591 @@
+diff -ruN a/crates/dot-logger/src/logger/budget.rs b/crates/dot-logger/src/logger/budget.rs
+--- a/crates/dot-logger/src/logger/budget.rs
++++ b/crates/dot-logger/src/logger/budget.rs
+@@ -196,13 +196,6 @@
+     }
+     /// Period of the ordinary file synchronization barrier. Records accepted
+     /// after the last barrier can be lost on power failure.
+-    ///
+-    /// A longer period also makes each barrier longer: more unwritten data
+-    /// waits for it, and meanwhile the output returns no slots. Writers whose
+-    /// slots last less than that are refused with `Capacity`. One SSD took 65
+-    /// to 85 ms for 1 s of 64 KiB records at 100 MB/s; with 64 raw slots
+-    /// (42 ms) 2 % of them were refused, and none at 100 ms. Shorten the
+-    /// period or add slots ([`WriterQuota`]).
+     /// Required with a file output; a network-only logger has no periodic
+     /// sync and reports a given value as `PlanWarning::Unused`.
+     pub fn sync_every(mut self, period: Duration) -> Self {
+@@ -251,9 +244,9 @@
+         self.given |= 1 << IDLE_WAIT;
+         self
+     }
+-    /// Restrict every worker thread (host, IO and the one that closes deleted
+-    /// files) to these CPUs to reduce interference with RT threads; this is
+-    /// not isolation. Default: no restriction. An unknown or duplicate CPU always rejects `start()`. An
++    /// Restrict every worker thread (host and IO) to these CPUs to reduce
++    /// interference with RT threads; this is not isolation. Default: no
++    /// restriction. An unknown or duplicate CPU always rejects `start()`. An
+     /// `Optional` placement that the platform cannot apply is reported by
+     /// `Health::affinity`; a `Required` one rejects `start()`.
+     pub fn worker_cpus(mut self, cpus: &[usize], requirement: Requirement) -> Self {
+@@ -400,10 +393,6 @@
+ impl Retention {
+     /// Delete the oldest closed files to stay within `bytes`.
+     ///
+-    /// A deleted file leaves the directory at once; its space follows within
+-    /// tens of milliseconds, so the disk can hold up to one file more than
+-    /// `bytes` for that long.
+-    ///
+     /// `bytes` must hold two segments (at least 16 MiB); a smaller ring could
+     /// never rotate, so start rejects it with [`StartError::Retention`].
+     ///
+diff -ruN a/crates/dot-logger/src/logger/deleter.rs b/crates/dot-logger/src/logger/deleter.rs
+--- a/crates/dot-logger/src/logger/deleter.rs
++++ b/crates/dot-logger/src/logger/deleter.rs
+@@ -62,18 +62,16 @@
+         (Self { queue, open }, work)
+     }
+ 
+-    fn any_open(&self) -> bool {
+-        self.open.load(Ordering::Acquire) > 0
+-    }
+-
+     /// Wait until every file handed over is closed. Returns whether there was
+     /// one. Polls: only a full disk gets here.
+     fn wait_closed(&self) -> bool {
+-        let waited = self.any_open();
+-        while self.any_open() {
++        if self.open.load(Ordering::Acquire) == 0 {
++            return false;
++        }
++        while self.open.load(Ordering::Acquire) > 0 {
+             std::thread::sleep(Duration::from_millis(1));
+         }
+-        waited
++        true
+     }
+ }
+ 
+@@ -87,8 +85,8 @@
+ }
+ 
+ impl Deleter {
+-    /// Remove the name of `path` and keep the contents for `hand_over`. An
+-    /// error means nothing was removed.
++    /// Remove the name of `path`, keeping its contents for [`hand_over`]
++    /// (Self::hand_over). An error means the file is still there.
+     fn remove(&mut self, path: &Path) -> io::Result<()> {
+         if self.closing.load(Ordering::Acquire) {
+             return std::fs::remove_file(path);
+@@ -132,9 +130,7 @@
+ /// through the deletion thread.
+ pub(crate) struct OutputStore<F: FnMut() -> io::Result<u64>> {
+     files: FileStore<F>,
+-    /// `None` when no output of the logger deletes.
+-    deletions: Option<Deletions>,
+-    /// `None` when this output never deletes.
++    /// `None` when the output never deletes.
+     deleter: Option<Deleter>,
+     /// Free bytes the retention needs for the next segment.
+     free_needed: u64,
+@@ -148,7 +144,6 @@
+     ) -> Self {
+         Self {
+             files,
+-            deletions: deletions.cloned(),
+             deleter: deletions
+                 .filter(|_| retention.deletes())
+                 .map(|deletions| Deleter {
+@@ -166,25 +161,16 @@
+     fn directory_sync_supported(&self) -> bool {
+         self.files.directory_sync_supported()
+     }
+-    /// Too little space may only mean that deleted files are still open. The
+-    /// answer then comes after they are closed, or the retention would delete
+-    /// a further file or reject a record. It waits for every output of the
+-    /// logger, without knowing which of them share a disk.
++    /// Too little space may be a deleted file that is still being closed, of
++    /// this output or another one on the same disk: wait for those before the
++    /// retention deletes a further file or rejects a record.
+     fn available_bytes(&mut self) -> io::Result<u64> {
+-        // Read before the space: a file closed in between is not missed.
+-        let open = self.deletions.as_ref().is_some_and(Deletions::any_open);
+         let free = self.files.available_bytes()?;
+-        if free >= self.free_needed {
+-            return Ok(free);
+-        }
+-        // Closed here, so that the caller's directory sync comes after it.
+-        let own = self.deleter.as_mut().and_then(|d| d.unnamed.take());
+-        let closed = own.map(drop).is_some();
+-        let waited = self.deletions.as_ref().is_some_and(Deletions::wait_closed);
+-        if open || closed || waited {
+-            self.files.available_bytes()
+-        } else {
+-            Ok(free)
++        match &self.deleter {
++            Some(deleter) if free < self.free_needed && deleter.deletions.wait_closed() => {
++                self.files.available_bytes()
++            }
++            _ => Ok(free),
+         }
+     }
+     fn create(&mut self, sequence: u64) -> io::Result<File> {
+@@ -232,7 +218,9 @@
+                 while let Ok(Work::Close(file)) = work.recv() {
+                     #[cfg(test)]
+                     hooks.pass();
++                    let t = std::time::Instant::now();
+                     drop(file);
++                    crate::storage::rotprobe_closed(t);
+                 }
+             })?;
+         Ok(Self {
+@@ -377,12 +365,8 @@
+         first.sync_directory().unwrap();
+         let open = handed(&work).unwrap();
+         first.remove(1).unwrap();
+-        assert!(
+-            first.deleter.as_ref().unwrap().unnamed.is_none(),
+-            "deleted to the end by the caller"
+-        );
+         first.sync_directory().unwrap();
+-        assert!(handed(&work).is_none());
++        assert!(handed(&work).is_none(), "deleted by the caller");
+         assert_eq!(names(&a), 1);
+         second.remove(0).unwrap();
+         second.sync_directory().unwrap();
+@@ -446,43 +430,6 @@
+         assert_eq!(second.available_bytes().unwrap(), NEEDED);
+     }
+ 
+-    /// A file closed right after the space was read: the value read before is
+-    /// not the answer, although nothing is left to wait for.
+-    #[test]
+-    #[cfg_attr(miri, ignore)]
+-    fn a_file_closed_during_the_probe_is_not_missed() {
+-        let (a, b, (deletions, work)) = (Temp::new(), Temp::new(), Deletions::new());
+-        let mut first = store(&a, Some(&deletions), enough);
+-        file(&a, 0, 10);
+-        first.remove(0).unwrap();
+-        first.sync_directory().unwrap();
+-        let mut open = handed(&work);
+-        let mut second = store(&b, Some(&deletions), || {
+-            Ok(if open.take().is_some() {
+-                NEEDED - 1
+-            } else {
+-                NEEDED
+-            })
+-        });
+-        assert_eq!(second.available_bytes().unwrap(), NEEDED);
+-    }
+-
+-    /// On a full disk this output's own file is closed by the caller, before
+-    /// the directory sync: a filesystem that counts deleted space only once
+-    /// the deletion is durable then has it in the next value.
+-    #[test]
+-    #[cfg_attr(miri, ignore)]
+-    fn a_full_disk_closes_the_own_file_before_the_sync() {
+-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
+-        let mut store = store(&temp, Some(&deletions), || Ok(0));
+-        file(&temp, 0, 10);
+-        store.remove(0).unwrap();
+-        store.available_bytes().unwrap();
+-        assert!(store.deleter.as_ref().unwrap().unnamed.is_none());
+-        store.sync_directory().unwrap();
+-        assert!(handed(&work).is_none());
+-    }
+-
+     /// Without the thread the caller releases the contents, and nobody waits
+     /// for a file that was still queued when it ended.
+     #[test]
+@@ -523,184 +470,16 @@
+         assert!(kept.queue.send(Work::Stop).is_err(), "the thread ended");
+     }
+ 
+-    /// A continuous output never deletes, but shares the disk with one that
+-    /// does: it waits as well, before its retention rejects a record.
+     #[test]
+     #[cfg_attr(miri, ignore)]
+-    fn a_continuous_output_waits_for_the_files_of_a_ring() {
+-        let (a, b, (deletions, work)) = (Temp::new(), Temp::new(), Deletions::new());
+-        let mut ring = store(&a, Some(&deletions), enough);
+-        file(&a, 0, 10);
+-        ring.remove(0).unwrap();
+-        ring.sync_directory().unwrap();
+-        let mut open = handed(&work);
+-        let files = FileStore::at(&b.0, || {
+-            Ok(if open.take().is_some() {
+-                NEEDED - 1
+-            } else {
+-                NEEDED
+-            })
+-        });
+-        let mut continuous = OutputStore::new(
+-            files,
+-            &retention(RetentionMode::Continuous),
+-            Some(&deletions),
++    fn a_continuous_output_has_no_deleter() {
++        let (temp, (deletions, _work)) = (Temp::new(), Deletions::new());
++        let files = FileStore::at(&temp.0, enough);
++        let retention = retention(RetentionMode::Continuous);
++        assert!(
++            OutputStore::new(files, &retention, Some(&deletions))
++                .deleter
++                .is_none()
+         );
+-        assert!(continuous.deleter.is_none());
+-        assert_eq!(continuous.available_bytes().unwrap(), NEEDED);
+-    }
+-
+-    /// The retention after `records` one-record files (the last one active),
+-    /// over a store whose free space is what the open files really leave: a
+-    /// deleted file gives its space back once no handle is left. `short` is
+-    /// how many files' worth of space is missing.
+-    #[cfg(target_os = "linux")]
+-    fn with_full_disk(
+-        records: u64,
+-        short: u64,
+-        test: impl FnOnce(
+-            &mut crate::storage::SegmentLog<OutputStore<Probe>>,
+-            &Temp,
+-            &Deletions,
+-            &TestHooks,
+-        ),
+-    ) {
+-        use crate::capture::{CaptureOwner, ChannelConfig};
+-        use crate::config::SessionBuilder;
+-        use crate::logger::{Budget, Retention, WriterQuota, budget, output::Selection};
+-        use crate::storage::{SegmentLog, StorageChannel};
+-
+-        let temp = Temp::new();
+-        let channel = ChannelConfig::new(1, 7, 1);
+-        let channels = vec![StorageChannel {
+-            channel,
+-            topic: "blob".into(),
+-            payload_encoding: "opaque".into(),
+-            schema: None,
+-        }];
+-        let settings = Budget::new()
+-            .memory_bytes(64 << 20)
+-            .sync_every(Duration::from_millis(20))
+-            .drop_deadline(Duration::from_secs(3))
+-            .writer_quota(WriterQuota::small(64, 64));
+-        let mut d = budget::derive(
+-            &settings,
+-            &[None],
+-            &channels,
+-            &[Selection::files(vec![1])],
+-            &[Retention::ring(32 << 20)],
+-            budget::Extra::default(),
+-        )
+-        .unwrap();
+-        d.writer.max_records = 1;
+-        let plan = SessionBuilder::new(d.session)
+-            .validate(&d.platform)
+-            .unwrap();
+-        let mut owner =
+-            CaptureOwner::new_tracked(&plan, 42, 1, &[channel], &d.routing, d.completion).unwrap();
+-        owner.scope(|mut scope| {
+-            let (_, input) = scope.next().unwrap();
+-            let router = crate::routing::Router::new(&plan, vec![input], d.routing).unwrap();
+-            let budget = router.writer_budget(1).unwrap();
+-            let needed = d.retention[0].free_needed();
+-            let (base, full) = (temp.0.clone(), Arc::new(AtomicBool::new(false)));
+-            let filled = Arc::clone(&full);
+-            let probe: Probe = Box::new(move || {
+-                if !filled.load(Ordering::Acquire) {
+-                    return Ok(u64::MAX);
+-                }
+-                // One unit per file that is gone and closed.
+-                let unnamed = std::fs::read_dir("/proc/self/fd")?
+-                    .filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
+-                    .filter(|p| p.starts_with(&base) && p.to_string_lossy().ends_with("(deleted)"))
+-                    .count() as u64;
+-                let created =
+-                    std::fs::read_dir(base.join(format!("{:032x}/1", 42)))?.count() as u64;
+-                Ok(needed - short + (records - created.min(records)) - unnamed)
+-            });
+-            let files = FileStore::new(&temp.0, &budget, probe).unwrap();
+-            let (deletions, work) = Deletions::new();
+-            let store = OutputStore::new(files, &d.retention[0], Some(&deletions));
+-            let mut log =
+-                SegmentLog::new(budget, d.writer, channels, d.retention[0], store, 0).unwrap();
+-            for n in 1..=records {
+-                log.append(record(n), &[1], n).unwrap();
+-            }
+-            let hooks = Arc::<TestHooks>::default();
+-            full.store(true, Ordering::Release);
+-            std::thread::scope(|scope| {
+-                let _thread =
+-                    DeletionThread::spawn(scope, deletions.clone(), work, Arc::clone(&hooks))
+-                        .unwrap();
+-                test(&mut log, &temp, &deletions, &hooks);
+-            });
+-        });
+-    }
+-    #[cfg(target_os = "linux")]
+-    type Probe = Box<dyn FnMut() -> io::Result<u64>>;
+-    #[cfg(target_os = "linux")]
+-    fn record(sequence: u64) -> crate::capture::CapturedRecord {
+-        use crate::capture::{CaptureReceipt, CapturedRecord, Importance, Level, RecordMetadata};
+-        CapturedRecord {
+-            receipt: CaptureReceipt {
+-                session_id: 42,
+-                producer_id: 0,
+-                accepted_seq: sequence,
+-            },
+-            metadata: RecordMetadata {
+-                channel_id: 1,
+-                schema_id: 7,
+-                schema_version: 1,
+-                mono_ns: sequence,
+-                real_ns: 0,
+-                source_time: None,
+-                level: Level::Info,
+-                importance: Some(Importance::Normal),
+-            },
+-            revision: 1,
+-            payload_len: 1,
+-        }
+-    }
+-
+-    /// End to end on a full disk: exactly the files whose space is needed are
+-    /// deleted, although their space comes back only when they are closed.
+-    #[test]
+-    #[cfg(target_os = "linux")]
+-    #[cfg_attr(miri, ignore)]
+-    fn a_full_disk_costs_exactly_the_files_it_needs() {
+-        with_full_disk(5, 2, |log, _, _, _| {
+-            log.append(record(6), &[1], 6).unwrap();
+-            let left: Vec<_> = log.segments().iter().map(|s| s.sequence).collect();
+-            assert_eq!(left, [2, 3, 4], "0 and 1 made room");
+-        });
+-    }
+-    /// Space short only because another output's deleted file is still open:
+-    /// nothing is deleted for it, and an output without a file to delete does
+-    /// not reject the record.
+-    #[test]
+-    #[cfg(target_os = "linux")]
+-    #[cfg_attr(miri, ignore)]
+-    fn a_file_of_another_output_costs_neither_a_file_nor_a_record() {
+-        for records in [1, 5] {
+-            with_full_disk(records, 0, |log, temp, deletions, hooks| {
+-                let other = temp.0.join("other");
+-                std::fs::create_dir(&other).unwrap();
+-                std::fs::write(other.join("0.mcap"), [1; 10]).unwrap();
+-                let files = FileStore::at(&other, enough);
+-                let circular = retention(RetentionMode::Circular);
+-                let mut other = OutputStore::new(files, &circular, Some(deletions));
+-                hooks.hold.store(true, Ordering::Release);
+-                other.remove(0).unwrap();
+-                other.sync_directory().unwrap();
+-                std::thread::scope(|scope| {
+-                    scope.spawn(|| {
+-                        std::thread::sleep(Duration::from_millis(20));
+-                        hooks.hold.store(false, Ordering::Release);
+-                    });
+-                    log.append(record(records + 1), &[1], records + 1).unwrap();
+-                });
+-                assert_eq!(log.segments().len() as u64, records, "all are kept");
+-            });
+-        }
+     }
+ }
+diff -ruN a/crates/dot-logger/src/logger/mod.rs b/crates/dot-logger/src/logger/mod.rs
+--- a/crates/dot-logger/src/logger/mod.rs
++++ b/crates/dot-logger/src/logger/mod.rs
+@@ -599,11 +599,11 @@
+ #[derive(Debug)]
+ pub enum Shutdown {
+     /// Cleanup finished: the core closed, every IO thread published its
+-    /// segments and was joined, every deleted file is closed, and the network
+-    /// output's counts are final and its thread joined.
++    /// segments and was joined, and the network output's counts are final
++    /// and its thread joined.
+     Closed(FacadeReport),
+-    /// The deadline passed first: the core, a file IO thread, the deletion of
+-    /// a file, the network output or the legacy listener had not finished. The worker keeps
++    /// The deadline passed first: the core, a file IO thread, the network
++    /// output or the legacy listener had not finished. The worker keeps
+     /// draining without releasing memory or IO in use; `pending` waits for
+     /// the final report. `report.files_settled()` tells whether the file
+     /// verdict is already final.
+diff -ruN a/crates/dot-logger/src/logger/tests.rs b/crates/dot-logger/src/logger/tests.rs
+--- a/crates/dot-logger/src/logger/tests.rs
++++ b/crates/dot-logger/src/logger/tests.rs
+@@ -2368,7 +2368,7 @@
+             match producer.try_acquire(MIB, Importance::Normal) {
+                 Ok(loan) => break loan,
+                 Err(CaptureError::Capacity) => assert!(
+-                    begun.elapsed() < BOUND,
++                    begun.elapsed() < Duration::from_secs(5),
+                     "no raw slot came back for record {logged}"
+                 ),
+                 Err(e) => panic!("{e:?}"),
+@@ -2439,7 +2439,10 @@
+         shared.deletion.held.load(Ordering::Acquire)
+     });
+     drop(writer);
+-    let expirer = expire_when(&shared, |s| bits(&s.io_published, 1));
++    let begun = Instant::now();
++    let expirer = expire_when(&shared, move |s| {
++        bits(&s.io_published, 1) || begun.elapsed() > Duration::from_secs(5)
++    });
+     let first = logger.shutdown(LONG);
+     let arrived = Instant::now();
+     let at = expirer.join().unwrap();
+@@ -2489,8 +2492,9 @@
+     assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 0);
+ }
+ 
+-/// A process killed between the two parts of a deletion: the deleted name
+-/// does not come back, and nothing keeps its directory from being removed.
++/// A process killed between the two parts of a deletion leaves neither the
++/// name nor an open file: the system closes it, and the directory can be
++/// removed (which Windows refuses while a file in it is open).
+ #[test]
+ #[cfg_attr(miri, ignore)]
+ fn a_process_killed_during_a_deletion_leaves_nothing_open() {
+diff -ruN a/crates/dot-logger/src/storage/mod.rs b/crates/dot-logger/src/storage/mod.rs
+--- a/crates/dot-logger/src/storage/mod.rs
++++ b/crates/dot-logger/src/storage/mod.rs
+@@ -641,3 +641,10 @@
+         assert_eq!(budget.used_bytes(), 0);
+     }
+ }
++
++/// Scratch probe.
++#[allow(clippy::print_stderr)]
++pub(crate) fn rotprobe_closed(t: std::time::Instant) {
++    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
++    eprintln!("CLOSE {now} us={}", t.elapsed().as_micros());
++}
+diff -ruN a/crates/dot-logger/src/storage/retention.rs b/crates/dot-logger/src/storage/retention.rs
+--- a/crates/dot-logger/src/storage/retention.rs
++++ b/crates/dot-logger/src/storage/retention.rs
+@@ -32,8 +32,7 @@
+ }
+ /// Standard filesystem store in a fresh system-named session/target directory.
+ /// The host supplies an actual free-space probe; there is no invented capacity.
+-/// `remove` releases the file's space before it returns, which takes tens of
+-/// milliseconds for a large file. On Unix, directory entries are made durable with a directory fsync. On
++/// On Unix, directory entries are made durable with a directory fsync. On
+ /// Windows, which cannot open a directory for flushing through std, file
+ /// contents are still flushed (`FlushFileBuffers`) but the directory is not:
+ /// entries rely on local NTFS metadata journaling, which keeps each entry
+@@ -485,7 +484,7 @@
+         let mut unsynced = false;
+         let result = self.make_room(now, rotating, &mut unsynced);
+         if unsynced {
+-            if let Err(e) = self.store.sync_directory() {
++            if let Err(e) = rotprobe::step("dirsync_after_unlink", || self.store.sync_directory()) {
+                 // A deletion that failed before this keeps its own error.
+                 if !std::mem::replace(&mut self.poisoned, true) {
+                     return Err(e.into());
+@@ -525,7 +524,7 @@
+             let count = self.catalog.closed.len()
+                 + usize::from(self.active.is_some())
+                 + usize::from(self.active.is_none() || rotating);
+-            let mut free = self.store.available_bytes()?;
++            let mut free = rotprobe::step("statfs", || self.store.available_bytes())?;
+             if *unsynced && free < cfg.free_needed() {
+                 // A filesystem may count the space of deleted files only once
+                 // the deletion is durable; without this, one more would go.
+@@ -565,7 +564,7 @@
+             };
+             if let Some(index) = delete {
+                 let seq = self.catalog.closed[index].sequence;
+-                if let Err(e) = self.store.remove(seq) {
++                if let Err(e) = rotprobe::step("unlink", || self.store.remove(seq)) {
+                     self.poisoned = true;
+                     return Err(e.into());
+                 }
+@@ -586,7 +585,7 @@
+         self.room(now, false)?;
+         let sequence = self.next;
+         let next = sequence.checked_add(1).ok_or(RetentionError::Capacity)?;
+-        let sink = self.store.create(sequence)?;
++        let sink = rotprobe::step("create", || self.store.create(sequence))?;
+         let writer = SegmentWriter::with_target(
+             self.budget.clone(),
+             self.config,
+@@ -811,17 +810,17 @@
+             return Ok(());
+         };
+         self.poisoned = true;
+-        let finished = writer.finish()?;
++        let finished = rotprobe::step("finish_write", || writer.finish())?;
+         let bytes = finished.safe_offset();
+         let mut sink = finished.into_inner();
+-        sink.sync_all()?;
++        rotprobe::step("fsync_file", || sink.sync_all())?;
+         drop(sink);
+         let a = self.active.as_ref().ok_or(RetentionError::Poisoned)?;
+         if bytes > a.upper || bytes > self.catalog.config.max_segment_bytes {
+             return Err(RetentionError::InvalidConfig);
+         }
+-        self.store.finalize(a.sequence)?;
+-        self.store.sync_directory()?;
++        rotprobe::step("rename", || self.store.finalize(a.sequence))?;
++        rotprobe::step("dirsync_after_rename", || self.store.sync_directory())?;
+         self.catalog.closed.push(SegmentInfo {
+             revision: self.budget.revision,
+             sequence: a.sequence,
+@@ -846,6 +845,8 @@
+     fn rotate_to(&mut self, budget: WriterBudget, now: u64) -> Result<(), RetentionError> {
+         self.healthy()?;
+         self.clock(now)?;
++        let total = std::time::Instant::now();
++        rotprobe::clear();
+         self.room(now, true)?;
+         self.publish(now)?;
+         self.budget = budget;
+@@ -853,6 +854,7 @@
+             self.poisoned = true;
+             return Err(e);
+         }
++        rotprobe::print(total);
+         Ok(())
+     }
+     /// Close and publish the last file; retain this catalog for event/pin access.
+@@ -1087,3 +1089,25 @@
+         Ok(())
+     }
+ }
++
++/// Scratch probe: step times of one file change, printed when it ends.
++#[allow(missing_docs, clippy::print_stderr)]
++pub mod rotprobe {
++    use std::{cell::RefCell, time::{Instant, SystemTime, UNIX_EPOCH}};
++    thread_local!(static STEPS: RefCell<Vec<(&'static str, u64)>> = const { RefCell::new(Vec::new()) });
++    pub fn step<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
++        let t = Instant::now();
++        let out = f();
++        STEPS.with(|s| s.borrow_mut().push((name, t.elapsed().as_micros() as u64)));
++        out
++    }
++    pub fn clear() { STEPS.with(|s| s.borrow_mut().clear()); }
++    fn unix_ms() -> u128 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis()) }
++    pub fn print(total: Instant) {
++        STEPS.with(|s| eprintln!("ROT {} total_us={} {:?}", unix_ms(), total.elapsed().as_micros(), s.borrow()));
++    }
++    pub fn slow(name: &str, t: Instant) {
++        let us = t.elapsed().as_micros();
++        if us > 5000 { eprintln!("SLOW {} {name} us={us}", unix_ms()); }
++    }
++}
+diff -ruN a/crates/dot-logger/src/storage/writer.rs b/crates/dot-logger/src/storage/writer.rs
+--- a/crates/dot-logger/src/storage/writer.rs
++++ b/crates/dot-logger/src/storage/writer.rs
+@@ -14,7 +14,10 @@
+ }
+ impl SyncSink for std::fs::File {
+     fn sync_all(&mut self) -> std::io::Result<()> {
+-        std::fs::File::sync_all(self)
++        let t = std::time::Instant::now();
++        let out = std::fs::File::sync_all(self);
++        super::retention::rotprobe::slow("sync_all", t);
++        out
+     }
+ }
+ struct Signals {

@@ -1,0 +1,288 @@
+== before, file 256 B at 2,500,000/s
+dot-logger-host: 725 samples
+  through the function
+   97.7 %  dot_logger::logger::host::host_main
+   97.7 %  dot_logger::logger::host::spawn::{{closure}}
+   97.5 %  dot_logger::logger::host::host_main::{{closure}}
+   97.5 %  dot_logger::logger::host::run
+   97.4 %  dot_logger::logger::host::run::{{closure}}
+   97.4 %  dot_logger::logger::host::run::{{closure}}::{{closure}}
+   97.4 %  dot_logger::routing::Router::scope
+   84.4 %  dot_logger::routing::Dispatcher::turn
+   49.2 %  dot_logger::routing::take_shared
+   15.0 %  dot_logger::routing::TargetWriter::submit
+   12.8 %  dot_logger::routing::Dispatcher::finish
+   12.1 %  dot_logger::routing::Dispatcher::flush_feedback
+   12.1 %  dot_logger::routing::Feedback::flush
+   11.2 %  dot_logger::completion::Completion::apply_dispatch
+    8.8 %  dot_logger::completion::Completion::report
+    5.7 %  dot_logger::capture::CaptureConsumer::try_read
+  innermost line <- running
+    9.1 %  routing/mod.rs:1432 <- ::branch
+    7.7 %  routing/mod.rs:1506 <- core::sync::atomic::atomic_add
+    7.2 %  logger/host.rs:680 <- __memcpy_avx512_unaligned_erms
+    6.1 %  completion/mod.rs:512 <- __GI___clock_gettime
+    5.8 %  routing/mod.rs:1432 <- __memcpy_avx512_unaligned_erms
+    5.7 %  routing/mod.rs:1431 <- __memset_avx512_unaligned_erms
+    3.0 %  routing/mod.rs:1431 <- __GI___lll_lock_wake_private
+    2.6 %  routing/mod.rs:1216 <- dot_logger::routing::Dispatcher::turn
+    2.3 %  routing/mod.rs:1443 <- __GI___lll_lock_wake_private
+    2.2 %  routing/mod.rs:1431 <- __libc_calloc2
+    2.1 %  routing/mod.rs:1443 <- _int_malloc
+    1.9 %  capture/mod.rs:1369 <- core::option::Option::copied
+    1.9 %  routing/mod.rs:1440 <- core::sync::atomic::atomic_add
+    1.7 %  routing/mod.rs:1508 <- ::clone
+    1.7 %  capture/types.rs:112 <- ::eq
+    1.7 %  capture/mod.rs:1319 <- dot_logger::capture::CaptureConsumer::try_read
+== before, file 256 B at 2,500,000/s
+dot-logger-io: 4005 samples
+  through the function
+   99.3 %  dot_logger::logger::host::io_main::{{closure}}
+   99.3 %  dot_logger::logger::host::io_main
+   99.3 %  er::logger::host::run::{{closure}}::{{closure}}::{{closure}}
+   99.3 %  dot_logger::logger::host::io_loop
+   97.8 %  dot_logger::logger::host::write_batch
+   95.3 %  dot_logger::storage::retention::SegmentLog::write_batch
+   85.2 %  t_logger::storage::retention::SegmentLog::append_with_budget
+   62.6 %  dot_logger::storage::retention::SegmentLog::room
+   62.5 %  dot_logger::storage::retention::SegmentLog::make_room
+   58.8 %  ::available_bytes
+   58.1 %  dot_logger::diagnostics::host::available_bytes
+   19.5 %  dot_logger::storage::writer::SegmentWriter::append
+   16.8 %  mcap::write::Writer::write_to_known_channel
+   16.2 %  mcap::write::ChunkWriter::write_message
+   15.2 %  mcap::write::write_record
+   15.1 %  mcap::write::ChunkWriter::write_record
+  innermost line <- running
+   57.6 %  diagnostics/host.rs:381 <- ::is_null::runtime
+    5.5 %  storage/writer.rs:35 <- __syscall_cancel_arch
+    5.3 %  io_utils.rs:76 <- __memcpy_avx512_unaligned_erms
+    3.1 %  routing/mod.rs:183 <- dot_logger::routing::Delivery::writer_budget
+    1.1 %  storage/retention.rs:747 <- ::drop
+    1.0 %  storage/retention.rs:557 <- gger::storage::retention::SegmentLog::make_room::{{closure}}
+    0.9 %  completion/mod.rs:1119 <- __GI___clock_gettime
+    0.9 %  routing/mod.rs:185 <- alloc::sync::Arc::ptr_eq
+    0.8 %  completion/mod.rs:512 <- __GI___clock_gettime
+    0.7 %  chunk_sink.rs:81 <- mcap::chunk_sink::ChunkSink::write_frame_header
+    0.5 %  storage/retention.rs:512 <- ::sum::{{closure}}
+    0.5 %  storage/retention.rs:557 <- ::saturating_sub
+    0.5 %  storage/retention.rs:697 <- ::branch
+    0.4 %  write.rs:1804 <- alloc::collections::btree::search::::find_key_index
+    0.4 %  logger/host.rs:1572 <- __GI___lll_lock_wake_private
+    0.4 %  records.rs:333 <- __memcpy_avx512_unaligned_erms
+== before, net 4 KiB at 300,000/s
+dot-logger-netw: 1349 samples
+  through the function
+   99.7 %  gger::logger::remote::imp::NetworkThread::start::{{closure}}
+   99.0 %  dot_logger::logger::remote::imp::drain
+   65.7 %  dot_logger::adapters::remote::hub::RemoteHub::offer_item
+   56.8 %  dot_logger::adapters::remote::hub::RemoteHub::enqueue
+   44.0 %  dot_logger::adapters::remote::hub::Subscription::expire
+   21.0 %  er::adapters::remote::hub::Subscription::expire::{{closure}}
+   14.6 %  dot_logger::adapters::remote::hub::RemoteHub::begin_item
+   13.1 %  dot_logger::adapters::remote::hub::Shared::ledger
+    6.7 %  dot_logger::adapters::remote::ledger::Ledger::publish
+    4.1 %  dot_logger::adapters::remote::types::Chunk::single
+    3.5 %  dot_logger::adapters::remote::hub::RemoteHub::end_item
+    3.4 %  dot_logger::adapters::remote::ledger::Group::write
+    2.9 %  gger::adapters::remote::ledger::Ledger::publish::{{closure}}
+    2.7 %  dot_logger::storage::recovery::crc_update
+    2.7 %  dot_logger::adapters::remote::types::checksum
+    2.1 %  dot_logger::adapters::remote::ledger::Ledger::active
+  innermost line <- running
+   12.2 %  adapters/remote/hub.rs:378 <- er::adapters::remote::hub::Subscription::expire::{{closure}}
+    9.3 %  logger/remote.rs:769 <- __memcpy_avx512_unaligned_erms
+    9.2 %  adapters/remote/hub.rs:1408 <- ::spin
+    8.8 %  adapters/remote/hub.rs:385 <- ::sum::{{closure}}
+    7.0 %  adapters/remote/hub.rs:368 <- ::partial_cmp
+    3.5 %  adapters/remote/hub.rs:368 <- ::eq
+    3.4 %  adapters/remote/hub.rs:927 <- __memcpy_avx512_unaligned_erms
+    3.2 %  adapters/remote/hub.rs:377 <- alloc::collections::vec_deque::wrap_index
+    2.7 %  logger/remote.rs:794 <- syscall
+    2.6 %  adapters/remote/hub.rs:385 <- ::unchecked_add
+    2.4 %  adapters/remote/hub.rs:1408 <- syscall
+    1.9 %  adapters/remote/hub.rs:885 <- __GI___clock_gettime
+    1.9 %  adapters/remote/hub.rs:377 <- alloc::collections::vec_deque::VecDeque::get_mut
+    1.2 %  adapters/remote/ledger.rs:466 <- ::fold
+    1.1 %  adapters/remote/hub.rs:377 <- alloc::raw_vec::RawVecInner::non_null
+    1.0 %  adapters/remote/hub.rs:1067 <- ::drop
+== before, net 4 KiB at 300,000/s
+dot-logger-remo: 2873 samples
+  through the function
+   97.5 %  dot_logger::logger::remote::imp::Runtime::start::{{closure}}
+   19.6 %  ::poll_frame
+   14.1 %  ::poll_next
+   14.0 %  er::adapters::remote::server::SubscriptionStream::poll_frame
+   11.3 %  ::call::{{closure}}
+   10.3 %  dot_logger::adapters::remote::hub::Subscription::next_with
+   10.3 %  dot_logger::adapters::remote::hub::Subscription::next_due
+    9.5 %  dot_logger::adapters::remote::hub::Subscription::expire
+    6.3 %  dot_logger::adapters::remote::hub::RemoteHub::ack_batch
+    6.2 %  dot_logger::adapters::remote::hub::Subscription::ack
+    4.7 %  er::adapters::remote::hub::Subscription::expire::{{closure}}
+    3.8 %  ::encode
+    3.4 %  dot_logger::adapters::remote::hub::Shared::ledger
+    3.0 %  ::encode_raw
+    1.7 %  ::poll_read
+    1.4 %  ::merge_field
+  innermost line <- running
+   57.2 %  logger/remote.rs:929 <- __syscall_cancel_arch
+    2.7 %  adapters/remote/hub.rs:378 <- er::adapters::remote::hub::Subscription::expire::{{closure}}
+    2.6 %  adapters/remote/server.rs:630 <- __memcpy_avx512_unaligned_erms
+    2.3 %  adapters/remote/server.rs:506 <- syscall
+    2.1 %  adapters/remote/hub.rs:1408 <- ::spin
+    1.7 %  adapters/remote/server.rs:240 <- __syscall_cancel_arch
+    1.6 %  adapters/remote/hub.rs:368 <- ::partial_cmp
+    1.6 %  adapters/remote/hub.rs:385 <- ::sum::{{closure}}
+    1.1 %  logger/remote.rs:929 <- __memcpy_avx512_unaligned_erms
+    1.0 %  adapters/remote/hub.rs:1408 <- syscall
+    0.7 %  adapters/remote/wire.rs:173 <- __memcpy_avx512_unaligned_erms
+    0.7 %  adapters/remote/hub.rs:377 <- alloc::collections::vec_deque::wrap_index
+    0.6 %  adapters/remote/server.rs:630 <- syscall
+    0.6 %  adapters/remote/hub.rs:368 <- ::eq
+    0.6 %  adapters/remote/hub.rs:385 <- ::unchecked_add
+    0.5 %  adapters/remote/server.rs:448 <- __memcpy_avx512_unaligned_erms
+== after, file 256 B at 2,500,000/s
+dot-logger-host: 1422 samples
+  through the function
+   95.4 %  dot_logger::logger::host::spawn::{{closure}}
+   95.4 %  dot_logger::logger::host::host_main
+   95.3 %  dot_logger::logger::host::host_main::{{closure}}
+   95.3 %  dot_logger::logger::host::run
+   95.1 %  dot_logger::logger::host::run::{{closure}}
+   95.1 %  dot_logger::logger::host::run::{{closure}}::{{closure}}
+   95.1 %  dot_logger::routing::Router::scope
+   91.5 %  dot_logger::routing::Dispatcher::turn
+   35.0 %  dot_logger::routing::take_shared
+   23.2 %  dot_logger::routing::reuse
+   16.5 %  dot_logger::routing::TargetWriter::submit
+   12.4 %  dot_logger::routing::Dispatcher::finish
+   10.3 %  dot_logger::routing::Dispatcher::flush_feedback
+   10.1 %  dot_logger::routing::Feedback::flush
+    8.6 %  dot_logger::completion::Completion::apply_dispatch
+    6.6 %  dot_logger::capture::CaptureConsumer::try_read
+  innermost line <- running
+   13.2 %  routing/mod.rs:1381 <- ::slice_contains::{{closure}}
+    8.4 %  routing/mod.rs:1504 <- core::sync::atomic::atomic_compare_exchange
+    4.2 %  routing/mod.rs:1275 <- dot_logger::routing::Dispatcher::turn
+    3.8 %  routing/mod.rs:1516 <- __memcpy_avx512_unaligned_erms
+    3.2 %  routing/mod.rs:1642 <- dot_logger::routing::TargetWriter::submit
+    2.9 %  - <- core::ptr::write
+    2.8 %  routing/mod.rs:1521 <- dot_logger::routing::reuse
+    2.5 %  completion/mod.rs:314 <- dot_logger::completion::Registry::locate
+    2.0 %  routing/mod.rs:1343 <- dot_logger::routing::Dispatcher::turn
+    1.9 %  routing/mod.rs:1599 <- dot_logger::routing::TargetWriter::push
+    1.6 %  routing/mod.rs:1645 <- core::sync::atomic::atomic_add
+    1.5 %  routing/mod.rs:1407 <- ::drop
+    1.4 %  routing/mod.rs:357 <- dot_logger::routing::Feedback::push
+    1.4 %  routing/mod.rs:1378 <- dot_logger::routing::Dispatcher::turn
+    1.4 %  completion/mod.rs:318 <- dot_logger::completion::Registry::locate
+    1.4 %  capture/mod.rs:1319 <- dot_logger::capture::CaptureConsumer::try_read
+== after, file 256 B at 2,500,000/s
+dot-logger-io: 3973 samples
+  through the function
+   98.1 %  er::logger::host::run::{{closure}}::{{closure}}::{{closure}}
+   98.1 %  dot_logger::logger::host::io_main
+   98.1 %  dot_logger::logger::host::io_main::{{closure}}
+   98.1 %  dot_logger::logger::host::io_loop
+   85.8 %  dot_logger::logger::host::write_batch
+   81.4 %  dot_logger::storage::retention::SegmentLog::write_batch
+   53.0 %  dot_logger::storage::retention::SegmentLog::append_inner
+   46.5 %  dot_logger::storage::writer::SegmentWriter::append
+   36.9 %  mcap::write::Writer::write_to_known_channel
+   34.6 %  mcap::write::ChunkWriter::write_message
+   30.6 %  ::write
+   25.9 %  dot_logger::storage::writer::Sink::drain_buffer
+   12.8 %  mcap::write::Writer::flush
+   12.8 %  dot_logger::storage::writer::SegmentWriter::flush_chunk
+   12.5 %  dot_logger::storage::retention::SegmentLog::flush
+    9.8 %  mcap::write::Writer::finish_chunk
+  innermost line <- running
+   25.8 %  storage/writer.rs:35 <- __syscall_cancel_arch
+    9.9 %  io_utils.rs:76 <- __memcpy_avx512_unaligned_erms
+    4.2 %  routing/mod.rs:213 <- dot_logger::routing::Delivery::record
+    3.9 %  logger/host.rs:1420 <- dot_logger::logger::host::IoTarget::hold
+    3.6 %  storage/retention.rs:1079 <- dot_logger::storage::retention::SegmentLog::write_batch
+    3.3 %  routing/mod.rs:220 <- dot_logger::routing::Delivery::belongs_to
+    2.7 %  storage/codec.rs:22 <- alloc::vec::Vec::append_elements
+    1.6 %  routing/mod.rs:1438 <- dot_logger::routing::TargetConsumer::try_next
+    1.5 %  routing/mod.rs:1448 <- dot_logger::routing::TargetConsumer::try_next
+    1.3 %  diagnostics/host.rs:381 <- ::is_null::runtime
+    1.1 %  logger/host.rs:1294 <- dot_logger::logger::host::io_loop
+    1.0 %  storage/writer.rs:602 <- dot_logger::storage::writer::SegmentWriter::append
+    0.9 %  storage/retention.rs:1088 <- dot_logger::storage::retention::SegmentLog::write_batch
+    0.9 %  write.rs:1826 <- __memcpy_avx512_unaligned_erms
+    0.8 %  routing/mod.rs:1474 <- ::drop
+    0.8 %  routing/mod.rs:178 <- core::sync::atomic::atomic_sub
+== after, net 4 KiB at 300,000/s
+dot-logger-netw: 739 samples
+  through the function
+   99.1 %  gger::logger::remote::imp::NetworkThread::start::{{closure}}
+   98.0 %  dot_logger::logger::remote::imp::drain
+   51.4 %  dot_logger::adapters::remote::hub::RemoteHub::offer_item
+   37.1 %  dot_logger::adapters::remote::hub::RemoteHub::enqueue
+   18.4 %  dot_logger::adapters::remote::types::Chunk::single
+   16.4 %  dot_logger::adapters::remote::hub::RemoteHub::begin_item
+   13.3 %  dot_logger::adapters::remote::ledger::Ledger::publish
+   12.0 %  dot_logger::adapters::remote::hub::Shared::ledger
+   10.6 %  dot_logger::adapters::remote::types::checksum
+   10.6 %  dot_logger::storage::recovery::crc_update
+    7.4 %  dot_logger::adapters::remote::hub::RemoteHub::end_item
+    7.4 %  dot_logger::adapters::remote::ledger::Group::write
+    6.1 %  gger::adapters::remote::ledger::Ledger::publish::{{closure}}
+    3.8 %  dot_logger::routing::observer::ObserverReader::try_next
+    3.7 %  dot_logger::adapters::remote::ledger::store
+    3.2 %  dot_logger::adapters::remote::ledger::Ledger::active
+  innermost line <- running
+   14.1 %  logger/remote.rs:769 <- __memcpy_avx512_unaligned_erms
+    8.8 %  adapters/remote/hub.rs:1413 <- ::spin
+    8.5 %  adapters/remote/hub.rs:931 <- __memcpy_avx512_unaligned_erms
+    4.9 %  adapters/remote/types.rs:252 <- sysmalloc
+    3.5 %  storage/recovery.rs:1009 <- core::core_arch::x86::vpclmulqdq::_mm512_clmulepi64_epi128
+    2.6 %  adapters/remote/ledger.rs:760 <- core::sync::atomic::atomic_store
+    2.4 %  logger/remote.rs:794 <- syscall
+    2.4 %  routing/observer.rs:474 <- dot_logger::routing::observer::ObserverReader::try_next
+    2.2 %  profiling.rs:395 <- __GI___clock_gettime
+    2.0 %  adapters/remote/hub.rs:889 <- __GI___clock_gettime
+    1.9 %  adapters/remote/ledger.rs:466 <- ::fold
+    1.8 %  adapters/remote/hub.rs:1055 <- __memcpy_avx512_unaligned_erms
+    1.6 %  adapters/remote/types.rs:252 <- _int_malloc
+    1.6 %  storage/recovery.rs:1009 <- core::core_arch::x86::pclmulqdq::_mm_clmulepi64_si128
+    1.4 %  adapters/remote/hub.rs:899 <- _int_malloc
+    1.4 %  adapters/remote/hub.rs:1071 <- ::drop
+== after, net 4 KiB at 300,000/s
+dot-logger-remo: 3094 samples
+  through the function
+   57.6 %  ::poll_write_vectored
+   39.8 %  dot_logger::logger::remote::imp::Runtime::start::{{closure}}
+   20.8 %  ::poll_frame
+   10.0 %  ::poll_next
+   10.0 %  er::adapters::remote::server::SubscriptionStream::poll_frame
+    8.1 %  ::encode
+    7.8 %  ::call::{{closure}}
+    6.9 %  dot_logger::adapters::remote::hub::Subscription::next_due
+    6.8 %  dot_logger::adapters::remote::hub::Subscription::next_with
+    6.5 %  ::encode_raw
+    3.5 %  dot_logger::adapters::remote::hub::RemoteHub::ack_batch
+    3.4 %  dot_logger::adapters::remote::hub::Subscription::ack
+    2.5 %  dot_logger::adapters::remote::hub::Shared::ledger
+    2.2 %  ::merge_field
+    1.8 %  dot_logger::adapters::remote::ledger::Ledger::publish
+    1.6 %  dot_logger::adapters::remote::hub::Subscription::settle_ack
+  innermost line <- running
+   57.1 %  adapters/remote/server.rs:256 <- __syscall_cancel_arch
+    2.1 %  adapters/remote/server.rs:658 <- __memcpy_avx512_unaligned_erms
+    1.9 %  adapters/remote/hub.rs:1413 <- ::spin
+    1.7 %  adapters/remote/wire.rs:173 <- __memcpy_avx512_unaligned_erms
+    1.5 %  logger/remote.rs:929 <- __syscall_cancel_arch
+    1.5 %  adapters/remote/server.rs:240 <- __syscall_cancel_arch
+    1.4 %  adapters/remote/server.rs:494 <- __memcpy_avx512_unaligned_erms
+    1.1 %  logger/remote.rs:929 <- __memcpy_avx512_unaligned_erms
+    1.0 %  adapters/remote/wire.rs:35 <- ::put_slice
+    0.8 %  profiling.rs:395 <- __GI___clock_gettime
+    0.8 %  adapters/remote/server.rs:486 <- __memcpy_avx512_unaligned_erms
+    0.8 %  adapters/remote/wire.rs:35 <- __memcpy_avx512_unaligned_erms
+    0.7 %  adapters/remote/wire.rs:173 <- ::put_slice
+    0.7 %  adapters/remote/server.rs:552 <- syscall
+    0.6 %  adapters/remote/hub.rs:614 <- __GI___clock_gettime
+    0.5 %  adapters/remote/hub.rs:479 <- er::traits::iterator::Iterator::position::check::{{closure}}

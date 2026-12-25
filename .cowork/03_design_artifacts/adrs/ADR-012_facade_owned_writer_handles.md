@@ -75,6 +75,7 @@ ADR-008은 borrowed 모델을 고른 이유로 "Arc 마지막 Drop은 RT free �
 - host 안에서 `std::thread::scope`로 다음을 실행한다.
   - dispatcher·control loop: dispatch turn, reclaim, sync 요청·적용, completion feedback, telemetry 표본
   - IO thread N개(기본 1): file target들을 round-robin으로 맡는다. `TargetConsumer`/`Delivery`/`SyncWork` 빌림을 그대로 사용한다.
+  - 삭제 스레드 하나(`ring` 출력이 있을 때, 2026-12-24 Human): 이름이 지워진 파일의 핸들을 닫고, Linux에서는 쓰는 중인 파일을 미리 동기화하고 다 쓴 파일을 마감한다. 계약은 [API §18.4](../interface_contract.md#184-기본-worker).
 - 원격·DB·tracing 어댑터는 S3의 선택 연결이다. remote의 tokio runtime은 facade가 소유한다.
 
 ### 5. 종료·실패 계약

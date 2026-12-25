@@ -240,6 +240,12 @@ struct Transfer {
     sent: bool,
     expires: Instant,
     status: Arc<AtomicU8>,
+    /// `profiling::now_ns` when queued and when its last chunk was handed
+    /// over (0 until then).
+    #[cfg(feature = "profiling")]
+    queued_ns: u64,
+    #[cfg(feature = "profiling")]
+    sent_ns: u64,
 }
 pub(crate) struct Subscription {
     pub id: u64,
@@ -359,13 +365,17 @@ impl Subscription {
         }
     }
     fn expire(&self, s: &mut SubState, ledger: &mut Ledger, now: Instant) {
-        if s.records.iter().any(|t| now >= t.expires) {
+        // Copies are queued under the state lock with one age, so the front one
+        // lapses first. This runs for every copy queued, sent and acknowledged:
+        // it must not walk the window.
+        if s.records.front().is_some_and(|t| now >= t.expires) {
             // A lapsed lease ends the stream now with Gone, as `close`
             // does, not at a later record's timer (REV-071 RV-178).
             self.end(s, ledger, EndCause::Lease);
-            return;
         }
-        // Copies dropped by `discard_generations` leave the queue here.
+    }
+    /// Take the copies marked by `discard_generations` out of the queue.
+    fn purge(&self, s: &mut SubState, ledger: &mut Ledger) {
         let slot = self.slot;
         let counting = !self.ended.load(Ordering::Relaxed);
         s.records.retain(|t| {
@@ -493,6 +503,14 @@ impl Subscription {
             profiling::add(Counter::FramesSent, 1);
             if t.sent {
                 profiling::add(Counter::RecordsSent, 1);
+                #[cfg(feature = "profiling")]
+                {
+                    t.sent_ns = profiling::now_ns();
+                    profiling::record(
+                        Section::ServerSendWait,
+                        t.sent_ns.saturating_sub(t.queued_ns),
+                    );
+                }
                 // `queued`/`partial` → `sent`: the last chunk is handed over.
                 ledger.step(self.slot, Step::Sent, t.chunk.data.len());
                 ledger.publish(&self.shared.published);
@@ -628,6 +646,12 @@ impl Subscription {
             return Err(RemoteError::InvalidInput);
         }
         let t = s.records.remove(i).ok_or(RemoteError::Gone)?;
+        #[cfg(feature = "profiling")]
+        {
+            let now = profiling::now_ns();
+            profiling::record(Section::ServerAckWait, now.saturating_sub(t.sent_ns));
+            profiling::record(Section::ServerWindowHold, now.saturating_sub(t.queued_ns));
+        }
         s.used -= t.chunk.data.len();
         let won = t
             .status
@@ -911,6 +935,10 @@ impl RemoteHub {
                 sent: false,
                 expires,
                 status,
+                #[cfg(feature = "profiling")]
+                queued_ns: profiling::now_ns(),
+                #[cfg(feature = "profiling")]
+                sent_ns: 0,
             });
             s.used += payload.len();
         }
@@ -1268,6 +1296,7 @@ impl RemoteHub {
             }
         }
         sub.expire(&mut s, &mut ledger, Instant::now());
+        sub.purge(&mut s, &mut ledger);
         drop(s);
         ledger.publish(&self.shared.published);
         Ok(())

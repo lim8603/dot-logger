@@ -109,9 +109,12 @@ pub(super) fn check_sync(
         _ => Err(StorageError::InvalidRecord),
     }
 }
-pub(super) fn report_written(delivery: &Delivery<'_>) -> Result<(), StorageError> {
+pub(super) fn report_written(
+    delivery: &Delivery<'_>,
+    now: std::time::Instant,
+) -> Result<(), StorageError> {
     delivery
-        .report(Update::Confirmed(Boundary::Written))
+        .report_at(Update::Confirmed(Boundary::Written), now)
         .map_err(|e| match e {
             crate::completion::CompletionError::Busy => StorageError::Busy,
             _ => StorageError::Completion(e),
@@ -974,7 +977,7 @@ impl<W: SyncSink> SegmentWriter<W> {
         }
         self.append(delivery.record(), delivery.payload())?;
         self.flush_chunk()?;
-        report_written(delivery)
+        report_written(delivery, std::time::Instant::now())
     }
     /// Append caller-owned guards using the chunk target, flush the final chunk
     /// once, then report Written in slice order. An empty batch performs no IO.
@@ -1018,8 +1021,9 @@ impl<W: SyncSink> SegmentWriter<W> {
             return Err(progress);
         }
         progress.written = deliveries.len();
+        let now = std::time::Instant::now();
         for (i, delivery) in deliveries.iter().enumerate() {
-            if let Err(error) = report_written(delivery) {
+            if let Err(error) = report_written(delivery, now) {
                 progress.error = error;
                 return Err(progress);
             }

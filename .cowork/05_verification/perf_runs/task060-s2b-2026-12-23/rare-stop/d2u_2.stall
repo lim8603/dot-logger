@@ -1,0 +1,4 @@
+SRV t=1.6897s S(0)->S(0) dt_wall=1.194ms win_wall=1.266ms win_cpu=0.054ms off_cpu=1.212ms vol=5024 nonvol=503 mig=86
+PEERS@1.689s(win=28ms) cpu=0 same_cpu=[diag2(p=1106409,dt=10ms,st=S,rt=0,pol=0)] sib_cpu=[] other=[diag2(p=1106409,c=7,dt=20ms,rt=0)] irq=[LOC:+24,CAL:+13,RES:+5]
+SRV t=3.8677s k(13)->u(5) dt_wall=0.708ms dt_cpu=0.011ms off_cpu=0.697ms vol=13926 nonvol=1116 mig=177
+PEERS@3.867s(win=16ms) cpu=5 same_cpu=[] sib_cpu=[] other=[diag2(p=1106409,c=6,dt=20ms,rt=0)] irq=[RES:+39,LOC:+22]

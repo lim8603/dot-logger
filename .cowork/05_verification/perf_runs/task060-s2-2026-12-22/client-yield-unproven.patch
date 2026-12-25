@@ -1,0 +1,115 @@
+diff --git a/crates/dot-logger-client/src/transport.rs b/crates/dot-logger-client/src/transport.rs
+index 474ce79e..25c233df 100644
+--- a/crates/dot-logger-client/src/transport.rs
++++ b/crates/dot-logger-client/src/transport.rs
+@@ -152,9 +152,26 @@ impl ConnectionState {
+         }
+     }
+ }
++/// Reads the connection does in one go before the subscription gets a turn.
++///
++/// The HTTP/2 connection reads until the socket is empty. With a server that
++/// kept sending that took milliseconds, in which the caller got no record and
++/// sent no ACK, on a runtime where both share one thread.
++const READ_BURST: usize = 16;
+ struct ConnectionIo {
+     stream: TcpStream,
+     state: Arc<ConnectionState>,
++    /// Reads since the socket was last found empty or the last yield.
++    burst: usize,
++}
++impl ConnectionIo {
++    fn new(stream: TcpStream, state: Arc<ConnectionState>) -> Self {
++        Self {
++            stream,
++            state,
++            burst: 0,
++        }
++    }
+ }
+ impl Drop for ConnectionIo {
+     fn drop(&mut self) {
+@@ -170,8 +187,14 @@ impl AsyncRead for ConnectionIo {
+         if let Err(e) = self.state.register(cx, false) {
+             return Poll::Ready(Err(e));
+         }
++        if self.burst >= READ_BURST {
++            self.burst = 0;
++            cx.waker().wake_by_ref();
++            return Poll::Pending;
++        }
+         let before = buf.filled().len();
+         let result = Pin::new(&mut self.stream).poll_read(cx, buf);
++        self.burst = if result.is_ready() { self.burst + 1 } else { 0 };
+         if matches!(&result, Poll::Ready(Err(_)))
+             || (matches!(&result, Poll::Ready(Ok(()))) && buf.filled().len() == before)
+         {
+@@ -351,10 +374,7 @@ impl RemoteClient {
+                 stream
+                     .set_nodelay(true)
+                     .map_err(|_| ClientError::Remote(RemoteError::Transport))?;
+-                let io = Arc::new(Mutex::new(Some(ConnectionIo {
+-                    stream,
+-                    state: state_io,
+-                })));
++                let io = Arc::new(Mutex::new(Some(ConnectionIo::new(stream, state_io))));
+                 let connector = tower::service_fn(move |_uri: Uri| {
+                     let next = io.lock().ok().and_then(|mut io| io.take());
+                     async move {
+@@ -1780,6 +1800,56 @@ mod tests {
+             );
+         });
+     }
++    // A socket that always has more to read gives the thread back now and then
++    // and asks to be polled again, so the subscription hands records over and
++    // sends ACKs in between; no byte is lost by it.
++    #[test]
++    fn a_socket_with_a_backlog_yields_between_reads() {
++        use tokio::io::AsyncWriteExt;
++        struct Wakes(AtomicU64);
++        impl std::task::Wake for Wakes {
++            fn wake(self: Arc<Self>) {
++                self.0.fetch_add(1, Ordering::Relaxed);
++            }
++        }
++        const BYTES: usize = 40;
++        runtime().block_on(async {
++            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++            let stream = TcpStream::connect(listener.local_addr().unwrap())
++                .await
++                .unwrap();
++            let (mut server, _) = listener.accept().await.unwrap();
++            server.write_all(&[7; BYTES]).await.unwrap();
++            while stream.peek(&mut [0; BYTES]).await.unwrap() < BYTES {
++                tokio::task::yield_now().await;
++            }
++            let mut io = ConnectionIo::new(stream, Arc::new(ConnectionState::new()));
++            let wakes = Arc::new(Wakes(AtomicU64::new(0)));
++            let waker = Waker::from(wakes.clone());
++            let mut cx = Context::from_waker(&waker);
++            let mut bursts = Vec::new();
++            while bursts.iter().sum::<usize>() < BYTES {
++                let mut reads = 0;
++                loop {
++                    let mut byte = [0; 1];
++                    let mut buf = ReadBuf::new(&mut byte);
++                    if Pin::new(&mut io).poll_read(&mut cx, &mut buf).is_pending() {
++                        break;
++                    }
++                    assert_eq!(buf.filled(), [7]);
++                    reads += 1;
++                    if reads == BYTES {
++                        break;
++                    }
++                }
++                bursts.push(reads);
++                if reads < BYTES && bursts.iter().sum::<usize>() < BYTES {
++                    assert_eq!(wakes.0.swap(0, Ordering::Relaxed), 1, "{bursts:?}");
++                }
++            }
++            assert_eq!(bursts, [16, 16, 8]);
++        });
++    }
+     // RV-166 (REV-070): the endpoint a viewer may display is the validated
+     // scheme, host and port only; userinfo, path, query and other schemes fail.
+     #[test]

@@ -247,11 +247,12 @@ design review.
   the confirmation can come later than before, with at most four full files or
   64 MiB waiting. After a crash, up to five `.active` files per output can
   remain instead of one.
-- Measured before and after all of this on one Linux PC (mean of three 2 s
-  runs, `profiling` off, loopback): one writer of 256 B into a file on an SSD
-  385,000 → 1,630,000 records/s, 4 KiB over the network output with 512
-  records in flight 341 → 784 MB/s, both with more offered than that. A mix
-  with 64 KiB frames at 1,002,000 records/s is no longer refused on that SSD.
+- Measured before and after these changes, each path when its last one was
+  made, on one Linux PC (mean of three 2 s runs, `profiling` off, loopback):
+  one writer of 256 B into a file on an SSD 385,000 → 1,630,000 records/s,
+  4 KiB over the network output with 512 records in flight 341 → 784 MB/s,
+  both with more offered than that. A mix with 64 KiB frames at 1,002,000
+  records/s is no longer refused on that SSD.
 
 ### Changed (breaking for client users)
 

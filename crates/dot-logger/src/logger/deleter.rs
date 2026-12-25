@@ -103,7 +103,8 @@ impl Drop for Closing {
 
 /// One sync of an open file on its way to the thread.
 pub(crate) struct Ahead {
-    /// Gone once the file thread is done with the file, which it synced then.
+    /// Gone once the file thread is done with the file: synced it, or handed
+    /// it over to be published.
     file: Weak<File>,
     _waiting: Closing,
 }

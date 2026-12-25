@@ -122,7 +122,9 @@ impl Windows {
     }
 }
 
-#[cfg(test)]
+// Safe code over megabytes of file bytes: nothing for Miri to find, and slow.
+#[cfg(all(test, not(miri)))]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::capture::{CaptureReceipt, CapturedRecord, Level, RecordMetadata};
@@ -225,7 +227,7 @@ mod tests {
 
     #[test]
     fn records_next_to_each_other_share_a_read() {
-        let count = if cfg!(miri) { 300 } else { 3000 };
+        let count = 3000;
         // One file, and as many files at once as there are windows.
         for sources in [1, WINDOWS] {
             let (mut files, rows) = files(sources, count, 256, 121);
@@ -254,7 +256,7 @@ mod tests {
     /// before use, so the choice looks less far ahead instead of rereading.
     #[test]
     fn more_ranges_than_windows_do_not_multiply_the_bytes_read() {
-        let count = if cfg!(miri) { 20 } else { 400 };
+        let count = 400;
         let (mut files, rows) = files(5 * WINDOWS, count, 256, 121);
         let order: Vec<usize> = (0..rows.len()).collect();
         let mut windows = Windows::new(vec![0; 1 << 20]);
@@ -277,7 +279,7 @@ mod tests {
         for buffer in [0, 7, 64, 5000, 100_000, 1 << 20] {
             let (mut files, _) = files(3, 1, 60_000, 0);
             let mut windows = Windows::new(vec![0; buffer]);
-            for _ in 0..if cfg!(miri) { 2 } else { 30 } {
+            for _ in 0..30 {
                 let rows: Vec<Row> = (0..200)
                     .map(|_| {
                         let len = [0, 1, 40, 900, 9000][random(5)];

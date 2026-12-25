@@ -17,7 +17,7 @@ version.
 - The network output sends a backlog in whole HTTP/2 frames. Records of about
   1 to 16 KiB no longer cost a second socket write for a few hundred bytes:
   on loopback the highest 4 KiB rate went up by about 40% with a 512-record
-  window and 16% with the default one. Nothing waits for a frame to fill.
+  window and 10 to 16% with the default one. Nothing waits for a frame to fill.
 
 ## [0.2.0] — 2026-12-25 (preview)
 

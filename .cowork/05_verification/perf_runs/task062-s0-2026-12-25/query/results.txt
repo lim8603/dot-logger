@@ -1,0 +1,9 @@
+100 files 618 MB 1638400 records | open 0.344 s (210 ns/rec, 1798 MB/s) | all pages 1.406 s (858 ns/rec) | 1 ms range: 1000 records 0.0122 s
+100 files 618 MB 1638400 records | open 0.345 s (211 ns/rec, 1789 MB/s) | all pages 1.416 s (864 ns/rec) | 1 ms range: 1000 records 0.0125 s
+100 files 618 MB 1638400 records | open 0.346 s (211 ns/rec, 1786 MB/s) | all pages 1.413 s (863 ns/rec) | 1 ms range: 1000 records 0.0126 s
+10 files 62 MB 163840 records | open 0.034 s (209 ns/rec, 1800 MB/s) | all pages 0.140 s (855 ns/rec) | 1 ms range: 1000 records 0.0019 s
+10 files 62 MB 163840 records | open 0.035 s (212 ns/rec, 1781 MB/s) | all pages 0.140 s (856 ns/rec) | 1 ms range: 1000 records 0.0019 s
+10 files 62 MB 163840 records | open 0.035 s (214 ns/rec, 1764 MB/s) | all pages 0.140 s (855 ns/rec) | 1 ms range: 1000 records 0.0019 s
+1 files 6 MB 16384 records | open 0.003 s (196 ns/rec, 1919 MB/s) | all pages 0.014 s (854 ns/rec) | 1 ms range: 1001 records 0.0009 s
+1 files 6 MB 16384 records | open 0.003 s (196 ns/rec, 1921 MB/s) | all pages 0.014 s (845 ns/rec) | 1 ms range: 1001 records 0.0009 s
+1 files 6 MB 16384 records | open 0.003 s (196 ns/rec, 1922 MB/s) | all pages 0.014 s (848 ns/rec) | 1 ms range: 1001 records 0.0009 s

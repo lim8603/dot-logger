@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The project follows
 bumps the minor version (0.1 → 0.2) and every workspace crate shares one
 version.
 
-## [0.2.0] — 2026-12-21 (preview)
+## [0.2.0] — 2026-12-25 (preview)
 
 A logger can now pick its outputs: files, one network output, or both,
 including a network-only logger with no file at all, with every copy sent to
@@ -170,10 +170,8 @@ design review.
   old clients, are unchanged. At start the longest marker frame for the
   logger's producers, measured with the real encoder, must fit
   `RemoteLimits::message_bytes` (otherwise `StartError::InvalidBudget`).
-  Subscribe streams now hand each encoded frame to HTTP/2 on its own
-  instead of joining ready frames into one buffer of up to 32 KiB,
-  reserving each frame's length before writing it and sending each piece
-  as its own copy (so the encoding buffer never grows), and
+  Subscribe streams reserve each frame's length before writing it and send
+  each piece as its own copy, so the encoding buffer never grows, and
   `RemoteLimits::reservation()` counts each subscription's sending as five
   messages plus 20 bytes (was two), above the three messages and fixed
   stream state the path holds (the frame being encoded, the encoding
@@ -183,29 +181,28 @@ design review.
   limits of four 32 KiB subscriptions). The protocol check also
   compares the schema's wire-code table and nested message types, with a
   self-test in CI.
-- Client switch markers:
-  `RemoteClient::epoch_markers(EpochMarkers::{Off, Preferred, Required})`
-  chooses what later `subscribe` calls ask for (default `Off`, unchanged);
-  `RemoteSubscription::has_epoch_markers()` tells what the server granted.
-  `Required` against a server without markers (old server or the
-  `remote()` tap) fails with `RemoteError::Unsupported`. A marker
-  subscription yields `RemoteEvent::Epoch { epoch, enabled, at_ns,
-  boundary }` (the boundary per producer id) in its stream place, consumes
-  heartbeats itself, and ends with `RemoteEvent::End { reason: EndReason,
-  server_cut, server_unacked, ack_unknown }`; the next `next` reads the
-  stream's end and returns `Ok(None)` (once before that, an error status
-  in its place reads as it would before End — a reset is
-  `RemoteError::Transport` — and a frame in its place is `Corrupt`). A marker stream that ends without End fails
-  with `RemoteError::Transport`. `ack_unknown` is the client's count when it read End —
-  handed-off records whose acknowledgement was not confirmed — and is fixed
-  then: later replies change neither it nor `acknowledged()`, and
+- Client switch markers: `RemoteClient::epoch_markers(EpochMarkers::{Off,
+  Preferred, Required})` chooses what later `subscribe` calls ask for (default
+  `Off`, unchanged); `RemoteSubscription::has_epoch_markers()` tells what the
+  server granted. `Required` against a server without markers (old server or
+  the `remote()` tap) fails with `RemoteError::Unsupported`. A marker
+  subscription yields `RemoteEvent::Epoch { epoch, enabled, at_ns, boundary }`
+  (the boundary per producer id) in its stream place, consumes heartbeats
+  itself, and ends with `RemoteEvent::End { reason: EndReason, server_cut,
+  server_unacked, ack_unknown }`; the next `next` reads the stream's end and
+  returns `Ok(None)` (once before that, an error status in its place reads as
+  it would before End — a reset is `RemoteError::Transport` — and a frame in
+  its place is `Corrupt`). A marker stream that ends without End fails with
+  `RemoteError::Transport`. `ack_unknown` is the client's count when it read
+  End — handed-off records whose acknowledgement was not confirmed — and is
+  fixed then: later replies change neither it nor `acknowledged()`, and
   `acknowledged() + ack_unknown` equals the records handed off. On a marker
-  subscription an ACK refused because the server already ended it (`Gone`)
-  no longer closes the stream: `handoff` and `flush` report
-  `AcknowledgementUnknown` (a later `handoff` still delivers the data, sends
-  no ACK and counts it unknown), and `next` keeps reading until End, EOF or
-  `timeout` after that first refusal, then fails. Every other ACK failure,
-  and every failure on a plain subscription, closes the stream as before.
+  subscription an ACK refused because the server already ended it (`Gone`) no
+  longer closes the stream: `handoff` and `flush` report
+  `AcknowledgementUnknown` (a later `handoff` still delivers the data, sends no
+  ACK and counts it unknown), and `next` keeps reading until End, EOF or
+  `timeout` after that first refusal, then fails. Every other ACK failure, and
+  every failure on a plain subscription, closes the stream as before.
 
 - `query::QueryBudget` implements `Clone` (clones share one ledger) and
   `Debug`.
@@ -247,12 +244,13 @@ design review.
   the confirmation can come later than before, with at most four full files or
   64 MiB waiting. After a crash, up to five `.active` files per output can
   remain instead of one.
-- Measured before and after these changes, each path when its last one was
-  made, on one Linux PC (mean of three 2 s runs, `profiling` off, loopback):
-  one writer of 256 B into a file on an SSD 385,000 → 1,630,000 records/s,
-  4 KiB over the network output with 512 records in flight 341 → 784 MB/s,
-  both with more offered than that. A mix with 64 KiB frames at 1,002,000
-  records/s is no longer refused on that SSD.
+- Measured on one Linux PC (mean of three 2 s runs, `profiling` off, more
+  offered than was taken). One writer of 256 B into a file on an SSD: the
+  cheaper records took it from 385,000 to 1,114,000 records/s, and in a second
+  measurement the change to the synchronization took it from 1,060,000 to
+  1,630,000. 4 KiB over the network output (loopback, 512 records in flight):
+  341 → 784 MB/s. A mix with 64 KiB frames at 1,002,000 records/s is no longer
+  refused on that SSD.
 
 ### Changed (breaking for client users)
 
@@ -346,6 +344,9 @@ design review.
   Windows and macOS the real sleep, and so both effects, depend on the
   system's timer resolution. Set `idle_wait` to 1 ms for the old behavior.
 
+- Returning finished records to the dispatcher (see Performance) adds 32 bytes
+  and 8 per output to `plan().required_bytes` (64 more on macOS), plus the
+  preset's margin, with the same effect on an exact `memory_bytes`.
 - A logger with a `ring` output has one more worker thread
   (`dot-logger-del`, see Fixed). `plan().required_bytes` grows by its 256 KiB
   stack, so a `memory_bytes` set exactly to the old requirement fails
@@ -391,7 +392,7 @@ design review.
     arrived ACKs unread for about 3 ms. It now looks for them after every task.
   - A subscription with records waiting kept that thread until about 400 KiB
     were queued, so nothing was written and no ACK read meanwhile. It now lets
-    the connection run every 8 frames.
+    the connection run after every 64 KiB.
   - The server spent two socket writes on each record; it now uses one, which
     alone took about a quarter off the serving thread's CPU time at 42,000
     records/s of 4 KiB.
@@ -422,7 +423,7 @@ design review.
 
 ### Verified
 
-- About 1,070 tests pass with Rust 1.96.0 and the 1.85 MSRV on Ubuntu
+- About 1,150 tests pass with Rust 1.96.0 and the 1.85 MSRV on Ubuntu
   24.04, Windows Server 2025 and macOS 15, and logs written on each of the
   three systems are read back on all three.
 - Wire compatibility with 0.1.1 both ways: a 0.1.1 client on this release's
@@ -435,11 +436,15 @@ design review.
   not the network output added here. The network output alone ran once for
   4 hours without a loss: 20,040 records/s of 256 B and 64 KiB (7.7 MB/s),
   a 128-record window, one subscriber, loopback without TLS, on Linux.
+- Writers killed with `SIGKILL` under load (Linux, one PC) left files that
+  `dot-logger recover` restored up to their last complete chunk, with no gap
+  in the records across the files.
 - The network output's lossless throughput, per record size from 64 B to
   1 MiB, was measured on loopback on Linux (realtime kernel) and is
   published in the README with its conditions. Under a network output at
   0.8 of the file-only limit, the file output lost nothing and its
-  saturated throughput fell by at most 1.8%.
+  saturated throughput fell by at most 1.8 % (2026-12-20, before the changes
+  under Performance; not repeated since).
 
 ### Known issues
 
@@ -453,6 +458,9 @@ design review.
   were refused at 1 s (2 %) and not at 100 ms or 20 ms (9 s runs on Linux,
   no file deleted). Shorten the period or
   add raw slots.
+- `dot-logger recover` ends with `limit` (exit 3) when the file that was open
+  at a crash stops inside a chunk, although everything before it is
+  recovered. List that file last (see "Recovery" in the CLI README).
 - Database outputs cannot be combined with the default `Logger`'s file and
   network outputs; use the advanced path for InfluxDB.
 - No subscription detects a connection that stops silently (no keepalive,

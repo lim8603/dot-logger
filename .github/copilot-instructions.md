@@ -1,4 +1,4 @@
-# [프로젝트명] — copilot-instructions.md
+# dot-logger — copilot-instructions.md
 
 GitHub Copilot가 사용하는 프로젝트 진입점이다. 현재 사용자의 요청을 우선하고, 필요한 `.cowork/` 문서만 읽어 작업한다. 다른 도구의 진입점과 사용법은 `.cowork/README.md`를 참조한다.
 
@@ -27,7 +27,7 @@ GitHub Copilot가 사용하는 프로젝트 진입점이다. 현재 사용자의
 
 ## 프로젝트 기준 위치
 
-- **프로젝트:** [프로젝트명]
+- **프로젝트:** dot-logger
 - **현재 상태·다음 행동:** `.cowork/06_evolution/project_state.md`
 - **기술 스택:** `.cowork/03_design_artifacts/tech_stack.md`
 - **산출물 범위:** `.cowork/02_project_definition/deliverable_plan.md`

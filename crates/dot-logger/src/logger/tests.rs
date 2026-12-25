@@ -2343,11 +2343,14 @@ fn default_limits_admit_128_records_up_to_8_mib() {
 /// `outputs` rings of two 8 MiB segments with one 1 MiB raw stream: the third
 /// segment deletes the first.
 fn ring(temp: &Temp, outputs: usize) -> Logger {
+    ring_synced_every(temp, outputs, Duration::from_millis(20))
+}
+fn ring_synced_every(temp: &Temp, outputs: usize, sync: Duration) -> Logger {
     let mut builder = Logger::builder()
         .budget(
             Budget::new()
                 .memory_bytes(64 * MIB)
-                .sync_every(Duration::from_millis(20))
+                .sync_every(sync)
                 .drop_deadline(Duration::from_secs(3))
                 .writer_quota(WriterQuota::small(8, 64).with_raw(4, MIB)),
         )
@@ -2387,13 +2390,54 @@ fn log_frames(logger: &Logger, writer: &mut super::Writer, mut enough: impl FnMu
 }
 
 /// Log past the ring's first deletion, then wait for the deletion thread to
-/// reach its hold, which the caller has set.
+/// reach its hold, which the caller has set. On Linux it stops there at the
+/// first full file it publishes, with the deleted files behind that one.
 fn log_until_a_deletion_is_held(logger: &Logger, writer: &mut super::Writer) {
     log_frames(logger, writer, |n| n == 24);
     let begun = Instant::now();
     while !logger.shared.deletion.held.load(Ordering::Acquire) {
         assert!(begun.elapsed() < BOUND, "the ring never deleted a file");
         std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A full file that the other thread cannot publish fails its output at once,
+/// with no further record, file or synchronization that would notice it.
+#[test]
+#[cfg(target_os = "linux")]
+#[cfg_attr(miri, ignore)]
+fn a_failed_publication_shows_in_a_quiet_logger() {
+    let temp = Temp::new();
+    let logger = ring_synced_every(&temp, 1, LONG);
+    let deletion = std::sync::Arc::clone(&logger.shared.deletion);
+    let mut writer = logger.take_writer("control").unwrap();
+    // The final name of the first file is taken.
+    std::fs::write(logger.directories()[0].join("0.mcap"), []).unwrap();
+    deletion.hold.store(true, Ordering::Release);
+    log_frames(&logger, &mut writer, |_| {
+        deletion.held.load(Ordering::Acquire)
+    });
+    // All raw slots are back: every record is written, nothing else follows.
+    let mut producer = writer.producer();
+    let mut slots = Vec::new();
+    let begun = Instant::now();
+    while slots.len() < 4 {
+        slots.extend(producer.try_acquire(MIB, crate::capture::Importance::Normal));
+        assert!(begun.elapsed() < BOUND, "a record is still outstanding");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(slots);
+    assert!(!logger.health().outputs[0].failed, "still being published");
+    deletion.hold.store(false, Ordering::Release);
+    let begun = Instant::now();
+    while !logger.health().outputs[0].failed {
+        assert!(begun.elapsed() < BOUND, "the failure never showed");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(writer);
+    match logger.shutdown(BOUND) {
+        Ok(Shutdown::Closed(report)) => assert!(!report.is_success(), "{report:?}"),
+        other => panic!("closes: {other:?}"),
     }
 }
 

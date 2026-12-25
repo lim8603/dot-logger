@@ -69,7 +69,7 @@
 | R20 | feature `profiling`(네트워크 경로 비용 계측, SemVer 대상 아님) | 측정 재현 | TASK-050 K14 / EV-148 |
 | R21 | 기본 수신 창 128칸(구독 바이트 최대 8 MiB)·`NetworkOutput::window`·옵션 키 `window` | 작은 기록 처리량 약 2배, 구독당 예약 증가(64 KiB 기록 최대 약 40 MiB) | TASK-058 / EV-174 |
 | R22 | `FacadeReport::tap`·`Health::tap`(`TapReport`: gap·cut·unacked) | `remote()` tap 손실을 세고 드러낸다 | TASK-057 / EV-171 |
-| R23 | `ring` 출력의 오래된 파일을 닫는 일을 별도 스레드가 한다 | 오래된 파일을 지울 때 나던 RT 거절이 없어진다(Linux ext4, 64 KiB 100 MB/s, `sync_every` 100 ms, 38 s × 2회에서 280·268건 → 0건). 긴 `sync_every`의 거절은 남는다(K15). `ring` 로거의 필요 메모리 +256 KiB | TASK-060 S4 / EV-187 |
+| R23 | 오래된 파일을 닫고(`ring`) 다 쓴 파일을 동기화하는 일(Linux, `ring` 출력이 있는 로거의 모든 파일 출력)을 별도 스레드가 한다 | 오래된 파일을 지울 때 나던 RT 거절이 없어진다(Linux ext4, 64 KiB 100 MB/s, `sync_every` 100 ms, 38 s × 2회에서 280·268건 → 0건). 긴 `sync_every`의 거절은 남는다(K15). SSD에서 256 B 포화가 106만 → 163만 건/s가 된다(2 s × 3회). 포화 때는 동기화 확인이 전보다 늦어질 수 있다. 강제 종료 뒤 `.active`가 출력마다 최대 5개 남는다. `ring` 로거의 필요 메모리 +256 KiB | TASK-060 S4, TASK-061 S2 / EV-187, EV-193 |
 
 #### 개선 사항 (Improvements)
 

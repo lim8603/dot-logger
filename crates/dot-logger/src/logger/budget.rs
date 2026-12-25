@@ -39,8 +39,9 @@ pub(crate) const NETWORK_OBSERVER: u32 = 0;
 
 /// Stack reserved for every facade thread, counted in the worker partition.
 pub(crate) const STACK_BYTES: usize = 2 * 1024 * 1024;
-/// Stack of the thread that closes deleted files. It only receives and drops
-/// handles, and is charged beside the `STACK_BYTES` threads.
+/// Stack of the thread that closes deleted files, and syncs and renames full
+/// ones. It only makes a few file calls, and is charged beside the
+/// `STACK_BYTES` threads.
 pub(crate) const DELETION_STACK_BYTES: usize = 256 * 1024;
 /// Queued deliveries older than this are dropped; only reachable on an IO stall.
 const MAX_QUEUE_AGE: Duration = Duration::from_secs(24 * 60 * 60);

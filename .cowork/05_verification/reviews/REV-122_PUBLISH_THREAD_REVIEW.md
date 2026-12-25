@@ -55,13 +55,13 @@
 
 | ID | 중요도 | 위치·계약 | 문제 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-514 | P2 | [retention.rs:93-98](../../../crates/dot-logger/src/storage/retention.rs#L93-L98), [deleter.rs:139-146](../../../crates/dot-logger/src/logger/deleter.rs#L139-L146), [host.rs:1369-1376](../../../crates/dot-logger/src/logger/host.rs#L1369-L1376) | 실제 파일이 지나는 마감 경로를 시험이 지키지 않는다. `publish_file`에서 `fsync`를 지우거나, 이름을 먼저 바꾸거나, 디렉터리 동기화를 지우거나, 보조 스레드가 실패를 늘 `Ok`로 알려도 `dot-logger`의 모든 시험이 통과한다. host의 `poll_published`를 지워도 같다 | 실패하는 기술자로 `publish_file`을 부르는 시험, 스레드를 거친 실패 전달 시험, 조용한 때의 실패가 `health()`에 나타나는 facade 시험을 더한다 | | Open |
-| RV-515 | P3 | [deleter.rs:342-359](../../../crates/dot-logger/src/logger/deleter.rs#L342-L359), [deleter.rs:101-111](../../../crates/dot-logger/src/logger/deleter.rs#L101-L111) | 대기 중인 미리 하는 동기화가 지워진 파일을 열고 있어도 `available_bytes`가 기다리지 않는다. 꽉 찬 디스크에서 파일을 하나 더 지우거나 기록을 거절할 수 있다 | 공간이 모자랄 때 이 출력의 `syncing`도 풀릴 때까지 기다린다 | | Open |
-| RV-516 | P3 | [CHANGELOG.md:243-249](../../../CHANGELOG.md#L243-L249), [CLI README:163-165](../../../crates/dot-logger-cli/README.md#L163-L165), [user_manual.md:273](../../07_delivery/user_manual.md#L273), [operation_guide.md:175](../../07_delivery/operation_guide.md#L175) | 모두 `ring` 출력만의 일로 적었지만, `ring`과 한 로거에 있는 `continuous` 출력에도 적용된다 | 「`ring` 출력이 있는 로거의 모든 파일 출력」으로 고친다 | | Open |
-| RV-517 | P3 | [offline_session.json:23](../../../crates/dot-logger-cli/examples/offline_session.json#L23), [CLI README:163-165](../../../crates/dot-logger-cli/README.md#L163-L165) | README는 예제를 복사해 최대 5개를 적으라고 하지만 예제의 `max_segments`가 4라서 5개를 적으면 `invalid_input`(종료 코드 2)으로 끝나고 이유가 나오지 않는다 | 예제 값을 5 이상으로 올린다 | | Open |
-| RV-518 | P3 | [CHANGELOG.md:245-246, 250-253](../../../CHANGELOG.md#L245-L253) | 「What a synchronization confirms, and when, is unchanged」에서 when이 맞지 않는다. 포화 때는 확인이 늦어진다. 같은 절에 같은 조건(SSD, 256 B)의 값이 1,114,000과 1,630,000 둘로 남아 있다 | 확인 조건은 그대로이고 포화 때 늦어질 수 있다고 적는다. 처리량은 마지막 값 하나로 합친다 | | Open |
-| RV-519 | P3 | [interface_contract.md:847](../../03_design_artifacts/interface_contract.md#L847), [budget.rs:42-44](../../../crates/dot-logger/src/logger/budget.rs#L42-L44), [deleter.rs:508-514](../../../crates/dot-logger/src/logger/deleter.rs#L508-L514) 등 | 보조 스레드가 「닫는 일만 한다」는 설명이 여러 곳에 남아 새 동작과 어긋난다 | 아래 상세의 목록을 현재 동작으로 고친다 | | Open |
-| RV-520 | P3 | [EV-193](../verification_evidence.md#ev-193) | 강제 종료 8회와 변형 9개의 절차·원자료가 저장소에 없고, 없다는 표시도 없다 | 남아 있으면 넣고, 없으면 「당시 관찰값(원자료 미보존)」으로 적는다. 변형은 이름만이라도 적는다 | | Open |
+| RV-514 | P2 | [retention.rs:93-98](../../../crates/dot-logger/src/storage/retention.rs#L93-L98), [deleter.rs:139-146](../../../crates/dot-logger/src/logger/deleter.rs#L139-L146), [host.rs:1369-1376](../../../crates/dot-logger/src/logger/host.rs#L1369-L1376) | 실제 파일이 지나는 마감 경로를 시험이 지키지 않는다. `publish_file`에서 `fsync`를 지우거나, 이름을 먼저 바꾸거나, 디렉터리 동기화를 지우거나, 보조 스레드가 실패를 늘 `Ok`로 알려도 `dot-logger`의 모든 시험이 통과한다. host의 `poll_published`를 지워도 같다 | 실패하는 기술자로 `publish_file`을 부르는 시험, 스레드를 거친 실패 전달 시험, 조용한 때의 실패가 `health()`에 나타나는 facade 시험을 더한다 | 수용 | 재확인 대기 |
+| RV-515 | P3 | [deleter.rs:342-359](../../../crates/dot-logger/src/logger/deleter.rs#L342-L359), [deleter.rs:101-111](../../../crates/dot-logger/src/logger/deleter.rs#L101-L111) | 대기 중인 미리 하는 동기화가 지워진 파일을 열고 있어도 `available_bytes`가 기다리지 않는다. 꽉 찬 디스크에서 파일을 하나 더 지우거나 기록을 거절할 수 있다 | 공간이 모자랄 때 이 출력의 `syncing`도 풀릴 때까지 기다린다 | 수용 | 재확인 대기 |
+| RV-516 | P3 | [CHANGELOG.md:243-249](../../../CHANGELOG.md#L243-L249), [CLI README:163-165](../../../crates/dot-logger-cli/README.md#L163-L165), [user_manual.md:273](../../07_delivery/user_manual.md#L273), [operation_guide.md:175](../../07_delivery/operation_guide.md#L175) | 모두 `ring` 출력만의 일로 적었지만, `ring`과 한 로거에 있는 `continuous` 출력에도 적용된다 | 「`ring` 출력이 있는 로거의 모든 파일 출력」으로 고친다 | 수용 | 재확인 대기 |
+| RV-517 | P3 | [offline_session.json:23](../../../crates/dot-logger-cli/examples/offline_session.json#L23), [CLI README:163-165](../../../crates/dot-logger-cli/README.md#L163-L165) | README는 예제를 복사해 최대 5개를 적으라고 하지만 예제의 `max_segments`가 4라서 5개를 적으면 `invalid_input`(종료 코드 2)으로 끝나고 이유가 나오지 않는다 | 예제 값을 5 이상으로 올린다 | 수용 | 재확인 대기 |
+| RV-518 | P3 | [CHANGELOG.md:245-246, 250-253](../../../CHANGELOG.md#L245-L253) | 「What a synchronization confirms, and when, is unchanged」에서 when이 맞지 않는다. 포화 때는 확인이 늦어진다. 같은 절에 같은 조건(SSD, 256 B)의 값이 1,114,000과 1,630,000 둘로 남아 있다 | 확인 조건은 그대로이고 포화 때 늦어질 수 있다고 적는다. 처리량은 마지막 값 하나로 합친다 | 수용 | 재확인 대기 |
+| RV-519 | P3 | [interface_contract.md:847](../../03_design_artifacts/interface_contract.md#L847), [budget.rs:42-44](../../../crates/dot-logger/src/logger/budget.rs#L42-L44), [deleter.rs:508-514](../../../crates/dot-logger/src/logger/deleter.rs#L508-L514) 등 | 보조 스레드가 「닫는 일만 한다」는 설명이 여러 곳에 남아 새 동작과 어긋난다 | 아래 상세의 목록을 현재 동작으로 고친다 | 수용 | 재확인 대기 |
+| RV-520 | P3 | [EV-193](../verification_evidence.md#ev-193) | 강제 종료 8회와 변형 9개의 절차·원자료가 저장소에 없고, 없다는 표시도 없다 | 남아 있으면 넣고, 없으면 「당시 관찰값(원자료 미보존)」으로 적는다. 변형은 이름만이라도 적는다 | 수용 | 재확인 대기 |
 
 ## 5. 상세
 
@@ -89,7 +89,7 @@
 
 제안: ① `UnixStream`을 `File`로 바꾸면 `fsync`가 실패하므로(`the_count_drops_only_after_the_close`가 쓰는 방법) `publish_file`이 오류를 내고 이름이 그대로인지 본다. 삭제·무시·순서 변형이 함께 잡힌다. ② 이미 있는 이름으로 보조 스레드의 `Publish::run`을 돌려 `published(false)`가 `Err`인지 본다(지금 시험은 `published(true)`로 도로 가져온 경우만 본다). ③ `sync_every`를 길게 두고 `<n>.mcap`을 미리 만들어 facade 출력이 다음 기록 없이 `failed`가 되는지 본다. ④ 디렉터리 동기화는 시험으로 잡기 어려우니, `publish`와 `publish_file`이 같은 순서를 한 곳에서 쓰게 하는 것도 방법이다.
 
-**[처리담당]**
+**[처리담당]** 수용. 제안 ①~③대로 시험을 더했다. ④ 디렉터리 동기화는 읽기 권한이 없는 디렉터리로 실패를 만들어 시험으로 잡는다(root로 돌리면 확인하지 못한다). 끊긴 채널, 64 MiB 상한, host의 표시도 포함해 변형 9개를 모두 잡는다(`mutants.py`, `mutants.txt`).
 
 ### RV-515 — 미리 하는 동기화가 지워진 파일의 공간을 잡고 있다
 
@@ -99,19 +99,19 @@
 
 조건이 좁아 P3로 둔다. 디스크가 꽉 찼고, 보관 파일이 적어 방금 쓴 파일을 지워야 하며, 그동안 보조 스레드가 다른 일에 묶여 있어야 한다. 출력마다 최대 한 파일이다.
 
-**[처리담당]**
+**[처리담당]** 수용, 고쳤다. 대기 중인 `Ahead`는 `Weak`만 들어 파일을 열어 두지 않는다(다른 출력의 파일도 같다). 이미 도는 것은 `available_bytes`가 이 출력의 `syncing`이 풀릴 때까지 기다리고 다시 읽는다. 다른 출력의 이미 도는 동기화는 기다리지 않는다: 그 파일은 막 `fsync`가 끝난 뒤라 곧 닫히고, 다른 출력이 계속 쓰면 기다림이 끝나지 않을 수 있기 때문이다. 시험 2개, 변형 3개.
 
 ### RV-516 — `continuous` 출력도 `.active`가 여러 개 남는다
 
 **[리뷰어]** `Deletions`는 로거에 `ring` 출력이 하나라도 있으면 만들어져 **모든** 출력에 넘어가고([host.rs:342-349](../../../crates/dot-logger/src/logger/host.rs#L342-L349)), `publish_later`와 미리 하는 동기화는 삭제 여부를 보지 않는다. `ring`과 `continuous`를 함께 두고 보조 스레드의 `fsync`를 늦춘 뒤 `SIGKILL`하면 `continuous` 디렉터리에 `.active`가 3개 남았다. 동작은 좋은 방향이니 코드가 아니라 문서를 고친다. EV-193과 `deleter.rs` 머리말의 「`ring` 출력」도 같다.
 
-**[처리담당]**
+**[처리담당]** 수용. 네 곳과 EV-193, `deleter.rs` 머리말, 릴리즈 노트를 고쳤다.
 
 ### RV-517 — 예제 manifest로는 파일 다섯 개를 복구할 수 없다
 
 **[리뷰어]** 남은 5개를 예제에 적어 `recover`를 돌리면 `{"exit_code":2,"outcome":"invalid_input"}`만 나온다. `max_segments`를 5로 올리면 다음은 `limit`이고(예제에 `max_loss_reports`가 없음), 16을 주면 다섯 파일이 모두 복구된다. 두 번째는 README가 설명하지만 첫 번째는 원인을 알기 어렵다. 예제에 `max_loss_reports`도 함께 넣으면 facade 파일이 바로 복구된다.
 
-**[처리담당]**
+**[처리담당]** 수용. `max_segments` 8, `max_loss_reports` 1000, 그에 맞춰 `external_bytes` 256 MiB. 다섯 파일을 적은 manifest가 `config validate`를 통과한다.
 
 ### RV-518 — 포화 때는 동기화 확인이 늦어진다
 
@@ -126,7 +126,7 @@
 
 포화일 때만 길어지고, 넘긴 파일 4개·64 MiB의 상한이 있어 계속 늘지는 않는다. 확인 전 기록이 그만큼 늘어 정전 때 잃을 수 있는 양도 는다. 받아들일 만한 교환이지만 「when is unchanged」는 사실과 다르다. 릴리즈 노트 R23도 이 스레드가 닫는 일만 한다고 적으므로 함께 고친다.
 
-**[처리담당]**
+**[처리담당]** 수용. CHANGELOG에 포화 때 확인이 늦어질 수 있다고 적고 처리량을 385,000 → 1,630,000 하나로 합쳤다. R23과 인터페이스 계약도 고쳤다.
 
 ### RV-519 — 이전 동작을 적은 설명
 
@@ -139,13 +139,13 @@
 - [catalog.rs:82](../../../crates/dot-logger/src/storage/catalog.rs#L82), [retention.rs:712](../../../crates/dot-logger/src/storage/retention.rs#L712): 목록에는 이제 아직 마감되지 않은 파일도 들어간다. 공개 `FileStore`에서는 전과 같으므로, 넘겨받는 저장소의 경우만 덧붙이면 된다.
 - [SSD 보고서:68](../perf_runs/task061-ssd-2026-12-25/report.md#L68) 「64 KiB 섞음은 재지 않았다」: 같은 문서의 h6 표와 어긋난다.
 
-**[처리담당]**
+**[처리담당]** 수용. 적힌 곳을 모두 현재 동작으로 고쳤다.
 
 ### RV-520 — EV-193의 관찰을 다시 확인할 자료가 없다
 
 **[리뷰어]** 처리량은 `runs.jsonl`과 `raw/`로 다시 계산할 수 있지만, `SIGKILL` 3회·5회의 결과와 명령, 손상 파일 시험, 변형 9개의 목록은 저장소에 없다. REV-121 `RV-505`와 같은 종류다. 결론 자체는 이 리뷰의 5개 복구 재현이 뒷받침한다. `.active`가 3 ~ 5개인 경우를 만들지 않았다는 줄은 이 재현으로 바꿀 수 있다.
 
-**[처리담당]**
+**[처리담당]** 수용. 앞의 원자료는 남아 있지 않아, 다시 돌릴 수 있는 `crash/crash.py` · `mutants.py`를 만들어 새로 돌린 결과로 바꿨다.
 
 ## 6. 다음 액션
 

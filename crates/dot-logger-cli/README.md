@@ -161,10 +161,14 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
   `<sequence>.mcap` (or `<target>-<sequence>.mcap` when sequences repeat)
   under `--output NEW_DIRECTORY`. Existing paths are never overwritten.
 - After a crash or a power loss, list every `.active` file of the output as a
-  source, in sequence order. On Linux a `ring` output can leave up to five:
-  the open file and full files still waiting for their final name.
-- A damaged file ends the run after its own row, and later sources are not
-  read. Recover those with a manifest without it. After a power loss, records
+  source, in sequence order. On Linux each file output of a logger that has a
+  `ring` output can leave up to five: the open file and full files still
+  waiting for their final name.
+- A damaged file ends the run (`limit`) after its own row, and later sources
+  are not read. Recover those with a manifest without it. The file that was
+  open at the crash can end this way too, inside its last chunk: everything
+  before that is in the output. So list it last, and use one manifest per
+  output. After a power loss, records
   can be missing between two such files; none of them was confirmed synced.
 - The recovered range is the whole immutable file, or a `safe_offset` equal to
   its length; recovering a partial active prefix is Unsupported.

@@ -50,6 +50,11 @@ pub trait SegmentStore {
 /// waits, as it did for every file.
 const MAX_PENDING_FILES: usize = 4;
 const MAX_PENDING_BYTES: u64 = 64 * 1024 * 1024;
+/// Whether the unpublished files leave no room for one more of `next` bytes.
+fn too_far_behind(pending: impl ExactSizeIterator<Item = u64>, next: u64) -> bool {
+    pending.len() >= MAX_PENDING_FILES
+        || pending.sum::<u64>().saturating_add(next) > MAX_PENDING_BYTES
+}
 /// Calls of a barrier that find its files unfinished before it waits for them.
 const BARRIER_TRIES: u32 = 16;
 /// Standard filesystem store in a fresh system-named session/target directory.
@@ -709,7 +714,8 @@ impl<S: SegmentStore> SegmentLog<S> {
     pub(crate) fn store_mut(&mut self) -> &mut S {
         &mut self.store
     }
-    /// Published closed files only. Active/uncommitted files are never included.
+    /// Closed files, published or taken over by the store to be published.
+    /// Active/uncommitted files are never included.
     pub fn segments(&self) -> &[SegmentInfo] {
         &self.catalog.closed
     }
@@ -989,10 +995,7 @@ impl<S: SegmentStore> SegmentLog<S> {
         self.healthy()?;
         self.clock(now)?;
         let next = self.writer.as_ref().map_or(0, |w| w.safe_offset());
-        self.settle(|log| {
-            let bytes = log.pending.iter().map(|(_, bytes)| bytes).sum::<u64>();
-            log.pending.len() >= MAX_PENDING_FILES || bytes.saturating_add(next) > MAX_PENDING_BYTES
-        })?;
+        self.settle(|log| too_far_behind(log.pending.iter().map(|(_, bytes)| *bytes), next))?;
         self.room(now, true)?;
         self.publish(now, true)?;
         self.budget = budget;
@@ -1263,5 +1266,23 @@ impl<S: SegmentStore> SegmentLog<S> {
             progress.reported += 1;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `settle` asks only while a file is outstanding, so one file of any size
+    /// can be.
+    #[test]
+    fn four_files_or_64_mib_wait_for_the_disk() {
+        const MIB: u64 = 1 << 20;
+        let behind = |pending: &[u64], next| too_far_behind(pending.iter().copied(), next);
+        assert!(!behind(&[1; 3], 1));
+        assert!(behind(&[1; 4], 1));
+        assert!(!behind(&[32 * MIB], 32 * MIB));
+        assert!(behind(&[32 * MIB], 32 * MIB + 1));
+        assert!(behind(&[20 * MIB; 3], 5 * MIB));
     }
 }

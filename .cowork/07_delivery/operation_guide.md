@@ -172,7 +172,7 @@ dot-logger config apply --endpoint ... --base-revision N --patch patch.json
 | 수집 포화 | `try_log` 거절 증가, `Degraded` | 입력이 예산·디스크 속도를 넘음 | 거절 수 확인 → preset/Budget 조정, 샘플링(`set_channel`), Important 예약 확인 |
 | 디스크 가득(`ENOSPC`)·쓰기 실패 | 해당 출력 `IoFailure`, `Failed` | 공간 부족, 파일 시스템 오류 | 실시간 호출에는 전파되지 않는다. 공간을 확보한 뒤 호스트 재시작. 자동 재열기는 없다(B1) |
 | worker 중단 | `worker_failed()` true, 종료 결과 `WorkerFailed` | panic 또는 치명 오류 | 새 기록은 거절된다. 호스트 재시작 후 `recover`로 남은 `.active` 파일 확인 |
-| 프로세스 비정상 종료 | 닫히지 않은 `.active` 파일(Linux `ring` 출력은 최대 5개) | crash, kill | 남은 `.active`를 모두 manifest에 적고 `recover --manifest ... --output NEW`로 복구. 잘린 꼬리는 제외 구간으로 보고된다 |
+| 프로세스 비정상 종료 | 닫히지 않은 `.active` 파일(Linux에서 `ring` 출력이 있는 로거는 파일 출력마다 최대 5개) | crash, kill | 남은 `.active`를 모두 manifest에 적고 `recover --manifest ... --output NEW`로 복구. 잘린 꼬리는 제외 구간으로 보고된다 |
 | 종료 기한 초과 | `Unresponsive` | 느린 IO | worker는 정리를 계속한다. 결과를 성공으로 보지 않는다 |
 | 원격 연결 끊김 | CLI exit 4, 구독 종료, `AcknowledgementUnknown` | 네트워크, lease 만료 | 자동 재연결·재전송 없음. 새로 구독하고 두 구독 사이를 불연속으로 다룬다 |
 | 설정 변경 실패 | `revision_conflict` / `revision_busy` / `restart_required` | 낡은 기준 / 이전 변경 배출 중 / 메모리 변경 | 재조회 후 재시도 / 대기 후 재시도 / 재시작 |

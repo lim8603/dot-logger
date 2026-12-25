@@ -1,0 +1,13 @@
+product code 2a258622, harness hoff: profiling counters compiled out
+4e86eb5675396808  /data/build/s6/hoff
+9367b5a527ef7015  /data/build/s6/t-q/release/gen
+6ecc578e8f32baef  /data/build/s6/t-q/release/q
+38ed861a54ee9578  /data/build/s6/cmp/bin/fmtlog
+8a5967f87c335eb0  /data/build/s6/cmp/bin/nanodec
+1380dfb224a993f4  /data/build/s6/cmp/bin/nanolog
+e3db43e021453e7b  /data/build/s6/cmp/bin/quill
+2874ad9748e4d329  /data/build/s6/cmp/bin/rsbench
+c312f863bd6e8dbf  /data/build/s6/cmp/bin/spdlog
+d27d43acf4f485b7  /data/build/s6/cmp/ros/build/rb
+ee9cf0592124010e  /data/build/s6/s6.py
+2faa89bdbc674d07  /data/build/s6/cmp/run.py

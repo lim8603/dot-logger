@@ -38,6 +38,14 @@ version.
   40% more 4 KiB records per second with a 512-record window and 10 to 17%
   more with the default one. Nothing waits for a frame to fill.
 
+### Documentation
+
+- [docs/performance.md](docs/performance.md): a comparison with other loggers,
+  the lossless network rates and the speed of reading files back, measured
+  again with one method. It replaces the README's section on network
+  throughput, which used one 60 s run per rate where the new one uses three
+  for the main sizes.
+
 ## [0.2.0] — 2026-12-25 (preview)
 
 A logger can now pick its outputs: files, one network output, or both,

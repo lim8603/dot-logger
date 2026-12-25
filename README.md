@@ -313,65 +313,45 @@ loses but does not hold shutdown for them.
   `NetworkOutput::loss_file` keeps a local JSON Lines summary of losses (time
   interval, cause, subscription, records, bytes).
 
-## Network output throughput
+## Performance
 
-The highest lossless rate per record size, measured 2026-12-25 unless noted.
-Lossless means no real-time refusal, no Gap, nothing missing or duplicated,
-and a queue that does not grow over the 60 s window (slope within 3σ of 0).
-Every rate in the table held for one 60 s run started on an idle CPU, and is
-rounded down.
+dot-logger is not the fastest logger: it trades speed for checksums, an index,
+loss counters and knowing when a record is on the disk. One thread, records of
+256 B, nothing lost, files on an SSD and synchronized every 100 ms:
 
-| Record | Network only, default window (128 records) | Network only, 512 records | File and network, default window |
-|---|---|---|---|
-| 64 B | 68,281 rec/s (4.4 MB/s)¹ | — | — |
-| 256 B | 68,750 rec/s (17.6 MB/s) | 168,750 rec/s (43.2 MB/s) | 47,500 rec/s (12.2 MB/s)² |
-| 4 KiB | 35,943 rec/s (147 MB/s)¹ | 81,163 rec/s (332 MB/s) | 35,943 rec/s (147 MB/s)² |
-| 64 KiB | 14,640 rec/s (959 MB/s)³ | — | 1,935 rec/s (127 MB/s)⁴ |
-| 1 MiB | 641 rec/s (672 MB/s)¹ ⁵ | — | — |
-| mixed: 256 B + 64 KiB frames (h6) | 43,837 rec/s (16.9 MB/s)⁶ | — | — |
+| Logger | Records per second | Call, median / 99th percentile | CPU per record | Peak memory |
+|---|---|---|---|---|
+| NanoLog¹ | 3.04 million | 30 / 130 ns | 544 ns | 133 MiB |
+| Quill | 2.49 million | 40 / 120 ns | 490 ns | 446 MiB |
+| rosbag2 storage² | 2.43 million | 170 / 231 ns | 390 ns | 11 MiB |
+| fmtlog | 2.23 million | 20 / 80 ns | 844 ns | 5 MiB |
+| **dot-logger** | **1.79 million** | **230 / 371 ns** | **1,414 ns** | **26 MiB** |
+| spdlog | 1.67 million | 1,603 / 3,777 ns | 999 ns | 10 MiB |
+| `tracing` | 0.87 million | 2,385 / 3,997 ns | 2,183 ns | 45 MiB |
 
-1. The step next to the limit is noise: one pause can turn it. The table of
-   2026-12-23 had 100,000 rec/s of 64 B, 39,056 of 4 KiB and 750 of 1 MiB.
-   Compared in turns near these limits, five 20 s runs of each version
-   (`profiling` off), no loss from the change shows: 64 B was lossless in 2 of
-   5 both before and after, 4 KiB in 5 and 4, 1 MiB in 2 and 4.
-2. Measured 2026-12-23.
-3. The first loss is at 15,250 rec/s: 191 records in 20 s.
-4. Measured 2026-12-24 on ext4, `profiling` off. The first losses are real-time refusals:
-   0.2 % at 2,104 rec/s and 0.007 % at 2,287 rec/s, one 60 s run each. The
-   files were synchronized every 100 ms; a longer `sync_every` needs more than
-   the 64 raw slots used here.
-5. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
-6. Measured 2026-12-23: k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second. On
-   2026-12-25 the lowest rate tried for 60 s, 72,995 rec/s, lost 1 record of
-   4.4 million.
+1. Synchronizes every write.
+2. Default format, without topics or `ros2 bag record`; its longest calls took
+   about 0.7 ms. With checksums: 2.08 million.
 
-Up to 4 KiB, and in the mix, the first loss is a Gap, and CPU is not the limit
-(the busiest thread of the logger, its server's, used at most 0.33 cores at
-the 2026-12-25 rates in the first column up to 4 KiB). There 128 records last
-1.9 to 3.6 ms, and a longer pause of either side fills the window. A larger
-window rides out more: at 73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost
-0.004 to 0.007 % with 128 records and 0 to 0.003 % with 256, and with 512 the
-table's 332 MB/s held. That rate needs a quiet PC: with every CPU busy 15 to
-25 % was lost (2026-12-24, before the record cost work). The most that
-arrived, with far more offered, was 784 MB/s of 4 KiB and 418,000 rec/s of
-256 B (mean of three 2 s runs, 512 records, `profiling` off).
+They do not do the same work and are not set up alike; read
+[the comparison](docs/performance.md#compared-with-other-loggers) before using
+these numbers.
 
-The network output does not slow the file side: at 200,400 rec/s (77 MB/s)
-with the network output on, no record was refused and every one reached the
-file, while the network output, far over its own limit, lost 51 % and counted
-it (2026-12-23). A file alone, one writer of 256 B, took 1.63 million rec/s on
-the SSD with more offered (2026-12-25, mean of three 2 s runs, `profiling`
-off).
+The highest rate the network output delivered without a loss, over loopback to
+one subscriber:
 
-Conditions: loopback, no TLS, one subscriber, one writer per record class (no
-CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime, files
-on a separate NVMe SSD (ext4), feature `profiling` on unless noted. Measured
-with `tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
-method are in `.cowork/05_verification/perf_runs/` (`record-cost-*`;
-`task060-s3` for the rates of 2026-12-23, `task061-ssd-2026-12-25` for the file
-alone, `task060-s4-max-2026-12-24` for note 4 and `task060-goal-2026-12-24` for
-the busy PC).
+| Record | Default window (128 records) | 512 records |
+|---|---|---|
+| 256 B | none tried held³ | 159,600 rec/s (40.9 MB/s) |
+| 4 KiB | 41,400 rec/s (170 MB/s) | 76,950 rec/s (315 MB/s) |
+| 64 KiB | 12,695 rec/s (832 MB/s) | |
+
+3. From 45,754 rec/s up, 25 to 63 of about 3 million records were lost in six
+   of ten 60 s runs. Use a larger window for small records.
+
+Measured on 2026-12-26 on one PC with the development version after 0.2.0;
+0.2.0 is slower in some of these. All sizes, reading files back, conditions,
+limits and how to measure again: [docs/performance.md](docs/performance.md).
 
 ## Live view and dashboard
 

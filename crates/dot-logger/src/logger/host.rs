@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
-use std::thread::JoinHandle;
+use std::thread::{JoinHandle, ScopedJoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::capture::{CaptureCore, ReadState};
@@ -22,7 +22,7 @@ use crate::platform::Requirement;
 use crate::routing::{Delivery, Router, RoutingConfig, TargetConsumer};
 use crate::storage::{
     FileStore, RetentionBatchError, RetentionConfig, RetentionError, SegmentLog, StorageChannel,
-    StorageError, WriterConfig,
+    StorageError, WriterBudget, WriterConfig,
 };
 
 use super::affinity::pin_current;
@@ -332,7 +332,7 @@ fn remove_created(directories: &[PathBuf]) {
 }
 
 fn open_logs(
-    router: &Router<'_>,
+    budget: impl Fn(u32) -> Result<WriterBudget, StartError>,
     config: &Config<'_>,
     deletions: Option<&Deletions>,
 ) -> Result<(Vec<Log>, Vec<PathBuf>), StartError> {
@@ -342,7 +342,7 @@ fn open_logs(
     let result = (|| {
         for (index, (base, retention)) in config.outputs.iter().zip(config.retention).enumerate() {
             let target = u32::try_from(index + 1).map_err(|_| StartError::InvalidBudget)?;
-            let budget = router.writer_budget(target)?;
+            let budget = budget(target)?;
             let probe_path = base.clone();
             let probe: Probe = Box::new(move || available_bytes(&probe_path));
             let store = FileStore::new(base, &budget, probe).map_err(StartError::Io)?;
@@ -491,8 +491,11 @@ fn run(
         .iter()
         .any(RetentionConfig::deletes)
         .then(Deletions::new);
-    let (mut logs, directories) =
-        open_logs(&router, config, deletions.as_ref().map(|(files, _)| files))?;
+    let (mut logs, directories) = open_logs(
+        |target| Ok(router.writer_budget(target)?),
+        config,
+        deletions.as_ref().map(|(files, _)| files),
+    )?;
     let completion = core.completion().ok_or(StartError::InvalidBudget)?;
     let producers = core.producers();
     let telemetry = core.telemetry();
@@ -552,77 +555,20 @@ fn run(
                     .name("dot-logger-io".into())
                     .stack_size(STACK_BYTES)
                     .spawn_scoped(scope, move || {
-                        let placed = pin(config);
-                        #[cfg(test)]
-                        let placed = if config.flags.inject.load(Ordering::Acquire) == 4 {
-                            Err(StartError::WorkerFailed)
-                        } else {
-                            placed
-                        };
-                        let ok = placed.is_ok();
-                        let _ = pinned.send(placed);
-                        let at = if ok {
-                            io_main(chunk, &receive, config)
-                        } else {
-                            None
-                        };
-                        // Event requests to an ended IO thread fail at once
-                        // (`EventError::Closing`) instead of waiting. This
-                        // cleanup runs under its own unwind guard, so a panic
-                        // here still ends in a `Failed` cell (RV-301).
-                        let cleaned = catch_unwind(AssertUnwindSafe(|| {
-                            for target in chunk.iter_mut() {
-                                target.marks = None;
-                            }
-                            #[cfg(test)]
-                            if config.flags.inject.load(Ordering::Acquire) == 3 {
-                                panic!("injected IO cleanup panic");
-                            }
-                            chunk.iter().any(|t| t.status.is_failed())
-                        }));
-                        if cleaned.is_err() {
-                            config.flags.worker_failed.store(true, Ordering::Release);
-                            config.flags.io_failed.store(true, Ordering::Release);
-                        }
-                        // The cell is written last: after it this thread can
-                        // no longer change the file verdict (RV-265·268).
-                        let failed = cleaned.unwrap_or(true);
-                        #[cfg(test)]
-                        config
-                            .flags
-                            .io_reached
-                            .fetch_or(1 << index, Ordering::AcqRel);
-                        #[cfg(test)]
-                        if (config.flags.skip_io_cell.load(Ordering::Acquire) >> index) & 1 == 1 {
-                            // Ends without its cell: the host's backup CAS.
-                            return;
-                        }
-                        #[cfg(test)]
-                        while (config.flags.hold_io_cell.load(Ordering::Acquire) >> index) & 1 == 1
-                        {
-                            std::thread::sleep(Duration::from_millis(1));
-                        }
-                        #[cfg(not(test))]
-                        let _ = index;
-                        let value = match at {
-                            Some(at) if !failed => published(config.origin, at),
-                            _ => CELL_FAILED,
-                        };
-                        let _ = cell.compare_exchange(
-                            CELL_PENDING,
-                            value,
-                            Ordering::AcqRel,
-                            Ordering::Acquire,
+                        file_thread(
+                            index,
+                            cell,
+                            config,
+                            pinned,
+                            chunk,
+                            |chunk| io_main(chunk, &receive, config),
+                            |chunk| {
+                                for target in chunk.iter_mut() {
+                                    target.marks = None;
+                                }
+                                chunk.iter().any(|t| t.status.is_failed())
+                            },
                         );
-                        #[cfg(test)]
-                        config
-                            .flags
-                            .io_published
-                            .fetch_or(1 << index, Ordering::AcqRel);
-                        #[cfg(test)]
-                        while config.flags.hold_io_exit.load(Ordering::Acquire) {
-                            std::thread::sleep(Duration::from_millis(1));
-                        }
                     })
                     .map_err(StartError::Io)?;
                 handles.push(Some(handle));
@@ -827,9 +773,9 @@ fn run(
                                 }
                                 let files = files(&cells, state.deadline, config.origin);
                                 let net = network.report(config.flags, false);
-                                let report = facade_report(
-                                    report, &control, producers, mailboxes, config, files, net,
-                                );
+                                let ranges = || unconfirmed(&control, producers);
+                                let report =
+                                    facade_report(report, ranges, mailboxes, config, files, net);
                                 if let Some(reply) = &state.reply {
                                     let _ = reply.send(Progress::Incomplete(report));
                                 }
@@ -854,9 +800,7 @@ fn run(
                     std::thread::sleep(wait);
                 }
             };
-            let (core_report, reply, mut incomplete_sent, deadline) = closed;
-            #[cfg(test)]
-            let mut deadline = deadline;
+            let (core_report, reply, incomplete_sent, deadline) = closed;
             #[cfg(test)]
             config.flags.core_closed.store(true, Ordering::Release);
             // Only returned writers and a successful fully drained shutdown
@@ -867,120 +811,26 @@ fn run(
             {
                 core.prove_loss_quiescent();
             }
-            // Core Closed: let IO threads publish their last segments and the
-            // network thread finish its streams. The host keeps watching the
-            // deadline meanwhile and never blocks on them (MS-013 §5.9).
-            config.flags.finish.store(true, Ordering::Release);
-            config.flags.stop.store(true, Ordering::Release);
-            network.request_stop();
             // Copying ended with the last dispatch: L1 is fixed.
             let l1 = dispatcher.observer_counts().unwrap_or_default();
-            let mut listener_stopping = false;
-            loop {
-                let now = Instant::now();
-                #[cfg(test)]
-                if config.flags.hold_host.load(Ordering::Acquire) {
-                    config.flags.host_held.store(true, Ordering::Release);
-                    while config.flags.hold_host.load(Ordering::Acquire) {
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                }
-                // IO threads: join the finished ones; a thread that ended
-                // without writing its cell failed (host's backup CAS).
-                for (handle, cell) in handles.iter_mut().zip(&cells) {
-                    if handle.as_ref().is_some_and(|h| h.is_finished()) {
-                        if let Some(handle) = handle.take() {
-                            let _ = handle.join();
-                        }
-                        let _backup = cell.compare_exchange(
-                            CELL_PENDING,
-                            CELL_FAILED,
-                            Ordering::AcqRel,
-                            Ordering::Acquire,
-                        );
-                        #[cfg(test)]
-                        if _backup.is_ok() {
-                            let bit = 1
-                                << cells
-                                    .iter()
-                                    .position(|c| std::ptr::eq(c, cell))
-                                    .unwrap_or(0);
-                            config.flags.io_backup.fetch_or(bit, Ordering::AcqRel);
-                        }
-                    }
-                }
-                // The deletion thread ends after the last IO thread, which may
-                // still hand it a file.
-                let files_reclaimed = handles.iter().all(Option::is_none)
-                    && deletion.as_mut().is_none_or(DeletionThread::poll_stopped);
-                #[cfg(test)]
-                if let Some(at) = expire_for_test(config.flags, deadline) {
-                    deadline = at;
-                }
-                let past = now >= deadline;
-                if past {
-                    // The deadline path: stop waiting for ACKs and settle.
-                    network.cancel();
-                }
-                if network.poll(l1, past) {
-                    // Failed while finishing (RV-299): the report says so.
-                    config.flags.network_failed.store(true, Ordering::Release);
-                }
-                #[cfg(all(test, feature = "remote"))]
-                {
-                    let (tries, sealed) = network.seal_state_for_test();
-                    config
-                        .flags
-                        .network_seal_tries
-                        .store(tries, Ordering::Release);
-                    config.flags.network_sealed.store(sealed, Ordering::Release);
-                }
-                if network.done() && !listener_stopping {
-                    remote.request_stop();
-                    listener_stopping = true;
-                }
-                let listener_done = listener_stopping && remote.poll_stopped();
-                let state = files(&cells, deadline, config.origin);
-                if state.published && files_reclaimed && network.done() && listener_done {
-                    let net = network.report(config.flags, true);
-                    let report = facade_report(
-                        core_report,
-                        &control,
-                        producers,
-                        mailboxes,
-                        config,
-                        state,
-                        net,
-                    );
-                    if let Some(reply) = reply {
-                        let _ = reply.send(Progress::Closed(report));
-                    }
-                    break;
-                }
-                #[cfg(test)]
-                if past && !incomplete_sent && config.flags.hold_report.load(Ordering::Acquire) {
-                    // Reports nothing, as an unresponsive host would.
-                    incomplete_sent = true;
-                }
-                if past && !incomplete_sent {
-                    incomplete_sent = true;
-                    // Copying ended: a sealed hub's counts are final here.
-                    let net = network.report(config.flags, true);
-                    let report = facade_report(
-                        core_report,
-                        &control,
-                        producers,
-                        mailboxes,
-                        config,
-                        state,
-                        net,
-                    );
-                    if let Some(reply) = &reply {
-                        let _ = reply.send(Progress::Incomplete(report));
-                    }
-                }
-                std::thread::sleep(config.tuning.idle_wait);
-            }
+            publish_files(
+                Ending {
+                    cells: &cells,
+                    handles: &mut handles,
+                    deletion: deletion.as_mut(),
+                    reply,
+                    incomplete_sent,
+                    deadline,
+                },
+                config,
+                &mut network,
+                remote,
+                l1,
+                &|state, net| {
+                    let ranges = || unconfirmed(&control, producers);
+                    facade_report(core_report, ranges, mailboxes, config, state, net)
+                },
+            );
             drop(deletion);
             drop(stop);
             drop(senders);
@@ -993,6 +843,208 @@ fn run(
         remove_created(&directories);
     }
     result
+}
+
+/// What a file thread does around its own `work`: report whether it got its
+/// CPUs, work, `clean` up, and write its publication cell last. `clean` tells
+/// whether an output failed.
+fn file_thread<T: ?Sized>(
+    index: usize,
+    cell: &AtomicU64,
+    config: &Config<'_>,
+    pinned: SyncSender<Result<(), StartError>>,
+    state: &mut T,
+    work: impl FnOnce(&mut T) -> Option<Instant>,
+    clean: impl FnOnce(&mut T) -> bool,
+) {
+    let placed = pin(config);
+    #[cfg(test)]
+    let placed = if config.flags.inject.load(Ordering::Acquire) == 4 {
+        Err(StartError::WorkerFailed)
+    } else {
+        placed
+    };
+    let ok = placed.is_ok();
+    let _ = pinned.send(placed);
+    let at = if ok { work(state) } else { None };
+    // Event requests to an ended IO thread fail at once
+    // (`EventError::Closing`) instead of waiting. This cleanup runs under its
+    // own unwind guard, so a panic here still ends in a `Failed` cell (RV-301).
+    let cleaned = catch_unwind(AssertUnwindSafe(|| {
+        let failed = clean(state);
+        #[cfg(test)]
+        if config.flags.inject.load(Ordering::Acquire) == 3 {
+            panic!("injected IO cleanup panic");
+        }
+        failed
+    }));
+    if cleaned.is_err() {
+        config.flags.worker_failed.store(true, Ordering::Release);
+        config.flags.io_failed.store(true, Ordering::Release);
+    }
+    // The cell is written last: after it this thread can no longer change the
+    // file verdict (RV-265·268).
+    let failed = cleaned.unwrap_or(true);
+    #[cfg(test)]
+    config
+        .flags
+        .io_reached
+        .fetch_or(1 << index, Ordering::AcqRel);
+    #[cfg(test)]
+    if (config.flags.skip_io_cell.load(Ordering::Acquire) >> index) & 1 == 1 {
+        // Ends without its cell: the host's backup CAS.
+        return;
+    }
+    #[cfg(test)]
+    while (config.flags.hold_io_cell.load(Ordering::Acquire) >> index) & 1 == 1 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    #[cfg(not(test))]
+    let _ = index;
+    let value = match at {
+        Some(at) if !failed => published(config.origin, at),
+        _ => CELL_FAILED,
+    };
+    let _ = cell.compare_exchange(CELL_PENDING, value, Ordering::AcqRel, Ordering::Acquire);
+    #[cfg(test)]
+    config
+        .flags
+        .io_published
+        .fetch_or(1 << index, Ordering::AcqRel);
+    #[cfg(test)]
+    while config.flags.hold_io_exit.load(Ordering::Acquire) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A shutdown whose records ended and were synchronized, up to its last report.
+struct Ending<'e, 'scope> {
+    cells: &'e [AtomicU64],
+    handles: &'e mut [Option<ScopedJoinHandle<'scope, ()>>],
+    deletion: Option<&'e mut DeletionThread<'scope>>,
+    reply: Option<Sender<Progress>>,
+    incomplete_sent: bool,
+    deadline: Instant,
+}
+
+/// Let the file threads publish their last files and the outputs end, and send
+/// the reports: `Incomplete` at the deadline, `Closed` at the end.
+fn publish_files(
+    ending: Ending<'_, '_>,
+    config: &Config<'_>,
+    network: &mut super::remote::Network,
+    remote: &mut Remote,
+    l1: crate::routing::ObserverCounts,
+    report: &dyn Fn(Files, Option<super::remote::NetworkReportOf>) -> FacadeReport,
+) {
+    let Ending {
+        cells,
+        handles,
+        mut deletion,
+        reply,
+        mut incomplete_sent,
+        deadline,
+    } = ending;
+    #[cfg(test)]
+    let mut deadline = deadline;
+    // Core Closed: let IO threads publish their last segments and the
+    // network thread finish its streams. The host keeps watching the
+    // deadline meanwhile and never blocks on them (MS-013 §5.9).
+    config.flags.finish.store(true, Ordering::Release);
+    config.flags.stop.store(true, Ordering::Release);
+    network.request_stop();
+    let mut listener_stopping = false;
+    loop {
+        let now = Instant::now();
+        #[cfg(test)]
+        if config.flags.hold_host.load(Ordering::Acquire) {
+            config.flags.host_held.store(true, Ordering::Release);
+            while config.flags.hold_host.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        // IO threads: join the finished ones; a thread that ended
+        // without writing its cell failed (host's backup CAS).
+        for (handle, cell) in handles.iter_mut().zip(cells) {
+            if handle.as_ref().is_some_and(|h| h.is_finished()) {
+                if let Some(handle) = handle.take() {
+                    let _ = handle.join();
+                }
+                let _backup = cell.compare_exchange(
+                    CELL_PENDING,
+                    CELL_FAILED,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+                #[cfg(test)]
+                if _backup.is_ok() {
+                    let bit = 1
+                        << cells
+                            .iter()
+                            .position(|c| std::ptr::eq(c, cell))
+                            .unwrap_or(0);
+                    config.flags.io_backup.fetch_or(bit, Ordering::AcqRel);
+                }
+            }
+        }
+        // The deletion thread ends after the last IO thread, which may
+        // still hand it a file.
+        let files_reclaimed = handles.iter().all(Option::is_none)
+            && deletion
+                .as_deref_mut()
+                .is_none_or(DeletionThread::poll_stopped);
+        #[cfg(test)]
+        if let Some(at) = expire_for_test(config.flags, deadline) {
+            deadline = at;
+        }
+        let past = now >= deadline;
+        if past {
+            // The deadline path: stop waiting for ACKs and settle.
+            network.cancel();
+        }
+        if network.poll(l1, past) {
+            // Failed while finishing (RV-299): the report says so.
+            config.flags.network_failed.store(true, Ordering::Release);
+        }
+        #[cfg(all(test, feature = "remote"))]
+        {
+            let (tries, sealed) = network.seal_state_for_test();
+            config
+                .flags
+                .network_seal_tries
+                .store(tries, Ordering::Release);
+            config.flags.network_sealed.store(sealed, Ordering::Release);
+        }
+        if network.done() && !listener_stopping {
+            remote.request_stop();
+            listener_stopping = true;
+        }
+        let listener_done = listener_stopping && remote.poll_stopped();
+        let state = files(cells, deadline, config.origin);
+        if state.published && files_reclaimed && network.done() && listener_done {
+            let net = network.report(config.flags, true);
+            let report = report(state, net);
+            if let Some(reply) = reply {
+                let _ = reply.send(Progress::Closed(report));
+            }
+            break;
+        }
+        #[cfg(test)]
+        if past && !incomplete_sent && config.flags.hold_report.load(Ordering::Acquire) {
+            // Reports nothing, as an unresponsive host would.
+            incomplete_sent = true;
+        }
+        if past && !incomplete_sent {
+            incomplete_sent = true;
+            // Copying ended: a sealed hub's counts are final here.
+            let net = network.report(config.flags, true);
+            let report = report(state, net);
+            if let Some(reply) = &reply {
+                let _ = reply.send(Progress::Incomplete(report));
+            }
+        }
+        std::thread::sleep(config.tuning.idle_wait);
+    }
 }
 
 /// The dispatcher's copy observer as a switch command target.
@@ -1181,8 +1233,7 @@ fn unconfirmed(control: &ControlOwner<'_>, producers: usize) -> Vec<ProducerRang
 #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 fn facade_report(
     core: ShutdownReport,
-    control: &ControlOwner<'_>,
-    producers: usize,
+    unconfirmed: impl FnOnce() -> Vec<ProducerRange>,
     mailboxes: &[rtrb::Consumer<Owned>],
     config: &Config<'_>,
     files: Files,
@@ -1205,7 +1256,7 @@ fn facade_report(
         report.tap = config.flags.tap_report(files.published);
     }
     if !report.is_success() {
-        report.unconfirmed = unconfirmed(control, producers);
+        report.unconfirmed = unconfirmed();
     }
     report
 }

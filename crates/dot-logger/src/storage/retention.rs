@@ -1154,13 +1154,12 @@ impl<S: SegmentStore> SegmentLog<S> {
             Some((token, last, tries)) if token == work.token() => (last, tries),
             _ => (open, 0),
         };
-        let concerns = |log: &Self| log.pending.front().is_some_and(|(n, _)| *n <= last);
         let check = check.and_then(|()| {
-            if concerns(self) && tries < BARRIER_TRIES {
+            let done = self.files_published(last, tries);
+            if matches!(done, Err(StorageError::Busy)) {
                 self.barrier = Some((work.token(), last, tries + 1));
-                return Err(StorageError::Busy);
             }
-            self.settle(concerns).map_err(|_| StorageError::Poisoned)
+            done
         });
         if let Err(error) = check {
             return Err(SyncWorkError {
@@ -1175,6 +1174,15 @@ impl<S: SegmentStore> SegmentLog<S> {
             SyncResult::Failed
         });
         result.map_err(|error| SyncWorkError { error, work: None })
+    }
+    /// Whether every handed-over file up to `last` is published: `Busy` for the
+    /// first calls that find one outstanding, then wait for it.
+    fn files_published(&mut self, last: u64, tries: u32) -> Result<(), StorageError> {
+        let concerns = |log: &Self| log.pending.front().is_some_and(|(n, _)| *n <= last);
+        if concerns(self) && tries < BARRIER_TRIES {
+            return Err(StorageError::Busy);
+        }
+        self.settle(concerns).map_err(|_| StorageError::Poisoned)
     }
     /// Synchronize the records up to file `last`, and their file names. Every
     /// file before the open one must be published. Fails for good.
@@ -1200,6 +1208,31 @@ impl<S: SegmentStore> SegmentLog<S> {
         }
         result
     }
+    /// A batch of `append_next` calls begins; the free space is read again.
+    /// Returns its place for [`published_since`](Self::published_since).
+    pub(crate) fn begin_batch(&mut self) -> u64 {
+        self.room_left = None;
+        self.appended_records
+    }
+    /// Append one record of a batch, under the revision it carries.
+    pub(crate) fn append_next(
+        &mut self,
+        record: CapturedRecord,
+        payload: &[u8],
+        now: u64,
+    ) -> Result<AppendReport, RetentionError> {
+        // The open file's revision needs no budget of its own.
+        let budget = (record.revision != self.budget.revision).then(|| WriterBudget {
+            revision: record.revision,
+            ..self.budget.clone()
+        });
+        self.append_inner(budget, record, payload, now)
+    }
+    /// How many records of the batch that began at `start` are in files closed
+    /// since: they stay whatever happens to the open one.
+    pub(crate) fn published_since(&self, start: u64) -> usize {
+        self.published_records.saturating_sub(start) as usize
+    }
     /// Write a finite target batch across rotations, flush, then report Written.
     /// The free space is read once per batch and file, and again when the batch's
     /// own bytes could have used up the room; other writers of the same disk are
@@ -1217,26 +1250,16 @@ impl<S: SegmentStore> SegmentLog<S> {
             written: 0,
             reported: 0,
         };
-        let start = self.appended_records;
-        self.room_left = None;
+        let start = self.begin_batch();
         for delivery in deliveries {
             let result = if !delivery.belongs_to(&self.budget) {
                 Err(RetentionError::InvalidRecord)
             } else {
-                let record = delivery.record();
-                // The open file's revision needs no budget of its own.
-                let budget = (record.revision != self.budget.revision).then(|| WriterBudget {
-                    revision: record.revision,
-                    ..self.budget.clone()
-                });
-                self.append_inner(budget, record, delivery.payload(), now)
+                self.append_next(delivery.record(), delivery.payload(), now)
             };
             if let Err(error) = result {
                 progress.error = error;
-                progress.written = self
-                    .published_records
-                    .saturating_sub(start)
-                    .min(progress.appended as u64) as usize;
+                progress.written = self.published_since(start).min(progress.appended);
                 // Preserve the primary append failure even if a completion report
                 // is Busy. The caller can retry only the unreported prefix.
                 let _ = Self::report_prefix(deliveries, &mut progress);
@@ -1249,10 +1272,7 @@ impl<S: SegmentStore> SegmentLog<S> {
         }
         if let Err(error) = self.flush() {
             progress.error = error;
-            progress.written = self
-                .published_records
-                .saturating_sub(start)
-                .min(progress.appended as u64) as usize;
+            progress.written = self.published_since(start).min(progress.appended);
             let _ = Self::report_prefix(deliveries, &mut progress);
             return Err(progress);
         }

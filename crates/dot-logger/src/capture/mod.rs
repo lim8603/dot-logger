@@ -948,10 +948,10 @@ impl<'owner> Producer<'owner> {
             .bytes
             .write_chunk_uninit(payload.len())
             .map_err(|_| CaptureError::Capacity)?;
-        let tracking = self
-            .tracking
-            .map(|tracking| {
-                tracking.reserve(
+        let reserved = match self.tracking {
+            None => None,
+            Some(tracking) => tracking
+                .reserve(
                     self.producer_id,
                     sequence,
                     metadata.channel_id,
@@ -959,9 +959,8 @@ impl<'owner> Producer<'owner> {
                     self.revision,
                     self.updates,
                 )
-            })
-            .transpose()
-            .map_err(|_| CaptureError::CompletionCapacity)?;
+                .map_err(|_| CaptureError::CompletionCapacity)?,
+        };
         let receipt = CaptureReceipt {
             session_id: self.session_id,
             producer_id: self.producer_id,
@@ -969,8 +968,8 @@ impl<'owner> Producer<'owner> {
         };
         metadata.importance = Some(importance);
         bytes.fill_from_iter(payload.iter().copied());
-        if let Some(tracking) = tracking {
-            tracking.commit();
+        if let Some(tracking) = self.tracking {
+            tracking.accept(reserved, self.producer_id, sequence);
         }
         self.write.sequence = sequence;
         self.write.small_accepted = self.write.small_accepted.wrapping_add(1);
@@ -1143,28 +1142,25 @@ impl<'owner> Producer<'owner> {
                 loan,
             });
         };
-        let tracking = match self
-            .tracking
-            .map(|tracking| {
-                tracking.reserve(
-                    self.producer_id,
-                    sequence,
-                    metadata.channel_id,
-                    importance,
-                    self.revision,
-                    self.updates,
-                )
-            })
-            .transpose()
-        {
-            Ok(tracking) => tracking,
-            Err(_) => {
-                crate::profiling::add(crate::profiling::Counter::RawRefusedCompletion, 1);
-                return Err(RawRecordError {
-                    reason: CaptureError::CompletionCapacity,
-                    loan,
-                });
-            }
+        let reserved = match self.tracking {
+            None => None,
+            Some(tracking) => match tracking.reserve(
+                self.producer_id,
+                sequence,
+                metadata.channel_id,
+                importance,
+                self.revision,
+                self.updates,
+            ) {
+                Ok(reserved) => reserved,
+                Err(_) => {
+                    crate::profiling::add(crate::profiling::Counter::RawRefusedCompletion, 1);
+                    return Err(RawRecordError {
+                        reason: CaptureError::CompletionCapacity,
+                        loan,
+                    });
+                }
+            },
         };
         let receipt = CaptureReceipt {
             session_id: self.session_id,
@@ -1176,8 +1172,8 @@ impl<'owner> Producer<'owner> {
         // All fallible reservations finished. Publish ownership before the FIFO
         // envelope; there is no further failure path or payload copy here.
         let identity = loan.publish();
-        if let Some(tracking) = tracking {
-            tracking.commit();
+        if let Some(tracking) = self.tracking {
+            tracking.accept(reserved, self.producer_id, sequence);
         }
         self.write.sequence = sequence;
         records.fill_from_iter(std::iter::once(QueuedRecord {

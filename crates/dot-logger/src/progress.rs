@@ -31,6 +31,7 @@ pub(crate) enum Tracking<'a> {
 }
 
 impl<'a> Tracking<'a> {
+    #[inline]
     pub(crate) fn enter(self, producer: u32) -> ActiveCall<'a> {
         match self {
             Self::Ledger(completion) => completion.enter(producer),
@@ -38,8 +39,9 @@ impl<'a> Tracking<'a> {
         }
     }
 
-    /// The last step of an admission that can fail. Nothing is accepted before
-    /// [`Admission::commit`].
+    /// The last step of an admission that can fail: a slot of the ledger, or
+    /// nothing. The record is not accepted before [`accept`](Self::accept).
+    #[inline]
     pub(crate) fn reserve(
         self,
         producer: u32,
@@ -48,28 +50,23 @@ impl<'a> Tracking<'a> {
         importance: Importance,
         revision: u64,
         updates: Option<&'a config_update::State>,
-    ) -> Result<Admission<'a>, CompletionError> {
-        Ok(match self {
-            Self::Ledger(completion) => Admission::Ledger(
-                completion.reserve(producer, sequence, channel, importance, revision, updates)?,
-            ),
-            Self::Numbers(progress) => Admission::Numbers(progress, producer, sequence),
-        })
-    }
-}
-
-/// A record about to be accepted.
-pub(crate) enum Admission<'a> {
-    Ledger(Reservation<'a>),
-    Numbers(&'a Progress, u32, u64),
-}
-
-impl Admission<'_> {
-    /// The record is accepted; its producer publishes it in the ring next.
-    pub(crate) fn commit(self) {
+    ) -> Result<Option<Reservation<'a>>, CompletionError> {
         match self {
-            Self::Ledger(reservation) => reservation.commit(),
-            Self::Numbers(progress, producer, sequence) => progress.accept(producer, sequence),
+            Self::Ledger(completion) => completion
+                .reserve(producer, sequence, channel, importance, revision, updates)
+                .map(Some),
+            Self::Numbers(_) => Ok(None),
+        }
+    }
+
+    /// The record is accepted; its producer publishes it in the ring next.
+    #[inline]
+    pub(crate) fn accept(self, reserved: Option<Reservation<'_>>, producer: u32, sequence: u64) {
+        match (self, reserved) {
+            (_, Some(reservation)) => reservation.commit(),
+            (Self::Numbers(progress), None) => progress.accept(producer, sequence),
+            // `reserve` always gives a slot of the ledger or fails.
+            (Self::Ledger(_), None) => {}
         }
     }
 }

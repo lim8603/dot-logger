@@ -53,9 +53,9 @@
 | RV-553 | P2 | [plan.md:41-59](../perf_runs/task064-2026-12-26/plan.md#L41), [build.sh:15](../perf_runs/task064-2026-12-26/build.sh#L15), [rs/Cargo.toml](../perf_runs/task064-2026-12-26/rs/Cargo.toml), [writer.rs:331-365](../../../crates/dot-logger/src/logger/writer.rs#L331) | ① `/data/build/t064/bin/rsbench`에 프레임 포인터와 디버그 심볼이 없어 S3의 `prof.c`가 동작하지 않으며, 3 s 실행(150~270표본)으로는 90% 설명 검증 표본이 부족함. ② S4에 부른 쪽(`try_log` 이중 시계·이중 복사) 분해 실험, `E4` 커널 쓰기 vs MCAP/CRC 분리, `AHEAD_BYTES` 선행 동기화 분리가 빠짐 | S3 전용 프로파일 빌드(`CARGO_PROFILE_RELEASE_DEBUG=1 RUSTFLAGS="-C force-frame-pointers=yes"`)와 충분한 표본 시간(10~20 s 또는 `perf record`) 명시. S4에 부른 쪽(`try_log_at`/단일 복사), `E4` 2단계(커널 쓰기 생략 vs MCAP/CRC 생략), 선행 동기화 비활성화 실험 추가 | 수용 | Resolved |
 | RV-554 | P2 | [TASK-064.md:27](../../04_implementation/tasks/TASK-064.md#L27), [TASK-065.md:14](../../04_implementation/tasks/TASK-065.md#L14), [TASK-066.md:26-31](../../04_implementation/tasks/TASK-066.md#L26), [plan.md:33,62-68](../perf_runs/task064-2026-12-26/plan.md#L33) | ① S5 관문(절대 `1,400 ns`, 10만)과 `TASK-066` 기준(`rosbag2-crc` 대비 상대 배수 `1.1x`/`1.4x`, 10만·50만)이 모순됨. ② `TASK-066` 4개 비율(2속도 × 2묶음)이 서로 다른 구간에 걸릴 때의 규칙과 비교 지표(whole-run vs window) 미정의. ③ S5 3분류에 지연·링 여유·격리 교환(트레이드오프) 범주와 주 판정 지표(`cycles` vs `ns`) 미정의 | S5 관문을 `TASK-066`과 같은 상대 배수 기준으로 통일. `TASK-066` 4개 비율의 구간 교차 규칙(예: 최댓값 기준 또는 모두 ≤ 1.1x / 하나라도 > 1.4x / 나머지 Human)과 지표 명시. S5에 「트레이드오프」 범주(또는 비회귀 조건)와 `perf` 우선 판정 규칙 추가 | 수용 | Resolved |
 | RV-555 | P3 | [cost.py:8,29-33,54](../perf_runs/task064-2026-12-26/cost.py#L8), [project_state.md:154](../../06_evolution/project_state.md#L154) | ① `bench_pid()`가 `docker run` 즉시 실패 시 `p.poll()` 미확인·stderr 누락. ② `nanodec | grep -c` `shell=True` + exit code 미확인. ③ `--cap-gb` 기본 `1.0`과 S2 1묶음 ~10.5 GB 괴리(실행 예시 부재). ④ `project_state.md`의 `다음 번호 REV-130`은 REV-129 진행 중 표기와 구분 필요 | `bench_pid()`에 `p.poll()`과 stderr 출력 추가, `nanodec` 파이프를 Python으로 처리. `plan.md`에 S2 실행 명령(`--cap-gb` 포함) 기재 | 수용 | Resolved |
-| RV-556 | P2 | [common.h:69](../perf_runs/task064-2026-12-26/common.h#L69), [rs/src/main.rs:47](../perf_runs/task064-2026-12-26/rs/src/main.rs#L47) | ① 주 판정 지표인 `burst_cycles`가 가장 바깥에 있어 보조 지표인 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)` 시스템콜 2회 + `v.push_back`의 사이클(틱당 ~4,000~5,000 cycles; `rate=1,000`에서 `null` `2,370 ns`, `rate=100,000`에서 분모가 작은 로거를 +40~50 cyc/rec 부풀림)까지 합산함. ② `call`은 전체 3 s 평균, `others`는 0.6~2.6 s(2 s) 창 평균으로 측정 창이 어긋남 | 계측 중첩을 `c(cpu_ns) → y(cycles) → t(Clock::now) → for → t → y → c → v.push_back` 순으로 고쳐 주 판정 지표 `burst_cycles`에서 `CLOCK_THREAD_CPUTIME_ID` 2회와 `v.push_back`을 제거. 가능하면 `burst_cpu`·`burst_cycles`도 정상 상태 창(`k ∈ [600, ticks - 400)`)만 합산해 `others`와 창을 맞춤 | | Open |
-| RV-557 | P2 | [sha.txt:7](../perf_runs/task064-2026-12-26/sha.txt#L7), [cost.py:66-70](../perf_runs/task064-2026-12-26/cost.py#L66) | ① `sha.txt`의 `bin/rsbench-prof`(`2f0b2dcd7790c5d0`)가 실제 `/data/build/t064/bin/rsbench-prof`(`4a7891f3db9dd734`)와 불일치. ② `perf_event_paranoid = 4` 상태라 `perf stat` CSV 파싱(`cost.py:66-70`)과 컨테이너 `rb` 내부 `perf_event_open` 경로가 아직 미실행 상태 | `RV-556` 재빌드 시 `sha.txt`를 전체 바이너리(`rsbench-prof` 포함)로 재기록해 일치시킴. `perf_event_paranoid <= 1` 해제 직후 `/dev/shm`에서 `rosbag2-crc` 포함 전 로거의 `burst_cycles > 0`, `hw` 비공백, `table.py` `~` 미표시를 확인하고 본 측정 착수 | | Open |
-| RV-558 | P3 | [TASK-064.md:27](../../04_implementation/tasks/TASK-064.md#L27), [TASK-066.md:28-32](../../04_implementation/tasks/TASK-066.md#L28) | ① S5 관문이 「맞바꿈」까지 더한 시제품이 1.4배를 넘을 때만 Human에게 알리도록 되어 있어, 「낭비」만으로는 1.4배 초과이고 Human 승인이 필요한 「맞바꿈」을 써야만 1.4배 이하가 되는 경계가 빠짐. ② `TASK-066` 2번("하나라도 1.4배 초과")은 같은 속도의 두 묶음이 1.4배 경계에서 엇갈릴 때(예: a `1.41x`, b `1.37x`)도 폐기 권고로 감 | S5 관문에 「낭비」만으로는 1.4배 초과해 「맞바꿈」이 필요할 때도 Human에게 먼저 확인받는 조건 추가. `TASK-066` 2번을 "같은 속도에서 두 묶음 모두 1.4배 초과"로 좁혀 경계 엇갈림은 3번(Human 판단)으로 보냄 | | Open |
+| RV-556 | P2 | [common.h:69](../perf_runs/task064-2026-12-26/common.h#L69), [rs/src/main.rs:47](../perf_runs/task064-2026-12-26/rs/src/main.rs#L47) | ① 주 판정 지표인 `burst_cycles`가 가장 바깥에 있어 보조 지표인 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)` 시스템콜 2회 + `v.push_back`의 사이클(틱당 ~4,000~5,000 cycles; `rate=1,000`에서 `null` `2,370 ns`, `rate=100,000`에서 분모가 작은 로거를 +40~50 cyc/rec 부풀림)까지 합산함. ② `call`은 전체 3 s 평균, `others`는 0.6~2.6 s(2 s) 창 평균으로 측정 창이 어긋남 | 계측 중첩을 `c(cpu_ns) → y(cycles) → t(Clock::now) → for → t → y → c → v.push_back` 순으로 고쳐 주 판정 지표 `burst_cycles`에서 `CLOCK_THREAD_CPUTIME_ID` 2회와 `v.push_back`을 제거. 가능하면 `burst_cpu`·`burst_cycles`도 정상 상태 창(`k ∈ [600, ticks - 400)`)만 합산해 `others`와 창을 맞춤 | 수용 | Open(재확인 대기) |
+| RV-557 | P2 | [sha.txt:7](../perf_runs/task064-2026-12-26/sha.txt#L7), [cost.py:66-70](../perf_runs/task064-2026-12-26/cost.py#L66) | ① `sha.txt`의 `bin/rsbench-prof`(`2f0b2dcd7790c5d0`)가 실제 `/data/build/t064/bin/rsbench-prof`(`4a7891f3db9dd734`)와 불일치. ② `perf_event_paranoid = 4` 상태라 `perf stat` CSV 파싱(`cost.py:66-70`)과 컨테이너 `rb` 내부 `perf_event_open` 경로가 아직 미실행 상태 | `RV-556` 재빌드 시 `sha.txt`를 전체 바이너리(`rsbench-prof` 포함)로 재기록해 일치시킴. `perf_event_paranoid <= 1` 해제 직후 `/dev/shm`에서 `rosbag2-crc` 포함 전 로거의 `burst_cycles > 0`, `hw` 비공백, `table.py` `~` 미표시를 확인하고 본 측정 착수 | 수용 | Open(재확인 대기) |
+| RV-558 | P3 | [TASK-064.md:27](../../04_implementation/tasks/TASK-064.md#L27), [TASK-066.md:28-32](../../04_implementation/tasks/TASK-066.md#L28) | ① S5 관문이 「맞바꿈」까지 더한 시제품이 1.4배를 넘을 때만 Human에게 알리도록 되어 있어, 「낭비」만으로는 1.4배 초과이고 Human 승인이 필요한 「맞바꿈」을 써야만 1.4배 이하가 되는 경계가 빠짐. ② `TASK-066` 2번("하나라도 1.4배 초과")은 같은 속도의 두 묶음이 1.4배 경계에서 엇갈릴 때(예: a `1.41x`, b `1.37x`)도 폐기 권고로 감 | S5 관문에 「낭비」만으로는 1.4배 초과해 「맞바꿈」이 필요할 때도 Human에게 먼저 확인받는 조건 추가. `TASK-066` 2번을 "같은 속도에서 두 묶음 모두 1.4배 초과"로 좁혀 경계 엇갈림은 3번(Human 판단)으로 보냄 | 수용 | Open(재확인 대기) |
 
 ## 5. 상세 내역
 
@@ -181,7 +181,7 @@
 2. **측정 창 불일치 (`call` 0~3 s vs `others` 0.6~2.6 s):**
    - `rosbag2-crc`는 99.6%가 `call`(전체 3 s 평균)이고 `dot-logger`·`Quill`·`fmtlog`는 80~90%가 `others`(중간 2 s 창 평균)다. `ticks >= 1000`일 때 `k ∈ [600, ticks - 400)` 구간만 `burst_cpu`·`burst_cycles`를 누적하고 그 구간의 `burst_n`으로 나누면 두 항이 정확히 같은 정상 상태 2 s 창을 보게 된다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 사이클을 가장 안쪽에서 읽고, 묶음 시간의 기록은 두 읽기 밖으로 뺐다. 부른 쪽도 다른 스레드를 보는 창(시작 뒤 550 ms ~ 끝나기 450 ms 전)만 더하고, 그 창의 건수(`burst_n`)로 나눈다. 고친 뒤 `null`은 10만 건/s에서 15 ns다.
 
 ### RV-557 (P2, 1차 재확인 신규) — `sha.txt` `bin/rsbench-prof` 해시 불일치 및 `perf` 경로 사전 확인 관문
 
@@ -190,7 +190,7 @@
 1. **`sha.txt` 불일치:** [sha.txt:7](../perf_runs/task064-2026-12-26/sha.txt#L7)는 `2f0b2dcd7790c5d0  bin/rsbench-prof`이나 실제 `/data/build/t064/bin/rsbench-prof`의 `sha256sum`은 `4a7891f3db9dd734`다(나머지 8개 바이너리는 모두 일치). `RV-556` 재빌드 후 9개 바이너리 전체의 `sha.txt`를 함께 갱신해 일치시킨다.
 2. **`perf` 경로 미실행 경계:** `perf_event_paranoid = 4`로 `cost.py:66-70`의 `perf stat -x , --per-thread` 파싱과 컨테이너 `rb` 내부 `perf_event_open` 성공 여부는 정적 확인만 마쳤다. 권한 해제 직후 본 측정 전에 `/dev/shm`에서 `rosbag2-crc` 포함 전 로거로 1회 돌려 ① `burst_cycles > 0`, ② `hw` 비공백(`cycles_s`, `instructions_s`), ③ `table.py`에 `~` 미표시 여부를 확인하고 시작한다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 전용 빌드를 먼저 만들고 전체를 빌드한 뒤 아홉 개 해시가 실제 파일과 같은 것을 확인했다. 권한이 풀리면 `/dev/shm`에서 모든 로거의 사이클이 세어지는지 먼저 보는 것을 `plan.md`에 넣었다.
 
 ### RV-558 (P3, 1차 재확인 신규) — S5 관문 및 `TASK-066` 경계 2건 다듬기
 
@@ -199,7 +199,7 @@
 1. **`TASK-064.md:27` S5 관문:** 「낭비」만 없앤 시제품은 `1.4배`를 넘고 Human 승인이 필요한 「맞바꿈」을 더해야만 `1.4배` 이하가 되는 경우에도, `TASK-065` 착수 전에 그 「맞바꿈」을 수용할지 Human에게 먼저 묻도록 한 줄 보탠다.
 2. **`TASK-066.md:28-32` 2번 갈래:** "하나라도 1.4배 초과"는 한 속도의 묶음 `a`가 `1.41배`, 묶음 `b`가 `1.37배`처럼 두 묶음이 경계에서 엇갈릴 때도 폐기 권고(2번)로 간다. `plan.md:33`(두 묶음 일치)과 정렬하려면 2번을 **"같은 속도에서 두 묶음 모두 1.4배 초과"**로 좁히고, 한 묶음만 넘은 경우는 3번(Human 판단)으로 넘기는 편이 탄탄하다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 「맞바꿈」을 써야만 1.4배 안에 드는 경우도 먼저 묻고, 폐기 권고는 같은 속도에서 두 묶음 모두 1.4배를 넘을 때로 좁혔다.
 
 ## 6. 요청 4개 질문별 진단 요약
 

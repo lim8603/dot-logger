@@ -17,4 +17,4 @@ for x in nanolog nanodec; do g++ -std=c++17 $F -I$N $NS gen.cpp $x.cpp -o "$O/bi
 mkdir -p "$O/ros"; cp ros/CMakeLists.txt ros/rb.cpp common.h "$O/ros/"
 docker run --rm --network none -u $(id -u):$(id -g) -e HOME=/tmp -v "$O/ros:/b" ros:lyrical-ros-base bash -c '. /opt/ros/lyrical/setup.bash; cmake -S /b -B /b/build -DCMAKE_BUILD_TYPE=Release && cmake --build /b/build --target rb' > "$O/ros/build.log" 2>&1 & P="$P $!"
 rust target rsbench & P="$P $!"
-for p in $P; do wait $p || { echo "build failed"; exit 1; }; done; (cd "$O" && sha256sum bin/* ros/build/rb)
+for p in $P; do wait $p || { echo "build failed"; exit 1; }; done; (cd "$O" && sha256sum bin/* ros/build/rb) # build `profile` before this, so that the list has it

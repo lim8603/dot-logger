@@ -62,16 +62,18 @@ template <class Log, class Done> int bench(const char* name, int argc, char** ar
   std::string mode = argv[1]; Payload p;
   for (uint64_t i = 0; i < 2000; i++) log(p.next(i)); // warm up, counted below
   if (mode == "pace") { // RATE records/s for 3 s, a burst every millisecond, as a control loop would; own_sync loggers sync themselves
-    uint64_t rate = atoll(argv[2]), burst = rate / 1000, ticks = getenv("DUR_S") ? 1000 * atoll(getenv("DUR_S")) : 3000, burst_cpu = 0, burst_cycles = 0; cycles(); bool sync = !getenv("OWN_SYNC"); std::vector<uint64_t> v; v.reserve(ticks);
+    uint64_t rate = atoll(argv[2]), burst = rate / 1000, ticks = getenv("DUR_S") ? 1000 * atoll(getenv("DUR_S")) : 3000, burst_cpu = 0, burst_cycles = 0, burst_n = 0; cycles(); bool sync = !getenv("OWN_SYNC"); std::vector<uint64_t> v; v.reserve(ticks);
     std::this_thread::sleep_for(std::chrono::milliseconds(50)); Syncer* s = sync ? new Syncer(argv[3]) : nullptr;
     uint64_t p0 = cpu_ns(CLOCK_PROCESS_CPUTIME_ID), c0 = cpu_ns(CLOCK_THREAD_CPUTIME_ID), i = 0; timespec due; clock_gettime(CLOCK_MONOTONIC, &due);
     for (uint64_t k = 0; k < ticks; k++) {
       due.tv_nsec += 1000000; if (due.tv_nsec >= 1000000000) { due.tv_nsec -= 1000000000; due.tv_sec++; }
       clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &due, nullptr);
-      uint64_t y = cycles(), c = cpu_ns(CLOCK_THREAD_CPUTIME_ID); auto t = Clock::now(); for (uint64_t j = 0; j < burst; j++) log(p.next(i++)); v.push_back(ns(Clock::now() - t)); burst_cpu += cpu_ns(CLOCK_THREAD_CPUTIME_ID) - c; burst_cycles += cycles() - y;
+      // the cycles are read innermost, and summed over the time cost.py watches the other threads
+      uint64_t c = cpu_ns(CLOCK_THREAD_CPUTIME_ID), y = cycles(); auto t = Clock::now(); for (uint64_t j = 0; j < burst; j++) log(p.next(i++)); auto e = Clock::now(); y = cycles() - y; c = cpu_ns(CLOCK_THREAD_CPUTIME_ID) - c;
+      v.push_back(ns(e - t)); if (k >= 550 && k < ticks - 450) { burst_cpu += c; burst_cycles += y; burst_n += burst; }
     }
     uint64_t c1 = cpu_ns(CLOCK_THREAD_CPUTIME_ID); done(); if (s) s->end(); uint64_t p1 = cpu_ns(CLOCK_PROCESS_CPUTIME_ID); std::sort(v.begin(), v.end());
-    printf("{\"logger\":\"%s\",\"mode\":\"pace\",\"rate\":%lu,\"n\":%lu,\"cpu_ns\":%lu,\"caller_ns\":%lu,\"burst_cpu_ns\":%lu,\"burst_cycles\":%lu,\"burst_p50\":%lu,\"burst_p99\":%lu,\"burst_max\":%lu,\"syncs\":%d,\"peak_mib\":%ld,\"records\":%lu}\n", name, rate, i, p1 - p0, c1 - c0, burst_cpu, burst_cycles, v[ticks / 2], v[ticks * 99 / 100], v[ticks - 1], s ? s->n : -1, peak_mib(), i + 2000);
+    printf("{\"logger\":\"%s\",\"mode\":\"pace\",\"rate\":%lu,\"n\":%lu,\"cpu_ns\":%lu,\"caller_ns\":%lu,\"burst_cpu_ns\":%lu,\"burst_cycles\":%lu,\"burst_n\":%lu,\"burst_p50\":%lu,\"burst_p99\":%lu,\"burst_max\":%lu,\"syncs\":%d,\"peak_mib\":%ld,\"records\":%lu}\n", name, rate, i, p1 - p0, c1 - c0, burst_cpu, burst_cycles, burst_n, v[ticks / 2], v[ticks * 99 / 100], v[ticks - 1], s ? s->n : -1, peak_mib(), i + 2000);
   } else if (mode == "lat") {
     uint64_t us = atoi(argv[2]), n = us >= 1000 ? 3000 : 200000; std::vector<uint64_t> v; v.reserve(n);
     auto due = Clock::now() + std::chrono::milliseconds(50);

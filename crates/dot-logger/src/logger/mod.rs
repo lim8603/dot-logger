@@ -1594,6 +1594,7 @@ impl LoggerBuilder {
         let (core, writes, reads) = owner.into_parts();
         let core = Arc::new(core);
         let origin = Instant::now();
+        core.wall().check(origin);
         let mut mailboxes = Vec::with_capacity(writes.len());
         let mut writers = Vec::with_capacity(writes.len());
         for (id, ((write, name), bytes)) in

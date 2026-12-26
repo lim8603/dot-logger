@@ -644,6 +644,7 @@ fn run(
             let mut events = vec![None; budget::HOST_EVENTS];
             let mut shutdown: Option<ShutdownState> = None;
             let mut sampled: Option<Instant> = None;
+            let mut wall_checked = config.origin;
             // Keep management waiting state bounded independently of caller count.
             let mut configuring: Option<Configure> = None;
             let closed = loop {
@@ -651,6 +652,10 @@ fn run(
                 #[cfg(test)]
                 if config.flags.inject.load(Ordering::Acquire) == 1 {
                     panic!("injected host panic");
+                }
+                if now.saturating_duration_since(wall_checked) >= WALL_CHECK_PERIOD {
+                    core.wall().check(config.origin);
+                    wall_checked = now;
                 }
                 if let (Some(telemetry), Some(latest)) = (telemetry, &config.flags.telemetry) {
                     if sampled.is_none_or(|t| now.saturating_duration_since(t) >= SAMPLE_PERIOD) {
@@ -1059,6 +1064,9 @@ fn files(cells: &[AtomicU64], deadline: Instant, origin: Instant) -> Files {
 
 /// Telemetry samples are retained at one-second resolution.
 const SAMPLE_PERIOD: Duration = Duration::from_secs(1);
+/// How long records can carry the old time after the wall clock was set or the
+/// machine was suspended.
+const WALL_CHECK_PERIOD: Duration = Duration::from_millis(100);
 
 struct ShutdownState {
     reply: Option<Sender<Progress>>,

@@ -830,7 +830,7 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 |---|---|
 | `Logger::channel::<T>(topic) -> Result<Channel<T>, LookupError>` | 등록 topic과 `T::SCHEMA` 대조(일반 경로). `Channel<T>`는 `Copy`이며 메모리를 소유하지 않는다. |
 | `Logger::take_writer(name) -> Result<Writer, LookupError>` | 각 writer를 한 번만 꺼낸다. 두 번째 호출은 `AlreadyTaken`. |
-| `Writer::try_log(&mut self, Channel<T>, &T) -> Result<Logged, LogError>` | 무대기·무할당·Arc clone 0. 단조·실시간 시계를 읽는다. 사전 할당 scratch에 encode한 뒤 기존 `try_record_small`을 호출한다. slot 직접 encode는 2026-11-07 Human 결정으로 S3에서 제외했고, TASK-023 S2 P1 측정 결과에 따라 별도 설계한다(이월 T4). `Logged::{Accepted(receipt), Skipped}`. |
+| `Writer::try_log(&mut self, Channel<T>, &T) -> Result<Logged, LogError>` | 무대기·무할당·Arc clone 0. 단조 시계를 한 번 읽고 실시간은 「단조 + 기준점」으로 만든다(TASK-065 S1). 기준점은 host가 약 100 ms마다 확인하므로, 시스템 시각을 바꾸거나 절전에서 깨어난 직후에는 다음 확인까지 옛 실시간이 붙는다. 단조 시각과 순서는 영향이 없고, `try_log_at`은 받은 시각을 그대로 쓴다. 사전 할당 scratch에 encode한 뒤 기존 `try_record_small`을 호출한다. slot 직접 encode는 2026-11-07 Human 결정으로 S3에서 제외했고, TASK-023 S2 P1 측정 결과에 따라 별도 설계한다(이월 T4). `Logged::{Accepted(receipt), Skipped}`. |
 | `Writer::try_log_at(.., Stamp)` / `try_log_with(.., Meta)` | 시각·level·importance·source time을 호출자가 지정한다. 시계를 읽지 않는다. |
 | `Writer::producer(&mut self) -> Producer<'_>` | 고급 경로. 기존 `try_acquire`/`Loan`/`try_record_raw`/`apply_pending_config`를 그대로 쓰는 빌림 뷰(ADR-012 §2). |
 | `Channel<T>::metadata(&self, mono_ns, real_ns) -> RecordMetadata` | 고급 경로용 메타데이터: 채널 id·level·`T::SCHEMA` id/version, source time·importance 없음. 시계를 읽지 않고 할당하지 않는다. `try_record_raw`에 그대로 쓴다(2026-11-08 Human 「메타데이터 헬퍼」, TASK-023 S2c). |

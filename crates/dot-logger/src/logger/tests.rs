@@ -2619,3 +2619,76 @@ fn a_process_killed_during_a_deletion_leaves_nothing_open() {
     );
     std::fs::remove_dir_all(&session).unwrap();
 }
+
+/// Every record under `dir` on the topic `blob`: its payload and Unix time.
+fn stored(dir: &std::path::Path, all: &mut Vec<(Vec<u8>, u64)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            stored(&path, all);
+        } else if path.extension().is_some_and(|e| e == "mcap") {
+            let bytes = std::fs::read(path).unwrap();
+            for message in mcap::MessageStream::new(&bytes).unwrap() {
+                let message = message.unwrap();
+                if message.channel.topic == "blob" {
+                    all.push((message.data.to_vec(), message.log_time));
+                }
+            }
+        }
+    }
+}
+
+/// TASK-065 S1: `try_log` reads one clock. A record carries the wall-clock
+/// offset the host keeps, and the host corrects a wrong one.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn records_carry_the_wall_clock_the_host_keeps_right() {
+    const HOUR: i64 = 3_600_000_000_000;
+    let unix = || {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        i64::try_from(now.as_nanos()).unwrap()
+    };
+    let temp = Temp::new();
+    let logger = start(&temp);
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("control").unwrap();
+    let core = writer.core();
+    let begun = unix();
+    writer.try_log(blob, &[0][..]).unwrap();
+    // As if the wall clock had been set an hour ahead since the last check. A
+    // check between the two lines undoes it early: then try again.
+    let mut tries = 0..100u8;
+    let shifted = loop {
+        let round = tries.next().expect("the host checks far too often");
+        core.wall().shift(-HOUR);
+        writer.try_log(blob, &[1, round][..]).unwrap();
+        if unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
+            break round;
+        }
+    };
+    let waited = Instant::now();
+    while unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
+        assert!(waited.elapsed() < Duration::from_secs(10), "never checked");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    writer.try_log(blob, &[2][..]).unwrap();
+    let ended = unix();
+    drop((writer, core));
+    assert!(matches!(
+        logger.shutdown(Duration::from_secs(10)),
+        Ok(Shutdown::Closed(_))
+    ));
+    let mut records = Vec::new();
+    stored(&temp.0, &mut records);
+    let at = |payload: &[u8]| {
+        let found = records.iter().find(|(data, _)| data == payload);
+        i64::try_from(found.expect("stored").1).unwrap()
+    };
+    let near = begun - 1_000_000..=ended + 1_000_000;
+    assert!(near.contains(&at(&[0])));
+    assert!(
+        near.contains(&(at(&[1, shifted]) + HOUR)),
+        "one clock per record"
+    );
+    assert!(near.contains(&at(&[2])));
+}

@@ -21,6 +21,7 @@ use crate::pool::{
     SlotIdentity,
 };
 
+pub(crate) mod clock;
 mod types;
 
 #[cfg(test)]
@@ -98,6 +99,7 @@ pub(crate) struct CaptureCore {
     telemetry_epoch: u64,
     loss: Option<std::sync::Arc<crate::loss::Bank>>,
     updates: Option<Box<crate::control::config_update::State>>,
+    wall: clock::WallClock,
 }
 
 /// Owns preallocated small/raw ingress and its fixed registration metadata.
@@ -264,6 +266,7 @@ impl CaptureOwner {
                 telemetry_epoch: 0,
                 loss: None,
                 updates: None,
+                wall: clock::WallClock::new(),
             },
         })
     }
@@ -546,6 +549,10 @@ impl CaptureOwner {
 }
 
 impl CaptureCore {
+    /// Offset of the wall clock to the facade's session time.
+    pub(crate) fn wall(&self) -> &clock::WallClock {
+        &self.wall
+    }
     pub(crate) fn loss_before_submit(
         &self,
         producer: usize,

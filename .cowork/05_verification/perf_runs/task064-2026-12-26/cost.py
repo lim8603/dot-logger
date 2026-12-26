@@ -4,7 +4,8 @@ Every logger gets the same records at the same rate (256 B, a burst each millise
 prints plus, for a 2 s window inside the run: CPU time, sleeps and clock of each thread, bytes written to the disk of ROOT, and
 the CPU used by everything else on the machine. BIN holds bin/ and ros/ (build.sh); BIN=name in --vary runs another dot-logger bench of it. Stops on the first error, a refused or missing
 record included. Exit 3: something else used over 0.5 cores during a run; measure that set again under another name.
-`outside_cores` is what the clock ticks of the machine say, `outside_processes` the sum over every other process."""
+`outside_processes` is that: the sum over every other process. `outside_cores` comes from the clock ticks of the machine and is
+off by up to 0.6 cores either way, depending on where in the tick the bench begins its work (task065-s3-2026-12-26/tick.c)."""
 import argparse, fcntl, glob, json, os, pathlib, shutil, subprocess, sys, tempfile, time
 a = argparse.ArgumentParser(); a.add_argument("bin"); a.add_argument("root"); a.add_argument("out")
 for k, v in (("rates", "0,1000,100000,500000"), ("loggers", "null,quill,fmtlog,nanolog,rosbag2-crc,dot-logger"), ("set", "a"), ("vary", "")): a.add_argument("--" + k, default=v)
@@ -85,7 +86,7 @@ def one(n, rate, opts, tag):
     own = sum(t["ms_s"] for t in T) / 1e3
     rec = {"set": a.set, "name": n, "opts": opts, **tag, "at": time.strftime("%FT%T%z"), **r, "threads": T, "outside_cores": round(other / dt - own, 3), "outside_processes": round(sum(v - p0[k] for k, v in p1.items() if k in p0) / dt, 3), "disk_bytes": w}
     open(a.out, "a").write(json.dumps(rec) + "\n")
-    if rec["outside_cores"] > 0.5: noisy.append((n, rate, tag["round"], rec["outside_cores"], rec["outside_processes"]))
+    if rec["outside_processes"] > 0.5: noisy.append((n, rate, tag["round"], rec["outside_cores"], rec["outside_processes"]))
     return w
 noisy = []; total = 0; names = a.loggers.split(","); varied = [{}] + [dict(x.split("=") for x in v.split(",")) for v in a.vary.split(";") if v]
 jobs = [(n, o) for n in names for o in (varied if n == "dot-logger" else [{}])]

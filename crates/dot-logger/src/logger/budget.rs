@@ -24,7 +24,7 @@ use crate::query::QueryBudget;
 use crate::routing::observer_reservation_bytes as observer_reservation;
 use crate::routing::{Delivery, DispatchEvent, Router};
 use crate::routing::{ObserverConfig, Route, RoutingConfig, Schedule, TargetConfig};
-use crate::storage::{RetentionConfig, RetentionMode, StorageChannel, WriterConfig};
+use crate::storage::{RetentionConfig, RetentionMode, StorageChannel, WriterBudget, WriterConfig};
 use crate::storage::{log_required, smallest_rotated_segment};
 use crate::telemetry::Bank;
 
@@ -537,12 +537,20 @@ pub(crate) fn facade_bytes(
     outputs: usize,
     batch_records: usize,
     events: usize,
+    direct_channels: Option<usize>,
 ) -> Option<usize> {
     use std::mem::size_of;
     let mailbox = size_of::<rtrb::RingBuffer<Owned>>() + size_of::<Owned>();
     let writers = quotas.iter().try_fold(0usize, |sum, q| {
         sum.checked_add(q.small_slot_bytes.checked_add(mailbox)?)
     })?;
+    let locks = FACADE_LOCKS.checked_mul(crate::sync::MUTEX_BYTES)?;
+    if let Some(channels) = direct_channels {
+        let largest = quotas.iter().map(|q| q.small_slot_bytes).max()?;
+        return super::host::direct::heap_bytes(quotas.len(), channels, largest)?
+            .checked_add(writers)?
+            .checked_add(locks);
+    }
     let batches = outputs
         .checked_mul(batch_records)?
         .checked_mul(size_of::<Delivery<'static>>())?;
@@ -566,7 +574,7 @@ pub(crate) fn facade_bytes(
         .checked_add(raw_holds)?
         .checked_add(host)?
         .checked_add(super::event::held_bytes(events)?)?
-        .checked_add(FACADE_LOCKS.checked_mul(crate::sync::MUTEX_BYTES)?)
+        .checked_add(locks)
 }
 
 /// Locks the facade warms beside the core: `Held::writers`,
@@ -603,6 +611,11 @@ pub(crate) struct Tuning {
 
 /// Every core configuration the default worker needs.
 pub(crate) struct Derived {
+    /// The file is written straight from the rings ([`host::direct`]), whose
+    /// slots are twice the quota: no copy waits behind them.
+    ///
+    /// [`host::direct`]: super::host::direct
+    pub(crate) direct: bool,
     pub(crate) session: SessionConfig,
     pub(crate) routing: RoutingConfig,
     pub(crate) completion: CompletionConfig,
@@ -669,6 +682,8 @@ fn budget_error(resource: Resource, required: usize, available: usize) -> StartE
 /// Memory and threads an optional adapter (remote) adds to the plan.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Extra {
+    /// Write a single file straight from the rings where that is possible.
+    pub(crate) direct: bool,
     /// Adapter buffers charged to the external partition.
     pub(crate) external_bytes: usize,
     /// Additional worker threads (each with `STACK_BYTES`).
@@ -742,7 +757,18 @@ pub(crate) fn derive(
         return Err(StartError::InvalidBudget);
     }
     let overflow = || StartError::InvalidBudget;
-    let producers: Vec<ProducerQuota> = quotas.iter().map(WriterQuota::producer).collect();
+    let direct = extra.direct
+        && extra.threads == 0
+        && matches!(retention, [only] if only.events.is_none())
+        && routes.iter().all(|r| r.targets == [1] && !r.observe)
+        && quotas.iter().all(|q| q.raw_slots == 0);
+    let mut producers: Vec<ProducerQuota> = quotas.iter().map(WriterQuota::producer).collect();
+    if direct {
+        // The reserve for Important records stays: it is not doubled today.
+        for p in &mut producers {
+            p.small.slots = p.small.slots.checked_mul(2).ok_or_else(overflow)?;
+        }
+    }
 
     // Memory: exact raw and input, worker stacks and adapter buffers; control
     // and output are sized below from the constructors' own formulas.
@@ -795,6 +821,7 @@ pub(crate) fn derive(
                 retention.len(),
                 batch_records,
                 event_slots,
+                direct.then_some(channels.len()),
             )?)
         })
         .ok_or_else(overflow)?;
@@ -1054,10 +1081,17 @@ pub(crate) fn derive(
     let parts = [
         crate::loss::Bank::required(producer_count, channels.len(), target_count)
             .ok_or_else(overflow)?,
-        Registry::required(producer_count, window, target_count, &routing)
-            .map_err(|_| overflow())?,
-        ControlOwner::own_bytes(control.sync_slots, producer_count, target_count)
-            .ok_or_else(overflow)?,
+        if direct {
+            crate::progress::Progress::required(producer_count).ok_or_else(overflow)?
+        } else {
+            Registry::required(producer_count, window, target_count, &routing)
+                .map_err(|_| overflow())?
+                .checked_add(
+                    ControlOwner::own_bytes(control.sync_slots, producer_count, target_count)
+                        .ok_or_else(overflow)?,
+                )
+                .ok_or_else(overflow)?
+        },
         if extra.telemetry {
             Bank::required(producer_count).ok_or_else(overflow)?
         } else {
@@ -1071,8 +1105,11 @@ pub(crate) fn derive(
     for part in parts {
         control_need = control_need.checked_add(part).ok_or_else(overflow)?;
     }
-    let mut output_need =
-        Router::required(producer_count, &routing, Some(feedback)).map_err(|_| overflow())?;
+    let mut output_need = if direct {
+        WriterBudget::unrouted_bytes(producer_count).ok_or_else(overflow)?
+    } else {
+        Router::required(producer_count, &routing, Some(feedback)).map_err(|_| overflow())?
+    };
     for r in &retention {
         output_need = output_need
             .checked_add(log_required(writer, channels, producer_count, r)?)
@@ -1120,6 +1157,7 @@ pub(crate) fn derive(
     };
 
     Ok(Derived {
+        direct,
         session,
         routing,
         completion,

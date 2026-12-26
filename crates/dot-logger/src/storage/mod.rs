@@ -71,7 +71,7 @@ mod read;
 pub(crate) mod recovery;
 mod retention;
 pub(crate) use retention::{
-    log_required, loss_checkpoint_bounds, native_file_minimum, publish_file,
+    Barrier, log_required, loss_checkpoint_bounds, native_file_minimum, publish_file,
     smallest_rotated_segment,
 };
 mod writer;
@@ -108,6 +108,38 @@ pub struct WriterBudget {
     pub(crate) target_state: Arc<TargetLedger>,
 }
 impl WriterBudget {
+    /// The budget of a session's only file, written without a router.
+    pub(crate) fn unrouted(
+        session: u128,
+        revision: u64,
+        producers: usize,
+        target: u32,
+        output_bytes: usize,
+        loss: Option<Arc<crate::loss::Bank>>,
+    ) -> Option<Self> {
+        let mut ledger = SharedLedger::default();
+        ledger.storage_limit = output_bytes.checked_sub(Self::unrouted_bytes(producers)?)?;
+        let mut target_state = TargetLedger::default();
+        target_state.files = FileLedger::new(producers);
+        Some(Self {
+            ledger: Arc::new(ledger),
+            session,
+            revision,
+            loss,
+            recovered_file: None,
+            target,
+            producers,
+            target_state: Arc::new(target_state),
+        })
+    }
+    /// Output bytes `unrouted` keeps for itself.
+    pub(crate) fn unrouted_bytes(producers: usize) -> Option<usize> {
+        // Each `Arc` allocation also holds its two counts.
+        let shared = size_of::<SharedLedger>() + size_of::<TargetLedger>() + 4 * size_of::<usize>();
+        producers
+            .checked_mul(FileLedger::PRODUCER_BYTES)?
+            .checked_add(shared + FileLedger::LEDGER_BYTES)
+    }
     pub(crate) fn loss_rows(&self) -> usize {
         self.loss.as_ref().map_or_else(
             || self.recovered_file.map_or(0, |f| f.loss_rows),

@@ -1,8 +1,9 @@
 //! What the file logger does when its disk stalls or fails, seen through the
 //! facade: admission, `health()`, the shutdown report, the loss counters and
 //! the stored files. Nothing here reads the completion ledger, the dispatcher
-//! or the output queues, so another write path behind the facade can be held to
-//! the same tests.
+//! or the output queues: every test runs on both write paths behind the facade,
+//! the one through copies and a ledger and the one straight from the rings
+//! (`direct`, ADR-020), and says where they differ.
 //!
 //! The disk is stalled or failed at the output file (`deleter::DiskHooks`).
 //! Every logger keeps one file output with continuous retention, whose files
@@ -24,14 +25,47 @@ use crate::completion::ProducerRange;
 use crate::loss::{Cause, Scope};
 use crate::storage::LossReader;
 
+/// Run each test on both write paths.
+macro_rules! on_both_paths {
+    ($($test:ident)*) => {
+        mod ledger {
+            $(#[test]
+            #[cfg_attr(miri, ignore)]
+            fn $test() {
+                super::$test(false);
+            })*
+        }
+        mod direct {
+            $(#[test]
+            #[cfg_attr(miri, ignore)]
+            fn $test() {
+                super::$test(true);
+            })*
+        }
+    };
+}
+on_both_paths! {
+    a_stalled_write_leaves_the_shutdown_incomplete_until_the_disk_returns
+    a_stalled_final_sync_reports_the_records_written_and_no_published_file
+    a_stalled_disk_keeps_the_second_configuration_change_busy
+    a_refused_batch_tail_fails_as_adapter_and_returns_its_slots
+    a_write_error_fails_the_rest_as_io_and_leaves_admission_open
+    a_failed_final_sync_counts_the_written_records_as_sync_losses
+    a_later_failed_sync_counts_only_the_records_since_the_last_good_one
+    a_failed_sync_counts_records_older_than_the_ledger_remembers
+    a_stalled_disk_admits_twice_the_slots_and_keeps_the_important_reserve
+    writers_of_different_sizes_on_a_stalled_disk
+}
+
 const MIB: usize = 1024 * 1024;
 /// A shutdown deadline, or a sync period, that a test never reaches.
 const LONG: Duration = Duration::from_secs(60);
 /// Bound for waiting on a condition; only a failure reaches it.
 const BOUND: Duration = Duration::from_secs(30);
 
-fn builder(temp: &Temp, sync_every: Duration, retention_mib: usize) -> LoggerBuilder {
+fn builder(direct: bool, temp: &Temp, sync_every: Duration, retention_mib: usize) -> LoggerBuilder {
     Logger::builder()
+        .write_directly(direct)
         .budget(
             Budget::new()
                 .memory_bytes(64 * MIB)
@@ -45,12 +79,13 @@ fn builder(temp: &Temp, sync_every: Duration, retention_mib: usize) -> LoggerBui
 
 /// A started logger with one writer, `w`, of the given quota.
 fn single(
+    direct: bool,
     temp: &Temp,
     sync_every: Duration,
     retention_mib: usize,
     quota: WriterQuota,
 ) -> (Logger, Writer, Channel<[u8]>) {
-    let logger = builder(temp, sync_every, retention_mib)
+    let logger = builder(direct, temp, sync_every, retention_mib)
         .writer_with("w", quota)
         .start()
         .unwrap();
@@ -170,12 +205,15 @@ fn file_losses(directory: &std::path::Path, cause: Cause) -> u64 {
     rows.values().sum()
 }
 
-fn range(last: u64) -> Vec<ProducerRange> {
-    vec![ProducerRange {
+/// `unconfirmed` of a report whose last good synchronization covered `synced`
+/// of `last` records. The ledger path names every record of the session.
+fn unconfirmed(direct: bool, synced: u64, last: u64) -> Vec<ProducerRange> {
+    let first = if direct { synced + 1 } else { 1 };
+    Vec::from_iter((first <= last).then_some(ProducerRange {
         producer_id: 0,
-        first: 1,
+        first,
         last,
-    }]
+    }))
 }
 
 fn incomplete(shutdown: Shutdown) -> (FacadeReport, PendingShutdown) {
@@ -202,12 +240,10 @@ fn counts(report: &FacadeReport) -> (u64, u64, u64, u64) {
 
 /// A write that does not return: the shutdown answers at its deadline with
 /// everything unfinished, and finishes the files once the disk is back.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_stalled_write_leaves_the_shutdown_incomplete_until_the_disk_returns() {
+fn a_stalled_write_leaves_the_shutdown_incomplete_until_the_disk_returns(direct: bool) {
     const DEADLINE: Duration = Duration::from_millis(200);
     let temp = Temp::new();
-    let (logger, mut writer, blob) = single(&temp, LONG, 64, WriterQuota::small(64, 64));
+    let (logger, mut writer, blob) = single(direct, &temp, LONG, 64, WriterQuota::small(64, 64));
     let directory = logger.directories()[0].clone();
     let disk = Disk::of(&logger);
     disk.0.hold_writes.store(true, Ordering::Release);
@@ -222,7 +258,7 @@ fn a_stalled_write_leaves_the_shutdown_incomplete_until_the_disk_returns() {
     assert!(report.core.deadline_elapsed && !report.is_success());
     assert!(!report.io_failed && !report.worker_failed);
     assert_eq!((report.files_closed_at, report.files_late), (None, None));
-    assert_eq!(report.unconfirmed, range(40));
+    assert_eq!(report.unconfirmed, unconfirmed(direct, 0, 40));
     until("the write stalls", || disk.0.held.load(Ordering::Acquire));
     assert_eq!(files(&directory, "mcap"), 0);
 
@@ -230,10 +266,12 @@ fn a_stalled_write_leaves_the_shutdown_incomplete_until_the_disk_returns() {
     let last = closed(pending.wait(BOUND).unwrap());
     assert_eq!(counts(&last), (40, 40, 0, 0));
     assert!(last.core.deadline_elapsed && !last.is_success());
-    // The deadline also ended the shutdown's synchronization: what was written
-    // late stays unconfirmed, although the published file was synchronized.
-    assert!(last.core.sync_failed && !last.io_failed, "{last:?}");
-    assert_eq!(last.unconfirmed, range(40));
+    // On the ledger path the deadline also ends the shutdown's synchronization:
+    // what was written late stays unconfirmed, although the published file was
+    // synchronized. The direct path goes on and says what became of it.
+    assert_eq!(last.core.sync_failed, !direct, "{last:?}");
+    assert!(!last.io_failed, "{last:?}");
+    assert_eq!(last.unconfirmed, unconfirmed(direct, 40, 40));
     assert_eq!(last.files_late, Some(true));
     assert_eq!(published(&temp), (0..40).collect::<Vec<_>>());
     assert_eq!(files(&directory, "active"), 0);
@@ -241,11 +279,9 @@ fn a_stalled_write_leaves_the_shutdown_incomplete_until_the_disk_returns() {
 
 /// The last synchronization does not return: the records already count as
 /// complete at the deadline, and the file is not published yet.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_stalled_final_sync_reports_the_records_written_and_no_published_file() {
+fn a_stalled_final_sync_reports_the_records_written_and_no_published_file(direct: bool) {
     let temp = Temp::new();
-    let (logger, mut writer, blob) = single(&temp, LONG, 64, WriterQuota::small(64, 64));
+    let (logger, mut writer, blob) = single(direct, &temp, LONG, 64, WriterQuota::small(64, 64));
     let directory = logger.directories()[0].clone();
     let disk = Disk::of(&logger);
     disk.0.hold_syncs.store(true, Ordering::Release);
@@ -267,24 +303,25 @@ fn a_stalled_final_sync_reports_the_records_written_and_no_published_file() {
     assert_eq!(report.core.sync_in_flight, 1, "{report:?}");
     assert!(report.core.deadline_elapsed && !report.is_success());
     assert_eq!((report.files_closed_at, report.files_late), (None, None));
-    assert_eq!(report.unconfirmed, range(40));
+    assert_eq!(report.unconfirmed, unconfirmed(direct, 0, 40));
     assert_eq!(files(&directory, "mcap"), 0);
 
     disk.release();
     let last = closed(pending.wait(BOUND).unwrap());
     assert_eq!(counts(&last), (40, 40, 0, 0));
-    assert!(last.core.sync_failed && !last.is_success(), "{last:?}");
+    assert_eq!(last.core.sync_failed, !direct, "{last:?}");
+    assert!(last.core.deadline_elapsed && !last.is_success(), "{last:?}");
+    assert_eq!(last.unconfirmed, unconfirmed(direct, 40, 40));
     assert_eq!(published(&temp), (0..40).collect::<Vec<_>>());
 }
 
 /// Records of the replaced configuration wait on a stalled disk: the change is
 /// posted, the next one is `Busy` until they are written.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_stalled_disk_keeps_the_second_configuration_change_busy() {
+fn a_stalled_disk_keeps_the_second_configuration_change_busy(direct: bool) {
     let temp = Temp::new();
     // `set_channel` waits `drop_deadline` for the previous change.
     let logger = Logger::builder()
+        .write_directly(direct)
         .budget(
             Budget::new()
                 .memory_bytes(64 * MIB)
@@ -330,14 +367,12 @@ fn a_stalled_disk_keeps_the_second_configuration_change_busy() {
 /// A full retention refuses records in the middle of the stream: those before
 /// stay, the rest fail as `Adapter`, their slots come back, and the loss report
 /// in the file holds the same number.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_refused_batch_tail_fails_as_adapter_and_returns_its_slots() {
+fn a_refused_batch_tail_fails_as_adapter_and_returns_its_slots(direct: bool) {
     const SIZE: usize = 64 * 1024;
     const ALL: u32 = 192;
     let temp = Temp::new();
     // The smallest valid retention: one file, about 8 MiB.
-    let (logger, mut writer, blob) = single(&temp, LONG, 8, WriterQuota::small(16, SIZE));
+    let (logger, mut writer, blob) = single(direct, &temp, LONG, 8, WriterQuota::small(16, SIZE));
     let directory = logger.directories()[0].clone();
     let core = writer.core();
     // Far more records than slots: each refused one returns its slot.
@@ -362,18 +397,19 @@ fn a_refused_batch_tail_fails_as_adapter_and_returns_its_slots() {
     assert_eq!(file_losses(&directory, Cause::Adapter), failed);
     assert!(!report.io_failed && !report.is_success(), "{report:?}");
     assert!(!report.core.sync_failed, "{report:?}");
-    assert_eq!(report.unconfirmed, range(u64::from(ALL)));
+    // The last synchronization covered every record that ended, the refused
+    // ones too: the failed count holds those.
+    let all = u64::from(ALL);
+    assert_eq!(report.unconfirmed, unconfirmed(direct, all, all));
 }
 
 /// A write error part way through: the published file keeps its records, the
 /// rest fail as `Io`, and admission stays open for records that will fail too.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_write_error_fails_the_rest_as_io_and_leaves_admission_open() {
+fn a_write_error_fails_the_rest_as_io_and_leaves_admission_open(direct: bool) {
     const SIZE: usize = 64 * 1024;
     const ALL: u32 = 192;
     let temp = Temp::new();
-    let (logger, mut writer, blob) = single(&temp, LONG, 64, WriterQuota::small(16, SIZE));
+    let (logger, mut writer, blob) = single(direct, &temp, LONG, 64, WriterQuota::small(16, SIZE));
     let directory = logger.directories()[0].clone();
     let disk = Disk::of(&logger);
     // The first file is sound; every write to a later one fails.
@@ -409,16 +445,14 @@ fn a_write_error_fails_the_rest_as_io_and_leaves_admission_open() {
     assert_eq!(files(&directory, "active"), 1);
     assert!(report.io_failed && !report.worker_failed, "{report:?}");
     assert!(report.core.sync_failed, "{report:?}");
-    assert_eq!(report.unconfirmed, range(accepted));
+    assert_eq!(report.unconfirmed, unconfirmed(direct, 0, accepted));
 }
 
 /// The synchronization fails: the records stay `complete`, the counters hold
 /// them as `Sync`, and nothing is published.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_failed_final_sync_counts_the_written_records_as_sync_losses() {
+fn a_failed_final_sync_counts_the_written_records_as_sync_losses(direct: bool) {
     let temp = Temp::new();
-    let (logger, mut writer, blob) = single(&temp, LONG, 64, WriterQuota::small(64, 64));
+    let (logger, mut writer, blob) = single(direct, &temp, LONG, 64, WriterQuota::small(64, 64));
     let directory = logger.directories()[0].clone();
     let disk = Disk::of(&logger);
     disk.0.fail_syncs.store(true, Ordering::Release);
@@ -435,7 +469,7 @@ fn a_failed_final_sync_counts_the_written_records_as_sync_losses() {
     );
     assert!(report.core.sync_failed && report.io_failed, "{report:?}");
     assert!(!report.is_success() && !report.worker_failed);
-    assert_eq!(report.unconfirmed, range(40));
+    assert_eq!(report.unconfirmed, unconfirmed(direct, 0, 40));
     let health = shared.health(0, Duration::from_secs(1));
     assert_eq!(health.state, HealthState::Failed(Failure::IoPoisoned));
     assert_eq!(health.outputs[0].failed_records, 0);
@@ -444,13 +478,12 @@ fn a_failed_final_sync_counts_the_written_records_as_sync_losses() {
 }
 
 /// Records synchronized before the failure are not counted as `Sync` losses.
-/// `unconfirmed` still starts at the first record: it is the whole session up
-/// to the close, not what follows the last good synchronization.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_later_failed_sync_counts_only_the_records_since_the_last_good_one() {
+/// On the ledger path `unconfirmed` still starts at the first record: it is the
+/// whole session up to the close, not what follows the last good one.
+fn a_later_failed_sync_counts_only_the_records_since_the_last_good_one(direct: bool) {
     let temp = Temp::new();
     let (logger, mut writer, blob) = single(
+        direct,
         &temp,
         Duration::from_millis(50),
         64,
@@ -482,19 +515,17 @@ fn a_later_failed_sync_counts_only_the_records_since_the_last_good_one() {
         [(Scope::OutputFailed, Cause::Sync, 7)]
     );
     assert!(report.core.sync_failed && report.io_failed, "{report:?}");
-    assert_eq!(report.unconfirmed, range(17));
+    assert_eq!(report.unconfirmed, unconfirmed(direct, 10, 17));
 }
 
-/// Today's undercount: a `Sync` loss is counted from the completion ledger,
-/// which remembers per writer only as many records as twice the largest
-/// writer's slots. Older records were never synchronized either, yet are not
-/// counted; only `unconfirmed` covers them.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_failed_sync_counts_no_more_records_than_twice_the_slots() {
+/// The ledger path counts a `Sync` loss from the completion ledger, which
+/// remembers per writer only as many records as twice the largest writer's
+/// slots: older ones were never synchronized either, yet only `unconfirmed`
+/// covers them. The direct path counts them all.
+fn a_failed_sync_counts_records_older_than_the_ledger_remembers(direct: bool) {
     const SLOTS: usize = 8;
     let temp = Temp::new();
-    let (logger, mut writer, blob) = single(&temp, LONG, 64, WriterQuota::small(SLOTS, 64));
+    let (logger, mut writer, blob) = single(direct, &temp, LONG, 64, WriterQuota::small(SLOTS, 64));
     let disk = Disk::of(&logger);
     disk.0.fail_syncs.store(true, Ordering::Release);
     let core = writer.core();
@@ -505,9 +536,13 @@ fn a_failed_sync_counts_no_more_records_than_twice_the_slots() {
     assert_eq!(counts(&report), (100, 100, 0, 0));
     assert_eq!(
         output_losses(&core),
-        [(Scope::OutputFailed, Cause::Sync, 2 * SLOTS as u64)]
+        [(
+            Scope::OutputFailed,
+            Cause::Sync,
+            if direct { 100 } else { 2 * SLOTS as u64 }
+        )]
     );
-    assert_eq!(report.unconfirmed, range(100));
+    assert_eq!(report.unconfirmed, unconfirmed(direct, 0, 100));
 }
 
 /// Log until `expected` records are accepted and no more follow, and return how
@@ -540,14 +575,12 @@ fn fill(writer: &mut Writer, channel: Channel<[u8]>, expected: u32) -> u32 {
 
 /// Stalled disk, one writer of `S` slots with `I` reserved: `2S - I` Normal
 /// records are accepted, then exactly `I` Important ones.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn a_stalled_disk_admits_twice_the_slots_and_keeps_the_important_reserve() {
+fn a_stalled_disk_admits_twice_the_slots_and_keeps_the_important_reserve(direct: bool) {
     const SLOTS: u32 = 16;
     for reserve in [0, 4] {
         let temp = Temp::new();
         let quota = WriterQuota::small(SLOTS as usize, 64).important(reserve as usize);
-        let (logger, mut writer, blob) = single(&temp, LONG, 64, quota);
+        let (logger, mut writer, blob) = single(direct, &temp, LONG, 64, quota);
         let disk = Disk::of(&logger);
         disk.0.hold_writes.store(true, Ordering::Release);
         let normal = fill(&mut writer, blob, 2 * SLOTS - reserve);
@@ -563,13 +596,11 @@ fn a_stalled_disk_admits_twice_the_slots_and_keeps_the_important_reserve() {
     }
 }
 
-/// Stalled disk, two writers of different sizes: they share one copy budget,
-/// the sum of their slots, on top of each one's own slots, and each is also
-/// held to twice the slots of the largest. So what one writer gets depends on
-/// who filled first.
-#[test]
-#[cfg_attr(miri, ignore)]
-fn writers_of_different_sizes_share_the_room_of_a_stalled_disk() {
+/// Stalled disk, two writers of different sizes. On the ledger path they share
+/// one copy budget, the sum of their slots, on top of each one's own slots, and
+/// each is also held to twice the slots of the largest: what one writer gets
+/// depends on who filled first. On the direct path each has twice its own.
+fn writers_of_different_sizes_on_a_stalled_disk(direct: bool) {
     // (slots, reserve)
     const SMALL: (u32, u32) = (8, 2);
     const LARGE: (u32, u32) = (32, 4);
@@ -581,12 +612,17 @@ fn writers_of_different_sizes_share_the_room_of_a_stalled_disk() {
         // them: the small one gets its own 8 only, 72 in all rather than 80.
         (["large", "small"], [(60, 4), (6, 2)]),
     ];
-    for (order, expected) in cases {
+    for (order, shared) in cases {
+        let expected = if direct {
+            order.map(|name| if name == "small" { (14, 2) } else { (60, 4) })
+        } else {
+            shared
+        };
         let temp = Temp::new();
         let quota = |(slots, reserve): (u32, u32)| {
             WriterQuota::small(slots as usize, 64).important(reserve as usize)
         };
-        let logger = builder(&temp, LONG, 64)
+        let logger = builder(direct, &temp, LONG, 64)
             .writer_with("small", quota(SMALL))
             .writer_with("large", quota(LARGE))
             .start()
@@ -611,52 +647,230 @@ fn writers_of_different_sizes_share_the_room_of_a_stalled_disk() {
     }
 }
 
-/// Bytes that depend on the write path: following records by number with twice
-/// the ring, against the ledger with copies and queues. A user's quota never
-/// costs more on the new path, whatever its size (ADR-020 decision 5).
+/// A user's quota never costs more on the direct path, whatever its size
+/// (ADR-020 decision 5): the plan's whole requirement, with twice the ring.
 #[test]
-fn numbers_and_twice_the_ring_need_no_more_memory_than_the_ledger() {
-    use crate::capture::CaptureOwner;
-    use crate::completion::Registry;
-    use crate::routing::Router;
-    for bytes in [1, 16, 64, 256, 4096] {
+fn the_direct_path_needs_no_more_memory_than_the_ledger() {
+    for bytes in [1, 64, 4096] {
         for writers in [1, 4, 32] {
-            for slots in [1, 8, 64, 1250] {
-                let quotas = vec![Some(WriterQuota::small(slots, bytes)); writers];
-                let channel = crate::storage::StorageChannel {
-                    channel: crate::capture::ChannelConfig::new(1, 7, 1),
-                    topic: "blob".into(),
-                    payload_encoding: "opaque".into(),
-                    schema: None,
-                };
-                let derived = super::budget::derive(
-                    &Budget::new()
-                        .memory_bytes(usize::MAX / 4)
-                        .sync_every(LONG)
-                        .drop_deadline(LONG),
-                    &quotas,
-                    &[channel],
-                    &[super::output::Selection::files(vec![1])],
-                    &[Retention::continuous(64 * MIB as u64)],
-                    super::budget::Extra::default(),
-                )
-                .unwrap();
-                let window = derived.completion.window_records;
-                let feedback = Some(derived.completion.feedback_events);
-                let ring = |factor: usize| {
-                    let quota = WriterQuota::small(slots * factor, bytes);
-                    writers * CaptureOwner::input_entry_bytes(&quota.producer()).unwrap()
-                };
-                let ledger = Registry::required(writers, window, 1, &derived.routing).unwrap()
-                    + Router::required(writers, &derived.routing, feedback).unwrap()
-                    + ring(1);
-                let numbers = crate::progress::Progress::required(writers).unwrap() + ring(2);
-                assert!(
-                    numbers <= ledger,
-                    "{bytes} B, {writers} writers, {slots} slots: {numbers} > {ledger}"
-                );
-                println!("{bytes} {writers} {slots} {ledger} {numbers}");
+            for slots in [1, 8, 1250] {
+                for channels in [1, 100] {
+                    let required = |direct| {
+                        let quota = WriterQuota::small(slots, bytes);
+                        let channel = |id: u32| crate::storage::StorageChannel {
+                            channel: crate::capture::ChannelConfig::new(id, 7, 1),
+                            topic: format!("blob{id}"),
+                            payload_encoding: "opaque".into(),
+                            schema: None,
+                        };
+                        let budget = Budget::new()
+                            .memory_bytes(usize::MAX / 4)
+                            .sync_every(LONG)
+                            .drop_deadline(LONG);
+                        let derived = super::budget::derive(
+                            &budget,
+                            &vec![Some(quota); writers],
+                            &(1..=channels).map(channel).collect::<Vec<_>>(),
+                            &vec![super::output::Selection::files(vec![1]); channels as usize],
+                            &[Retention::continuous(1024 * MIB as u64)],
+                            super::budget::Extra {
+                                direct,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                        assert_eq!(derived.direct, direct);
+                        derived.required
+                    };
+                    let (ledger, direct) = (required(false), required(true));
+                    assert!(
+                        direct <= ledger,
+                        "{bytes} B, {writers} writers, {slots} slots, {channels} channels: \
+                         {direct} > {ledger}"
+                    );
+                }
             }
         }
     }
+}
+
+fn direct_with(temp: &Temp, writers: &[&str], quota: WriterQuota, sync: Duration) -> Logger {
+    let mut logger = builder(true, temp, sync, 64);
+    for name in writers {
+        logger = logger.writer_with(name, quota);
+    }
+    logger.start().unwrap()
+}
+
+/// Let the writing thread stop at `place` of the batch that holds the record
+/// `log` adds.
+fn pause(logger: &Logger, place: u8, log: impl FnOnce()) {
+    let shared = &logger.shared;
+    shared.pause.store(place, Ordering::Release);
+    log();
+    until("the batch pauses", || {
+        shared.paused.load(Ordering::Acquire) == place
+    });
+}
+
+/// The writing thread panics in the middle of a batch: admission closes at
+/// once, and every record that did not end is counted once, those already
+/// handed to the file too. The shutdown waits for nothing.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_panic_of_the_writing_thread_counts_what_did_not_end_once() {
+    for in_batch in [false, true] {
+        let temp = Temp::new();
+        let quota = WriterQuota::small(64, 64);
+        let logger = direct_with(&temp, &["w"], quota, LONG);
+        let mut writer = logger.take_writer("w").unwrap();
+        let blob = logger.channel::<[u8]>("blob").unwrap();
+        let core = writer.core();
+        pause(&logger, 1, || log(&mut writer, blob, 0, 1, 8));
+        log(&mut writer, blob, 1, 41, 8);
+        // One record ends; the panic comes before, or within, the next batch.
+        if in_batch {
+            logger.shared.pause.store(3, Ordering::Release);
+        } else {
+            logger.shared.inject.store(2, Ordering::Release);
+            logger.shared.pause.store(0, Ordering::Release);
+        }
+        until("admission closes", || {
+            matches!(writer.try_log(blob, &[0; 8][..]), Err(LogError::Closing))
+        });
+        assert_eq!(
+            logger.health().state,
+            HealthState::Failed(Failure::WorkerFailed)
+        );
+        drop(writer);
+        let begun = Instant::now();
+        let report = closed(logger.shutdown(LONG).unwrap());
+        assert!(begun.elapsed() < Duration::from_secs(5));
+
+        let r = report.core.required;
+        assert_eq!(r.records, r.complete + r.unknown, "{report:?}");
+        assert_eq!((r.failed, r.pending), (0, 0), "{report:?}");
+        assert!(r.unknown > 0, "{report:?}");
+        assert!(report.worker_failed && report.io_failed && report.core.sync_failed);
+        // The ended record is in no synchronized file either.
+        let mut losses = vec![(Scope::OutputUnknown, Cause::Unconfirmed, r.unknown)];
+        if r.complete > 0 {
+            losses.push((Scope::OutputFailed, Cause::Sync, r.complete));
+        }
+        let mut counted = output_losses(&core);
+        counted.sort_by_key(|(_, cause, _)| *cause != Cause::Unconfirmed);
+        assert_eq!(counted, losses, "in_batch {in_batch}");
+        assert_eq!(report.unconfirmed, unconfirmed(true, 0, r.records));
+    }
+}
+
+/// A call that was preempted after it numbered its record and before it put it
+/// in the ring: nobody waits for that record, and no count goes below zero.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_numbered_record_not_yet_in_its_ring_delays_no_synchronization() {
+    let temp = Temp::new();
+    let quota = WriterQuota::small(64, 64);
+    let logger = direct_with(&temp, &["w"], quota, Duration::from_millis(20));
+    let mut writer = logger.take_writer("w").unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let disk = Disk::of(&logger);
+    let core = writer.core();
+    log(&mut writer, blob, 0, 10, 8);
+    drop(writer);
+    let numbers = core.numbers().unwrap();
+    let call = numbers.enter(0);
+    numbers.accept(0, 11);
+    let seen = disk.0.syncs.load(Ordering::Acquire);
+    until("three more syncs", || {
+        disk.0.syncs.load(Ordering::Acquire) >= seen + 3
+    });
+    let (report, pending) = incomplete(logger.shutdown(Duration::from_millis(50)).unwrap());
+    assert_eq!(counts(&report), (11, 10, 0, 1));
+    assert_eq!(report.core.producer_calls, 1);
+    assert_eq!(report.unconfirmed, unconfirmed(true, 10, 11));
+    // The call ends; here it leaves no record behind, which none can.
+    drop(call);
+    let last = closed(pending.wait(BOUND).unwrap());
+    let r = last.core.required;
+    assert_eq!((r.records, r.complete, r.unknown), (11, 10, 1));
+    assert_eq!(published(&temp), (0..10).collect::<Vec<_>>());
+}
+
+/// A configuration is in use until its records ended and left the ring: a
+/// change on either side of the end is `Busy`, and accepted after it.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_configuration_is_released_only_after_its_records_ended() {
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .write_directly(true)
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(LONG)
+                .drop_deadline(Duration::from_millis(200))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&temp.0, Retention::continuous(64 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("w")
+        .start()
+        .unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut posted = 1;
+    let mut level = Level::Info;
+    let mut change = |writer: &mut Writer| {
+        level = if level == Level::Info {
+            Level::Debug
+        } else {
+            Level::Info
+        };
+        let answer = logger.set_channel(blob, level, 1);
+        writer.refresh();
+        answer
+    };
+    for place in [1, 2] {
+        pause(&logger, place, || log(&mut writer, blob, 0, 1, 8));
+        posted += 1;
+        assert_eq!(change(&mut writer), Ok(posted), "place {place}");
+        assert_eq!(change(&mut writer), Err(ConfigError::Busy), "place {place}");
+        logger.shared.pause.store(0, Ordering::Release);
+        posted += 1;
+        // The refused change flipped the level; this one flips it back.
+        assert_eq!(change(&mut writer), Ok(posted - 1), "place {place}");
+        assert_eq!(change(&mut writer), Ok(posted), "place {place}");
+    }
+    drop(writer);
+    assert!(closed(logger.shutdown(LONG).unwrap()).is_success());
+}
+
+/// One writer that never stops does not keep the others waiting: every batch
+/// takes from every ring.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_busy_writer_does_not_delay_the_others() {
+    const BATCH: u32 = 256;
+    let temp = Temp::new();
+    let quota = WriterQuota::small(2 * BATCH as usize, 64);
+    let logger = direct_with(&temp, &["busy", "b", "c"], quota, LONG);
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let [mut busy, mut b, mut c] = ["busy", "b", "c"].map(|n| logger.take_writer(n).unwrap());
+    pause(&logger, 1, || log(&mut busy, blob, 0, 1, 8));
+    // Four batches of the busy writer are waiting before the others log.
+    log(&mut busy, blob, 1, 1 + 4 * BATCH - 1, 8);
+    log(&mut b, blob, 100_000, 100_003, 8);
+    log(&mut c, blob, 200_000, 200_003, 8);
+    logger.shared.pause.store(0, Ordering::Release);
+    drop((busy, b, c));
+    assert!(closed(logger.shutdown(LONG).unwrap()).is_success());
+    let mut records = Vec::new();
+    stored(&temp.0, &mut records);
+    let last = records
+        .iter()
+        .rposition(|(data, _)| u32::from_le_bytes(data[..4].try_into().unwrap()) >= 100_000)
+        .unwrap();
+    assert_eq!(records.len(), 4 * BATCH as usize + 6);
+    assert!(last < 1 + BATCH as usize + 6, "the last one is at {last}");
 }

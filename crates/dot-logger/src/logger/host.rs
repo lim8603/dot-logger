@@ -35,6 +35,8 @@ use super::writer::Owned;
 use super::{ConfigError, FacadeReport, Held, StartError};
 use crate::control::config_update::{ChannelPatch, ConfigPatch, ConfigUpdateError, ConfigUpdates};
 
+pub(super) mod direct;
+
 type Probe = Box<dyn FnMut() -> std::io::Result<u64> + Send>;
 type Log = SegmentLog<OutputStore<Probe>>;
 
@@ -51,6 +53,8 @@ pub(crate) enum Command {
         deadline: Instant,
         reply: Sender<Result<u64, ConfigError>>,
     },
+    /// The writing thread of [`direct`] has news in the shared state.
+    Woken,
 }
 
 /// Shutdown progress sent back to the waiting handle.
@@ -82,6 +86,9 @@ pub(crate) struct HostPlan {
     pub(crate) remote: Remote,
     /// Writers the `Logger` holds; acknowledged before a channel change.
     pub(crate) held: Held,
+    /// The host's own command channel, for a file written straight from the
+    /// rings ([`direct`]); `None` for the path through the dispatcher.
+    pub(crate) direct: Option<Sender<Command>>,
 }
 
 /// A host that failed to start. When `host` is present the thread is still
@@ -196,6 +203,7 @@ fn host_main(
         cpus,
         mut remote,
         held,
+        direct,
     } = plan;
     let mut ready = Some(ready);
     {
@@ -215,6 +223,15 @@ fn host_main(
         };
         let result = catch_unwind(AssertUnwindSafe(|| {
             pin(&config)?;
+            let links = Links {
+                commands: &commands,
+                ready: &mut ready,
+                remote: &mut remote,
+                held: &held,
+            };
+            if let Some(wake) = direct {
+                return direct::run(&core, &mut reads, &mut mailboxes, &config, links, wake);
+            }
             run(
                 &core,
                 &mut reads,
@@ -222,12 +239,7 @@ fn host_main(
                 routing,
                 &config,
                 marks,
-                Links {
-                    commands: &commands,
-                    ready: &mut ready,
-                    remote: &mut remote,
-                    held: &held,
-                },
+                links,
             )
         }));
         match result {
@@ -396,6 +408,32 @@ fn acknowledge(core: &CaptureCore, held: &Held, mailboxes: &mut [rtrb::Consumer<
             }
         }
     }
+}
+
+/// Try to answer a `set_channel` request; returned while it has to wait.
+fn serve_configure(
+    request: Configure,
+    closing: bool,
+    now: Instant,
+    core: &CaptureCore,
+    held: &Held,
+    mailboxes: &mut [rtrb::Consumer<Owned>],
+    flags: &Shared,
+) -> Option<Configure> {
+    let closing = closing || core.is_closing() || flags.worker_failed.load(Ordering::Acquire);
+    let result = if closing {
+        Some(Err(ConfigError::Closing))
+    } else if now >= request.deadline {
+        Some(Err(ConfigError::Busy))
+    } else {
+        acknowledge(core, held, mailboxes);
+        configure(core.config_updates(), &request.channel)
+    };
+    let Some(result) = result else {
+        return Some(request);
+    };
+    let _ = request.reply.send(result);
+    None
 }
 
 /// One attempt to post `channel` on top of the latest posted revision.
@@ -675,6 +713,7 @@ fn run(
                             }
                             None
                         }
+                        Ok(Command::Woken) => None,
                         // The handle vanished without shutdown (leaked or panicked).
                         Err(TryRecvError::Disconnected) => {
                             Some((budget::later(now, config.tuning.drop_deadline), None))
@@ -698,23 +737,11 @@ fn run(
                         });
                     }
                 }
-                if let Some(request) = configuring.as_ref() {
-                    let closing = shutdown.is_some()
-                        || core.is_closing()
-                        || config.flags.worker_failed.load(Ordering::Acquire);
-                    let result = if closing {
-                        Some(Err(ConfigError::Closing))
-                    } else if now >= request.deadline {
-                        Some(Err(ConfigError::Busy))
-                    } else {
-                        acknowledge(core, held, mailboxes);
-                        configure(core.config_updates(), &request.channel)
-                    };
-                    if let Some(result) = result {
-                        if let Some(request) = configuring.take() {
-                            let _ = request.reply.send(result);
-                        }
-                    }
+                if let Some(request) = configuring.take() {
+                    let closing = shutdown.is_some();
+                    let flags = config.flags;
+                    configuring =
+                        serve_configure(request, closing, now, core, held, mailboxes, flags);
                 }
                 // Transmit switch commands, between dispatch turns so the
                 // boundary is exact (MS-013 §5.6).

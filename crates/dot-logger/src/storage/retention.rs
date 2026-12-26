@@ -267,6 +267,12 @@ pub struct AppendReport {
     /// Limit that forced a rotation before this append.
     pub rotated: Option<RotationReason>,
 }
+/// A synchronization of a log's records, called for until it is not `Busy`.
+pub(crate) struct Barrier {
+    /// The file open when it began: its records are in no later one.
+    last: u64,
+    tries: u32,
+}
 struct Active {
     sequence: u64,
     opened: u64,
@@ -569,7 +575,7 @@ impl<S: SegmentStore> SegmentLog<S> {
         }
         self.settle(|_| false)
     }
-    #[cfg(test)]
+    /// The same, waiting for all of them.
     pub(crate) fn wait_published(&mut self) -> Result<(), RetentionError> {
         self.settle(|_| true)
     }
@@ -1183,6 +1189,46 @@ impl<S: SegmentStore> SegmentLog<S> {
             return Err(StorageError::Busy);
         }
         self.settle(concerns).map_err(|_| StorageError::Poisoned)
+    }
+    /// A handed-over file has not been reported yet.
+    pub(crate) fn hands_over(&self) -> bool {
+        !self.pending.is_empty()
+    }
+    /// File `sequence`, once the open one, is closed.
+    pub(crate) fn has_closed(&self, sequence: u64) -> bool {
+        self.active.as_ref().is_none_or(|a| a.sequence != sequence)
+    }
+    /// Every appended record is durable.
+    pub(crate) fn is_synchronized(&self) -> bool {
+        !self.dirty
+    }
+    /// A fault ended this log: it takes and synchronizes nothing more.
+    pub(crate) fn is_poisoned(&self) -> bool {
+        self.poisoned
+    }
+    /// The last record of `producer` that was appended, 0 for none.
+    pub(crate) fn appended_through(&self, producer: usize) -> u64 {
+        self.last.get(producer).copied().unwrap_or(0)
+    }
+    /// Begin to synchronize every record appended so far.
+    pub(crate) fn barrier(&self) -> Barrier {
+        Barrier {
+            last: self.active.as_ref().map_or(self.next, |a| a.sequence),
+            tries: 0,
+        }
+    }
+    /// Carry `barrier` out. `Busy` while a file with its records is still being
+    /// published: call again. Any other failure is for good.
+    pub(crate) fn synchronize(&mut self, barrier: &mut Barrier) -> Result<(), StorageError> {
+        if self.poisoned || self.poll_published().is_err() {
+            return Err(StorageError::Poisoned);
+        }
+        let done = self.files_published(barrier.last, barrier.tries);
+        if matches!(done, Err(StorageError::Busy)) {
+            barrier.tries += 1;
+        }
+        done?;
+        self.synchronize_through(barrier.last)
     }
     /// Synchronize the records up to file `last`, and their file names. Every
     /// file before the open one must be published. Fails for good.

@@ -124,19 +124,16 @@ impl Telemetry<'_> {
         at_ns: u64,
         completion: Option<Completion<'_>>,
     ) -> Result<Sample, TelemetryError> {
-        // Hold publication serialization across the sample: an apply cannot
-        // race a stable generation label. RT producers never acquire this lock.
-        let observation = self.updates.map(|u| u.state.observation(u.registry));
-        let (revision, transition) = match &observation {
-            Some(Ok((m, ready))) => (m.revision, !ready),
-            Some(Err(_)) => (self.revision, true),
-            None => (self.revision, false),
-        };
-        let mut capture = CaptureCounts::default();
-        for cell in &self.bank.cells {
-            capture.add(cell.read());
-        }
-        let completion = completion
+        self.sample_with(at_ns, || self.outputs(completion))
+    }
+    fn outputs(
+        &self,
+        completion: Option<Completion<'_>>,
+    ) -> (
+        Observation<crate::completion::CompletionTotals>,
+        Observation<crate::completion::CompletionTotals>,
+    ) {
+        completion
             .map(|c| {
                 if c.session_id() != self.session || c.revision() != self.revision {
                     (
@@ -153,7 +150,30 @@ impl Telemetry<'_> {
             .unwrap_or((
                 Observation::Unavailable(Unavailable::MissingCompletion),
                 Observation::Unavailable(Unavailable::MissingCompletion),
-            ));
+            ))
+    }
+    /// `sample` with the output totals from elsewhere: all, and the required.
+    pub(crate) fn sample_with(
+        self,
+        at_ns: u64,
+        outputs: impl FnOnce() -> (
+            Observation<crate::completion::CompletionTotals>,
+            Observation<crate::completion::CompletionTotals>,
+        ),
+    ) -> Result<Sample, TelemetryError> {
+        // Hold publication serialization across the sample: an apply cannot
+        // race a stable generation label. RT producers never acquire this lock.
+        let observation = self.updates.map(|u| u.state.observation(u.registry));
+        let (revision, transition) = match &observation {
+            Some(Ok((m, ready))) => (m.revision, !ready),
+            Some(Err(_)) => (self.revision, true),
+            None => (self.revision, false),
+        };
+        let mut capture = CaptureCounts::default();
+        for cell in &self.bank.cells {
+            capture.add(cell.read());
+        }
+        let completion = outputs();
         let sample = Sample {
             session_id: self.session,
             revision,

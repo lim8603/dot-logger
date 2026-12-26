@@ -177,14 +177,14 @@ impl Cell {
     // Independent record slots/IO reporters may update the same assignment
     // counter concurrently. This retrying RMW is general-path only.
     #[allow(deprecated)]
-    fn shared(&self) {
+    fn shared(&self, count: u64) {
         let old = self
             .count
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                Some(v.saturating_add(1))
+                Some(v.saturating_add(count))
             })
             .unwrap_or_else(|v| v);
-        if old == u64::MAX {
+        if old.checked_add(count).is_none() {
             self.overflow.store(true, Ordering::Relaxed);
         }
     }
@@ -315,6 +315,17 @@ impl Bank {
         }
     }
     pub(crate) fn output(&self, producer: usize, channel: usize, target: usize, cause: Cause) {
+        self.outputs(producer, channel, target, cause, 1);
+    }
+    /// `count` records of one producer and channel ended this way at a target.
+    pub(crate) fn outputs(
+        &self,
+        producer: usize,
+        channel: usize,
+        target: usize,
+        cause: Cause,
+        count: u64,
+    ) {
         if let Some(r) = OUTPUT.iter().position(|v| *v == cause) {
             let base = self.producers * ((self.channels.len() + 1) * INGRESS + ACQUIRE);
             let i = base
@@ -322,7 +333,7 @@ impl Bank {
                     * OUTPUT.len()
                 + r;
             if let Some(cell) = self.cells.get(i) {
-                cell.shared();
+                cell.shared(count);
             }
         }
     }

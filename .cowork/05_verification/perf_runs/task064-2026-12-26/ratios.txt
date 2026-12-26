@@ -29,3 +29,17 @@ s4-ssd.jsonl
 base.jsonl
   100000 dot-logger                   a:  5624 = 2.32x  b:  5631 = 2.30x
   500000 dot-logger                   a:  4663 = 1.97x  b:  4614 = 1.95x
+e10-ram.jsonl
+  100000 dot-logger                   a:  4824 = 2.60x  b:  4790 = 2.60x
+  100000 dot-logger BIN=rsbench-e10   a:  2319 = 1.25x  b:  2329 = 1.26x
+  100000 dot-logger BIN=rsbench-e10b  a:  2294 = 1.24x  b:  2304 = 1.25x
+  500000 dot-logger                   a:  3752 = 2.09x  b:  3739 = 2.07x
+  500000 dot-logger BIN=rsbench-e10   a:  2026 = 1.13x  b:  2034 = 1.12x
+  500000 dot-logger BIN=rsbench-e10b  a:  1995 = 1.11x  b:  2010 = 1.11x
+e10-ssd.jsonl
+  100000 dot-logger                   a:  5650 = 2.25x  b:  5634 = 2.27x
+  100000 dot-logger BIN=rsbench-e10   a:  3178 = 1.26x  b:  3229 = 1.30x
+  100000 dot-logger BIN=rsbench-e10b  a:  3153 = 1.25x  b:  3097 = 1.25x
+  500000 dot-logger                   a:  4629 = 1.94x  b:  4646 = 1.96x
+  500000 dot-logger BIN=rsbench-e10   a:  2920 = 1.22x  b:  2897 = 1.22x
+  500000 dot-logger BIN=rsbench-e10b  a:  2794 = 1.17x  b:  2788 = 1.17x

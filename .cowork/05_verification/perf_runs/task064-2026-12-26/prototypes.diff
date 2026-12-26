@@ -10,19 +10,135 @@ index cce743c3..8c5d8584 100644
 +        match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { if cfg!(e4b) { eprintln!("{:?} of {n}", r.core.totals); } else { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } } _ => panic!("not closed") }
      });
  }
+diff --git a/crates/dot-logger/src/capture/mod.rs b/crates/dot-logger/src/capture/mod.rs
+index cc1c7d64..c5966750 100644
+--- a/crates/dot-logger/src/capture/mod.rs
++++ b/crates/dot-logger/src/capture/mod.rs
+@@ -899,6 +899,7 @@ impl<'owner> Producer<'owner> {
+             .map_err(|_| CaptureError::Capacity)?;
+         let tracking = self
+             .completion
++            .filter(|_| cfg!(not(e10)))
+             .map(|completion| {
+                 completion.reserve(
+                     self.producer_id,
+@@ -921,6 +922,9 @@ impl<'owner> Producer<'owner> {
+         if let Some(tracking) = tracking {
+             tracking.commit();
+         }
++        if let (true, Some(completion)) = (cfg!(e10), self.completion) {
++            completion.registry.producers[self.producer_id as usize].accepted.store(sequence, Ordering::Release);
++        }
+         self.write.sequence = sequence;
+         self.write.small_accepted = self.write.small_accepted.wrapping_add(1);
+         if importance == Importance::Normal {
+@@ -1253,6 +1257,41 @@ impl<'owner> CaptureConsumer<'owner> {
+         Ok(Some(queued_head(&records)?.record))
+     }
+
++    /// e10: hand up to `max` small records to `sink` where they lie, then `None` once; give their room back when that returned.
++    pub(crate) fn drain_direct(&mut self, max: usize, scratch: &mut Vec<u8>, sink: &mut dyn FnMut(Option<(CapturedRecord, &[u8])>)) -> Option<(usize, u64)> {
++        let n = self.read.records.slots().min(max);
++        let records = self.read.records.read_chunk(n).ok()?;
++        let (a, b) = records.as_slices();
++        let (mut total, mut normal, mut last) = (0, 0, 0);
++        for q in a.iter().chain(b) {
++            assert!(q.raw.is_none(), "e10 has no raw records");
++            total += q.record.payload_len;
++            normal += usize::from(q.record.metadata.importance == Some(Importance::Normal));
++            last = q.record.receipt.accepted_seq;
++        }
++        let bytes = self.read.bytes.read_chunk(total).ok()?;
++        let (x, y) = bytes.as_slices();
++        let mut at = 0;
++        for q in a.iter().chain(b) {
++            let end = at + q.record.payload_len;
++            let payload = if end <= x.len() { &x[at..end] } else if at >= x.len() { &y[at - x.len()..end - x.len()] } else {
++                scratch.clear(); scratch.extend_from_slice(&x[at..]); scratch.extend_from_slice(&y[..end - x.len()]); &scratch[..]
++            };
++            sink(Some((q.record, payload)));
++            at = end;
++        }
++        sink(None);
++        bytes.commit_all();
++        records.commit_all();
++        self.read.last_sequence = last;
++        self.read.normal_consumed = self.read.normal_consumed.wrapping_add(normal);
++        self.consumed.normal.store(self.read.normal_consumed, Ordering::Release);
++        self.read.small_consumed = self.read.small_consumed.wrapping_add(n);
++        self.consumed.small.store(self.read.small_consumed, Ordering::Release);
++        if let Some(u) = self.updates { u.consumed(self.producer_id, last); }
++        Some((n, last))
++    }
++
+     pub(crate) fn registration(&self) -> CaptureRegistration<'owner> {
+         CaptureRegistration {
+             session_id: self.session_id,
+diff --git a/crates/dot-logger/src/completion/mod.rs b/crates/dot-logger/src/completion/mod.rs
+index 91c91d19..795b643e 100644
+--- a/crates/dot-logger/src/completion/mod.rs
++++ b/crates/dot-logger/src/completion/mod.rs
+@@ -45,6 +45,9 @@ struct Retired {
+ pub(crate) struct ProducerState {
+     pub(crate) active: AtomicBool,
+     pub(crate) accepted: AtomicU64,
++    /// e10: every record up to here is in the file / on the disk (one file target, records leave in order).
++    pub(crate) written: AtomicU64,
++    pub(crate) synced: AtomicU64,
+     pub(crate) slots: Box<[RecordSlot]>,
+     important_reserve: usize,
+     retired: Box<[Retired]>,
+@@ -241,6 +244,8 @@ impl Registry {
+             .map(|quota| ProducerState {
+                 active: AtomicBool::new(false),
+                 accepted: AtomicU64::new(0),
++                written: AtomicU64::new(0),
++                synced: AtomicU64::new(0),
+                 important_reserve: important_reserve(quota),
+                 slots: (0..config.window_records)
+                     .map(|_| RecordSlot {
+@@ -669,6 +674,19 @@ impl<'owner> Completion<'owner> {
+         #[cfg(test)]
+         TOTALS_SCANS.with(|n| n.set(n.get() + 1));
+         let mut out = CompletionTotals::default();
++        if cfg!(e10) {
++            let synced = self.registry.targets[0].completion == Boundary::Synced;
++            for producer in &self.registry.producers {
++                // the watermark first: accepted only grows
++                let done = if synced { &producer.synced } else { &producer.written }.load(Ordering::Acquire);
++                let accepted = producer.accepted.load(Ordering::Acquire);
++                out.records += accepted;
++                out.assigned += accepted;
++                out.complete += done;
++                out.pending += accepted - done;
++            }
++            return out;
++        }
+         for (pid, producer) in self.registry.producers.iter().enumerate() {
+             accumulate(
+                 &mut out.records,
 diff --git a/crates/dot-logger/src/control/mod.rs b/crates/dot-logger/src/control/mod.rs
-index fa60cc4c..bd316afa 100644
+index fa60cc4c..e927a34a 100644
 --- a/crates/dot-logger/src/control/mod.rs
 +++ b/crates/dot-logger/src/control/mod.rs
-@@ -555,6 +555,7 @@ impl<'owner> ControlOwner<'owner> {
+@@ -555,6 +555,16 @@ impl<'owner> ControlOwner<'owner> {
                  if !matches!(state, ACK_OK | ACK_FAILED | ACK_UNKNOWN | APPLY_EXPIRED) {
                      continue;
                  }
++                if cfg!(e10) {
++                    // one number per producer instead of one mark per record
++                    if state == ACK_OK {
++                        for (p, range) in slot.ranges.iter().enumerate() {
++                            self.completion.registry.producers[p].synced.fetch_max(range.last.load(Ordering::Acquire), Ordering::AcqRel);
++                        }
++                    }
++                    target.cursor.store(total, Ordering::Release);
++                }
 +                let sweep_now = Instant::now();
                  while target.cursor.load(Ordering::Relaxed) < total
                      && out.examined < self.config.work_per_poll
                  {
-@@ -580,11 +581,12 @@ impl<'owner> ControlOwner<'owner> {
+@@ -580,11 +590,12 @@ impl<'owner> ControlOwner<'owner> {
                              last: receipt.accepted_seq,
                          };
                          if slot.includes(range) {
@@ -40,7 +156,7 @@ index fa60cc4c..bd316afa 100644
                                  Ok(status) => status,
                                  Err(CompletionError::Busy) => break,
                                  Err(error) => return Err(error.into()),
-@@ -597,11 +599,8 @@ impl<'owner> ControlOwner<'owner> {
+@@ -597,11 +608,8 @@ impl<'owner> ControlOwner<'owner> {
                                      ACK_FAILED => Update::Failed(FailureReason::SyncFailure),
                                      _ => Update::Unknown,
                                  };
@@ -71,7 +187,7 @@ index 2e73791b..94228536 100644
          }
          Ok(written)
 diff --git a/crates/dot-logger/src/logger/host.rs b/crates/dot-logger/src/logger/host.rs
-index eea6828d..759cd859 100644
+index eea6828d..15e727fa 100644
 --- a/crates/dot-logger/src/logger/host.rs
 +++ b/crates/dot-logger/src/logger/host.rs
 @@ -512,7 +512,7 @@ fn run(
@@ -83,7 +199,7 @@ index eea6828d..759cd859 100644
          // One publication cell per IO thread (MS-013 §5.9 2): its last act.
          let cells: Vec<AtomicU64> = (0..targets.chunks(per_thread).count())
              .map(|_| AtomicU64::new(CELL_PENDING))
-@@ -535,8 +535,16 @@ fn run(
+@@ -535,8 +535,18 @@ fn run(
                  None => None,
              };
              let mut senders = Vec::with_capacity(threads);
@@ -98,11 +214,13 @@ index eea6828d..759cd859 100644
 +                senders.push(send);
 +                (receive, Vec::new(), Instant::now())
 +            };
++            #[cfg(e2)]
++            let (mut direct_since, mut direct_scratch) = (vec![None; producers], Vec::new());
 +            #[cfg(not(e2))]
              for (index, (chunk, cell)) in targets.chunks_mut(per_thread).zip(&cells).enumerate() {
                  let (send, receive) = mpsc::channel::<SyncWork<'_, '_>>();
                  senders.push(send);
-@@ -621,6 +629,7 @@ fn run(
+@@ -621,6 +631,7 @@ fn run(
                  handles.push(Some(handle));
              }
              drop(pinned);
@@ -110,22 +228,30 @@ index eea6828d..759cd859 100644
              for _ in 0..senders.len() {
                  placed.recv().map_err(|_| StartError::WorkerFailed)??;
              }
-@@ -833,8 +842,12 @@ fn run(
+@@ -833,8 +844,20 @@ fn run(
                          }
                      }
                  }
 -                if turn.records == 0 && turn.events == 0 {
 -                    std::thread::sleep(config.tuning.idle_wait);
 +                #[cfg(e2)]
++                let direct = if cfg!(e10) {
++                    let log = &mut *targets[0].log;
++                    let at = ns(config.origin, now);
++                    dispatcher.direct(now, config.tuning.batch_records, config.tuning.batch_wait, shutdown.is_some(), &mut direct_since, &mut direct_scratch, &mut |next| log.direct(next, at).expect("e10 stops at a file error"))
++                } else { 0 };
++                #[cfg(e2)]
 +                let step = io_turn(&mut targets, &receive, &mut syncs, &mut expired, config.tuning, config.flags, config.origin);
 +                #[cfg(not(e2))]
 +                let step = Step::Idle(config.tuning.idle_wait);
-+                if let (0, 0, Step::Idle(wait)) = (turn.records, turn.events, step) {
++                #[cfg(not(e2))]
++                let direct = 0;
++                if let (0, 0, 0, Step::Idle(wait)) = (turn.records, turn.events, direct, step) {
 +                    std::thread::sleep(wait);
                  }
              };
              let (core_report, reply, mut incomplete_sent, deadline) = closed;
-@@ -856,6 +869,14 @@ fn run(
+@@ -856,6 +879,14 @@ fn run(
              config.flags.finish.store(true, Ordering::Release);
              config.flags.stop.store(true, Ordering::Release);
              network.request_stop();
@@ -140,7 +266,7 @@ index eea6828d..759cd859 100644
              // Copying ended with the last dispatch: L1 is fixed.
              let l1 = dispatcher.observer_counts().unwrap_or_default();
              let mut listener_stopping = false;
-@@ -1255,6 +1276,13 @@ fn io_main(
+@@ -1255,6 +1286,13 @@ fn io_main(
      at
  }
 
@@ -154,7 +280,7 @@ index eea6828d..759cd859 100644
  fn io_loop(
      targets: &mut [IoTarget<'_, '_>],
      work: &Receiver<SyncWork<'_, '_>>,
-@@ -1262,11 +1290,27 @@ fn io_loop(
+@@ -1262,11 +1300,27 @@ fn io_loop(
      flags: &Shared,
      origin: Instant,
  ) -> Option<Instant> {
@@ -185,7 +311,7 @@ index eea6828d..759cd859 100644
          let now = Instant::now();
          #[cfg(test)]
          if flags.inject.load(Ordering::Acquire) == 2 {
-@@ -1275,9 +1319,9 @@ fn io_loop(
+@@ -1275,9 +1329,9 @@ fn io_loop(
          let mut busy = false;
          // Free expired protection before a batch needs to rotate/delete a
          // segment. Use this turn's clock so write_batch never moves it back.
@@ -197,7 +323,7 @@ index eea6828d..759cd859 100644
              for target in targets.iter_mut() {
                  expire_events(target, ns(origin, now), flags);
              }
-@@ -1403,20 +1447,19 @@ fn io_loop(
+@@ -1403,20 +1457,19 @@ fn io_loop(
              for (work, _) in syncs.drain(..) {
                  work.complete(SyncResult::Failed);
              }
@@ -228,7 +354,7 @@ index eea6828d..759cd859 100644
 
  impl<'o> IoTarget<'_, 'o> {
 diff --git a/crates/dot-logger/src/logger/writer.rs b/crates/dot-logger/src/logger/writer.rs
-index 37970870..c45831d9 100644
+index 37970870..cba6c4dd 100644
 --- a/crates/dot-logger/src/logger/writer.rs
 +++ b/crates/dot-logger/src/logger/writer.rs
 @@ -329,10 +329,11 @@ impl Writer {
@@ -237,7 +363,7 @@ index 37970870..c45831d9 100644
      ) -> Result<Logged, LogError> {
 -        let real = SystemTime::now()
 +        let mono = self.now_ns();
-+        let real = if cfg!(e7a) { mono as i64 } else { SystemTime::now()
++        let real = if cfg!(e7a) { 1_798_000_000_000_000_000 + mono as i64 } else { SystemTime::now()
              .duration_since(UNIX_EPOCH)
 -            .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX));
 -        self.try_log_at(channel, message, self.now_ns(), real)
@@ -247,10 +373,46 @@ index 37970870..c45831d9 100644
 
      /// Like [`try_log`](Self::try_log) with caller-supplied session monotonic
 diff --git a/crates/dot-logger/src/routing/mod.rs b/crates/dot-logger/src/routing/mod.rs
-index 2083a8e6..d0d094b0 100644
+index 2083a8e6..a71ce129 100644
 --- a/crates/dot-logger/src/routing/mod.rs
 +++ b/crates/dot-logger/src/routing/mod.rs
-@@ -1190,7 +1190,7 @@ impl Dispatcher<'_, '_> {
+@@ -990,6 +990,25 @@ impl Dispatcher<'_, '_> {
+         target.ledger.cancelled.store(true, Ordering::Release);
+         true
+     }
++    /// e10: write what waits in the inputs straight from there, in batches of `batch` or once the oldest waited `wait`.
++    pub(crate) fn direct(&mut self, now: Instant, batch: usize, wait: std::time::Duration, force: bool, since: &mut [Option<Instant>], scratch: &mut Vec<u8>, sink: &mut dyn FnMut(Option<(CapturedRecord, &[u8])>)) -> usize {
++        let mut done = 0;
++        for (index, input) in self.inputs.iter_mut().enumerate() {
++            loop {
++                let waiting = input.consumer.pending_len();
++                if waiting == 0 { since[index] = None; break; }
++                let held = *since[index].get_or_insert(now);
++                if waiting < batch && !force && now.saturating_duration_since(held) < wait { break; }
++                let _plan = input.consumer.retain_plan(input.consumer.registration().revision);
++                let Some((n, last)) = input.consumer.drain_direct(batch, scratch, sink) else { break };
++                input.taken = last;
++                if let Some(c) = self.completion { c.registry.producers[index].written.store(last, Ordering::Release); }
++                since[index] = None;
++                done += n;
++            }
++        }
++        done
++    }
+     pub(crate) fn tracking(&self) -> Option<Completion<'_>> {
+         self.completion
+     }
+@@ -1061,6 +1080,9 @@ impl Dispatcher<'_, '_> {
+         // Ready once every record up to the cutoff routed here was written
+         // (or ended), so continuous load cannot starve the barrier the way
+         // waiting for an empty queue did (TASK-023 S2b ④, Human 2026-11-07).
++        if cfg!(e10) {
++            return Ok(ranges.iter().all(|r| r.last == 0 || completion.registry.producers[r.producer_id as usize].written.load(Ordering::Acquire) >= r.last));
++        }
+         let window = completion.registry.limits.window as u64;
+         let now = Instant::now();
+         for range in ranges {
+@@ -1190,7 +1212,7 @@ impl Dispatcher<'_, '_> {
          events: &[Option<DispatchEvent>],
          mut report: TurnReport,
      ) -> Result<TurnReport, RoutingError> {
@@ -259,8 +421,18 @@ index 2083a8e6..d0d094b0 100644
              self.spares.clear();
          }
          if self.completion.is_some() {
+@@ -1253,6 +1275,9 @@ impl Dispatcher<'_, '_> {
+         if self.cursor.closed {
+             return self.finish(events, report);
+         }
++        if cfg!(e10) {
++            return self.finish(events, report);
++        }
+         let first = self.cursor.next;
+         'visit: for offset in 0..self.inputs.len() {
+             let index = (first + offset) % self.inputs.len();
 diff --git a/crates/dot-logger/src/storage/retention.rs b/crates/dot-logger/src/storage/retention.rs
-index 8aadb3dd..ee38d707 100644
+index 8aadb3dd..a8b247ad 100644
 --- a/crates/dot-logger/src/storage/retention.rs
 +++ b/crates/dot-logger/src/storage/retention.rs
 @@ -1212,6 +1212,12 @@ impl<S: SegmentStore> SegmentLog<S> {
@@ -276,3 +448,19 @@ index 8aadb3dd..ee38d707 100644
          for delivery in deliveries {
              let result = if !delivery.belongs_to(&self.budget) {
                  Err(RetentionError::InvalidRecord)
+@@ -1256,6 +1262,15 @@ impl<S: SegmentStore> SegmentLog<S> {
+         }
+         Ok(())
+     }
++    /// e10: what `write_batch` does for one record, and `None` for the flush after the last.
++    pub(crate) fn direct(&mut self, next: Option<(CapturedRecord, &[u8])>, now: u64) -> Result<(), RetentionError> {
++        let Some((record, payload)) = next else {
++            self.room_left = None;
++            return self.flush();
++        };
++        let budget = (record.revision != self.budget.revision).then(|| WriterBudget { revision: record.revision, ..self.budget.clone() });
++        self.append_inner(budget, record, payload, now).map(|_| ())
++    }
+     fn report_prefix(
+         deliveries: &[&Delivery<'_>],
+         progress: &mut RetentionBatchError,

@@ -75,8 +75,8 @@
 | TASK-058 | 기본 수신 창 128칸(구독 바이트 창 8 MiB)·`NetworkOutput::window` | MS-013 | INT-001 | US-001·004 | AI | Done | 2026-12-20 | 완료: REV-105~107 Closed, 브랜치 CI 19/19, EV-174 | TASK-053 | [상세](tasks/TASK-058.md) | 0.5~1 |
 | TASK-059 | v0.2.0 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | Done | 2026-12-25 | 태그 `v0.2.0`, GitHub pre-release(EV-194) | TASK-053·055·057·058 | [상세](tasks/TASK-059.md) | 0.5 |
 | TASK-060 | 네트워크 출력 처리량 개선: 로거 RT 거절·client ACK 순환 | MS-013 | INT-001 | US-001·004 | AI | In Progress | 2026-12-21 | S0 원인 확정 | TASK-053·058 | [상세](tasks/TASK-060.md) | 2~4 |
-| TASK-064 | 기록당 CPU가 다른 로거의 두 배인 원인 | MS-011 | INT-001 | US-001 | AI | In Progress | 2026-12-26 | S1 계획 리뷰(REV-129) → S2 기준선 · S3 비용 지도 · S4 하나씩 바꾸기 · S5 판정 | TASK-062 S0 | [상세](tasks/TASK-064.md) | — |
-| TASK-065 | 기록당 CPU 줄이기(목표 1,400 ns 안팎) | MS-011 | INT-001 | US-001 | AI | Planned | 2026-12-26 | TASK-064 S5 뒤 순서 확정 | TASK-064 | [상세](tasks/TASK-065.md) | — |
+| TASK-064 | 기록당 CPU가 다른 로거의 두 배인 원인 | MS-011 | INT-001 | US-001 | AI | Done | 2026-12-26 | Done(REV-129 · 130 Pass, Human 존속 결정) | TASK-062 S0 | [상세](tasks/TASK-064.md) | — |
+| TASK-065 | 기록당 CPU 줄이기(목표 rosbag2 저장부 수준) | MS-011 | INT-001 | US-001 | AI | In Progress | 2026-12-26 | S0 설계 리뷰(REV-131) → Human 승인 | TASK-064 | [상세](tasks/TASK-065.md) | — |
 | TASK-066 | 다시 재고 존속을 판정하기 | MS-011 | INT-001 | US-001 | AI | Planned | 2026-12-26 | TASK-065 뒤, 판정은 Human | TASK-065 | [상세](tasks/TASK-066.md) | — |
 
 2026-10-30 Human 「승인, TASK-008 진행하자.」: TASK-007 최신 구현 승인·REV-008 Closed, native 이월 상태로 TASK-008 착수.

@@ -44,6 +44,7 @@
 | ADR-017 | 출력 모델: 파일은 완료 추적 target, 네트워크는 Route 복사 observer | Accepted | 2026-11-28 | INT-001 | MS-013 | [상세](adrs/ADR-017_output_model_copy_observer.md) | MS-013 P1~P3·H1·H4~H6·H8 Human 승인, REV-083 Pass. 새 core 완료 경계 없음, route 경우표, 복사 예산·H6, 손실 회계 L1~L3·감독 정산, 호출자 감독 종료·모드별 `Closed`. 0.2 breaking |
 | ADR-018 | 코드와 옵션 파일이 같은 설정 타입으로: TOML·병합표·출력 전체 교체 | Accepted | 2026-11-28 | INT-001 | MS-013 | [상세](adrs/ADR-018_config_file_and_merge.md) | MS-013 C7·P4·P5·H7 승인. `LoggerConfig`, feature `config-file`, `version = 1`·모르는 키 거절, 교체 + 숫자 index 거절, 비밀 값 직접 기재 거절·오류에 원문 미노출 |
 | ADR-019 | 실행 중 전송 스위치와 구독 wire 확장 | Accepted | 2026-11-28 | INT-001 | MS-013 | [상세](adrs/ADR-019_transmission_switch_wire.md) | MS-013 C4·C8·P6·H3 승인. 명령 셀 CAS·epoch 판별·`host_exited`, 링 제어 영역 fence, 표시·heartbeat·End frame(요청 구독만), client 구독 상태·`AckGone` 기한 |
+| ADR-020 | 파일 하나에 쓰는 로거는 입력 링에서 바로 쓴다 | Proposed | 2026-12-26 | INT-001 | MS-011 | [상세](adrs/ADR-020_direct_file_path.md) | 쓰기 스레드 하나 + 드물게 깨는 관리 스레드, 완료는 생산자마다 번호와 수, 링 두 배. TASK-065 S0, Human 승인 전 |
 
 - `상태`: `Proposed` / `Accepted` / `Deprecated` / `Superseded`
 - `날짜`: `YYYY-MM-DD`

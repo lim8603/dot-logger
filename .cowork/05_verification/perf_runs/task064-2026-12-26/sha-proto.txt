@@ -1,4 +1,6 @@
-67757b176b33face  bin/rsbench-e0
+1004c9c29b370032  bin/rsbench-all
+2777be8a31e97f5b  bin/rsbench-e0
+af6f74745947caa5  bin/rsbench-e2
 a7b04c0720c81b45  bin/rsbench-e4a
 188849acd653a2a3  bin/rsbench-e4b
 b7ea3edcc8f7d5d7  bin/rsbench-e5b
@@ -6,3 +8,4 @@ b7ea3edcc8f7d5d7  bin/rsbench-e5b
 89061cbea748c647  bin/rsbench-e8
 cc13f5873b2e9d10  bin/rsbench-e89
 78c810c7914a4c22  bin/rsbench-e9
+fb5e54c8f22652c7  bin/rsbench-prof

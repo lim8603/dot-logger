@@ -70,6 +70,163 @@ index 2e73791b..94228536 100644
              ahead.wrote(written);
          }
          Ok(written)
+diff --git a/crates/dot-logger/src/logger/host.rs b/crates/dot-logger/src/logger/host.rs
+index eea6828d..759cd859 100644
+--- a/crates/dot-logger/src/logger/host.rs
++++ b/crates/dot-logger/src/logger/host.rs
+@@ -512,7 +512,7 @@ fn run(
+         let count = targets.len();
+         // A network-only logger has no file target and no IO thread.
+         let threads = config.tuning.io_threads.min(count);
+-        let per_thread = count.div_ceil(threads.max(1)).max(1);
++        let per_thread = if cfg!(e2) { count.max(1) } else { count.div_ceil(threads.max(1)).max(1) };
+         // One publication cell per IO thread (MS-013 §5.9 2): its last act.
+         let cells: Vec<AtomicU64> = (0..targets.chunks(per_thread).count())
+             .map(|_| AtomicU64::new(CELL_PENDING))
+@@ -535,8 +535,16 @@ fn run(
+                 None => None,
+             };
+             let mut senders = Vec::with_capacity(threads);
+-            let mut handles = Vec::with_capacity(threads);
+-            let (pinned, placed) = mpsc::sync_channel(threads);
++            let mut handles: Vec<Option<std::thread::ScopedJoinHandle<'_, ()>>> = Vec::with_capacity(threads);
++            let (pinned, placed) = mpsc::sync_channel::<Result<(), StartError>>(threads);
++            #[cfg(e2)]
++            let (receive, mut syncs, mut expired) = {
++                let _ = &pinned;
++                let (send, receive) = mpsc::channel::<SyncWork<'_, '_>>();
++                senders.push(send);
++                (receive, Vec::new(), Instant::now())
++            };
++            #[cfg(not(e2))]
+             for (index, (chunk, cell)) in targets.chunks_mut(per_thread).zip(&cells).enumerate() {
+                 let (send, receive) = mpsc::channel::<SyncWork<'_, '_>>();
+                 senders.push(send);
+@@ -621,6 +629,7 @@ fn run(
+                 handles.push(Some(handle));
+             }
+             drop(pinned);
++            #[cfg(not(e2))]
+             for _ in 0..senders.len() {
+                 placed.recv().map_err(|_| StartError::WorkerFailed)??;
+             }
+@@ -833,8 +842,12 @@ fn run(
+                         }
+                     }
+                 }
+-                if turn.records == 0 && turn.events == 0 {
+-                    std::thread::sleep(config.tuning.idle_wait);
++                #[cfg(e2)]
++                let step = io_turn(&mut targets, &receive, &mut syncs, &mut expired, config.tuning, config.flags, config.origin);
++                #[cfg(not(e2))]
++                let step = Step::Idle(config.tuning.idle_wait);
++                if let (0, 0, Step::Idle(wait)) = (turn.records, turn.events, step) {
++                    std::thread::sleep(wait);
+                 }
+             };
+             let (core_report, reply, mut incomplete_sent, deadline) = closed;
+@@ -856,6 +869,14 @@ fn run(
+             config.flags.finish.store(true, Ordering::Release);
+             config.flags.stop.store(true, Ordering::Release);
+             network.request_stop();
++            #[cfg(e2)]
++            loop {
++                if let Step::End(at) = io_turn(&mut targets, &receive, &mut syncs, &mut expired, config.tuning, config.flags, config.origin) {
++                    let failed = targets.iter().any(|t| t.status.is_failed());
++                    cells[0].store(at.filter(|_| !failed).map_or(CELL_FAILED, |at| published(config.origin, at)), Ordering::Release);
++                    break;
++                }
++            }
+             // Copying ended with the last dispatch: L1 is fixed.
+             let l1 = dispatcher.observer_counts().unwrap_or_default();
+             let mut listener_stopping = false;
+@@ -1255,6 +1276,13 @@ fn io_main(
+     at
+ }
+
++/// What one turn of the file work left behind.
++enum Step {
++    Busy,
++    Idle(Duration),
++    End(Option<Instant>),
++}
++
+ fn io_loop(
+     targets: &mut [IoTarget<'_, '_>],
+     work: &Receiver<SyncWork<'_, '_>>,
+@@ -1262,11 +1290,27 @@ fn io_loop(
+     flags: &Shared,
+     origin: Instant,
+ ) -> Option<Instant> {
++    let (mut syncs, mut expired) = (Vec::new(), Instant::now());
++    loop {
++        match io_turn(targets, work, &mut syncs, &mut expired, tuning, flags, origin) {
++            Step::Busy => {}
++            Step::Idle(wait) => std::thread::sleep(wait),
++            Step::End(at) => return at,
++        }
++    }
++}
++
++fn io_turn<'a, 'b>(
++    targets: &mut [IoTarget<'_, '_>],
++    work: &Receiver<SyncWork<'a, 'b>>,
+     // Each barrier carries whether its pre-sync checkpoint was written, so a
+     // Busy retry does not write it again (REV-071 RV-174).
+-    let mut syncs: Vec<(SyncWork<'_, '_>, bool)> = Vec::new();
+-    let mut expired = Instant::now();
+-    loop {
++    syncs: &mut Vec<(SyncWork<'a, 'b>, bool)>,
++    expired: &mut Instant,
++    tuning: Tuning,
++    flags: &Shared,
++    origin: Instant,
++) -> Step {
+         let now = Instant::now();
+         #[cfg(test)]
+         if flags.inject.load(Ordering::Acquire) == 2 {
+@@ -1275,9 +1319,9 @@ fn io_loop(
+         let mut busy = false;
+         // Free expired protection before a batch needs to rotate/delete a
+         // segment. Use this turn's clock so write_batch never moves it back.
+-        let expire = now.saturating_duration_since(expired) >= tuning.sync_every;
++        let expire = now.saturating_duration_since(*expired) >= tuning.sync_every;
+         if expire {
+-            expired = now;
++            *expired = now;
+             for target in targets.iter_mut() {
+                 expire_events(target, ns(origin, now), flags);
+             }
+@@ -1403,20 +1447,19 @@ fn io_loop(
+             for (work, _) in syncs.drain(..) {
+                 work.complete(SyncResult::Failed);
+             }
+-            return Some(at);
++            return Step::End(Some(at));
+         }
+         if stopping {
+-            return None;
++            return Step::End(None);
+         }
+-        if !busy {
+-            let held = targets
+-                .iter()
+-                .filter(|t| !t.batch.is_empty())
+-                .filter_map(|t| t.held_since);
+-            let wait = idle_sleep(tuning.idle_wait, tuning.batch_wait, held, Instant::now());
+-            std::thread::sleep(wait);
++        if busy {
++            return Step::Busy;
+         }
+-    }
++        let held = targets
++            .iter()
++            .filter(|t| !t.batch.is_empty())
++            .filter_map(|t| t.held_since);
++        Step::Idle(idle_sleep(tuning.idle_wait, tuning.batch_wait, held, Instant::now()))
+ }
+
+ impl<'o> IoTarget<'_, 'o> {
 diff --git a/crates/dot-logger/src/logger/writer.rs b/crates/dot-logger/src/logger/writer.rs
 index 37970870..c45831d9 100644
 --- a/crates/dot-logger/src/logger/writer.rs

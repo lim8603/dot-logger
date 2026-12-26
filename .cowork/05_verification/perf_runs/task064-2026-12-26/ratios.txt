@@ -1,0 +1,45 @@
+s4-ram.jsonl
+  100000 dot-logger                   a:  4819 = 2.56x  b:  4821 = 2.57x
+  100000 dot-logger BIN=rsbench-all   a:  3571 = 1.90x  b:  3574 = 1.91x
+  100000 dot-logger BIN=rsbench-e2    a:  4302 = 2.29x  b:  4282 = 2.29x
+  100000 dot-logger BIN=rsbench-e4a   a:  4208 = 2.24x  b:  4263 = 2.28x
+  100000 dot-logger BIN=rsbench-e4b   a:  3409 = 1.81x  b:  3399 = 1.82x
+  100000 dot-logger BIN=rsbench-e7a   a:  4609 = 2.45x  b:  4611 = 2.46x
+  100000 dot-logger BIN=rsbench-e8    a:  4211 = 2.24x  b:  4213 = 2.25x
+  100000 dot-logger BIN=rsbench-e9    a:  4573 = 2.43x  b:  4616 = 2.46x
+  100000 dot-logger IDLE_US=1000      a:  4490 = 2.39x  b:  4458 = 2.38x
+  100000 dot-logger IDLE_US=2000      a:  3983 = 2.12x  b:  4029 = 2.15x
+  500000 dot-logger                   a:  3765 = 2.10x  b:  3733 = 2.08x
+  500000 dot-logger BIN=rsbench-all   a:  3108 = 1.74x  b:  3095 = 1.72x
+  500000 dot-logger BIN=rsbench-e2    a:  3511 = 1.96x  b:  3479 = 1.93x
+  500000 dot-logger BIN=rsbench-e4a   a:  3184 = 1.78x  b:  3160 = 1.76x
+  500000 dot-logger BIN=rsbench-e4b   a:  2240 = 1.25x  b:  2230 = 1.24x
+  500000 dot-logger BIN=rsbench-e7a   a:  3521 = 1.97x  b:  3601 = 2.00x
+  500000 dot-logger BIN=rsbench-e8    a:  3592 = 2.01x  b:  3569 = 1.98x
+  500000 dot-logger BIN=rsbench-e9    a:  3571 = 1.99x  b:  3565 = 1.98x
+  500000 dot-logger IDLE_US=1000      a:  3537 = 1.98x  b:  3579 = 1.99x
+  500000 dot-logger IDLE_US=2000      a:  3473 = 1.94x  b:  3463 = 1.93x
+s4-ssd.jsonl
+  100000 dot-logger                   a:  5675 = 2.35x  b:  5619 = 2.26x
+  100000 dot-logger BIN=rsbench-all   a:  4465 = 1.85x  b:  4445 = 1.79x
+  100000 dot-logger BIN=rsbench-e5b   a:  5484 = 2.27x  b:  5506 = 2.22x
+  500000 dot-logger                   a:  4624 = 1.94x  b:  4636 = 1.94x
+  500000 dot-logger BIN=rsbench-all   a:  4034 = 1.70x  b:  3979 = 1.67x
+  500000 dot-logger BIN=rsbench-e5b   a:  4409 = 1.85x  b:  4417 = 1.85x
+base.jsonl
+  100000 dot-logger                   a:  5624 = 2.32x  b:  5631 = 2.30x
+  500000 dot-logger                   a:  4663 = 1.97x  b:  4614 = 1.95x
+e10-ram.jsonl
+  100000 dot-logger                   a:  4824 = 2.60x  b:  4790 = 2.60x
+  100000 dot-logger BIN=rsbench-e10   a:  2319 = 1.25x  b:  2329 = 1.26x
+  100000 dot-logger BIN=rsbench-e10b  a:  2294 = 1.24x  b:  2304 = 1.25x
+  500000 dot-logger                   a:  3752 = 2.09x  b:  3739 = 2.07x
+  500000 dot-logger BIN=rsbench-e10   a:  2026 = 1.13x  b:  2034 = 1.12x
+  500000 dot-logger BIN=rsbench-e10b  a:  1995 = 1.11x  b:  2010 = 1.11x
+e10-ssd.jsonl
+  100000 dot-logger                   a:  5650 = 2.25x  b:  5634 = 2.27x
+  100000 dot-logger BIN=rsbench-e10   a:  3178 = 1.26x  b:  3229 = 1.30x
+  100000 dot-logger BIN=rsbench-e10b  a:  3153 = 1.25x  b:  3097 = 1.25x
+  500000 dot-logger                   a:  4629 = 1.94x  b:  4646 = 1.96x
+  500000 dot-logger BIN=rsbench-e10   a:  2920 = 1.22x  b:  2897 = 1.22x
+  500000 dot-logger BIN=rsbench-e10b  a:  2794 = 1.17x  b:  2788 = 1.17x

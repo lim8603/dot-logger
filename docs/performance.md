@@ -15,7 +15,7 @@ scripts named at the end.
 - **The network output delivers 315 MB/s of 4 KiB records without a loss** with
   a 512-record receive window, 170 MB/s with the default one. Small records
   with the default window are the weak spot: of 256 B, no rate tried held for
-  three minutes ([network output](#network-output-without-a-loss)).
+  three 60 s runs in a row ([network output](#network-output-without-a-loss)).
 - **Reading files back is limited by opening them**, which checks every record.
 
 Measured on 2026-12-26 with the development version after 0.2.0 (commit
@@ -88,12 +88,13 @@ The highest rate found at which nothing was refused, missing or duplicated and
 the queue did not grow. Steps of 15 % find the limit in 20 s runs; 60 s runs
 then confirm it, 5 % lower after each loss. **Bold** rates held for three such
 runs in a row, the others for one, which a single lucky minute can flatter.
+MB/s are millions of bytes of payload per second.
 
 | Record | Default window (128 records) | 512 records | File on the SSD and network, default window |
 |---|---|---|---|
 | 64 B | 78,200 rec/s (5.0 MB/s) | | |
 | 256 B | none held¹ | **159,600 rec/s (40.9 MB/s)** | 47,500 rec/s (12.2 MB/s) |
-| 1 KiB | 57,500 rec/s (58.9 MB/s) | 158,700 rec/s (163 MB/s) | |
+| 1 KiB | 57,499 rec/s (58.9 MB/s) | 158,700 rec/s (163 MB/s) | |
 | 4 KiB | **41,400 rec/s (170 MB/s)** | **76,950 rec/s (315 MB/s)** | 41,400 rec/s (170 MB/s) |
 | 64 KiB | **12,695 rec/s (832 MB/s)** | | 2,431 rec/s (159 MB/s)² |
 | 1 MiB | 640 rec/s (671 MB/s)³ | | |
@@ -136,10 +137,10 @@ three 2 s runs.
 
 | Record | Window | Arrived |
 |---|---|---|
-| 256 B | 512 | 430,986 rec/s (110 MB/s) |
-| 1 KiB | 512 | 470,495 rec/s (482 MB/s) |
-| 4 KiB | 128 | 173,358 rec/s (710 MB/s) |
-| 4 KiB | 512 | 248,351 rec/s (1,017 MB/s) |
+| 256 B | 512 | 430,986 rec/s (417,381–437,753), 110 MB/s |
+| 1 KiB | 512 | 470,495 rec/s (460,678–470,900), 482 MB/s |
+| 4 KiB | 128 | 173,358 rec/s (169,816–175,304), 710 MB/s |
+| 4 KiB | 512 | 248,351 rec/s (246,323–254,246), 1,017 MB/s |
 
 A file output alone, offered 2.5 million records of 256 B per second, accepted
 1.73 million on the SSD (1.68–1.74, three 2 s runs) and refused and counted the
@@ -164,7 +165,7 @@ runs, per record.
 
 - **Opening reads and checks every record**, whatever is asked for afterwards:
   0.14 s for the 151 MB of the first row. A range of 1 ms in an open snapshot of
-  about 400,000 records then takes 3 to 4 ms.
+  about 400,000 records of 256 B then takes 3 to 5 ms.
 - Most replay polls take 0.1 µs because several records are read at once; the
   one that reads takes longer: the 99th percentile is 0.1 to 8.5 µs from memory
   and up to 73 µs from the SSD. The first poll sorts the selection and took up
@@ -192,12 +193,15 @@ Not measured again; kept because nothing above replaces them.
 - The network is loopback without TLS and one subscriber. A real network and TLS
   were not measured.
 - Nothing else ran on the PC. The CPU used by anything but the measurement was
-  recorded every 5 s: at most 0.1 cores at the median of each stage, and never
-  above half a core for 15 s in a row. No stage was repeated.
+  recorded every 5 s: at most 0.1 cores at the median of each stage (0.2 while
+  the stopped cell below was finished), and never above half a core for 15 s in
+  a row. No stage was repeated.
 - The rules for what is published were
   [written down and reviewed](../.cowork/05_verification/perf_runs/task062-s6-2026-12-26/plan.md)
-  before the measurement. One cell (64 KiB with a file) stopped at its limit of
-  SSD writes and was finished from the next step.
+  before the measurement. Two things changed since: the limits on SSD writes were
+  raised before the start (from 35 and 60 GB to 42 and 75 GB), and one cell
+  (64 KiB with a file) still stopped at its limit and was finished from the next
+  step.
 - Versions: Quill 14.1.0, fmtlog 2.3.0, spdlog 1.17.0, NanoLog `2a94d70`,
   `tracing` 0.1 with `tracing-appender` 0.2, rosbag2 0.33.4.
 

@@ -43,8 +43,9 @@ version.
 - [docs/performance.md](docs/performance.md): a comparison with other loggers,
   the lossless network rates and the speed of reading files back, measured
   again with one method. It replaces the README's section on network
-  throughput, which used one 60 s run per rate where the new one uses three
-  for the main sizes.
+  throughput. The two tables are not comparable line by line: the old one used
+  one 60 s run per rate with the `profiling` counters on, the new one uses three
+  runs for the main sizes and builds without them.
 
 ## [0.2.0] — 2026-12-25 (preview)
 

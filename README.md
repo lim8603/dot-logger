@@ -330,15 +330,15 @@ loss counters and knowing when a record is on the disk. One thread, records of
 | `tracing` | 0.87 million | 2,385 / 3,997 ns | 2,183 ns | 45 MiB |
 
 1. Synchronizes every write.
-2. Default format, without topics or `ros2 bag record`; its longest calls took
-   about 0.7 ms. With checksums: 2.08 million.
+2. Default format, without topics or `ros2 bag record`. The longest call of a
+   run took 0.7 ms at the median and up to 1.2 ms. With checksums: 2.08 million.
 
 They do not do the same work and are not set up alike; read
 [the comparison](docs/performance.md#compared-with-other-loggers) before using
 these numbers.
 
-The highest rate the network output delivered without a loss, over loopback to
-one subscriber:
+The highest rate the network output delivered without a loss in three 60 s runs
+in a row, over loopback to one subscriber:
 
 | Record | Default window (128 records) | 512 records |
 |---|---|---|
@@ -348,6 +348,9 @@ one subscriber:
 
 3. From 45,754 rec/s up, 25 to 63 of about 3 million records were lost in six
    of ten 60 s runs. Use a larger window for small records.
+
+Paging through files on an SSD takes 0.3 to 0.7 µs per record of 256 B, after
+opening them, which checks every record and takes 0.3 to 0.4 µs each.
 
 Measured on 2026-12-26 on one PC with the development version after 0.2.0;
 0.2.0 is slower in some of these. All sizes, reading files back, conditions,

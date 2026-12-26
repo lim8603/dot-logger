@@ -46,9 +46,9 @@
 
 | ID | 중요도 | 위치·계약 | 문제 요약 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-547 | P2 | [docs/performance.md:107, 201](../../../docs/performance.md#L107) | 원자료와 직접 어긋나는 수치 2건: ① `1 KiB` 기본 창 실제 통과 속도는 `lossless.jsonl`·`lossless-result.jsonl` 모두 `57,499 rec/s`인데 `57,500 rec/s`로 기재됨. ② `load.jsonl`의 `B resumed` 단계(12표본) `outside_cores` 중앙값은 `0.20 cores`인데 *"at most 0.1 cores at the median of each stage"*로 기재됨 | `57,500` → `57,499`로 정정하고, `201`줄을 본 실행 단계(최대 `0.1 cores`)와 `B resumed`(`0.2 cores`)를 구분해 원자료와 일치시킨다 | | Open |
-| RV-548 | P2 | [docs/performance.md:145-153, 205](../../../docs/performance.md#L145-L153), [README.md:315-356](../../../README.md#L315-L356), [plan.md:60, 64](../perf_runs/task062-s6-2026-12-26/plan.md#L60) | ① `plan.md` 규칙 3과 달리 `docs/performance.md` `With more than it can send` 표의 네트워크 4행에 3회 최소~최대 범위가 빠졌다. ② `plan.md` 규칙 7과 달리 `README.md`에 조회 한 줄이 빠졌고, 무손실 표에 60 s 3회 연속 통과 기준도 빠졌다. ③ `docs/performance.md:205`에 SSD 상한 상향(`35·60 → 42·75 GB`) 변경이 빠졌다 | `With more than it can send` 표에 3회 범위를 추가하고, `docs/performance.md:205`에 SSD 상한 상향을 덧붙인다. `README.md`에 60 s 3회 연속 기준과 조회 요약 한 줄을 추가한다 | | Open |
-| RV-549 | P3 | [docs/performance.md:15, 107-112, 179](../../../docs/performance.md#L15), [README.md:330](../../../README.md#L330), [CHANGELOG.md:41-47](../../../CHANGELOG.md#L41-L47) | ① `performance.md:15` `"for three minutes"`(실제는 `three 60 s runs in a row`). ② `179`줄 `"3 to 4 ms"`(`p32` SSD-cold는 `4.3 ms`, 최대 `4.9 ms`). ③ `1 MiB` 행 `640 rec/s (671 MB/s)` 등 이진 크기와 십진 `MB/s` 혼용 설명 부재. ④ `README.md:330` `rosbag2` 최대 호출 `"about 0.7 ms"`(5회 최대 `1.2 ms`). ⑤ `CHANGELOG.md` `Documentation`에 `profiling` off 전환 메모 보강 권장 | `three 60 s runs in a row`, `3 to 5 ms`(또는 `3 to 4.3 ms`), `MB/s = 10^6 B/s` 한 줄 주석, `0.7 ms median (up to 1.2 ms)`로 다듬고 `CHANGELOG.md`에 `profiling` off 변경을 짧게 보탠다 | | Open |
+| RV-547 | P2 | [docs/performance.md:107, 201](../../../docs/performance.md#L107) | 원자료와 직접 어긋나는 수치 2건: ① `1 KiB` 기본 창 실제 통과 속도는 `lossless.jsonl`·`lossless-result.jsonl` 모두 `57,499 rec/s`인데 `57,500 rec/s`로 기재됨. ② `load.jsonl`의 `B resumed` 단계(12표본) `outside_cores` 중앙값은 `0.20 cores`인데 *"at most 0.1 cores at the median of each stage"*로 기재됨 | `57,500` → `57,499`로 정정하고, `201`줄을 본 실행 단계(최대 `0.1 cores`)와 `B resumed`(`0.2 cores`)를 구분해 원자료와 일치시킨다 | 수용 | 재확인 대기 |
+| RV-548 | P2 | [docs/performance.md:145-153, 205](../../../docs/performance.md#L145-L153), [README.md:315-356](../../../README.md#L315-L356), [plan.md:60, 64](../perf_runs/task062-s6-2026-12-26/plan.md#L60) | ① `plan.md` 규칙 3과 달리 `docs/performance.md` `With more than it can send` 표의 네트워크 4행에 3회 최소~최대 범위가 빠졌다. ② `plan.md` 규칙 7과 달리 `README.md`에 조회 한 줄이 빠졌고, 무손실 표에 60 s 3회 연속 통과 기준도 빠졌다. ③ `docs/performance.md:205`에 SSD 상한 상향(`35·60 → 42·75 GB`) 변경이 빠졌다 | `With more than it can send` 표에 3회 범위를 추가하고, `docs/performance.md:205`에 SSD 상한 상향을 덧붙인다. `README.md`에 60 s 3회 연속 기준과 조회 요약 한 줄을 추가한다 | 수용 | 재확인 대기 |
+| RV-549 | P3 | [docs/performance.md:15, 107-112, 179](../../../docs/performance.md#L15), [README.md:330](../../../README.md#L330), [CHANGELOG.md:41-47](../../../CHANGELOG.md#L41-L47) | ① `performance.md:15` `"for three minutes"`(실제는 `three 60 s runs in a row`). ② `179`줄 `"3 to 4 ms"`(`p32` SSD-cold는 `4.3 ms`, 최대 `4.9 ms`). ③ `1 MiB` 행 `640 rec/s (671 MB/s)` 등 이진 크기와 십진 `MB/s` 혼용 설명 부재. ④ `README.md:330` `rosbag2` 최대 호출 `"about 0.7 ms"`(5회 최대 `1.2 ms`). ⑤ `CHANGELOG.md` `Documentation`에 `profiling` off 전환 메모 보강 권장 | `three 60 s runs in a row`, `3 to 5 ms`(또는 `3 to 4.3 ms`), `MB/s = 10^6 B/s` 한 줄 주석, `0.7 ms median (up to 1.2 ms)`로 다듬고 `CHANGELOG.md`에 `profiling` off 변경을 짧게 보탠다 | 수용 | 재확인 대기 |
 
 ## 5. 상세 내역
 
@@ -62,7 +62,7 @@
    - `out/load.jsonl` 830행의 단계별 `outside_cores` 중앙값: `A others` `0.04` (120행), `C most` `0.10` (9행), `D read back` `0.06` (4행), `B lossless` `0.08` (685행), **`B resumed` `0.20` (12행, 최대 `0.21`)**.
    - `docs/performance.md:201`은 *"at most 0.1 cores at the median of each stage"*라고 적어 `B resumed`의 `0.20 cores`와 어긋난다. *"at most 0.1 cores at the median of each main stage (0.2 cores during the resumed cell)"*처럼 원자료와 정확히 맞춘다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 57,499로 고치고, 밖의 CPU는 이어 잰 칸의 0.2코어를 따로 적었다.
 
 ### RV-548 (P2) — `plan.md` 싣는 규칙 3·7 및 계획 변경 고지 누락
 
@@ -72,7 +72,7 @@
 2. **규칙 7 (`README.md:315-356`):** `plan.md` 규칙 7은 *"README에는 비교 표 하나, 무손실 표 하나, 조회 한 줄과 링크만 둔다"*고 정했다. 현재 `README.md`에는 조회 수치 한 줄이 없고, 무손실 표에도 `docs/performance.md`의 핵심 조건인 **"three 60 s runs in a row"**(이전 0.2.0 README의 1회 통과 표와 수치가 달라진 이유)가 적혀 있지 않다.
 3. **계획 대비 변경 고지 (`docs/performance.md:203-206`):** `plan.md:23`과 `EV-196`에는 SSD 상한을 `35·60 GB → 42·75 GB`로 늘린 변경이 기록됐지만 `docs/performance.md:205`에는 `file-net 64 KiB` 이어 재기만 적혀 있다. 한 문장으로 함께 밝혀 두면 계획 대비 변경이 빠짐없이 투명해진다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 최대 수신 표에 3회의 최소 ~ 최대를 넣었다. README에 조회 한 줄과 「60 s 실행 3번 연달아」 기준을 넣었다. SSD 상한을 시작 전에 늘린 것을 문서에 밝혔다.
 
 ### RV-549 (P3) — 독자 오해 소지 표현 및 단위·범위 정밀화
 
@@ -84,7 +84,7 @@
 4. **`README.md:330` 각주 2:** `rosbag2`의 *"longest calls took about 0.7 ms"*는 5회 중앙값(0.71 ms)이며 최대는 `1.2 ms`(`696–1,213 µs`)다. *"0.7 ms median, up to 1.2 ms"*로 적으면 `docs/performance.md`와 완전히 맞는다.
 5. **`CHANGELOG.md:43-47`:** 새 측정이 `profiling` off 기준이라는 한 마디를 덧붙이면 이전 README 표와의 비교 시 오해를 줄인다.
 
-**[처리담당]** (작성 예정)
+**[처리담당]** 수용. 다섯 가지 모두 고쳤다. CHANGELOG에는 옛 표와 새 표가 확인 횟수와 계측 유무가 달라 줄끼리 비교할 수 없다고 적었다.
 
 ## 6. 요청 5개 항목별 검증 요약
 

@@ -251,17 +251,18 @@ fn a_record_another_output_still_holds_is_never_written_over() {
     });
 }
 
-/// Like `with_outputs` with one output, with configuration updates enabled.
+/// Like `with_outputs`, with configuration updates enabled.
 fn with_updates(
+    targets: u32,
     test: impl for<'s, 't, 'o> FnOnce(
         ConfigUpdates<'o>,
         &mut Producer<'o>,
         &mut Dispatcher<'s, 'o>,
-        &mut TargetConsumer<'t, 'o>,
+        &mut [TargetConsumer<'t, 'o>],
     ),
 ) {
     let plan = plan();
-    let config = routing(1, 8);
+    let config = routing(targets, 8);
     let tracking = CompletionConfig {
         history_retention: Duration::from_secs(60),
         window_records: 32,
@@ -270,12 +271,14 @@ fn with_updates(
         feedback_events: 32,
         updates_per_turn: 32,
         reconcile_per_turn: 4,
-        targets: vec![TargetContract {
-            id: 10,
-            required: true,
-            supported: Boundaries::FILE,
-            completion: Boundary::Enqueued,
-        }],
+        targets: (10..10 + targets)
+            .map(|id| TargetContract {
+                id,
+                required: true,
+                supported: Boundaries::FILE,
+                completion: Boundary::Enqueued,
+            })
+            .collect(),
     };
     let channels = [ChannelConfig::new(7, 99, 1)];
     let mut owner = CaptureOwner::new_tracked(&plan, 42, 1, &channels, &config, tracking).unwrap();
@@ -285,7 +288,7 @@ fn with_updates(
         let (mut producer, input) = scope.next().unwrap();
         let mut router = Router::new(&plan, vec![input], config).unwrap();
         router.scope(|mut d, mut outputs| {
-            test(updates, &mut producer, &mut d, &mut outputs[0]);
+            test(updates, &mut producer, &mut d, &mut outputs);
         });
     });
 }
@@ -306,7 +309,8 @@ fn level(minimum_level: Level) -> ConfigPatch {
 #[test]
 fn a_returned_record_never_keeps_an_old_configuration_alive() {
     for raw in [false, true] {
-        with_updates(|updates, producer, d, output| {
+        with_updates(1, |updates, producer, d, outputs| {
+            let output = &mut outputs[0];
             send(producer, d, &[&[1; 4], &[1; 4]]);
             let mut batch = take(output);
             output.release(&mut batch);
@@ -350,7 +354,8 @@ fn a_returned_record_never_keeps_an_old_configuration_alive() {
 /// still to be taken, lets go of that revision in a turn without records.
 #[test]
 fn a_turn_without_records_releases_the_old_configuration_and_keeps_the_memory() {
-    with_updates(|updates, producer, d, output| {
+    with_updates(1, |updates, producer, d, outputs| {
+        let output = &mut outputs[0];
         send(producer, d, &[&[1; 4], &[1; 4], &[1; 4]]);
         let mut batch = take(output);
         let mut late = batch.split_off(2);
@@ -372,11 +377,57 @@ fn a_turn_without_records_releases_the_old_configuration_and_keeps_the_memory() 
     });
 }
 
+/// Every output hands back the same record. The handles must not keep each
+/// other, and with them the old revision, alive; an output that still reads
+/// the record does.
+#[test]
+fn a_record_two_outputs_returned_releases_the_old_configuration() {
+    for turn_between in [false, true] {
+        with_updates(2, |updates, producer, d, outputs| {
+            send(producer, d, &[&[1; 4]]);
+            let mut first = take(&mut outputs[0]);
+            let mut second = take(&mut outputs[1]);
+            assert_eq!(updates.apply_config(1, &level(Level::Debug)), Ok(2));
+            producer.apply_pending_config();
+            outputs[0].release(&mut first);
+            if turn_between {
+                send(producer, d, &[]);
+                assert_eq!(second[0].payload(), [1; 4]);
+                assert_eq!(
+                    updates.apply_config(2, &level(Level::Trace)),
+                    Err(ConfigUpdateError::RevisionBusy)
+                );
+            }
+            outputs[1].release(&mut second);
+            send(producer, d, &[]);
+            assert_eq!(
+                updates.apply_config(2, &level(Level::Trace)),
+                Ok(3),
+                "turn between {turn_between}"
+            );
+        });
+    }
+    // The change comes when one handle is already in the dispatcher's list.
+    with_updates(2, |updates, producer, d, outputs| {
+        send(producer, d, &[&[1; 4]]);
+        let mut first = take(&mut outputs[0]);
+        let mut second = take(&mut outputs[1]);
+        outputs[0].release(&mut first);
+        send(producer, d, &[]);
+        outputs[1].release(&mut second);
+        assert_eq!(updates.apply_config(1, &level(Level::Debug)), Ok(2));
+        producer.apply_pending_config();
+        send(producer, d, &[]);
+        assert_eq!(updates.apply_config(2, &level(Level::Trace)), Ok(3));
+    });
+}
+
 /// A record can still arrive with the revision whose guard its new memory
 /// gave up: then it needs that guard again.
 #[test]
 fn memory_without_a_guard_takes_one_for_a_record_of_the_same_revision() {
-    with_updates(|updates, producer, d, output| {
+    with_updates(1, |updates, producer, d, outputs| {
+        let output = &mut outputs[0];
         send(producer, d, &[&[1; 4]]);
         let mut batch = take(output);
         output.release(&mut batch);

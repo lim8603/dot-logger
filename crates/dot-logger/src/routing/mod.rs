@@ -1187,20 +1187,25 @@ impl Dispatcher<'_, '_> {
     }
     /// Finished records keep their memory for the next ones, but not the guard
     /// of a replaced configuration: without new records they would hold off the
-    /// next change for good. Does nothing unless such a guard is left. A list
-    /// or a record in use elsewhere is looked at again on a later turn.
+    /// next change for good. Does nothing unless such a guard is left. A handle
+    /// to a record that has others ends here, as in `reuse`: two outputs may
+    /// both have handed it back. A list in use is looked at on a later turn.
     fn release_old_plans(&mut self) {
         let Some(posted) = self.updates.and_then(|u| u.posted_over_guards()) else {
             return;
         };
-        let mut returned = self.returned.try_lock();
-        let returned = returned.iter_mut().flat_map(|list| list.iter_mut());
-        for spare in self.spares.iter_mut().chain(returned) {
-            if let Some(spare) = Arc::get_mut(spare) {
-                if spare.record.revision != posted {
-                    spare._plan = None;
-                }
+        let keep = |spare: &mut Arc<SharedPayload<'_>>| {
+            let Some(spare) = Arc::get_mut(spare) else {
+                return false;
+            };
+            if spare.record.revision != posted {
+                spare._plan = None;
             }
+            true
+        };
+        self.spares.retain_mut(keep);
+        if let Some(mut returned) = self.returned.try_lock() {
+            returned.retain_mut(keep);
         }
     }
     fn finish(

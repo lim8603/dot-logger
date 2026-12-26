@@ -6,9 +6,9 @@
 | 요구사항 | NFR-001 · NFR-009 |
 | 설계 결정 | [ADR-020](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md)(Accepted) |
 | 담당 | AI |
-| 상태 | In Progress(S1) |
+| 상태 | In Progress(S2) |
 | 마지막 갱신일 | 2026-12-26 |
-| 다음 액션 | S1 |
+| 다음 액션 | S2 리뷰 마무리 → S3 |
 | 의존 | [TASK-064](TASK-064.md)(Done) |
 | 브랜치 | 단계마다 develop에서 `feature/task-065-…` |
 
@@ -140,7 +140,7 @@
 | 단계 | 할 일 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S0 | 설계 | 독립 리뷰(REV-131) Pass, Human 승인 | Done(리뷰 `256cdaef`, 2026-12-26 Human 「셋다 승인」) |
-| S1 | 지금 경로의 낭비 없애기 | ① 돌려받은 메모리를 버리지 않기(옛 설정의 표만 놓음)와 동기화 훑기의 시계 한 번. ② 기록할 때 시계 한 번(「시각」, 다섯 경우를 시계를 바꿔 끼운 시험으로 확인). 지금 경로에서 두 묶음 모두 줄어듦 | In Progress. SSD에서 14%(10만) · 9%(50만) 줄고 호출 p99는 371 → 351 ns([측정](../../05_verification/perf_runs/task065-s1a-2026-12-26/notes.md)). ①은 [REV-132](../../05_verification/reviews/REV-132_TASK065_S1A_REVIEW.md) Pass · 전체 검사 27 / 27, ②는 [REV-133](../../05_verification/reviews/REV-133_TASK065_S1_CLOCK_REVIEW.md) 1차 재확인 Pass · 전체 검사 27 / 27(`22b0986a`) |
+| S1 | 지금 경로의 낭비 없애기 | ① 돌려받은 메모리를 버리지 않기(옛 설정의 표만 놓음)와 동기화 훑기의 시계 한 번. ② 기록할 때 시계 한 번(「시각」, 다섯 경우를 시계를 바꿔 끼운 시험으로 확인). 지금 경로에서 두 묶음 모두 줄어듦 | Done(2026-12-26, develop 머지). SSD에서 14%(10만) · 9%(50만) 줄고 호출 p99는 371 → 351 ns, 최대 처리량과 최대 메모리는 그대로([측정](../../05_verification/perf_runs/task065-s1a-2026-12-26/notes.md)). [REV-132](../../05_verification/reviews/REV-132_TASK065_S1A_REVIEW.md) · [REV-133](../../05_verification/reviews/REV-133_TASK065_S1_CLOCK_REVIEW.md) Pass, 로컬 27 / 27, CI 19 / 19(run `51920238725`) |
 | S2 | 지금 동작을 시험으로 못 박기, 묶인 곳 나누기 | 아래 「꼭 있어야 하는 시험」 가운데 지금 경로에서 되는 것을 먼저 쓴다. 장부와 배분기에서 떼어 내기(동작 그대로), 번호와 수의 시험. 메모리 계산 확인 | In Progress. 지금 동작의 시험 10개(`logger/path_tests.rs`), 메모리 계산, 나누기 끝. 호출 CPU 비용은 S1과 비슷하다. 40쌍에서 최대 지연에 일관된 상승은 없고 p99 차이는 평균 +4.4 ns([측정](../../05_verification/perf_runs/task065-s2-2026-12-26/notes.md)). [REV-134](../../05_verification/reviews/REV-134_TASK065_S2_REVIEW.md) 3차 재확인 Pass, 전체 검사 27/27(`b0868cd0`), p99 증가 Human 수락 대기 |
 | S3 | 쓰기 스레드와 관리 스레드 | 안쪽 스위치로만 켠다. facade의 모든 시험을 두 경로에서 돌림. 같은 입력에 파일 바이트가 같음 | Planned |
 | S4 | 기본으로 켜기 | 메모리 계산과 골든 갱신, 경로 표시, 문서. 멈춘 디스크 · 강제 종료 · 기록 비용을 다시 잼 | Planned |

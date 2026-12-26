@@ -556,11 +556,11 @@ impl<S: SegmentStore> SegmentLog<S> {
     /// while it says so for the files still outstanding. A failure poisons the
     /// log: the file's records were reported Written and will not be durable.
     /// The files behind it are still published, each for itself: they stay
-    /// handed over until asked for again, but nobody waits here after a failure.
+    /// handed over until the next call. This one ends with the failure, as even
+    /// asking the store without waiting can make it publish a file here.
     fn settle(&mut self, wait: impl Fn(&Self) -> bool) -> Result<(), RetentionError> {
-        let mut result = Ok(());
         while let Some(&(sequence, _)) = self.pending.front() {
-            let wait = result.is_ok() && wait(self);
+            let wait = wait(self);
             match self.store.published(wait) {
                 Some(Ok(())) => {
                     self.pending.pop_front();
@@ -571,7 +571,7 @@ impl<S: SegmentStore> SegmentLog<S> {
                     // The catalog ends before it, whatever follows.
                     self.catalog.closed.retain(|s| s.sequence < sequence);
                     self.pending.pop_front();
-                    result = result.and(Err(e.into()));
+                    return Err(e.into());
                 }
                 None if wait => {
                     self.poisoned = true;
@@ -582,7 +582,7 @@ impl<S: SegmentStore> SegmentLog<S> {
                 None => break,
             }
         }
-        result
+        Ok(())
     }
     /// Notice handed-over files that are done, without waiting. The owner calls
     /// it in quiet times too, so a failure does not wait for the next record.
@@ -1389,7 +1389,7 @@ mod tests {
     #[derive(Default)]
     struct Told {
         results: std::collections::VecDeque<bool>,
-        waited: usize,
+        asked: usize,
         files: u64,
     }
     struct Bytes(io::Cursor<Vec<u8>>);
@@ -1436,11 +1436,11 @@ mod tests {
             Ok(())
         }
         fn published(&mut self, wait: bool) -> Option<io::Result<()>> {
+            self.asked += 1;
             // Only a caller that waits gets a result.
             if !wait {
                 return None;
             }
-            self.waited += 1;
             let good = self.results.pop_front()?;
             Some(good.then_some(()).ok_or_else(|| io::Error::other("told")))
         }
@@ -1492,15 +1492,16 @@ mod tests {
         for _ in 0..3 {
             log.rotate(0).unwrap();
         }
-        assert_eq!((log.pending.len(), log.store.waited), (3, 0));
+        assert_eq!(log.pending.len(), 3);
+        log.store.asked = 0;
         // As a barrier of either write path waits for its files.
         let answer = log.files_published(2, BARRIER_TRIES);
         assert!(matches!(answer, Err(StorageError::Poisoned)));
-        assert_eq!(log.store.waited, 2, "waited past the failure");
+        assert_eq!(log.store.asked, 2, "went on after the failure");
         let fates = [0, 1, 2, 3].map(|file| log.fate(file));
         assert_eq!(fates, [Fate::Durable, Fate::Lost, Fate::Open, Fate::Lost]);
         // The direct path then asks for the rest.
         log.wait_published().unwrap();
-        assert_eq!((log.store.waited, log.fate(2)), (3, Fate::Durable));
+        assert_eq!((log.store.asked, log.fate(2)), (3, Fate::Durable));
     }
 }

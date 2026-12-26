@@ -491,7 +491,8 @@ impl<'a> Writing<'a> {
 
     /// See what became of the files handed over, and of the rest after a fault.
     fn published(&mut self) {
-        if self.log.poll_published().is_err() {
+        // Each failure ends a call; the files behind it have their own results.
+        while self.log.poll_published().is_err() {
             self.fail();
         }
         self.unsynced.decide(|file| self.log.fate(file), self.bank);

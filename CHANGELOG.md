@@ -22,6 +22,11 @@ version.
 
 ### Performance
 
+- Recording takes less CPU time. The memory of finished records now waits for
+  the next ones instead of being freed whenever none arrived for a moment, and
+  marking records as synchronized reads the clock once per pass. On the test
+  machine, 256-byte records to a file on an SSD take 13 % fewer CPU cycles each
+  at 100,000 records/s and 6 % fewer at 500,000 records/s.
 - Query pages and replay read neighbouring payloads together instead of one by
   one. On the test machine, paging through all records of an open snapshot
   takes 1.8 to 3.7 times less time from an SSD with a cold page cache, and 1.9

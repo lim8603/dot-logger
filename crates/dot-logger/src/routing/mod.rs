@@ -1185,13 +1185,31 @@ impl Dispatcher<'_, '_> {
         }
         Ok(())
     }
+    /// Finished records keep their memory for the next ones, but not the guard
+    /// of a replaced configuration: without new records they would hold off the
+    /// next change for good. Does nothing unless such a guard is left. A list
+    /// or a record in use elsewhere is looked at again on a later turn.
+    fn release_old_plans(&mut self) {
+        let Some(posted) = self.updates.and_then(|u| u.posted_over_guards()) else {
+            return;
+        };
+        let mut returned = self.returned.try_lock();
+        let returned = returned.iter_mut().flat_map(|list| list.iter_mut());
+        for spare in self.spares.iter_mut().chain(returned) {
+            if let Some(spare) = Arc::get_mut(spare) {
+                if spare.record.revision != posted {
+                    spare._plan = None;
+                }
+            }
+        }
+    }
     fn finish(
         &mut self,
         events: &[Option<DispatchEvent>],
         mut report: TurnReport,
     ) -> Result<TurnReport, RoutingError> {
         if report.records == 0 {
-            self.spares.clear();
+            self.release_old_plans();
         }
         if self.completion.is_some() {
             for event in events[..report.events].iter().flatten() {
@@ -1508,9 +1526,10 @@ fn reuse<'owner>(
     if bytes.len() != head.payload_len {
         return None;
     }
-    // The guard of the same revision stays; another is taken before the record
-    // leaves the input, which protects its revision until then.
-    if spare.record.revision != head.revision {
+    // The guard of the same revision stays, unless an idle turn released it;
+    // another is taken before the record leaves the input, which protects its
+    // revision until then.
+    if spare._plan.is_none() || spare.record.revision != head.revision {
         spare._plan = input.consumer.retain_plan(head.revision);
     }
     match input.consumer.try_read(bytes) {

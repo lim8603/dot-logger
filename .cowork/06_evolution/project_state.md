@@ -228,6 +228,7 @@ Human 요구 R1~R3, 결정 C1~C11, 설계와 회차별 반영 이력은 [MS-013]
 | T1 | ROS 2 파일 호환·토픽 연동 필요/범위 검토 | dot-probe 첫 적용 완료가 확인된 때 | INT-001 / OQ-008 / TASK-026 | 2026-10-25 Human Q5 |
 | T8 | 1.0.0 직전 재검증 — 후보 revision으로 24h soak(TASK-040 혼합 경로 포함)·멀티 OS CI(3 OS × 2 Rust·exchange)·Gate 4/5 재판정([MS-010](../04_implementation/milestones/MS-010.md) 3a) | MS-010 4단계(v1.0.0) 착수 또는 1.0.0 후보 revision 확정 시 | MS-010 / TASK-024 / quality_gate | 2026-11-24 Human 「모두 승인, 그러나 24시간 테스트와 멀티OS CI, 게이트는 최종 릴리즈 1.0.0 직전 다시 할 수있게」 |
 | T4 | facade 소형 기록 slot 직접 encode 별도 설계(scratch encode + byte ring 복사 대체) | TASK-023 S2 P1(256B) 측정에서 encode·복사 비용이 의미 있게 나온 때 | NFR-001 / API §18.3 / TASK-027 S3d / TASK-023 S2 | 2026-11-07 Human 「승인」·백로그 기록 요청 |
+| T10 | 남은 브랜치 정리 — `spike/task-048-s2-observer`(이 PC에만 있고 합치지 않은 커밋 7개, 지우기를 권함) · `feature/task-060-harness-windows`(다른 세션의 작업 트리 `/data/build/win-harness`가 물려 있음, 먼저 확인) · 그때까지 합쳐진 작업 브랜치 | 다음 버전을 올릴 때 | MS-010 | 2026-12-26 Human 「그럼 나중에 버전올리면서 한번에 정리하자」 |
 
 범위 밖 백로그 B:
 

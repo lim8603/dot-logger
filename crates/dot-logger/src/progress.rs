@@ -115,10 +115,11 @@ impl Progress {
 
     /// The next records of each producer ended, in one step for all producers.
     /// Call it once per batch, never while waiting for the disk. The batch is
-    /// counted before: nothing here can fail halfway.
+    /// counted and checked before: nothing under the lock can fail halfway.
     pub(crate) fn settle(&self, ended: &[Ended]) {
+        debug_assert_eq!(ended.len(), self.accepting.len());
+        debug_assert!(ended.iter().all(|e| e.failed <= e.records));
         for (written, ended) in self.lock().iter_mut().zip(ended) {
-            debug_assert!(ended.failed <= ended.records);
             written.settled = written.settled.wrapping_add(ended.records);
             written.failed = written.failed.wrapping_add(ended.failed);
         }
@@ -127,6 +128,7 @@ impl Progress {
     /// A synchronization that began when each producer's records had ended up
     /// to `through` succeeded.
     pub(crate) fn synchronized(&self, through: &[u64]) {
+        debug_assert_eq!(through.len(), self.accepting.len());
         for (written, through) in self.lock().iter_mut().zip(through) {
             written.synced = written.synced.max(*through).min(written.settled);
         }
@@ -247,6 +249,22 @@ mod tests {
             }
         });
         assert_eq!(count::<1>(&progress)[0].unconfirmed(0), None);
+    }
+
+    /// A wrong count of a later producer is found before the first one changes.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_wrong_batch_changes_no_producer() {
+        let progress = Progress::new(2);
+        progress.accept(0, 5);
+        progress.accept(1, 5);
+        progress.settle(&[ended(1, 0), ended(2, 1)]);
+        let before = count::<2>(&progress);
+        for wrong in [&[ended(1, 0), ended(1, 2)][..], &[ended(1, 0)]] {
+            let settled = std::panic::AssertUnwindSafe(|| progress.settle(wrong));
+            assert!(std::panic::catch_unwind(settled).is_err());
+            assert_eq!(count::<2>(&progress), before);
+        }
     }
 
     /// A thread that panics while it holds the lock leaves the last whole step.

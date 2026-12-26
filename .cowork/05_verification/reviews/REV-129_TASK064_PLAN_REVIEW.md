@@ -5,7 +5,7 @@
 | 일자 / 리뷰어 | 2026-12-26 / Gemini Neon (High) (독립 리뷰 전용 세션 `21e2bf2a`, `orca_session_id:21e2bf2a-1a78-4bfc-9e56-7d74aa6dcc29`) |
 | 요청 | 개발 세션 `cba2d9c1`의 REV-129 본 측정 전 계획 리뷰 요청(지적 번호 `RV-550`부터) |
 | 대상 | 작업 트리 `/data/build/wt-064`, 브랜치 `feature/task-064-cpu-cost`, `git diff 2000d236..adb6f4c3` ([TASK-064.md](../../04_implementation/tasks/TASK-064.md), [TASK-065.md](../../04_implementation/tasks/TASK-065.md), [TASK-066.md](../../04_implementation/tasks/TASK-066.md), `perf_runs/task064-2026-12-26/{plan.md,cost.py,table.py,common.h,build.sh,rs/src/main.rs,ros/rb.cpp,*.cpp,sha.txt,smoke.jsonl}`), 바이너리 `/data/build/t064` |
-| 종합 판정 | **Conditional** (P1 3, P2 2, P3 1 — 본 측정 착수 전 계측 버그·조건 비대칭·원인 분리/판정 기준 보완 필수) |
+| 종합 판정 | **Conditional** (1차 재확인 `675fb64c` — 기존 `RV-550`~`RV-555` 6건 모두 해결, 신규 P1 0 · P2 2 · P3 1: `RV-556`~`RV-558`) |
 | 상태 | **Open** |
 
 ## 1. 요약정리
@@ -47,12 +47,15 @@
 
 | ID | 중요도 | 위치·계약 | 문제 요약 | 처리 제안 | 처리담당 판정 | 상태 |
 |---|---|---|---|---|---|---|
-| RV-550 | P1 | [cost.py:15,38,53-62](../perf_runs/task064-2026-12-26/cost.py#L15), [table.py:14-16](../perf_runs/task064-2026-12-26/table.py#L14), [rs/src/main.rs:88](../perf_runs/task064-2026-12-26/rs/src/main.rs#L88) | ① `retries > 0` 거절 미검사(`spdlog`·`tracing` `found` 검증도 누락). ② `/proc/{pid}/task/*` 미정렬로 동명 스레드(`fmtlog`/`quill`/`rb`/`nanolog`)가 회차마다 뒤섞임. ③ `table.py`가 `rec["perf"]`를 미사용하고 `median(ms) * median(ghz)`로 사이클을 잘못 계산. ④ `os.sync()` 없는 `disk_bytes` 측정과 `outside_cores > 0.5` 재측정 규칙 미구현 | `r.get("retries")` > 0 즉시 실패 + `spdlog`/`tracing` 줄 수 검증 추가. `tid` 정렬·메인 표기·`Syncer` 스레드명 부여. `table.py`에 `perf` 실측 집계·방식 표기 및 실행별 `ms * ghz` 중앙값 적용. `disk_bytes`는 `os.sync()` 뒤 집계하고 `outside_cores` 0.5 초과 시 경고/재시도 동작을 명시·구현 | 수용 | Open(재확인 대기) |
-| RV-551 | P1 | [plan.md:27-33,45,50](../perf_runs/task064-2026-12-26/plan.md#L27), [cost.py:19-21,45-47](../perf_runs/task064-2026-12-26/cost.py#L19), [common.h:55-58](../perf_runs/task064-2026-12-26/common.h#L55) | 1 ms `clock_nanosleep`의 C-state/저클럭 왜곡이 최대 550 ns/rec에 달함. `/dev/shm` 실측에서 `null` 10만 건/s가 `647 ns/rec (1.15k cyc)`로 `quill` 메인(`158 ns`)·`dot-logger` 메인(`472 ns`)보다 커 `null` 빼기가 음수가 됨. `IDLE_US=2000`에서도 `cpufreq` 어림 사이클이 `1.07k → 1.75k`(+64%)로 역전됨 | 본 측정 전 Human에게 `perf_event_paranoid <= 1` 요청해 `perf stat` 실측(`cycles`, `instructions`)을 기본 근거로 확보. `null` 빼기 폐기 후 `burst` 구간 직접 계측(`CLOCK_THREAD_CPUTIME_ID` 또는 `perf` `instructions` + 표본)으로 부른 쪽 비용 분리 | 수용 | Open(재확인 대기) |
-| RV-552 | P1 | [deleter.rs:52](../../../crates/dot-logger/src/logger/deleter.rs#L52), [fmtlog.cpp:7](../perf_runs/task064-2026-12-26/fmtlog.cpp#L7), [common.h:35-45,60](../perf_runs/task064-2026-12-26/common.h#L35), [rs/src/main.rs:88-90](../perf_runs/task064-2026-12-26/rs/src/main.rs#L88) | ① `dot-logger`만 `AHEAD_BYTES = 1 MiB` 선행 `fdatasync`가 초당 33~183회 추가 실행되어 타 로거(`Syncer` 10회/s)와 조건이 다르고 `E5`(`SYNC_US=1 s`)로 동기화 몫 분리 불가. ② `fmtlog` 기본 `flushDelay=3 s` + 1 ms 폴링, `NanoLog` 1 µs 폴링 + 매 ms `aio_write`/`O_DSYNC`, `rosbag2` 1천 건/s MCAP 청크 미플러시. ③ `common.h` `done()`은 `durable()` 미포함 vs `dot-logger` `shutdown()`은 최종 `sync_all`·디렉터리 sync 포함. ④ `dot-logger`만 핫 루프에 `RefCell::borrow_mut()` 포함 | `fmtlog`에 `setFlushDelay(100ms 이하)`(또는 500 µs 폴링 통일) 반영하고, `NanoLog`·`rosbag2` 1천 건/s 비대칭을 명시. 종료 비대칭을 없애기 위해 **2 s 정상 상태 창 CPU**를 주 비교 지표로 쓰거나 `done()` 종료 동기화를 맞춤. `rs/src/main.rs`의 `RefCell` 제거. `E5`에 `AHEAD_BYTES` 선행 동기화 대조 추가 | 수용 | Open(재확인 대기) |
-| RV-553 | P2 | [plan.md:41-59](../perf_runs/task064-2026-12-26/plan.md#L41), [build.sh:15](../perf_runs/task064-2026-12-26/build.sh#L15), [rs/Cargo.toml](../perf_runs/task064-2026-12-26/rs/Cargo.toml), [writer.rs:331-365](../../../crates/dot-logger/src/logger/writer.rs#L331) | ① `/data/build/t064/bin/rsbench`에 프레임 포인터와 디버그 심볼이 없어 S3의 `prof.c`가 동작하지 않으며, 3 s 실행(150~270표본)으로는 90% 설명 검증 표본이 부족함. ② S4에 부른 쪽(`try_log` 이중 시계·이중 복사) 분해 실험, `E4` 커널 쓰기 vs MCAP/CRC 분리, `AHEAD_BYTES` 선행 동기화 분리가 빠짐 | S3 전용 프로파일 빌드(`CARGO_PROFILE_RELEASE_DEBUG=1 RUSTFLAGS="-C force-frame-pointers=yes"`)와 충분한 표본 시간(10~20 s 또는 `perf record`) 명시. S4에 부른 쪽(`try_log_at`/단일 복사), `E4` 2단계(커널 쓰기 생략 vs MCAP/CRC 생략), 선행 동기화 비활성화 실험 추가 | 수용 | Open(재확인 대기) |
-| RV-554 | P2 | [TASK-064.md:27](../../04_implementation/tasks/TASK-064.md#L27), [TASK-065.md:14](../../04_implementation/tasks/TASK-065.md#L14), [TASK-066.md:26-31](../../04_implementation/tasks/TASK-066.md#L26), [plan.md:33,62-68](../perf_runs/task064-2026-12-26/plan.md#L33) | ① S5 관문(절대 `1,400 ns`, 10만)과 `TASK-066` 기준(`rosbag2-crc` 대비 상대 배수 `1.1x`/`1.4x`, 10만·50만)이 모순됨. ② `TASK-066` 4개 비율(2속도 × 2묶음)이 서로 다른 구간에 걸릴 때의 규칙과 비교 지표(whole-run vs window) 미정의. ③ S5 3분류에 지연·링 여유·격리 교환(트레이드오프) 범주와 주 판정 지표(`cycles` vs `ns`) 미정의 | S5 관문을 `TASK-066`과 같은 상대 배수 기준으로 통일. `TASK-066` 4개 비율의 구간 교차 규칙(예: 최댓값 기준 또는 모두 ≤ 1.1x / 하나라도 > 1.4x / 나머지 Human)과 지표 명시. S5에 「트레이드오프」 범주(또는 비회귀 조건)와 `perf` 우선 판정 규칙 추가 | 수용 | Open(재확인 대기) |
-| RV-555 | P3 | [cost.py:8,29-33,54](../perf_runs/task064-2026-12-26/cost.py#L8), [project_state.md:154](../../06_evolution/project_state.md#L154) | ① `bench_pid()`가 `docker run` 즉시 실패 시 `p.poll()` 미확인·stderr 누락. ② `nanodec | grep -c` `shell=True` + exit code 미확인. ③ `--cap-gb` 기본 `1.0`과 S2 1묶음 ~10.5 GB 괴리(실행 예시 부재). ④ `project_state.md`의 `다음 번호 REV-130`은 REV-129 진행 중 표기와 구분 필요 | `bench_pid()`에 `p.poll()`과 stderr 출력 추가, `nanodec` 파이프를 Python으로 처리. `plan.md`에 S2 실행 명령(`--cap-gb` 포함) 기재 | 수용 | Open(재확인 대기) |
+| RV-550 | P1 | [cost.py:15,38,53-62](../perf_runs/task064-2026-12-26/cost.py#L15), [table.py:14-16](../perf_runs/task064-2026-12-26/table.py#L14), [rs/src/main.rs:88](../perf_runs/task064-2026-12-26/rs/src/main.rs#L88) | ① `retries > 0` 거절 미검사(`spdlog`·`tracing` `found` 검증도 누락). ② `/proc/{pid}/task/*` 미정렬로 동명 스레드(`fmtlog`/`quill`/`rb`/`nanolog`)가 회차마다 뒤섞임. ③ `table.py`가 `rec["perf"]`를 미사용하고 `median(ms) * median(ghz)`로 사이클을 잘못 계산. ④ `os.sync()` 없는 `disk_bytes` 측정과 `outside_cores > 0.5` 재측정 규칙 미구현 | `r.get("retries")` > 0 즉시 실패 + `spdlog`/`tracing` 줄 수 검증 추가. `tid` 정렬·메인 표기·`Syncer` 스레드명 부여. `table.py`에 `perf` 실측 집계·방식 표기 및 실행별 `ms * ghz` 중앙값 적용. `disk_bytes`는 `os.sync()` 뒤 집계하고 `outside_cores` 0.5 초과 시 경고/재시도 동작을 명시·구현 | 수용 | Resolved |
+| RV-551 | P1 | [plan.md:27-33,45,50](../perf_runs/task064-2026-12-26/plan.md#L27), [cost.py:19-21,45-47](../perf_runs/task064-2026-12-26/cost.py#L19), [common.h:55-58](../perf_runs/task064-2026-12-26/common.h#L55) | 1 ms `clock_nanosleep`의 C-state/저클럭 왜곡이 최대 550 ns/rec에 달함. `/dev/shm` 실측에서 `null` 10만 건/s가 `647 ns/rec (1.15k cyc)`로 `quill` 메인(`158 ns`)·`dot-logger` 메인(`472 ns`)보다 커 `null` 빼기가 음수가 됨. `IDLE_US=2000`에서도 `cpufreq` 어림 사이클이 `1.07k → 1.75k`(+64%)로 역전됨 | 본 측정 전 Human에게 `perf_event_paranoid <= 1` 요청해 `perf stat` 실측(`cycles`, `instructions`)을 기본 근거로 확보. `null` 빼기 폐기 후 `burst` 구간 직접 계측(`CLOCK_THREAD_CPUTIME_ID` 또는 `perf` `instructions` + 표본)으로 부른 쪽 비용 분리 | 수용 | Resolved |
+| RV-552 | P1 | [deleter.rs:52](../../../crates/dot-logger/src/logger/deleter.rs#L52), [fmtlog.cpp:7](../perf_runs/task064-2026-12-26/fmtlog.cpp#L7), [common.h:35-45,60](../perf_runs/task064-2026-12-26/common.h#L35), [rs/src/main.rs:88-90](../perf_runs/task064-2026-12-26/rs/src/main.rs#L88) | ① `dot-logger`만 `AHEAD_BYTES = 1 MiB` 선행 `fdatasync`가 초당 33~183회 추가 실행되어 타 로거(`Syncer` 10회/s)와 조건이 다르고 `E5`(`SYNC_US=1 s`)로 동기화 몫 분리 불가. ② `fmtlog` 기본 `flushDelay=3 s` + 1 ms 폴링, `NanoLog` 1 µs 폴링 + 매 ms `aio_write`/`O_DSYNC`, `rosbag2` 1천 건/s MCAP 청크 미플러시. ③ `common.h` `done()`은 `durable()` 미포함 vs `dot-logger` `shutdown()`은 최종 `sync_all`·디렉터리 sync 포함. ④ `dot-logger`만 핫 루프에 `RefCell::borrow_mut()` 포함 | `fmtlog`에 `setFlushDelay(100ms 이하)`(또는 500 µs 폴링 통일) 반영하고, `NanoLog`·`rosbag2` 1천 건/s 비대칭을 명시. 종료 비대칭을 없애기 위해 **2 s 정상 상태 창 CPU**를 주 비교 지표로 쓰거나 `done()` 종료 동기화를 맞춤. `rs/src/main.rs`의 `RefCell` 제거. `E5`에 `AHEAD_BYTES` 선행 동기화 대조 추가 | 수용 | Resolved |
+| RV-553 | P2 | [plan.md:41-59](../perf_runs/task064-2026-12-26/plan.md#L41), [build.sh:15](../perf_runs/task064-2026-12-26/build.sh#L15), [rs/Cargo.toml](../perf_runs/task064-2026-12-26/rs/Cargo.toml), [writer.rs:331-365](../../../crates/dot-logger/src/logger/writer.rs#L331) | ① `/data/build/t064/bin/rsbench`에 프레임 포인터와 디버그 심볼이 없어 S3의 `prof.c`가 동작하지 않으며, 3 s 실행(150~270표본)으로는 90% 설명 검증 표본이 부족함. ② S4에 부른 쪽(`try_log` 이중 시계·이중 복사) 분해 실험, `E4` 커널 쓰기 vs MCAP/CRC 분리, `AHEAD_BYTES` 선행 동기화 분리가 빠짐 | S3 전용 프로파일 빌드(`CARGO_PROFILE_RELEASE_DEBUG=1 RUSTFLAGS="-C force-frame-pointers=yes"`)와 충분한 표본 시간(10~20 s 또는 `perf record`) 명시. S4에 부른 쪽(`try_log_at`/단일 복사), `E4` 2단계(커널 쓰기 생략 vs MCAP/CRC 생략), 선행 동기화 비활성화 실험 추가 | 수용 | Resolved |
+| RV-554 | P2 | [TASK-064.md:27](../../04_implementation/tasks/TASK-064.md#L27), [TASK-065.md:14](../../04_implementation/tasks/TASK-065.md#L14), [TASK-066.md:26-31](../../04_implementation/tasks/TASK-066.md#L26), [plan.md:33,62-68](../perf_runs/task064-2026-12-26/plan.md#L33) | ① S5 관문(절대 `1,400 ns`, 10만)과 `TASK-066` 기준(`rosbag2-crc` 대비 상대 배수 `1.1x`/`1.4x`, 10만·50만)이 모순됨. ② `TASK-066` 4개 비율(2속도 × 2묶음)이 서로 다른 구간에 걸릴 때의 규칙과 비교 지표(whole-run vs window) 미정의. ③ S5 3분류에 지연·링 여유·격리 교환(트레이드오프) 범주와 주 판정 지표(`cycles` vs `ns`) 미정의 | S5 관문을 `TASK-066`과 같은 상대 배수 기준으로 통일. `TASK-066` 4개 비율의 구간 교차 규칙(예: 최댓값 기준 또는 모두 ≤ 1.1x / 하나라도 > 1.4x / 나머지 Human)과 지표 명시. S5에 「트레이드오프」 범주(또는 비회귀 조건)와 `perf` 우선 판정 규칙 추가 | 수용 | Resolved |
+| RV-555 | P3 | [cost.py:8,29-33,54](../perf_runs/task064-2026-12-26/cost.py#L8), [project_state.md:154](../../06_evolution/project_state.md#L154) | ① `bench_pid()`가 `docker run` 즉시 실패 시 `p.poll()` 미확인·stderr 누락. ② `nanodec | grep -c` `shell=True` + exit code 미확인. ③ `--cap-gb` 기본 `1.0`과 S2 1묶음 ~10.5 GB 괴리(실행 예시 부재). ④ `project_state.md`의 `다음 번호 REV-130`은 REV-129 진행 중 표기와 구분 필요 | `bench_pid()`에 `p.poll()`과 stderr 출력 추가, `nanodec` 파이프를 Python으로 처리. `plan.md`에 S2 실행 명령(`--cap-gb` 포함) 기재 | 수용 | Resolved |
+| RV-556 | P2 | [common.h:69](../perf_runs/task064-2026-12-26/common.h#L69), [rs/src/main.rs:47](../perf_runs/task064-2026-12-26/rs/src/main.rs#L47) | ① 주 판정 지표인 `burst_cycles`가 가장 바깥에 있어 보조 지표인 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)` 시스템콜 2회 + `v.push_back`의 사이클(틱당 ~4,000~5,000 cycles; `rate=1,000`에서 `null` `2,370 ns`, `rate=100,000`에서 분모가 작은 로거를 +40~50 cyc/rec 부풀림)까지 합산함. ② `call`은 전체 3 s 평균, `others`는 0.6~2.6 s(2 s) 창 평균으로 측정 창이 어긋남 | 계측 중첩을 `c(cpu_ns) → y(cycles) → t(Clock::now) → for → t → y → c → v.push_back` 순으로 고쳐 주 판정 지표 `burst_cycles`에서 `CLOCK_THREAD_CPUTIME_ID` 2회와 `v.push_back`을 제거. 가능하면 `burst_cpu`·`burst_cycles`도 정상 상태 창(`k ∈ [600, ticks - 400)`)만 합산해 `others`와 창을 맞춤 | | Open |
+| RV-557 | P2 | [sha.txt:7](../perf_runs/task064-2026-12-26/sha.txt#L7), [cost.py:66-70](../perf_runs/task064-2026-12-26/cost.py#L66) | ① `sha.txt`의 `bin/rsbench-prof`(`2f0b2dcd7790c5d0`)가 실제 `/data/build/t064/bin/rsbench-prof`(`4a7891f3db9dd734`)와 불일치. ② `perf_event_paranoid = 4` 상태라 `perf stat` CSV 파싱(`cost.py:66-70`)과 컨테이너 `rb` 내부 `perf_event_open` 경로가 아직 미실행 상태 | `RV-556` 재빌드 시 `sha.txt`를 전체 바이너리(`rsbench-prof` 포함)로 재기록해 일치시킴. `perf_event_paranoid <= 1` 해제 직후 `/dev/shm`에서 `rosbag2-crc` 포함 전 로거의 `burst_cycles > 0`, `hw` 비공백, `table.py` `~` 미표시를 확인하고 본 측정 착수 | | Open |
+| RV-558 | P3 | [TASK-064.md:27](../../04_implementation/tasks/TASK-064.md#L27), [TASK-066.md:28-32](../../04_implementation/tasks/TASK-066.md#L28) | ① S5 관문이 「맞바꿈」까지 더한 시제품이 1.4배를 넘을 때만 Human에게 알리도록 되어 있어, 「낭비」만으로는 1.4배 초과이고 Human 승인이 필요한 「맞바꿈」을 써야만 1.4배 이하가 되는 경계가 빠짐. ② `TASK-066` 2번("하나라도 1.4배 초과")은 같은 속도의 두 묶음이 1.4배 경계에서 엇갈릴 때(예: a `1.41x`, b `1.37x`)도 폐기 권고로 감 | S5 관문에 「낭비」만으로는 1.4배 초과해 「맞바꿈」이 필요할 때도 Human에게 먼저 확인받는 조건 추가. `TASK-066` 2번을 "같은 속도에서 두 묶음 모두 1.4배 초과"로 좁혀 경계 엇갈림은 3번(Human 판단)으로 보냄 | | Open |
 
 ## 5. 상세 내역
 
@@ -77,6 +80,8 @@
 
 **[처리담당]** 수용. 거절이 있으면 멈추고, spdlog · tracing의 줄 수도 센다. 스레드는 번호 순서로 정렬하고 부른 쪽은 `main`, 동기화 스레드는 `syncer`로 이름을 붙였다. 표는 `perf`의 사이클을 실행별로 더한 뒤 중앙값을 내고, 어림이면 `~`를 붙인다. 디스크에 쓴 양은 `sync` 뒤에 읽는다. 밖의 CPU가 0.5코어를 넘으면 종료 코드 3으로 알리고 다시 재는 것은 사람이 한 번 한다(rosbag2 제외).
 
+**[리뷰어 1차 재확인 (`675fb64c`)]** `cost.py:19,58-63,72,76,86`, `table.py:7,15-23`, `common.h:45`, `rs/src/main.rs:40` 수정과 `/dev/shm` 스모크 실행으로 모두 반영·동작 확인(`fmtlog`가 `call` / `fmtlog` / `syncer`로 정확히 분리됨). **Resolved.** (`perf` 실측 경로 미실행은 `RV-557`로 추적.)
+
 ### RV-551 (P1) — 1 ms `clock_nanosleep`의 C-state/클럭 왜곡과 `cpufreq` 어림·`null` 빼기 파탄
 
 **[리뷰어]**
@@ -96,6 +101,8 @@
 
 **[처리담당]** 수용. 한 건의 CPU를 「묶음을 넣는 동안의 부른 쪽 + 나머지 스레드」로 바꿨다. `null` 빼기는 없앴다(이제 `null`은 55 ns). 묶음 안의 사이클은 벤치가 `perf_event_open`으로 직접 센다. `perf_event_paranoid`가 풀리기 전에는 S2와 S4의 본 측정을 시작하지 않는다. Human에게 요청해 두었다. `perf`를 쓰는 길은 권한이 막혀 아직 실제로 돌려 보지 못했다(출력 해석만 예시로 확인).
 
+**[리뷰어 1차 재확인 (`675fb64c`)]** `/dev/shm` 스모크에서 `null` 10만 건/s가 `34~55 ns`로 줄고 `fmtlog` `873 ns`가 정상 복원됨을 확인했으며, `perf_event_paranoid <= 1` 조건도 프로세스 단위 유저+커널 카운트에 정확하다. **Resolved.** (단, 신규 계측 중첩 순서는 `RV-556`으로 분리 기록.)
+
 ### RV-552 (P1) — 로거별 동기화·폴링·종료 조건의 중대한 비대칭
 
 **[리뷰어]**
@@ -113,6 +120,8 @@
 
 **[처리담당]** 수용. 앞선 동기화는 제품이 실제로 하는 일이라 값에 넣고 E5b로 가른다. fmtlog는 내보내는 간격 100 ms와 깨어나는 간격 500 µs, Quill은 내보내는 간격 100 ms로 맞췄다(Quill의 기본 200 ms도 같은 문제였다). NanoLog는 참고로만, rosbag2의 1천 건/s는 견주지 않는다고 적었다. 종료 처리는 주 지표에서 빠졌다. `RefCell`을 없앴다. 더한 것: rosbag2 컨테이너의 `seccomp`를 껐다(시스템 호출마다의 비용이 rosbag2에 불리했다).
 
+**[리뷰어 1차 재확인 (`675fb64c`)]** `fmtlog.cpp:7-8`, `quill.cpp:8`(`sink_min_flush_interval = 100 ms`), `rs/src/main.rs:49,92`(`drop(log)`으로 `RefCell` 제거), `cost.py:29`(`--security-opt seccomp=unconfined`), `plan.md:39-47` 모두 확인. `Quill` 100 ms 조정과 `rosbag2` seccomp 해제는 타 로거 간 조건 동등성을 높이는 공정한 변경이다. **Resolved.**
+
 ### RV-553 (P2) — S3·S4 원인 분리 설계 누락 및 `prof.c` 빌드 불일치
 
 **[리뷰어]**
@@ -126,6 +135,8 @@
    - **`AHEAD_BYTES` 선행 동기화 분리 누락:** `RV-552` #1과 연결되어, `E5`(`SYNC_US=1 s`)에 `AHEAD_BYTES` 선행 `fdatasync` 비활성화 대조를 추가해야 동기화 비용을 정확히 가른다.
 
 **[처리담당]** 수용. `build.sh … profile`로 전용 빌드를 만들고 15 s씩 스레드마다 표본 1,000개 이상으로 정했다. E4를 a · b로 나누고 E5b, E7a, E7b를 더했다.
+
+**[리뷰어 1차 재확인 (`675fb64c`)]** `build.sh:7`, `readelf -S /data/build/t064/bin/rsbench-prof`(`.debug_info`, `.debug_line`, `.symtab` 확인), `DUR_S=15`, `plan.md` S4(`E4a`/`E4b`, `E5a`/`E5b`, `E7a`/`E7b`) 모두 확인. **Resolved.** (`sha.txt` 불일치는 `RV-557`로 기록.)
 
 ### RV-554 (P2) — 판정 기준 불일치와 분기 공백 (`TASK-064` S5 vs `TASK-066`)
 
@@ -143,6 +154,8 @@
 
 **[처리담당]** 수용. S5 관문을 TASK-066과 같은 비율로 맞추고, 네 비율의 갈래를 순서대로 닫았다. 지표는 사이클이다. 「맞바꿈」 분류를 더하고 「낭비」에 회귀가 없어야 한다는 조건을 넣었다.
 
+**[리뷰어 1차 재확인 (`675fb64c`)]** `TASK-064.md:27`, `TASK-065.md:14`, `TASK-066.md:23-34`, `plan.md:77-86` 확인. 모순과 큰 공백은 해소됐다. **Resolved.** (남은 세부 경계 2건은 `RV-558`로 기록.)
+
 ### RV-555 (P3) — `cost.py` 견고성 및 문서 정리
 
 **[리뷰어]**
@@ -154,6 +167,40 @@
 
 **[처리담당]** 수용. 컨테이너가 바로 끝나면 오류 내용을 내고 멈춘다. `nanodec`은 종료 코드를 확인하고 Python에서 센다. S2의 실행 명령을 `plan.md`에 적었다. 상태 문서의 번호 표기를 고쳤다.
 
+**[리뷰어 1차 재확인 (`675fb64c`)]** `cost.py:34,59`, `plan.md:53-55`, `project_state.md` 반영 확인. **Resolved.**
+
+### RV-556 (P2, 1차 재확인 신규) — `burst_cycles` 계측 중첩 순서 결함 및 측정 창 불일치
+
+**[리뷰어]**
+
+1. **주 판정 지표(`burst_cycles`)가 `CLOCK_THREAD_CPUTIME_ID` 시스템콜 2회를 감쌈 (`common.h:69`, `rs/src/main.rs:47`):**
+   - 현재 순서: `y = cycles()` → `c = cpu_ns(CLOCK_THREAD_CPUTIME_ID)` → `t = Clock::now()` → `for (...) log(...)` → `v.push_back(Clock::now() - t)` → `burst_cpu += cpu_ns(...) - c` → `burst_cycles += cycles() - y`.
+   - `CLOCK_THREAD_CPUTIME_ID`는 vDSO가 아닌 커널 시스템콜이므로 2회 호출 + `v.push_back`만으로 틱당 약 1.8~2.4 µs(약 4,000~5,000 cycles)가 든다(방금 `/dev/shm` 스모크 `rate=1,000`에서 `null` `2,370 ns / ~4,686 cyc`, `fmtlog` `1,789 ns`, `dot-logger` `2,336 ns`).
+   - 주 판정 지표인 `burst_cycles`가 가장 바깥에 있어 이 시스템콜 2회와 `v.push_back`의 사이클이 그대로 합산된다. `rate=100,000`에서는 모든 로거에 약 +40~50 cyc/rec가 더해져 분모가 작은 `rosbag2-crc`·`Quill` 대비 `dot-logger` 비율을 미세하게 낮추는 방향(dot-logger에 약간 유리)으로 작용하고, `rate=1,000`에서는 실제 로거 호출 비용의 10배 이상을 덮는다.
+   - **수정:** 계측 순서를 `c = cpu_ns(...)` → `y = cycles()` → `t = Clock::now()` → `for` → `el = Clock::now() - t` → `burst_cycles += cycles() - y` → `burst_cpu += cpu_ns(...) - c` → `v.push_back(el)`로 바꾸면 `burst_p50/p99`는 순수 루프만, 주 지표 `burst_cycles`는 `CLOCK_THREAD_CPUTIME_ID` 시스템콜 2회와 `v.push_back` 없이 측정된다.
+2. **측정 창 불일치 (`call` 0~3 s vs `others` 0.6~2.6 s):**
+   - `rosbag2-crc`는 99.6%가 `call`(전체 3 s 평균)이고 `dot-logger`·`Quill`·`fmtlog`는 80~90%가 `others`(중간 2 s 창 평균)다. `ticks >= 1000`일 때 `k ∈ [600, ticks - 400)` 구간만 `burst_cpu`·`burst_cycles`를 누적하고 그 구간의 `burst_n`으로 나누면 두 항이 정확히 같은 정상 상태 2 s 창을 보게 된다.
+
+**[처리담당]** (작성 예정)
+
+### RV-557 (P2, 1차 재확인 신규) — `sha.txt` `bin/rsbench-prof` 해시 불일치 및 `perf` 경로 사전 확인 관문
+
+**[리뷰어]**
+
+1. **`sha.txt` 불일치:** [sha.txt:7](../perf_runs/task064-2026-12-26/sha.txt#L7)는 `2f0b2dcd7790c5d0  bin/rsbench-prof`이나 실제 `/data/build/t064/bin/rsbench-prof`의 `sha256sum`은 `4a7891f3db9dd734`다(나머지 8개 바이너리는 모두 일치). `RV-556` 재빌드 후 9개 바이너리 전체의 `sha.txt`를 함께 갱신해 일치시킨다.
+2. **`perf` 경로 미실행 경계:** `perf_event_paranoid = 4`로 `cost.py:66-70`의 `perf stat -x , --per-thread` 파싱과 컨테이너 `rb` 내부 `perf_event_open` 성공 여부는 정적 확인만 마쳤다. 권한 해제 직후 본 측정 전에 `/dev/shm`에서 `rosbag2-crc` 포함 전 로거로 1회 돌려 ① `burst_cycles > 0`, ② `hw` 비공백(`cycles_s`, `instructions_s`), ③ `table.py`에 `~` 미표시 여부를 확인하고 시작한다.
+
+**[처리담당]** (작성 예정)
+
+### RV-558 (P3, 1차 재확인 신규) — S5 관문 및 `TASK-066` 경계 2건 다듬기
+
+**[리뷰어]**
+
+1. **`TASK-064.md:27` S5 관문:** 「낭비」만 없앤 시제품은 `1.4배`를 넘고 Human 승인이 필요한 「맞바꿈」을 더해야만 `1.4배` 이하가 되는 경우에도, `TASK-065` 착수 전에 그 「맞바꿈」을 수용할지 Human에게 먼저 묻도록 한 줄 보탠다.
+2. **`TASK-066.md:28-32` 2번 갈래:** "하나라도 1.4배 초과"는 한 속도의 묶음 `a`가 `1.41배`, 묶음 `b`가 `1.37배`처럼 두 묶음이 경계에서 엇갈릴 때도 폐기 권고(2번)로 간다. `plan.md:33`(두 묶음 일치)과 정렬하려면 2번을 **"같은 속도에서 두 묶음 모두 1.4배 초과"**로 좁히고, 한 묶음만 넘은 경우는 3번(Human 판단)으로 넘기는 편이 탄탄하다.
+
+**[처리담당]** (작성 예정)
+
 ## 6. 요청 4개 질문별 진단 요약
 
 1. **로거별 조건 동등성:** **동등하지 않다(`RV-552`).** `dot-logger`의 `AHEAD_BYTES = 1 MiB` 선행 `fdatasync`(초당 33~183회), `fmtlog`의 기본 `flushDelay = 3 s` 및 1 ms 폴링, `NanoLog`의 1 µs 폴링 + 매 ms `aio_write`/`O_DSYNC`, `rosbag2`의 1천 건/s 청크 미플러시, `common.h` `done()`(`durable()` 없음) vs `dot-logger` `shutdown()`(최종 sync 포함)의 비대칭을 정리·보정한 뒤 재야 한다.
@@ -161,8 +208,19 @@
 3. **S3 · S4 원인 분리 가능성:** **핵심 후보 3건 누락 및 빌드 불일치(`RV-553`).** `prof.c`용 프레임 포인터·디버그 심볼 빌드와 충분한 표본 시간이 필요하고, S4에 ① 부른 쪽(`try_log` 이중 시계·이중 복사), ② `E4` 커널 쓰기 vs MCAP/CRC 분리, ③ `AHEAD_BYTES` 선행 동기화 분리를 추가해야 원인을 가를 수 있다.
 4. **S5 · `TASK-066` 판정 기준의 사전 충분성:** **보완 필요(`RV-554`).** `TASK-064` S5 관문(절대 `1,400 ns`)과 `TASK-066`(상대 배수 `1.1x`/`1.4x`)을 통일하고, `TASK-066` 4개 비율의 교차 분기 규칙과 비교 지표(whole-run vs window), S5의 「트레이드오프」 범주 및 `cycles` vs `ns` 주 판정 지표를 측정 전에 못 박아야 한다.
 
-## 7. 다음 액션
+## 7. 1차 재확인 결과 (2026-12-26, `git diff 0e296e69..675fb64c`)
 
-1. Human에게 `kernel.perf_event_paranoid <= 1` 허용 가능 여부를 확인한다(`RV-551`).
-2. `RV-550`~`RV-554`(권장 `RV-555` 포함)를 `cost.py` · `table.py` · `common.h` · `rs/src/main.rs` · `fmtlog.cpp` · `build.sh` · `plan.md` · `TASK-064~066`에 반영하고 `/dev/shm`에서 짧은 스모크로 수정 동작을 확인한다(본 측정은 아직 시작하지 않음).
-3. 수정 커밋 범위로 `REV-129` 1차 재확인을 요청한다(다음 지적 번호 `RV-556`).
+- **종합 판정:** **Conditional** — 기존 지적 6건(`RV-550`~`RV-555`) 모두 **Resolved**, 신규 지적 P1 0 · P2 2 · P3 1(`RV-556`~`RV-558`, 상태 `Open`, 다음 지적 번호 `RV-559`).
+- **신규 변경 4건 평가:**
+  1. **① 한 건의 CPU = 묶음 안의 부른 쪽 + 나머지 스레드:** 1 ms `clock_nanosleep` C-state 잡음(최대 550 ns/rec)과 종료(`shutdown` vs `done`) 비대칭을 제거한 올바른 전환이다. 다만 `burst_cycles`가 `CLOCK_THREAD_CPUTIME_ID` 2회 시스템콜을 바깥에서 감싸고 있어 분모가 작은 `rosbag2-crc`·`Quill`에 +40~50 cyc/rec(10만 건/s)·+4,500 cyc/rec(1천 건/s)가 얹히는 순서 결함과 3 s vs 2 s 창 차이를 `RV-556`으로 고친다.
+  2. **② `perf_event_open` 직접 계측:** 구조체 크기(`128 = PERF_ATTR_SIZE_VER7`, 커널 허용)와 `perf_event_paranoid <= 1` 조건은 타당하며, 중첩 순서만 `RV-556`으로 정리하고 권한 해제 직후 `/dev/shm` 실측 검증(`RV-557`)을 거친다.
+  3. **③ Quill `sink_min_flush_interval` 200 → 100 ms & ④ `rosbag2` `seccomp=unconfined`:** 둘 다 타 로거 조건을 동등하게 맞추는 공정한 수정으로 통과.
+- **S5 · `TASK-066` 갈래 검토:** 1 → 2 → 3 순서로 닫혀 큰 공백은 해소됐다. 다만 「낭비」만으로는 1.4배 초과해 「맞바꿈」이 필요한 경우의 S5 Human 확인과, `TASK-066` 2번의 두 묶음 경계 엇갈림 처리를 `RV-558`로 다듬는 것을 권한다.
+- **1차 재확인 검증 경계:**
+  - **직접 실행·확인:** `git diff 0e296e69..675fb64c` 15개 파일 전수 검토, `/data/build/t064` 9개 바이너리 `sha256sum` 대조(`rsbench-prof` 1건 불일치 확인) 및 `readelf -S rsbench-prof` 디버그 섹션 확인, `Quill` `BackendOptions.h:332` 확인, `sizeof(perf_event_attr)=144 / VER7=128` 확인, `table.py smoke.jsonl` 실행, `/dev/shm` 짧은 스모크(`null,fmtlog,dot-logger` × `0,1000,100000` 1회, SSD 쓰기 0 B, 임시 파일 삭제 완료).
+  - **미실행:** `perf_event_paranoid <= 1` 환경에서의 `perf stat` 및 `perf_event_open` 실측(현재 커널 설정 `4`), SSD(`/data/db`) 본 측정(요청 제약).
+
+## 8. 다음 액션
+
+1. `RV-556`(`common.h:69`, `rs/src/main.rs:47` 계측 중첩 순서 및 2 s 창 일치)과 `RV-557`(재빌드 후 `sha.txt` 9개 바이너리 일치), 권장 `RV-558`(`TASK-064.md`, `TASK-066.md` 경계 보강)을 반영한다.
+2. 수정 커밋 범위로 `REV-129` 2차 재확인을 요청한다(다음 지적 번호 `RV-559`). `perf_event_paranoid <= 1` 해제 후에는 `/dev/shm` 1회 확인(`burst_cycles > 0`, `~` 미표시)을 거친 뒤 S2 본 측정에 들어간다.

@@ -84,6 +84,8 @@ mod loss_file;
 #[cfg(feature = "remote")]
 mod network;
 mod output;
+#[cfg(all(test, any(unix, windows)))]
+mod path_tests;
 mod preset;
 mod remote;
 #[cfg(feature = "tracing-adapter")]

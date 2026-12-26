@@ -573,6 +573,12 @@ impl CaptureCore {
     pub(crate) fn is_closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
     }
+    /// Test-only: the loss counters of a facade session.
+    #[cfg(test)]
+    pub(crate) fn loss_tracking(&self) -> Option<crate::loss::Counters<'_>> {
+        let bank = self.loss.as_deref()?;
+        Some(crate::loss::Counters { bank })
+    }
     pub(crate) fn prove_loss_quiescent(&self) {
         if let Some(bank) = self.loss.as_deref() {
             bank.prove_quiescent();

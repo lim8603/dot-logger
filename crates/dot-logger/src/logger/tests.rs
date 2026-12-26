@@ -2621,7 +2621,7 @@ fn a_process_killed_during_a_deletion_leaves_nothing_open() {
 }
 
 /// Every record under `dir` on the topic `blob`: its payload and Unix time.
-fn stored(dir: &std::path::Path, all: &mut Vec<(Vec<u8>, u64)>) {
+pub(super) fn stored(dir: &std::path::Path, all: &mut Vec<(Vec<u8>, u64)>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {

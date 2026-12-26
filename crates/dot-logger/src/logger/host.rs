@@ -347,6 +347,12 @@ fn open_logs(
             let store = FileStore::new(base, &budget, probe).map_err(StartError::Io)?;
             directories.push(store.directory().to_path_buf());
             let store = OutputStore::new(store, retention, deletions);
+            #[cfg(test)]
+            let store = {
+                let mut store = store;
+                store.disk = Some(Arc::clone(&config.flags.disk));
+                store
+            };
             logs.push(SegmentLog::new(
                 budget,
                 config.writer,

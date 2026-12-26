@@ -2,7 +2,7 @@
 """cost.py BIN ROOT OUT --rates 0,1000,100000,500000 --loggers a,b --rounds N [--set NAME] [--cap-gb G] [--vary "IDLE_US=2000;SYNC_US=1000000"]
 Every logger gets the same records at the same rate (256 B, a burst each millisecond, 3 s). Per run it keeps what the bench
 prints plus, for a 2 s window inside the run: CPU time, sleeps and clock of each thread, bytes written to the disk of ROOT, and
-the CPU used by everything else on the machine. BIN holds bin/ and ros/ (build.sh). Stops on the first error, a refused or missing
+the CPU used by everything else on the machine. BIN holds bin/ and ros/ (build.sh); BIN=name in --vary runs another dot-logger bench of it. Stops on the first error, a refused or missing
 record included. Exit 3: something else used over 0.5 cores during a run; measure that set again under another name, once."""
 import argparse, fcntl, glob, json, os, pathlib, shutil, subprocess, sys, tempfile, time
 a = argparse.ArgumentParser(); a.add_argument("bin"); a.add_argument("root"); a.add_argument("out")
@@ -26,9 +26,9 @@ def threads(pid):
 def clock(cpu):
     try: return int(open(f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_avg_freq").read()) / 1e6
     except OSError: return None
-def command(n, rate, d):
+def command(n, rate, d, opts):
     if n.startswith("rosbag2-"): return ["docker", "run", "--rm", "--network", "none", "--security-opt", "seccomp=unconfined", "-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", "-e", "ROS_LOG_DIR=/tmp/log", "-v", f"{B}/ros:/b", "-v", f"{d}:/t", "ros:lyrical-ros-base", "bash", "-c", f". /opt/ros/lyrical/setup.bash; exec /b/build/rb pace {rate} /t/log {n[8:]} 0"]
-    return [f"{B}/bin/" + ("rsbench" if n in ("dot-logger", "tracing") else n), "pace", str(rate), f"{d}/log", n]
+    return [f"{B}/bin/" + (opts.get("BIN", "rsbench") if n in ("dot-logger", "tracing") else n), "pace", str(rate), f"{d}/log", n]
 def bench_pid(p, n):
     if not n.startswith("rosbag2-"): return p.pid
     for _ in range(200):
@@ -44,7 +44,7 @@ def one(n, rate, opts, tag):
         if n == "dot-logger": os.mkdir(d + "/log")
         if stat.exists(): os.sync(); time.sleep(0.6)
         env = os.environ | ({"OWN_SYNC": "1"} if n in ("nanolog", "null") else {}) | (opts if n == "dot-logger" else {}); w0 = written()
-        p = subprocess.Popen(command(n, rate, d), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=d)
+        p = subprocess.Popen(command(n, rate, d, opts), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=d)
         pid = bench_pid(p, n); time.sleep(0.6); cyc = {}
         perf = PERF and subprocess.Popen(["perf", "stat", "-x", ",", "-e", "cycles,instructions", "--per-thread", "-p", str(pid), "--", "sleep", "1.9"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         first = last = threads(pid); t0, b0 = time.monotonic(), busy()

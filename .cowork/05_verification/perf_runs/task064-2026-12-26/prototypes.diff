@@ -1,0 +1,121 @@
+diff --git a/.cowork/05_verification/perf_runs/task064-2026-12-26/rs/src/main.rs b/.cowork/05_verification/perf_runs/task064-2026-12-26/rs/src/main.rs
+index cce743c3..8c5d8584 100644
+--- a/.cowork/05_verification/perf_runs/task064-2026-12-26/rs/src/main.rs
++++ b/.cowork/05_verification/perf_runs/task064-2026-12-26/rs/src/main.rs
+@@ -95,6 +95,6 @@ fn main() {
+     let ch = l.channel::<Msg>("m").unwrap();
+     let mut w = l.take_writer("w").unwrap();
+     bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; std::hint::spin_loop(); } r }, |n| {
+-        match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } _ => panic!("not closed") }
++        match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { if cfg!(e4b) { eprintln!("{:?} of {n}", r.core.totals); } else { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } } _ => panic!("not closed") }
+     });
+ }
+diff --git a/crates/dot-logger/src/control/mod.rs b/crates/dot-logger/src/control/mod.rs
+index fa60cc4c..bd316afa 100644
+--- a/crates/dot-logger/src/control/mod.rs
++++ b/crates/dot-logger/src/control/mod.rs
+@@ -555,6 +555,7 @@ impl<'owner> ControlOwner<'owner> {
+                 if !matches!(state, ACK_OK | ACK_FAILED | ACK_UNKNOWN | APPLY_EXPIRED) {
+                     continue;
+                 }
++                let sweep_now = Instant::now();
+                 while target.cursor.load(Ordering::Relaxed) < total
+                     && out.examined < self.config.work_per_poll
+                 {
+@@ -580,11 +581,12 @@ impl<'owner> ControlOwner<'owner> {
+                             last: receipt.accepted_seq,
+                         };
+                         if slot.includes(range) {
+-                            let status = match self.completion.poll(
+-                                receipt,
+-                                self.completion.targets()[index].id,
+-                                Boundary::Synced,
+-                            ) {
++                            let polled = if cfg!(e9) {
++                                self.completion.poll_at(receipt, self.completion.targets()[index].id, Boundary::Synced, sweep_now)
++                            } else {
++                                self.completion.poll(receipt, self.completion.targets()[index].id, Boundary::Synced)
++                            };
++                            let status = match polled {
+                                 Ok(status) => status,
+                                 Err(CompletionError::Busy) => break,
+                                 Err(error) => return Err(error.into()),
+@@ -597,11 +599,8 @@ impl<'owner> ControlOwner<'owner> {
+                                     ACK_FAILED => Update::Failed(FailureReason::SyncFailure),
+                                     _ => Update::Unknown,
+                                 };
+-                                match self.completion.report(
+-                                    receipt,
+-                                    self.completion.targets()[index].id,
+-                                    update,
+-                                ) {
++                                let at = if cfg!(e9) { sweep_now } else { Instant::now() };
++                                match self.completion.report_at(receipt, self.completion.targets()[index].id, update, at) {
+                                     Ok(()) => out.applied += 1,
+                                     Err(CompletionError::Expired) => {}
+                                     Err(CompletionError::Busy) => break,
+diff --git a/crates/dot-logger/src/logger/deleter.rs b/crates/dot-logger/src/logger/deleter.rs
+index 2e73791b..94228536 100644
+--- a/crates/dot-logger/src/logger/deleter.rs
++++ b/crates/dot-logger/src/logger/deleter.rs
+@@ -185,8 +185,9 @@ pub(crate) struct OutputFile {
+ }
+ impl Write for OutputFile {
+     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+-        let written = self.file.write(bytes)?;
+-        if let Some(ahead) = &mut self.ahead {
++        // e4a: move on without handing the bytes to the kernel
++        let written = if cfg!(e4a) { self.file.seek(SeekFrom::Current(bytes.len() as i64))?; bytes.len() } else { self.file.write(bytes)? };
++        if let (Some(ahead), true) = (&mut self.ahead, cfg!(not(e5b))) {
+             ahead.wrote(written);
+         }
+         Ok(written)
+diff --git a/crates/dot-logger/src/logger/writer.rs b/crates/dot-logger/src/logger/writer.rs
+index 37970870..c45831d9 100644
+--- a/crates/dot-logger/src/logger/writer.rs
++++ b/crates/dot-logger/src/logger/writer.rs
+@@ -329,10 +329,11 @@ impl Writer {
+         channel: Channel<T>,
+         message: &T,
+     ) -> Result<Logged, LogError> {
+-        let real = SystemTime::now()
++        let mono = self.now_ns();
++        let real = if cfg!(e7a) { mono as i64 } else { SystemTime::now()
+             .duration_since(UNIX_EPOCH)
+-            .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX));
+-        self.try_log_at(channel, message, self.now_ns(), real)
++            .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)) };
++        self.try_log_at(channel, message, mono, real)
+     }
+
+     /// Like [`try_log`](Self::try_log) with caller-supplied session monotonic
+diff --git a/crates/dot-logger/src/routing/mod.rs b/crates/dot-logger/src/routing/mod.rs
+index 2083a8e6..d0d094b0 100644
+--- a/crates/dot-logger/src/routing/mod.rs
++++ b/crates/dot-logger/src/routing/mod.rs
+@@ -1190,7 +1190,7 @@ impl Dispatcher<'_, '_> {
+         events: &[Option<DispatchEvent>],
+         mut report: TurnReport,
+     ) -> Result<TurnReport, RoutingError> {
+-        if report.records == 0 {
++        if report.records == 0 && (cfg!(not(e8)) || self.cursor.closed) {
+             self.spares.clear();
+         }
+         if self.completion.is_some() {
+diff --git a/crates/dot-logger/src/storage/retention.rs b/crates/dot-logger/src/storage/retention.rs
+index 8aadb3dd..ee38d707 100644
+--- a/crates/dot-logger/src/storage/retention.rs
++++ b/crates/dot-logger/src/storage/retention.rs
+@@ -1212,6 +1212,12 @@ impl<S: SegmentStore> SegmentLog<S> {
+         };
+         let start = self.appended_records;
+         self.room_left = None;
++        if cfg!(e4b) {
++            // no encoding, no file: only the reports that the records are done
++            progress.appended = deliveries.len();
++            progress.written = deliveries.len();
++            return Self::report_prefix(deliveries, &mut progress).map_err(|error| { progress.error = RetentionError::Storage(error); progress });
++        }
+         for delivery in deliveries {
+             let result = if !delivery.belongs_to(&self.budget) {
+                 Err(RetentionError::InvalidRecord)

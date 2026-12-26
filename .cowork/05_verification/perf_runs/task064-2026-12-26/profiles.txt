@@ -1,0 +1,338 @@
+== 0 records/s
+dot-logger-host: 158 samples
+  through the function
+  100.0 %  dot_logger::logger::host::spawn::{{closure}}
+  100.0 %  dot_logger::logger::host::run
+  100.0 %  dot_logger::logger::host::host_main::{{closure}}
+  100.0 %  dot_logger::logger::host::host_main
+   98.7 %  dot_logger::routing::Router::scope
+   98.7 %  dot_logger::logger::host::run::{{closure}}
+   97.5 %  dot_logger::logger::host::run::{{closure}}::{{closure}}
+   51.9 %  dot_logger::control::ControlOwner::poll
+   36.7 %  dot_logger::completion::Completion::awaits_sync
+   17.7 %  dot_logger::completion::Completion::awaits_sync::{{closure}}
+    6.3 %  dot_logger::routing::Dispatcher::turn
+    1.9 %  dot_logger::completion::Completion::reconcile
+    1.9 %  dot_logger::routing::Dispatcher::flush_feedback
+    1.3 %  dot_logger::logger::host::Host::ordinary_sync
+  innermost line <- running
+   33.5 %  logger/host.rs:837 <- __syscall_cancel_arch
+   13.9 %  completion/mod.rs:769 <- dot_logger::completion::Completion::awaits_sync
+   13.9 %  completion/mod.rs:763 <- ::get
+    6.3 %  control/mod.rs:563 <- dot_logger::control::ControlOwner::poll
+    3.8 %  completion/mod.rs:763 <- dot_logger::completion::Completion::awaits_sync::{{closure}}
+    3.2 %  control/mod.rs:570 <- dot_logger::control::ControlOwner::poll
+    1.9 %  completion/mod.rs:762 <- dot_logger::completion::Completion::awaits_sync
+    1.9 %  control/mod.rs:559 <- dot_logger::control::ControlOwner::poll
+    1.9 %  completion/mod.rs:762 <- ::get
+    1.3 %  completion/mod.rs:759 <- dot_logger::completion::Completion::awaits_sync
+    1.3 %  completion/mod.rs:588 <- dot_logger::completion::Completion::reconcile
+    1.3 %  logger/host.rs:837 <- __GI___clock_nanosleep
+    1.3 %  logger/host.rs:837 <- std::sys::thread::unix::sleep
+    1.3 %  control/mod.rs:? <- dot_logger::control::ControlOwner::poll
+    1.3 %  logger/host.rs:650 <- __GI___clock_gettime
+== 0 records/s
+dot-logger-io: 85 samples
+  through the function
+  100.0 %  er::logger::host::run::{{closure}}::{{closure}}::{{closure}}
+   98.8 %  dot_logger::logger::host::io_main
+   98.8 %  dot_logger::logger::host::io_loop
+   98.8 %  dot_logger::logger::host::io_main::{{closure}}
+    8.2 %  dot_logger::storage::retention::SegmentLog::checkpoint
+    8.2 %  dot_logger::storage::writer::SegmentWriter::checkpoint
+    8.2 %  dot_logger::storage::writer::SegmentWriter::collect_loss
+    7.1 %  gger::storage::retention::SegmentLog::sync_work::{{closure}}
+    7.1 %  dot_logger::storage::retention::SegmentLog::sync_work
+    7.1 %  dot_logger::storage::writer::SegmentWriter::flush_chunk
+    7.1 %  mcap::write::Writer::flush
+    5.9 %  dot_logger::storage::retention::sync_dir
+    5.9 %  ::sync_directory
+    5.9 %  mcap::write::Writer::finish_chunk
+    4.7 %  mcap::write::ChunkWriter::finish
+    3.5 %  ::write
+    2.4 %  mcap::write::Writer::write_to_known_channel
+    2.4 %  t_logger::storage::writer::SegmentWriter::append_loss_report
+    2.4 %  dot_logger::storage::writer::Sink::drain_buffer
+    2.4 %  ::seek
+    1.2 %  mcap::write::ChunkWriter::write_message
+    1.2 %  dot_logger::storage::writer::SegmentWriter::synchronize
+    1.2 %  ::flush
+    1.2 %  mcap::write::ChunkWriter::new
+    1.2 %  mcap::write::Writer::start_chunk
+    1.2 %  mcap::write::Writer::open_chunk
+  innermost line <- running
+   78.8 %  logger/host.rs:1417 <- __syscall_cancel_arch
+    5.9 %  storage/retention.rs:81 <- __syscall_cancel_arch
+    2.4 %  logger/deleter.rs:188 <- __syscall_cancel_arch
+    1.2 %  logger/host.rs:1417 <- std::sys::thread::unix::sleep
+    1.2 %  io_utils.rs:86 <- alloc::vec::Vec::reserve
+    1.2 %  logger/host.rs:1416 <- __GI___clock_gettime
+    1.2 %  io_utils.rs:96 <- __GI_fsync
+    1.2 %  logger/host.rs:1270 <- __GI___clock_gettime
+    1.2 %  write.rs:1222 <- core::mem::replace
+    1.2 %  write.rs:1861 <- ::seek
+    1.2 %  write.rs:1907 <- crc32fast::combine::multiply
+    1.2 %  logger/host.rs:1417 <- __GI___clock_nanosleep
+    1.2 %  logger/host.rs:558 <- ::now
+    1.2 %  write.rs:1728 <- mcap::io_utils::CountingCrcWriter::new
+== 100000 records/s
+dot-logger-host: 1106 samples
+  through the function
+   94.4 %  dot_logger::logger::host::host_main
+   94.4 %  dot_logger::logger::host::spawn::{{closure}}
+   94.4 %  dot_logger::logger::host::host_main::{{closure}}
+   94.4 %  dot_logger::logger::host::run
+   94.2 %  dot_logger::logger::host::run::{{closure}}
+   94.2 %  dot_logger::logger::host::run::{{closure}}::{{closure}}
+   94.2 %  dot_logger::routing::Router::scope
+   59.9 %  dot_logger::routing::Dispatcher::turn
+   30.7 %  dot_logger::routing::take_shared
+   21.4 %  dot_logger::control::ControlOwner::poll
+   13.3 %  dot_logger::routing::TargetWriter::submit
+    7.9 %  dot_logger::completion::Completion::report
+    7.5 %  dot_logger::completion::Completion::poll
+    5.7 %  dot_logger::capture::CaptureConsumer::try_read
+    5.4 %  dot_logger::routing::Dispatcher::finish
+    5.3 %  dot_logger::completion::Completion::observe
+    4.9 %  dot_logger::completion::Completion::report_at
+    3.5 %  dot_logger::routing::Dispatcher::flush_feedback
+    3.3 %  dot_logger::logger::host::Host::ordinary_sync
+    3.3 %  dot_logger::routing::Feedback::flush
+    3.3 %  dot_logger::logger::host::Host::hand::{{closure}}
+    3.3 %  dot_logger::logger::host::Host::hand
+    3.3 %  dot_logger::control::ControlOwner::next_sync
+    3.1 %  dot_logger::routing::Dispatcher::ready_for_sync
+    2.9 %  dot_logger::completion::Completion::apply_dispatch
+    2.8 %  dot_logger::completion::Completion::poll_at
+    2.7 %  dot_logger::completion::Completion::awaits_sync
+    2.7 %  dot_logger::completion::Registry::locate
+    2.2 %  ::eq
+    2.1 %  dot_logger::completion::Completion::observe::{{closure}}
+    1.7 %  dot_logger::completion::Registry::expired
+    1.5 %  dot_logger::routing::reuse
+    1.4 %  dot_logger::completion::Completion::awaits_sync::{{closure}}
+    1.2 %  ::drop
+    1.2 %  dot_logger::routing::Dispatcher::turn::{{closure}}
+    1.1 %  dot_logger::routing::TargetWriter::submit::{{closure}}
+    1.0 %  dot_logger::capture::CaptureConsumer::try_take_raw
+    0.8 %  dot_logger::capture::CaptureConsumer::peek
+    0.7 %  dot_logger::routing::TargetWriter::push
+  innermost line <- running
+    6.5 %  routing/mod.rs:1643 <- core::sync::atomic::atomic_add
+    5.3 %  routing/mod.rs:1569 <- __memcpy_avx512_unaligned_erms
+    4.7 %  completion/mod.rs:482 <- __GI___clock_gettime
+    4.5 %  logger/host.rs:680 <- __memcpy_avx512_unaligned_erms
+    4.4 %  completion/mod.rs:419 <- __GI___clock_gettime
+    3.3 %  logger/host.rs:837 <- __syscall_cancel_arch
+    2.9 %  routing/mod.rs:1568 <- __memset_avx512_unaligned_erms
+    2.6 %  routing/mod.rs:1275 <- dot_logger::routing::Dispatcher::turn
+    2.4 %  routing/mod.rs:1569 <- ::branch
+    2.3 %  routing/mod.rs:1642 <- dot_logger::routing::TargetWriter::submit
+    2.2 %  completion/mod.rs:513 <- core::result::Result::map_err
+    2.1 %  - <- core::ptr::write
+    2.1 %  capture/mod.rs:1319 <- dot_logger::capture::CaptureConsumer::try_read
+    1.6 %  routing/mod.rs:1568 <- _int_malloc
+    1.5 %  routing/mod.rs:1580 <- _int_malloc
+    1.4 %  routing/mod.rs:1585 <- ::clone
+    1.4 %  capture/types.rs:112 <- ::eq
+    1.4 %  completion/mod.rs:312 <- dot_logger::completion::Registry::locate
+    1.2 %  completion/mod.rs:763 <- ::get
+    1.2 %  control/mod.rs:574 <- core::bool::::then
+    1.2 %  routing/mod.rs:1381 <- ::slice_contains::{{closure}}
+    1.1 %  routing/mod.rs:1568 <- __libc_calloc2
+    0.9 %  routing/mod.rs:1643 <- ::clone
+    0.9 %  completion/mod.rs:318 <- dot_logger::completion::Registry::locate
+    0.9 %  routing/mod.rs:1645 <- ::clone
+    0.8 %  routing/mod.rs:1407 <- ::drop
+    0.7 %  routing/mod.rs:1194 <- ::drop
+    0.7 %  routing/mod.rs:1599 <- dot_logger::routing::TargetWriter::push
+    0.7 %  completion/mod.rs:1185 <- ::sub_timespec
+    0.7 %  routing/mod.rs:1551 <- dot_logger::routing::take_shared
+== 100000 records/s
+dot-logger-io: 988 samples
+  through the function
+   97.5 %  er::logger::host::run::{{closure}}::{{closure}}::{{closure}}
+   97.4 %  dot_logger::logger::host::io_loop
+   97.4 %  dot_logger::logger::host::io_main::{{closure}}
+   97.4 %  dot_logger::logger::host::io_main
+   85.7 %  dot_logger::logger::host::write_batch
+   83.7 %  dot_logger::storage::retention::SegmentLog::write_batch
+   68.0 %  dot_logger::storage::retention::SegmentLog::append_inner
+   59.3 %  dot_logger::storage::writer::SegmentWriter::append
+   47.4 %  mcap::write::Writer::write_to_known_channel
+   43.5 %  ::write
+   42.4 %  mcap::write::ChunkWriter::write_message
+   33.0 %  dot_logger::storage::writer::Sink::drain_buffer
+    9.8 %  _logger::storage::writer::SegmentWriter::append::{{closure}}
+    9.4 %  dot_logger::storage::writer::SegmentWriter::flush_chunk
+    9.3 %  mcap::write::Writer::flush
+    8.7 %  dot_logger::storage::retention::SegmentLog::flush
+    7.2 %  mcap::write::Writer::finish_chunk
+    7.2 %  mcap::write::ChunkWriter::finish
+    6.4 %  dot_logger::storage::codec::encode_meta
+    5.9 %  dot_logger::routing::TargetConsumer::try_next
+    5.3 %  ::seek
+    5.2 %  ::encode_raw
+    3.3 %  dot_logger::storage::retention::SegmentLog::make_room
+    3.3 %  ::available_bytes
+    3.3 %  dot_logger::storage::retention::SegmentLog::room
+    3.1 %  dot_logger::diagnostics::host::available_bytes
+    2.3 %  dot_logger::routing::Delivery::report_at
+    2.3 %  dot_logger::storage::retention::SegmentLog::report_prefix
+    2.3 %  dot_logger::storage::writer::report_written
+    2.0 %  dot_logger::completion::Completion::report_at
+    1.8 %  ::flush
+    1.7 %  ::write_options
+    1.3 %  dot_logger::storage::retention::SegmentLog::rotate_to
+    1.2 %  ogger::storage::writer::SegmentWriter::projected_index_bytes
+    1.1 %  dot_logger::logger::host::IoTarget::hold
+    1.0 %  dot_logger::routing::Delivery::belongs_to
+    1.0 %  dot_logger::storage::retention::SegmentLog::publish
+    1.0 %  mcap::records::write_vec
+    1.0 %  dot_logger::routing::Delivery::record
+    0.9 %  mcap::write::Writer::start_chunk
+    0.9 %  dot_logger::routing::TargetConsumer::release
+    0.9 %  dot_logger::storage::FileLedger::appended
+    0.9 %  ::drop
+    0.8 %  dot_logger::storage::writer::SegmentWriter::finish
+  innermost line <- running
+   32.6 %  logger/deleter.rs:188 <- __syscall_cancel_arch
+    4.0 %  io_utils.rs:76 <- __memcpy_avx512_unaligned_erms
+    3.7 %  storage/codec.rs:22 <- alloc::vec::Vec::push_mut
+    3.1 %  diagnostics/host.rs:381 <- ::is_null::runtime
+    2.7 %  logger/host.rs:1417 <- __syscall_cancel_arch
+    2.0 %  routing/mod.rs:1456 <- dot_logger::routing::TargetConsumer::try_next
+    1.4 %  storage/retention.rs:1225 <- dot_logger::storage::retention::SegmentLog::write_batch
+    1.1 %  storage/writer.rs:602 <- dot_logger::storage::writer::SegmentWriter::append
+    1.1 %  storage/writer.rs:623 <- ::saturating_add
+    1.0 %  logger/host.rs:1294 <- dot_logger::logger::host::io_loop
+    1.0 %  routing/mod.rs:1448 <- dot_logger::routing::TargetConsumer::try_next
+    1.0 %  routing/mod.rs:213 <- dot_logger::routing::Delivery::record
+    0.9 %  storage/codec.rs:22 <- prost::encoding::varint::encode_varint
+    0.9 %  storage/mod.rs:261 <- core::sync::atomic::atomic_umax
+    0.8 %  logger/host.rs:1425 <- dot_logger::logger::host::IoTarget::hold
+    0.8 %  write.rs:1807 <- alloc::collections::btree::search::::find_key_index
+    0.8 %  - <- core::core_arch::x86::vpclmulqdq::_mm512_clmulepi64_epi128
+    0.8 %  chunk_sink.rs:132 <- ::write
+    0.8 %  routing/mod.rs:220 <- dot_logger::routing::Delivery::belongs_to
+    0.7 %  write.rs:1825 <- std::io::Write::write_all
+    0.7 %  completion/mod.rs:535 <- dot_logger::completion::Completion::report_at
+    0.7 %  chunk_sink.rs:142 <- ::write
+    0.7 %  write.rs:1809 <- alloc::vec::Vec::push_mut
+== 500000 records/s
+dot-logger-host: 1893 samples
+  through the function
+   97.1 %  dot_logger::logger::host::host_main
+   97.1 %  dot_logger::logger::host::spawn::{{closure}}
+   97.1 %  dot_logger::logger::host::run
+   97.1 %  dot_logger::routing::Router::scope
+   97.1 %  dot_logger::logger::host::host_main::{{closure}}
+   97.1 %  dot_logger::logger::host::run::{{closure}}
+   97.0 %  dot_logger::logger::host::run::{{closure}}::{{closure}}
+   55.7 %  dot_logger::routing::Dispatcher::turn
+   49.8 %  dot_logger::routing::Dispatcher::finish
+   32.3 %  dot_logger::control::ControlOwner::poll
+   13.4 %  dot_logger::completion::Completion::report
+   12.5 %  ::drop
+   11.3 %  dot_logger::completion::Completion::poll
+    8.5 %  dot_logger::completion::Completion::observe
+    6.7 %  dot_logger::logger::host::Host::hand::{{closure}}
+    6.7 %  dot_logger::control::ControlOwner::next_sync
+    6.7 %  dot_logger::logger::host::Host::hand
+    6.7 %  dot_logger::logger::host::Host::ordinary_sync
+    6.5 %  dot_logger::routing::Dispatcher::ready_for_sync
+    6.1 %  dot_logger::completion::Completion::poll_at
+    5.5 %  dot_logger::completion::Completion::report_at
+    4.3 %  dot_logger::completion::Registry::expired
+    3.6 %  dot_logger::completion::Completion::observe::{{closure}}
+    3.4 %  dot_logger::completion::Registry::locate
+    2.5 %  dot_logger::routing::take_shared
+    2.3 %  dot_logger::completion::Completion::awaits_sync
+    1.5 %  dot_logger::completion::Registry::stamp
+    0.9 %  dot_logger::control::SyncSlot::includes
+    0.8 %  dot_logger::routing::TargetWriter::submit
+    0.8 %  dot_logger::completion::Completion::awaits_sync::{{closure}}
+  innermost line <- running
+   18.8 %  routing/mod.rs:1194 <- ::drop
+    9.2 %  routing/mod.rs:113 <- ::drop
+    8.1 %  completion/mod.rs:419 <- __GI___clock_gettime
+    7.0 %  completion/mod.rs:482 <- __GI___clock_gettime
+    4.5 %  routing/mod.rs:1194 <- _int_free_chunk
+    4.3 %  routing/mod.rs:1194 <- _int_free_create_chunk
+    4.1 %  routing/mod.rs:1194 <- _int_free_merge_chunk
+    2.9 %  completion/mod.rs:312 <- dot_logger::completion::Registry::locate
+    1.5 %  routing/mod.rs:1194 <- core::sync::atomic::atomic_sub
+    1.5 %  routing/mod.rs:1194 <- alloc::sync::Weak::inner
+    1.4 %  control/mod.rs:574 <- core::bool::::then
+    1.2 %  routing/mod.rs:1194 <- _int_free_maybe_trim
+    1.2 %  logger/host.rs:837 <- __syscall_cancel_arch
+    1.2 %  routing/mod.rs:114 <- core::sync::atomic::atomic_sub
+    1.1 %  completion/mod.rs:1185 <- ::sub_timespec
+    0.9 %  - <- unlink_chunk
+    0.9 %  control/mod.rs:576 <- dot_logger::control::ControlOwner::poll
+    0.7 %  completion/mod.rs:762 <- dot_logger::completion::Completion::awaits_sync
+== 500000 records/s
+dot-logger-io: 4599 samples
+  through the function
+   96.8 %  er::logger::host::run::{{closure}}::{{closure}}::{{closure}}
+   96.7 %  dot_logger::logger::host::io_main
+   96.7 %  dot_logger::logger::host::io_main::{{closure}}
+   96.7 %  dot_logger::logger::host::io_loop
+   89.9 %  dot_logger::logger::host::write_batch
+   86.3 %  dot_logger::storage::retention::SegmentLog::write_batch
+   60.7 %  dot_logger::storage::retention::SegmentLog::append_inner
+   53.1 %  dot_logger::storage::writer::SegmentWriter::append
+   45.5 %  ::write
+   41.6 %  mcap::write::Writer::write_to_known_channel
+   38.2 %  mcap::write::ChunkWriter::write_message
+   36.2 %  dot_logger::storage::writer::Sink::drain_buffer
+   17.5 %  dot_logger::storage::writer::SegmentWriter::flush_chunk
+   17.4 %  mcap::write::Writer::flush
+   17.1 %  dot_logger::storage::retention::SegmentLog::flush
+   13.2 %  mcap::write::Writer::finish_chunk
+   13.2 %  mcap::write::ChunkWriter::finish
+   10.2 %  ::seek
+    8.6 %  _logger::storage::writer::SegmentWriter::append::{{closure}}
+    6.2 %  dot_logger::storage::codec::encode_meta
+    5.3 %  ::encode_raw
+    5.0 %  dot_logger::storage::retention::SegmentLog::report_prefix
+    4.8 %  dot_logger::storage::writer::report_written
+    4.8 %  dot_logger::routing::Delivery::report_at
+    4.0 %  ::flush
+    3.9 %  dot_logger::completion::Completion::report_at
+    3.8 %  dot_logger::routing::TargetConsumer::try_next
+    3.0 %  dot_logger::routing::TargetConsumer::release
+    2.6 %  ::drop
+    2.3 %  dot_logger::storage::retention::SegmentLog::room
+    2.3 %  dot_logger::storage::retention::SegmentLog::make_room
+    2.3 %  ::write_options
+    1.9 %  ::available_bytes
+    1.9 %  mcap::records::write_vec
+    1.8 %  dot_logger::diagnostics::host::available_bytes
+    1.5 %  dot_logger::storage::retention::SegmentLog::rotate_to
+    1.2 %  dot_logger::logger::host::IoTarget::hold
+    1.2 %  ogger::storage::writer::SegmentWriter::projected_index_bytes
+    1.0 %  dot_logger::routing::Delivery::record
+    0.9 %  dot_logger::routing::Delivery::belongs_to
+    0.9 %  mcap::write::Writer::start_chunk
+    0.8 %  dot_logger::completion::Registry::stamp
+    0.8 %  dot_logger::storage::FileLedger::appended
+    0.8 %  dot_logger::storage::retention::SegmentLog::open
+  innermost line <- running
+   35.9 %  logger/deleter.rs:188 <- __syscall_cancel_arch
+    4.2 %  io_utils.rs:76 <- __memcpy_avx512_unaligned_erms
+    3.6 %  storage/codec.rs:22 <- alloc::vec::Vec::push_mut
+    1.8 %  diagnostics/host.rs:381 <- ::is_null::runtime
+    1.3 %  storage/codec.rs:22 <- prost::encoding::varint::encode_varint
+    1.3 %  logger/host.rs:1294 <- dot_logger::logger::host::io_loop
+    1.2 %  write.rs:1826 <- __memcpy_avx512_unaligned_erms
+    1.1 %  logger/deleter.rs:200 <- __lseek64
+    1.0 %  routing/mod.rs:213 <- dot_logger::routing::Delivery::record
+    1.0 %  storage/writer.rs:602 <- dot_logger::storage::writer::SegmentWriter::append
+    0.9 %  routing/mod.rs:1448 <- dot_logger::routing::TargetConsumer::try_next
+    0.8 %  routing/mod.rs:220 <- dot_logger::routing::Delivery::belongs_to
+    0.8 %  write.rs:1807 <- alloc::collections::btree::search::::find_key_index
+    0.7 %  routing/mod.rs:1441 <- core::ptr::non_null::NonNull::as_ref
+    0.7 %  routing/mod.rs:1474 <- ::drop
+    0.7 %  routing/mod.rs:1466 <- dot_logger::routing::TargetConsumer::release
+    0.7 %  write.rs:1809 <- core::ptr::write

@@ -15,7 +15,7 @@ for rate in sorted({r["rate"] for r in R}):
     for (name, opt, s), g in G.items():
         real = all(r["burst_cycles"] or not rate for r in g) and all("cycles_s" in t for r in g for t in r["threads"] if t["ms_s"] > 1); mark = "" if real else "~"; C, Y, T = [], [], {}
         for r in g:
-            n = max(r["burst_n"], 1); m = next(t for t in r["threads"] if t["name"] == "main"); others = [t for t in r["threads"] if t is not m]
+            n = max(r.get("burst_n", r["n"]), 1); m = next(t for t in r["threads"] if t["name"] == "main"); others = [t for t in r["threads"] if t is not m]
             call = r["burst_cpu_ns"] / n if rate else 0; cc = r["burst_cycles"] / n if rate and real else call * (m["ghz"] or 0)
             C.append(call + sum(t["ms_s"] for t in others) * 1e6 / per); Y.append(cc + sum(map(cyc, others)) / per); T.setdefault("call", []).append((call, cc, 0)); seen = {}
             for t in others: seen[t["name"]] = i = seen.get(t["name"], 0) + 1; T.setdefault(t["name"] + (f"#{i}" if i > 1 else ""), []).append((t["ms_s"] * 1e6 / per, cyc(t) / per, t["sleeps_s"]))

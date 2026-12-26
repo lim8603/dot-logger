@@ -1,6 +1,6 @@
 # ADR-020 — 파일 하나에 쓰는 로거는 입력 링에서 바로 쓴다
 
-- **상태:** Proposed (2026-12-26). 존속은 같은 날 Human 「존속으로 하고 설계안부터 만들어줘」. 이 설계의 승인은 아직이다.
+- **상태:** Accepted (2026-12-26 Human 「셋다 승인」, [TASK-065](../../04_implementation/tasks/TASK-065.md) Q1 ~ Q3). 존속은 같은 날 Human 「존속으로 하고 설계안부터 만들어줘」.
 - **범위:** INT-001 / [MS-011](../../04_implementation/milestones/MS-011.md) [TASK-065](../../04_implementation/tasks/TASK-065.md). 상세 설계와 단계는 TASK-065가 원본이다.
 - **관련:** [ADR-002](ADR-002_rt_logging_never_waits_for_storage.md)(실시간 호출은 저장을 기다리지 않음) · [ADR-008](ADR-008_bounded_ownership_completion.md)(완료 추적) · [ADR-013](ADR-013_native_standard_loss_revision_storage.md)(손실 계수) · [ADR-017](ADR-017_output_model_copy_observer.md)(출력 모델)
 

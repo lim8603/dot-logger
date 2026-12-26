@@ -1,13 +1,20 @@
 diff --git a/.cowork/05_verification/perf_runs/task064-2026-12-26/rs/src/main.rs b/.cowork/05_verification/perf_runs/task064-2026-12-26/rs/src/main.rs
-index cce743c3..8c5d8584 100644
+index cce743c3..6e18e1f7 100644
 --- a/.cowork/05_verification/perf_runs/task064-2026-12-26/rs/src/main.rs
 +++ b/.cowork/05_verification/perf_runs/task064-2026-12-26/rs/src/main.rs
-@@ -95,6 +95,6 @@ fn main() {
+@@ -91,10 +91,11 @@ fn main() {
+     if let Some(idle) = env("IDLE_US") { budget = budget.idle_wait(idle); }
+     if let Some(wait) = env("BATCH_US") { budget = budget.batching(256, wait); }
+     let l = Logger::builder().budget(budget.drop_deadline(Duration::from_secs(3)))
+-        .file_output(&a[3], Retention::ring(4 << 30).reserve(256 << 20)).channel::<Msg>("m").writer_with("w", WriterQuota::small(16384, 256)).start().unwrap();
++        .file_output(&a[3], Retention::ring(4 << 30).reserve(256 << 20)).channel::<Msg>("m").writer_with("w", WriterQuota::small(std::env::var("SLOTS").map_or(16384, |v| v.parse().unwrap()), 256)).start().unwrap();
      let ch = l.channel::<Msg>("m").unwrap();
++    let drop_refused = std::env::var("DROP").is_ok(); // count a refused record as lost instead of trying again
      let mut w = l.take_writer("w").unwrap();
-     bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; std::hint::spin_loop(); } r }, |n| {
+-    bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; std::hint::spin_loop(); } r }, |n| {
 -        match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } _ => panic!("not closed") }
-+        match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { if cfg!(e4b) { eprintln!("{:?} of {n}", r.core.totals); } else { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } } _ => panic!("not closed") }
++    bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; if drop_refused { break; } std::hint::spin_loop(); } r }, |n| {
++        match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { if cfg!(e4b) || std::env::var("DROP").is_ok() { eprintln!("{:?} of {n}", r.core.totals); } else { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } } _ => panic!("not closed") }
      });
  }
 diff --git a/crates/dot-logger/src/capture/mod.rs b/crates/dot-logger/src/capture/mod.rs

@@ -1,9 +1,12 @@
 b901f67694330c79  bin/rsbench-all
 665b7687e4ff6c8e  bin/rsbench-allprof
 2777be8a31e97f5b  bin/rsbench-e0
+b827e1a0520054b2  bin/rsbench-e0-drop
 f1156def2c3d40f7  bin/rsbench-e10
+51f9960b02ea93bd  bin/rsbench-e10-drop
 c815c84eddf021c9  bin/rsbench-e10b
 d1640854e60de443  bin/rsbench-e10prof
+51f9960b02ea93bd  bin/rsbench-e10s
 af6f74745947caa5  bin/rsbench-e2
 a7b04c0720c81b45  bin/rsbench-e4a
 188849acd653a2a3  bin/rsbench-e4b

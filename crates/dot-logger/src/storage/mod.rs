@@ -71,8 +71,8 @@ mod read;
 pub(crate) mod recovery;
 mod retention;
 pub(crate) use retention::{
-    Barrier, log_required, loss_checkpoint_bounds, native_file_minimum, publish_file,
-    smallest_rotated_segment,
+    Barrier, MAX_PENDING_FILES, log_required, loss_checkpoint_bounds, native_file_minimum,
+    publish_file, smallest_rotated_segment,
 };
 mod writer;
 use crate::capture::ChannelConfig;

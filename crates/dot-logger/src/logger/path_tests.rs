@@ -53,6 +53,8 @@ on_both_paths! {
     a_failed_final_sync_counts_the_written_records_as_sync_losses
     a_later_failed_sync_counts_only_the_records_since_the_last_good_one
     a_failed_sync_counts_records_older_than_the_ledger_remembers
+    the_exact_budget_runs_and_one_byte_less_does_not
+    both_paths_store_what_each_writer_logged
     a_stalled_disk_admits_twice_the_slots_and_keeps_the_important_reserve
     writers_of_different_sizes_on_a_stalled_disk
 }
@@ -259,6 +261,8 @@ fn a_stalled_write_leaves_the_shutdown_incomplete_until_the_disk_returns(direct:
     assert!(!report.io_failed && !report.worker_failed);
     assert_eq!((report.files_closed_at, report.files_late), (None, None));
     assert_eq!(report.unconfirmed, unconfirmed(direct, 0, 40));
+    // Its records are not written: the last synchronization has not begun.
+    assert_eq!(report.core.sync_in_flight, 0, "{report:?}");
     until("the write stalls", || disk.0.held.load(Ordering::Acquire));
     assert_eq!(files(&directory, "mcap"), 0);
 
@@ -873,4 +877,159 @@ fn a_busy_writer_does_not_delay_the_others() {
         .unwrap();
     assert_eq!(records.len(), 4 * BATCH as usize + 6);
     assert!(last < 1 + BATCH as usize + 6, "the last one is at {last}");
+}
+
+/// The plan's requirement is enough for a session with a shutdown past its
+/// deadline, and is needed to the byte.
+fn the_exact_budget_runs_and_one_byte_less_does_not(direct: bool) {
+    let temp = Temp::new();
+    let with = |bytes| {
+        let mut logger = Logger::builder()
+            .write_directly(direct)
+            .budget(
+                Budget::new()
+                    .memory_bytes(bytes)
+                    .sync_every(LONG)
+                    .drop_deadline(LONG)
+                    .writer_quota(WriterQuota::small(8, 64)),
+            )
+            .file_output(&temp.0, Retention::continuous(64 * MIB as u64))
+            .channel::<[u8]>("blob");
+        for name in ["a", "b", "c"] {
+            logger = logger.writer(name);
+        }
+        logger
+    };
+    let required = with(64 * MIB).plan().unwrap().required_bytes;
+    assert!(with(required - 1).start().is_err());
+    let logger = with(required).start().unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let disk = Disk::of(&logger);
+    disk.0.hold_writes.store(true, Ordering::Release);
+    for name in ["a", "b", "c"] {
+        log(&mut logger.take_writer(name).unwrap(), blob, 0, 8, 64);
+    }
+    let (report, pending) = incomplete(logger.shutdown(Duration::from_millis(50)).unwrap());
+    assert_eq!(counts(&report), (24, 0, 0, 24));
+    assert_eq!(report.unconfirmed.len(), 3);
+    disk.release();
+    assert_eq!(
+        counts(&closed(pending.wait(BOUND).unwrap())),
+        (24, 24, 0, 0)
+    );
+}
+
+/// Real loggers choose their own batches, checkpoints and synchronizations, so
+/// their files differ in bytes. What they say does not: per writer the same
+/// records in the same order with the same metadata, and no loss.
+fn both_paths_store_what_each_writer_logged(direct: bool) {
+    const EACH: u32 = 3_000;
+    let temp = Temp::new();
+    let mut logger = builder(direct, &temp, Duration::from_millis(5), 64).channel::<[u8]>("more");
+    for name in ["a", "b", "c"] {
+        logger = logger.writer_with(name, WriterQuota::small(64, 256).important(8));
+    }
+    let logger = logger.start().unwrap();
+    let directory = logger.directories()[0].clone();
+    let channels = ["blob", "more"].map(|name| logger.channel::<[u8]>(name).unwrap());
+    let payload = |writer: u32, n: u32| -> Vec<u8> {
+        let head = [writer.to_le_bytes(), n.to_le_bytes()].concat();
+        let body = (0..(n * 7 + writer) % 240).map(|i| (i ^ n) as u8);
+        head.into_iter().chain(body).collect()
+    };
+    let real = |n: u32| 1_798_000_000_000_000_000 + i64::from(n);
+    std::thread::scope(|threads| {
+        for (id, name) in (0u32..).zip(["a", "b", "c"]) {
+            let mut writer = logger.take_writer(name).unwrap();
+            threads.spawn(move || {
+                for n in 0..EACH {
+                    let channel = channels[(n % 2) as usize];
+                    until("room", || {
+                        let at = u64::from(n) * 10;
+                        match writer.try_log_at(channel, &payload(id, n)[..], at, real(n)) {
+                            Ok(Logged::Accepted(_)) => true,
+                            Err(LogError::Capacity) => false,
+                            other => panic!("{other:?}"),
+                        }
+                    });
+                }
+            });
+        }
+    });
+    assert!(closed(logger.shutdown(LONG).unwrap()).is_success());
+    let mut next = [0u32; 3];
+    let mut names: Vec<_> = std::fs::read_dir(&directory)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    names.sort_by_key(|p| {
+        p.file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    });
+    for path in names {
+        let bytes = std::fs::read(path).unwrap();
+        for message in mcap::MessageStream::new(&bytes).unwrap() {
+            let message = message.unwrap();
+            let Some(topic) = ["blob", "more"]
+                .iter()
+                .position(|t| message.channel.topic == *t)
+            else {
+                continue;
+            };
+            let word = |at: usize| u32::from_le_bytes(message.data[at..at + 4].try_into().unwrap());
+            let (id, n) = (word(0), word(4));
+            assert_eq!(n, next[id as usize], "writer {id}");
+            next[id as usize] += 1;
+            assert_eq!(message.data[..], payload(id, n)[..]);
+            assert_eq!(topic as u32, n % 2);
+            assert_eq!(message.log_time, real(n) as u64);
+            assert_eq!(message.sequence, n + 1);
+        }
+        for report in LossReader::new(&bytes, 64 * 1024, 3).unwrap() {
+            for row in report.unwrap().counts {
+                assert!(
+                    row.scope != Scope::OutputFailed || row.count == 0,
+                    "{row:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(next, [EACH; 3]);
+}
+
+/// A synchronization that is due when a batch is, too, covers the records that
+/// waited then, not those that follow while that batch is written.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_due_synchronization_does_not_follow_later_records() {
+    let temp = Temp::new();
+    let quota = WriterQuota::small(64, 64);
+    let logger = direct_with(&temp, &["w"], quota, Duration::from_millis(20));
+    let mut writer = logger.take_writer("w").unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let disk = Disk::of(&logger);
+    let core = writer.core();
+    pause(&logger, 1, || log(&mut writer, blob, 0, 1, 8));
+    // Enough for a batch at once, and past the next synchronization.
+    log(&mut writer, blob, 1, 65, 8);
+    std::thread::sleep(Duration::from_millis(40));
+    disk.0.hold_writes.store(true, Ordering::Release);
+    disk.0.held.store(false, Ordering::Release);
+    logger.shared.pause.store(0, Ordering::Release);
+    until("the batch stalls", || disk.0.held.load(Ordering::Acquire));
+    log(&mut writer, blob, 65, 68, 8);
+    disk.0.hold_syncs.store(true, Ordering::Release);
+    disk.0.held.store(false, Ordering::Release);
+    disk.0.hold_writes.store(false, Ordering::Release);
+    until("the sync stalls", || disk.0.held.load(Ordering::Acquire));
+    let mut counts = [Default::default()];
+    core.numbers().unwrap().read(&mut counts);
+    assert_eq!((counts[0].accepted, counts[0].written.settled), (68, 65));
+    disk.release();
+    drop(writer);
+    assert!(closed(logger.shutdown(LONG).unwrap()).is_success());
 }

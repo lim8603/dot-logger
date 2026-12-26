@@ -13,7 +13,7 @@ use crate::completion::CompletionTotals;
 use crate::control::ShutdownPhase;
 use crate::loss::{Bank, Cause};
 use crate::progress::{Counts, Ended, Progress as Numbers};
-use crate::storage::Barrier;
+use crate::storage::{Barrier, MAX_PENDING_FILES};
 use crate::telemetry::Observation;
 use std::sync::atomic::AtomicBool;
 
@@ -42,68 +42,109 @@ pub(in crate::logger) fn heap_bytes(
     channels: usize,
     largest: usize,
 ) -> Option<usize> {
+    // Each thread has its counts; the last report, and the copies of it that
+    // the shutdown's two answers hold, have their ranges.
     let each = size_of::<CaptureConsumer<'_>>()
         + size_of::<(usize, Taken)>()
         + size_of::<Ended>()
-        + size_of::<Counts>()
+        + 2 * size_of::<Counts>()
+        + 3 * size_of::<ProducerRange>()
         + 2 * size_of::<usize>()
         + size_of::<u64>();
-    let counts = channels.checked_mul(2 * size_of::<u32>())?;
+    let counts = channels.checked_mul(FILES * size_of::<u16>())?;
     writers
         .checked_mul(each.checked_add(counts)?)?
         .checked_add(largest)
 }
 
-/// Records per writer and channel that are in a file and not durable yet. A
-/// file holds at most `max_records` (16,384) and few wait to be published.
+/// Files whose records may not be durable: the open one and those handed over.
+const FILES: usize = MAX_PENDING_FILES + 1;
+
+/// Records per writer and channel in each file that is not durable yet. Files
+/// become durable in order, so what a fault loses are the records of whole
+/// files from one on.
 struct Unsynced {
-    counts: Box<[u32]>,
+    /// `FILES` tables of `writers * channels`; a file has the table of its
+    /// sequence modulo `FILES`. A file holds at most `max_records`, 16,384.
+    counts: Box<[u16]>,
+    pairs: usize,
     channels: usize,
-    any: bool,
+    /// The files with a table in use: `first..next`.
+    first: u64,
+    next: u64,
 }
 impl Unsynced {
     fn new(writers: usize, channels: usize) -> Self {
+        let pairs = writers * channels;
         Self {
-            counts: vec![0; writers * channels].into(),
+            counts: vec![0; FILES * pairs].into(),
+            pairs,
             channels,
-            any: false,
+            first: 0,
+            next: 0,
         }
     }
-    fn add(&mut self, writer: usize, channel: usize) {
-        let count = &mut self.counts[writer * self.channels + channel];
+    fn table(&mut self, file: u64) -> &mut [u16] {
+        let at = (file % FILES as u64) as usize * self.pairs;
+        &mut self.counts[at..at + self.pairs]
+    }
+    /// `file` is open. Those before `durable` are done with: at most `FILES`
+    /// others remain, the log hands no more over.
+    fn follow(&mut self, file: u64, durable: u64) {
+        self.release(durable);
+        if self.first == self.next {
+            self.first = file;
+        }
+        self.next = file + 1;
+    }
+    fn add(&mut self, file: u64, writer: usize, channel: usize) {
+        let pair = writer * self.channels + channel;
+        let count = &mut self.table(file)[pair];
         *count = count.saturating_add(1);
-        self.any = true;
     }
-    /// Take back a record that did not get into the file after all.
+    /// Take back the last record of this pair: it did not end, or not in a file.
     fn sub(&mut self, writer: usize, channel: usize) {
-        let count = &mut self.counts[writer * self.channels + channel];
-        *count = count.saturating_sub(1);
-    }
-    fn clear(&mut self) {
-        if std::mem::take(&mut self.any) {
-            self.counts.fill(0);
-        }
-    }
-    fn move_into(&mut self, other: &mut Self) {
-        if !self.any {
-            return;
-        }
-        for (to, from) in other.counts.iter_mut().zip(&self.counts) {
-            *to = to.saturating_add(*from);
-        }
-        other.any = true;
-        self.clear();
-    }
-    /// None of them will become durable for certain.
-    fn lose(&mut self, bank: &Bank) {
-        if self.any {
-            for (at, &count) in self.counts.iter().enumerate().filter(|(_, n)| **n > 0) {
-                let (writer, channel) = (at / self.channels, at % self.channels);
-                bank.outputs(writer, channel, 0, Cause::Sync, u64::from(count));
+        let pair = writer * self.channels + channel;
+        for file in (self.first..self.next).rev() {
+            let count = &mut self.table(file)[pair];
+            if *count > 0 {
+                *count -= 1;
+                return;
             }
         }
-        self.clear();
     }
+    /// The files before `durable` are durable.
+    fn release(&mut self, durable: u64) {
+        while self.first < durable.min(self.next) {
+            self.table(self.first).fill(0);
+            self.first += 1;
+        }
+    }
+    /// The files left will not become durable for certain.
+    fn lose(&mut self, bank: &Bank) {
+        while self.first < self.next {
+            let channels = self.channels;
+            for (pair, count) in self.table(self.first).iter_mut().enumerate() {
+                let count = u64::from(std::mem::take(count));
+                if count > 0 {
+                    bank.outputs(pair / channels, pair % channels, 0, Cause::Sync, count);
+                }
+            }
+            self.first += 1;
+        }
+    }
+}
+
+/// The records of a batch that failed: all after the first `kept`.
+struct Rejected {
+    cause: Cause,
+    kept: usize,
+    /// Those up to here had been appended.
+    appended: usize,
+    /// Those up to here are counted.
+    counted: usize,
+    /// They ended (`Numbers::settle`), so they are to be counted.
+    settled: bool,
 }
 
 struct Writing<'a> {
@@ -130,9 +171,9 @@ struct Writing<'a> {
     joined: Vec<u8>,
     /// Since when some record is known to wait.
     held_since: Option<Instant>,
-    /// Records in the open file, and in closed files that are being published.
-    open: Unsynced,
-    closed: Unsynced,
+    rejected: Option<Rejected>,
+    counts: Box<[Counts]>,
+    unsynced: Unsynced,
     segment: u64,
     barrier: Option<Barrier>,
     /// What the running synchronization covers of each writer.
@@ -157,6 +198,9 @@ impl<'a> Writing<'a> {
         let half = |p: &crate::config::ProducerQuota| {
             (p.small.slots / 2).clamp(1, config.tuning.batch_records)
         };
+        let segment = log.active_boundary()?.0;
+        let mut unsynced = Unsynced::new(writers, channels);
+        unsynced.follow(segment, 0);
         Some(Self {
             core,
             numbers: core.numbers()?,
@@ -167,7 +211,7 @@ impl<'a> Writing<'a> {
             host,
             tuning: config.tuning,
             origin: config.origin,
-            segment: log.active_boundary()?.0,
+            segment,
             log,
             rings,
             half: quotas.iter().map(half).collect(),
@@ -177,8 +221,9 @@ impl<'a> Writing<'a> {
             ended: vec![Ended::default(); writers].into(),
             joined: Vec::with_capacity(largest),
             held_since: None,
-            open: Unsynced::new(writers, channels),
-            closed: Unsynced::new(writers, channels),
+            rejected: None,
+            counts: vec![Counts::default(); writers].into(),
+            unsynced,
             barrier: None,
             through: vec![0; writers].into(),
             last_sync: Instant::now(),
@@ -216,17 +261,19 @@ impl<'a> Writing<'a> {
                 return self.end();
             }
             let closing = self.flags.closing.load(Ordering::Acquire);
-            let wrote = self.due(now, closing);
-            if wrote {
+            let since = now.saturating_duration_since(self.last_sync);
+            let sync = !closing && self.barrier.is_none() && since >= self.tuning.sync_every;
+            // A synchronization that is due covers what waits now, not also
+            // what follows while an ordinary batch is written before it.
+            let wrote = sync || self.due(now, closing);
+            if sync {
+                self.last_sync = now;
+                self.drain()?;
+                self.begin_sync();
+            } else if wrote {
                 self.write()?;
             }
             self.published();
-            let running = self.barrier.is_some();
-            let since = now.saturating_duration_since(self.last_sync);
-            if !running && !closing && since >= self.tuning.sync_every {
-                self.last_sync = now;
-                self.begin_sync()?;
-            }
             let synced = self.barrier.is_some() && self.poll_sync();
             if !wrote && !synced {
                 std::thread::park_timeout(self.idle(closing));
@@ -294,8 +341,7 @@ impl<'a> Writing<'a> {
             let Self {
                 core,
                 log,
-                open,
-                closed,
+                unsynced,
                 segment,
                 ..
             } = self;
@@ -308,11 +354,11 @@ impl<'a> Writing<'a> {
                         Ok(report) => {
                             if report.segment != *segment {
                                 *segment = report.segment;
-                                open.move_into(closed);
+                                unsynced.follow(*segment, log.durable_before());
                             }
                             // The log took it: the channel is registered.
                             let channel = core.channel_index(record.metadata.channel_id);
-                            open.add(writer, channel.unwrap_or(0));
+                            unsynced.add(*segment, writer, channel.unwrap_or(0));
                             appended += 1;
                         }
                         Err(error) => fault = Some(error),
@@ -331,7 +377,7 @@ impl<'a> Writing<'a> {
             self.ended[writer].records = taken.records as u64;
         }
         if let Some(reason) = reason {
-            self.reject(kept, appended, total, reason);
+            self.reject(kept, appended, reason);
         }
         #[cfg(feature = "profiling")]
         {
@@ -342,8 +388,12 @@ impl<'a> Writing<'a> {
         #[cfg(test)]
         self.flags.pause_at(1);
         self.numbers.settle(&self.ended);
+        if let Some(rejected) = &mut self.rejected {
+            rejected.settled = true;
+        }
         #[cfg(test)]
         self.flags.pause_at(2);
+        self.count_rejected();
         for &(writer, taken) in &self.batch {
             self.rings[writer].release_batch(taken)?;
         }
@@ -378,63 +428,82 @@ impl<'a> Writing<'a> {
         (self.log.published_since(start).min(appended), reason)
     }
 
-    /// The batch's records after the first `kept` failed.
-    fn reject(&mut self, kept: usize, appended: usize, total: usize, reason: FailureReason) {
+    /// The batch's records after the first `kept` failed. They are counted by
+    /// cause once they ended: a panic before that leaves them unconfirmed.
+    fn reject(&mut self, kept: usize, appended: usize, reason: FailureReason) {
         let cause = if reason == FailureReason::IoFailure {
             self.fail();
             Cause::Io
         } else {
             Cause::Adapter
         };
-        self.status.records_failed(total - kept);
-        let mut at = 0;
+        let mut before = 0;
         for &(writer, taken) in &self.batch {
-            let mut left = taken.records;
+            let stay = kept.saturating_sub(before).min(taken.records);
+            self.ended[writer].failed = (taken.records - stay) as u64;
+            before += taken.records;
+        }
+        self.rejected = Some(Rejected {
+            cause,
+            kept,
+            appended,
+            counted: 0,
+            settled: false,
+        });
+    }
+
+    /// Count the failed records of the batch, which are still in their rings,
+    /// from where an interrupted call stopped.
+    fn count_rejected(&mut self) {
+        let Some(rejected) = &mut self.rejected else {
+            return;
+        };
+        let mut before = 0;
+        for &(writer, taken) in &self.batch {
+            let mut at = before;
             self.rings[writer].each_waiting(|record| {
-                if left == 0 {
-                    return;
-                }
-                left -= 1;
-                if at >= kept {
+                if at < before + taken.records && at >= rejected.kept.max(rejected.counted) {
                     let channel = self.core.channel_index(record.metadata.channel_id);
                     let channel = channel.unwrap_or(0);
-                    self.bank.output(writer, channel, 0, cause);
-                    self.ended[writer].failed += 1;
-                    if at < appended {
-                        self.open.sub(writer, channel);
+                    rejected.counted = at + 1;
+                    self.bank.output(writer, channel, 0, rejected.cause);
+                    self.status.records_failed(1);
+                    if at < rejected.appended {
+                        self.unsynced.sub(writer, channel);
                     }
                 }
                 at += 1;
             });
+            before += taken.records;
         }
+        self.rejected = None;
     }
 
-    /// See what became of closed files, and of the open one after a fault.
+    /// See what became of the files handed over, and of the rest after a fault.
     fn published(&mut self) {
-        // Also when no file followed: opening the next one can fail.
-        if self.log.has_closed(self.segment) {
-            self.open.move_into(&mut self.closed);
-        }
         if self.log.poll_published().is_err() {
             self.fail();
-            self.closed.lose(self.bank);
-        } else if !self.log.hands_over() {
-            self.closed.clear();
         }
-        if self.open.any && self.log.is_poisoned() {
-            self.open.lose(self.bank);
+        self.unsynced.release(self.log.durable_before());
+        // The files handed over before a fault may still get published.
+        if self.log.is_poisoned() && !self.log.hands_over() {
+            self.unsynced.lose(self.bank);
         }
     }
 
-    /// Write every record the rings hold now, however many follow, and begin to
-    /// synchronize them.
-    fn begin_sync(&mut self) -> Result<(), ReadError> {
+    /// Write every record the rings hold now, however many follow.
+    fn drain(&mut self) -> Result<(), ReadError> {
         for (ring, left) in self.rings.iter_mut().zip(&mut self.left) {
             *left = ring.pending_len();
         }
         while self.left.iter().any(|left| *left > 0) {
             self.write()?;
         }
+        Ok(())
+    }
+
+    /// Begin to synchronize what is written.
+    fn begin_sync(&mut self) {
         // Capacity leaves the cumulative counters for the next observation.
         if let Err(error) = self.log.checkpoint(self.now()) {
             if !matches!(error, RetentionError::Capacity | RetentionError::EventQuota) {
@@ -445,7 +514,6 @@ impl<'a> Writing<'a> {
             *through = ring.last_released();
         }
         self.barrier = Some(self.log.barrier());
-        Ok(())
     }
 
     /// Carry the running synchronization on. Returns whether it is over; if not
@@ -458,8 +526,8 @@ impl<'a> Writing<'a> {
             Ok(()) => {
                 if self.log.is_synchronized() {
                     // Also what was written since it began.
-                    self.open.clear();
-                    self.closed.clear();
+                    self.unsynced.release(self.segment + 1);
+                    self.unsynced.follow(self.segment, 0);
                     for (through, ring) in self.through.iter_mut().zip(&self.rings) {
                         *through = ring.last_released();
                     }
@@ -481,17 +549,18 @@ impl<'a> Writing<'a> {
     /// The shutdown: the last records, the last synchronization and, once the
     /// host reported on those, the end of the file.
     fn end(&mut self) -> Result<Option<Instant>, ReadError> {
+        self.drain()?;
+        self.begin_sync();
         self.handoff.syncing.store(true, Ordering::Release);
-        self.begin_sync()?;
         while !self.poll_sync() {
             std::thread::sleep(self.tuning.idle_wait);
         }
-        if self.closed.any {
-            // Handed over before a fault: they may still get published.
-            let _ = self.log.wait_published();
-            self.published();
-        }
         self.handoff.syncing.store(false, Ordering::Release);
+        // After a fault files may still be on their way.
+        if self.log.wait_published().is_err() {
+            self.fail();
+        }
+        self.published();
         self.tell_drained();
         loop {
             // `stop` before `finish`: the host stores them the other way round.
@@ -545,10 +614,11 @@ impl<'a> Writing<'a> {
             std::thread::sleep(self.tuning.idle_wait);
         }
         let counted = catch_unwind(AssertUnwindSafe(|| {
-            let mut counts = vec![Counts::default(); self.rings.len()];
-            self.numbers.read(&mut counts);
-            self.closed.move_into(&mut self.open);
-            for (writer, (ring, count)) in self.rings.iter_mut().zip(&counts).enumerate() {
+            if self.rejected.as_ref().is_some_and(|r| r.settled) {
+                self.count_rejected();
+            }
+            self.numbers.read(&mut self.counts);
+            for (writer, (ring, count)) in self.rings.iter_mut().zip(&self.counts).enumerate() {
                 let appended = self.log.appended_through(writer);
                 ring.each_waiting(|record| {
                     let sequence = record.receipt.accepted_seq;
@@ -559,11 +629,14 @@ impl<'a> Writing<'a> {
                     let channel = channel.unwrap_or(0);
                     self.bank.output(writer, channel, 0, Cause::Unconfirmed);
                     if sequence <= appended {
-                        self.open.sub(writer, channel);
+                        self.unsynced.sub(writer, channel);
                     }
                 });
             }
-            self.open.lose(self.bank);
+            // The host waits for those files anyway before it closes.
+            let _ = self.log.wait_published();
+            self.unsynced.release(self.log.durable_before());
+            self.unsynced.lose(self.bank);
         }));
         debug_assert!(counted.is_ok());
         self.tell_drained();
@@ -591,22 +664,21 @@ struct Ordered {
 struct Books<'a> {
     numbers: &'a Numbers,
     handoff: &'a Handoff,
-    producers: usize,
+    counts: std::cell::RefCell<Box<[Counts]>>,
 }
 impl Books<'_> {
-    fn counts(&self) -> Vec<Counts> {
-        let mut counts = vec![Counts::default(); self.producers];
-        self.numbers.read(&mut counts);
-        counts
-    }
+    /// The totals, and the ranges no synchronization covered, at one moment.
     /// `over`: no further record will end.
-    fn totals(&self, over: bool) -> CompletionTotals {
+    fn read(&self, over: bool, mut range: impl FnMut(ProducerRange)) -> CompletionTotals {
+        let mut counts = self.counts.borrow_mut();
+        self.numbers.read(&mut counts);
         let mut totals = CompletionTotals::default();
-        for count in self.counts() {
+        for (id, count) in (0u32..).zip(counts.iter()) {
             totals.records += count.accepted;
             totals.complete += count.complete();
             totals.failed += count.written.failed;
             totals.pending += count.pending();
+            count.unconfirmed(id).into_iter().for_each(&mut range);
         }
         totals.assigned = totals.records;
         if over {
@@ -614,10 +686,12 @@ impl Books<'_> {
         }
         totals
     }
-    /// The core's part of a report; `closed` once every record ended.
-    fn report(&self, closed: bool, deadline_elapsed: bool) -> ShutdownReport {
-        let totals = self.totals(closed);
-        ShutdownReport {
+    /// The core's part of a report, `closed` once every record ended, and its
+    /// unconfirmed ranges.
+    fn report(&self, closed: bool, deadline_elapsed: bool) -> (ShutdownReport, Vec<ProducerRange>) {
+        let mut ranges = Vec::with_capacity(self.counts.borrow().len());
+        let totals = self.read(closed, |range| ranges.push(range));
+        let report = ShutdownReport {
             phase: if closed {
                 ShutdownPhase::Closed
             } else {
@@ -638,12 +712,8 @@ impl Books<'_> {
             producer_calls: self.numbers.active_calls(),
             sync_in_flight: usize::from(self.handoff.syncing.load(Ordering::Acquire)),
             sync_failed: self.handoff.sync_failed.load(Ordering::Acquire),
-        }
-    }
-    fn unconfirmed(&self) -> Vec<ProducerRange> {
-        let counts = self.counts();
-        let ranges = (0u32..).zip(counts);
-        ranges.filter_map(|(id, c)| c.unconfirmed(id)).collect()
+        };
+        (report, ranges)
     }
 }
 
@@ -703,7 +773,7 @@ pub(super) fn run(
         let books = Books {
             numbers: writing.numbers,
             handoff: &handoff,
-            producers,
+            counts: vec![Counts::default(); producers].into_boxed_slice().into(),
         };
         std::thread::scope(|scope| -> Result<(), StartError> {
             let _stop = StopOnExit(flags);
@@ -738,7 +808,7 @@ pub(super) fn run(
                 manage(core, mailboxes, held, commands, config, &books, &writer);
             #[cfg(test)]
             flags.core_closed.store(true, Ordering::Release);
-            let core_report = books.report(true, drained_at >= ordered.deadline);
+            let (core_report, unconfirmed) = books.report(true, drained_at >= ordered.deadline);
             // Only returned writers and a successful, fully drained shutdown
             // prove that nothing can still change a loss counter.
             if core_report.is_success()
@@ -765,7 +835,7 @@ pub(super) fn run(
                 remote,
                 Default::default(),
                 &|state, net| {
-                    let ranges = || books.unconfirmed();
+                    let ranges = || unconfirmed.clone();
                     facade_report(core_report, ranges, mailboxes, config, state, net)
                 },
             );
@@ -807,7 +877,7 @@ fn manage(
         if let (Some(telemetry), Some(latest)) = (core.telemetry(), &flags.telemetry) {
             if sampled.is_none_or(|t| now.saturating_duration_since(t) >= SAMPLE_PERIOD) {
                 let totals = || {
-                    let totals = Observation::Observed(books.totals(false));
+                    let totals = Observation::Observed(books.read(false, |_| ()));
                     (totals, totals)
                 };
                 let sample = telemetry.sample_with(ns(config.origin, now), totals);
@@ -864,14 +934,9 @@ fn manage(
                         closed_at: None,
                         late: None,
                     };
-                    let report = facade_report(
-                        books.report(false, true),
-                        || books.unconfirmed(),
-                        mailboxes,
-                        config,
-                        files,
-                        None,
-                    );
+                    let (core_report, ranges) = books.report(false, true);
+                    let report =
+                        facade_report(core_report, || ranges, mailboxes, config, files, None);
                     let _ = reply.send(Progress::Incomplete(report));
                 }
             }
@@ -1094,7 +1159,13 @@ mod tests {
         });
     }
 
-    fn straight_from_the_ring(temp: &Temp) {
+    /// A writing thread's state without the thread: the test takes its steps.
+    fn with_writing(
+        temp: &Temp,
+        deletions: Option<&Deletions>,
+        loss_reports: bool,
+        test: impl FnOnce(&mut Writing<'_>, &mut Producer<'_>, &CaptureCore),
+    ) {
         let d = derived(true);
         let plan = SessionBuilder::new(d.session.clone())
             .validate(&d.platform)
@@ -1105,11 +1176,16 @@ mod tests {
         owner.enable_config_updates(&d.routing).unwrap();
         let (core, mut writes, mut reads) = owner.into_parts();
         let mut producer = core.producer(0, &mut writes[0]);
-        // Loss reports carry the time of day: neither file has any.
         let bytes = core.output_bytes();
-        let budget = WriterBudget::unrouted(42, 1, 1, TARGET, bytes, None).unwrap();
-        let mut log = log_into(temp, budget, &d);
+        let loss = core.loss_bank().filter(|_| loss_reports).cloned();
+        let budget = WriterBudget::unrouted(42, 1, 1, TARGET, bytes, loss).unwrap();
         let flags = Shared::new(1, false, Duration::from_secs(1));
+        let probe: Probe = Box::new(|| Ok(u64::MAX));
+        let store = FileStore::new(&temp.0, &budget, probe).unwrap();
+        let mut store = OutputStore::new(store, &d.retention[0], deletions);
+        store.disk = Some(Arc::clone(&flags.disk));
+        let mut log =
+            SegmentLog::new(budget, d.writer, channels(), d.retention[0], store, 0).unwrap();
         let handoff = Handoff {
             all_in: AtomicBool::new(false),
             drained: AtomicU64::new(CELL_PENDING),
@@ -1135,19 +1211,242 @@ mod tests {
         let rings = vec![core.consumer(0, &mut reads[0])];
         let (host, _commands) = mpsc::channel();
         let mut writing = Writing::new(&core, rings, &mut log, &handoff, host, &config).unwrap();
-        let mut count = 0;
-        for (at, sizes) in batches().iter().enumerate() {
-            reconfigure(at, core.config_updates().unwrap(), &mut producer);
-            submit(&mut producer, sizes, &mut count);
-            writing.left[0] = sizes.len();
-            writing.write().unwrap();
-            assert_eq!(writing.rings[0].pending_len(), 0);
-        }
+        test(&mut writing, &mut producer, &core);
+    }
+
+    fn read_counts(core: &CaptureCore) -> Counts {
         let mut counts = [Counts::default()];
         core.numbers().unwrap().read(&mut counts);
-        assert_eq!((counts[0].complete(), counts[0].pending()), (count, 0));
-        let now = writing.now();
-        writing.log.finish(now).unwrap();
+        counts[0]
+    }
+
+    fn straight_from_the_ring(temp: &Temp) {
+        // Loss reports carry the time of day: neither file has any.
+        with_writing(temp, None, false, |writing, producer, core| {
+            let mut count = 0;
+            for (at, sizes) in batches().iter().enumerate() {
+                reconfigure(at, core.config_updates().unwrap(), producer);
+                submit(producer, sizes, &mut count);
+                writing.drain().unwrap();
+                assert_eq!(writing.rings[0].pending_len(), 0);
+            }
+            let counts = read_counts(core);
+            assert_eq!((counts.complete(), counts.pending()), (count, 0));
+            let now = writing.now();
+            writing.log.finish(now).unwrap();
+        });
+    }
+
+    /// The budget names what both threads hold, a shutdown's three lists of
+    /// ranges included.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn the_budget_covers_what_the_threads_hold() {
+        let temp = Temp::new();
+        with_writing(&temp, None, false, |w, _, core| {
+            let writing = w.rings.capacity() * size_of::<CaptureConsumer<'_>>()
+                + size_of_val(&*w.half)
+                + size_of_val(&*w.left)
+                + w.batch.capacity() * size_of::<(usize, Taken)>()
+                + size_of_val(&*w.ended)
+                + w.joined.capacity()
+                + size_of_val(&*w.counts)
+                + size_of_val(&*w.unsynced.counts)
+                + size_of_val(&*w.through);
+            let books = Books {
+                numbers: w.numbers,
+                handoff: w.handoff,
+                counts: vec![Counts::default(); core.producers()]
+                    .into_boxed_slice()
+                    .into(),
+            };
+            let (_, ranges) = books.report(false, false);
+            let host = size_of_val(&**books.counts.borrow())
+                + 3 * ranges.capacity() * size_of::<ProducerRange>();
+            assert_eq!(heap_bytes(1, 2, SLOT), Some(writing + host));
+        });
+    }
+
+    /// Output losses by cause: `Io`, `Sync`, `Unconfirmed`.
+    fn losses(core: &CaptureCore) -> [u64; 3] {
+        let counters = core.loss_tracking().unwrap();
+        [Cause::Io, Cause::Sync, Cause::Unconfirmed].map(|cause| {
+            (0..counters.len())
+                .filter_map(|i| counters.get(i))
+                .filter(|row| row.target.is_some() && row.cause == cause)
+                .map(|row| row.count)
+                .sum()
+        })
+    }
+
+    /// The second closed file cannot be published. The first one was, so its
+    /// 100 records are no loss; all later ones are, whoever sees the result
+    /// first: the thread's own look, a synchronization or the wait at the end.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_failed_publication_loses_that_file_and_what_follows() {
+        for seen_by in ["look", "synchronization", "wait"] {
+            let temp = Temp::new();
+            let (deletions, work) = Deletions::new();
+            with_writing(&temp, Some(&deletions), true, |writing, producer, core| {
+                let mut directories = Vec::new();
+                collect_directories(&temp.0, &mut directories);
+                let taken = directories.pop().unwrap().join("1.mcap");
+                std::fs::write(taken, []).unwrap();
+                let mut count = 0;
+                for _ in 0..5 {
+                    submit(producer, &[8; 50], &mut count);
+                    writing.drain().unwrap();
+                }
+                // Nobody publishes behind this thread: it does it when asked.
+                drop(work);
+                match seen_by {
+                    "look" => writing.published(),
+                    "synchronization" => {
+                        writing.begin_sync();
+                        while !writing.poll_sync() {}
+                        writing.published();
+                    }
+                    _ => {
+                        let _ = writing.log.wait_published();
+                        writing.published();
+                    }
+                }
+                // Where files are published at once, the last batch found the
+                // failure and is `Io`.
+                let kept = read_counts(core).complete();
+                assert_eq!(losses(core), [250 - kept, kept - 100, 0], "{seen_by}");
+            });
+        }
+    }
+
+    fn collect_directories(at: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                out.push(path.clone());
+                collect_directories(&path, out);
+            }
+        }
+    }
+
+    /// A panic around the moment a batch ends whose tail failed: each record is
+    /// counted once, by its cause if it ended and as unconfirmed if not.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_panic_in_a_batch_with_failed_records_counts_each_once() {
+        // Before the batch's records count as ended, and right after.
+        for (place, ended) in [(3, false), (4, true)] {
+            let temp = Temp::new();
+            with_writing(&temp, None, true, |writing, producer, core| {
+                let mut count = 0;
+                submit(producer, &[8; 60], &mut count);
+                writing.drain().unwrap();
+                // The next batch fills the first file, which is published; the
+                // second one fails.
+                writing.flags.disk.sound_files.store(1, Ordering::Release);
+                writing
+                    .flags
+                    .disk
+                    .fail_writes
+                    .store(true, Ordering::Release);
+                submit(producer, &[8; 64], &mut count);
+                writing.flags.pause.store(place, Ordering::Release);
+                let panicked = catch_unwind(AssertUnwindSafe(|| writing.drain()));
+                assert!(panicked.is_err());
+                writing.abandon();
+                let counts = read_counts(core);
+                assert_eq!(counts.accepted, 124);
+                if ended {
+                    assert_eq!((counts.complete(), counts.pending()), (100, 0));
+                    assert_eq!(losses(core), [24, 0, 0]);
+                    let status = writing.flags.health(0, Duration::MAX);
+                    assert_eq!(status.outputs[0].failed_records, 24);
+                } else {
+                    assert_eq!((counts.complete(), counts.pending()), (60, 64));
+                    assert_eq!(losses(core), [0, 0, 64]);
+                }
+            });
+        }
+    }
+
+    /// A record that did not end is taken from the newest file that has one of
+    /// its writer and channel: a batch can end one file and begin the next.
+    #[test]
+    fn unsynchronized_records_are_kept_by_file() {
+        let bank = Bank::new(1, 2, vec![1, 2], vec![TARGET]);
+        let lost = |bank: &Bank| -> u64 {
+            let row = |i| crate::loss::Counters { bank }.get(i).unwrap();
+            (0..bank.len()).map(row).map(|row| row.count).sum()
+        };
+        let mut unsynced = Unsynced::new(2, 2);
+        unsynced.follow(7, 0);
+        unsynced.add(7, 1, 0);
+        unsynced.add(7, 1, 0);
+        unsynced.add(7, 0, 1);
+        unsynced.follow(8, 7);
+        unsynced.add(8, 1, 0);
+        // The last two of that pair: one in each file.
+        unsynced.sub(1, 0);
+        unsynced.sub(1, 0);
+        unsynced.follow(9, 8);
+        unsynced.add(9, 0, 0);
+        unsynced.add(9, 0, 0);
+        unsynced.release(9);
+        unsynced.lose(&bank);
+        assert_eq!(lost(&bank), 2);
+        // All tables were used and are empty again.
+        for file in 10..10 + 2 * FILES as u64 {
+            unsynced.follow(file, file);
+            unsynced.add(file, 1, 1);
+        }
+        unsynced.lose(&bank);
+        assert_eq!(lost(&bank), 3);
+    }
+
+    /// The totals and the ranges of one report come from one moment, whatever
+    /// the other threads do meanwhile.
+    #[test]
+    fn a_report_shows_one_moment() {
+        const RECORDS: u64 = if cfg!(miri) { 200 } else { 200_000 };
+        let numbers = Numbers::new(1);
+        let handoff = Handoff {
+            all_in: AtomicBool::new(false),
+            drained: AtomicU64::new(CELL_PENDING),
+            syncing: AtomicBool::new(false),
+            sync_failed: AtomicBool::new(false),
+        };
+        let books = Books {
+            numbers: &numbers,
+            handoff: &handoff,
+            counts: vec![Counts::default()].into_boxed_slice().into(),
+        };
+        std::thread::scope(|threads| {
+            let writing = threads.spawn(|| {
+                for n in 1..=RECORDS {
+                    numbers.accept(0, n);
+                    let ended = Ended {
+                        records: 1,
+                        failed: 0,
+                    };
+                    numbers.settle(&[ended]);
+                    numbers.synchronized(&[n]);
+                }
+            });
+            while !writing.is_finished() {
+                let (report, ranges) = books.report(false, false);
+                let r = report.required;
+                assert_eq!(r.records, r.complete + r.pending);
+                match ranges[..] {
+                    [] => assert_eq!(r.pending, 0),
+                    [range] => {
+                        assert_eq!(range.last, r.records);
+                        assert!(range.last - range.first + 1 >= r.pending);
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        });
     }
 
     /// The same records in the same batches make the same files, byte for byte.

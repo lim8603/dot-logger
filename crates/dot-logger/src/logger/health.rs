@@ -274,7 +274,7 @@ pub(crate) struct Shared {
     pub(crate) network_sealed: AtomicBool,
     /// Test-only: where the direct path's writing thread waits in its next
     /// batch: 1 before its records count as ended, 2 before they leave the
-    /// ring. `paused` is the place it is at. 3 panics at place 1.
+    /// ring. `paused` is the place it is at. 3 and 4 panic at 1 and 2.
     #[cfg(test)]
     pub(crate) pause: AtomicU8,
     #[cfg(test)]
@@ -378,7 +378,7 @@ impl Shared {
 
     #[cfg(test)]
     pub(crate) fn pause_at(&self, place: u8) {
-        if place == 1 && self.pause.load(Ordering::Acquire) == 3 {
+        if self.pause.load(Ordering::Acquire) == 2 + place {
             panic!("injected panic in a batch");
         }
         while self.pause.load(Ordering::Acquire) == place {

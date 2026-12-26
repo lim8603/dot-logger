@@ -48,7 +48,7 @@ pub trait SegmentStore {
 /// Files a log may have handed over at once, and their bytes unless it is one.
 /// They bound what waits for the disk behind the open file; beyond them the log
 /// waits, as it did for every file.
-const MAX_PENDING_FILES: usize = 4;
+pub(crate) const MAX_PENDING_FILES: usize = 4;
 const MAX_PENDING_BYTES: u64 = 64 * 1024 * 1024;
 /// Whether the unpublished files leave no room for one more of `next` bytes.
 fn too_far_behind(pending: impl ExactSizeIterator<Item = u64>, next: u64) -> bool {
@@ -306,6 +306,9 @@ pub struct SegmentLog<S: SegmentStore> {
     /// first. They are in the catalog for its accounting, but are neither
     /// durable nor deletable, and the log stays `dirty` with them.
     pending: std::collections::VecDeque<(u64, u64)>,
+    /// The first handed-over file that was not published: none after it counts
+    /// as durable either.
+    unpublished: Option<u64>,
     /// The barrier a Busy `sync_work` returned, the file that was open at its
     /// first call (its records are in no later one), and its calls so far.
     barrier: Option<(crate::control::SyncToken, u64, u32)>,
@@ -509,6 +512,7 @@ impl<S: SegmentStore> SegmentLog<S> {
             appended_records: 0,
             published_records: 0,
             pending: std::collections::VecDeque::with_capacity(MAX_PENDING_FILES),
+            unpublished: None,
             barrier: None,
             now,
             room_left: None,
@@ -552,6 +556,7 @@ impl<S: SegmentStore> SegmentLog<S> {
                 }
                 Some(Err(e)) => {
                     self.poisoned = true;
+                    self.unpublished = Some(sequence);
                     // Not published: neither is any file after it.
                     self.catalog.closed.retain(|s| s.sequence < sequence);
                     self.pending.clear();
@@ -559,6 +564,7 @@ impl<S: SegmentStore> SegmentLog<S> {
                 }
                 None if wait => {
                     self.poisoned = true;
+                    self.unpublished = Some(sequence);
                     self.pending.clear();
                     return Err(RetentionError::Poisoned);
                 }
@@ -1194,9 +1200,11 @@ impl<S: SegmentStore> SegmentLog<S> {
     pub(crate) fn hands_over(&self) -> bool {
         !self.pending.is_empty()
     }
-    /// File `sequence`, once the open one, is closed.
-    pub(crate) fn has_closed(&self, sequence: u64) -> bool {
-        self.active.as_ref().is_none_or(|a| a.sequence != sequence)
+    /// Every file before this one is durable, whoever took its result.
+    pub(crate) fn durable_before(&self) -> u64 {
+        let open = self.active.as_ref().map_or(self.next, |a| a.sequence);
+        let outstanding = self.pending.front().map(|(sequence, _)| *sequence);
+        self.unpublished.or(outstanding).unwrap_or(open)
     }
     /// Every appended record is durable.
     pub(crate) fn is_synchronized(&self) -> bool {

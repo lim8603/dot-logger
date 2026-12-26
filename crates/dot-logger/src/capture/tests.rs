@@ -238,10 +238,13 @@ fn numbered(test: impl FnOnce(&CaptureCore, &mut WriteState, &mut ReadState)) {
 fn a_numbered_record_is_accepted_until_the_ring_is_full() {
     use crate::routing::observer_tests::meta;
     numbered(|core, write, read| {
-        let Some(Tracking::Numbers(numbers)) = core.tracking() else {
-            panic!("followed by number");
+        let numbers = core.numbers().unwrap();
+        let count = || {
+            let mut out = [crate::progress::Counts::default()];
+            numbers.read(&mut out);
+            out[0]
         };
-        let accepted = || numbers.counts()[0].accepted;
+        let accepted = || count().accepted;
         let mut producer = core.producer(0, write);
         for n in 1..=8 {
             producer.try_record_small(meta(7), &[1; 4]).unwrap();
@@ -260,11 +263,13 @@ fn a_numbered_record_is_accepted_until_the_ring_is_full() {
         consumer.try_read(&mut [0; 16]).unwrap().unwrap();
         producer.try_record_small(meta(7), &[1; 4]).unwrap();
         assert_eq!(accepted(), 10);
-        assert_eq!(numbers.counts()[0].pending(), 10);
+        assert_eq!(count().pending(), 10);
     });
 }
 
-/// By number, a replaced configuration ends when its records left the ring.
+/// By number, a replaced configuration ends when its records left the ring; the
+/// ledger is not asked. Here the generic consumer empties the ring at once. The
+/// thread that writes the file must count a record as ended before it does.
 #[test]
 fn a_numbered_configuration_change_waits_for_the_ring_only() {
     use crate::control::config_update::{ChannelPatch, ConfigPatch, ConfigUpdateError};
@@ -293,4 +298,26 @@ fn a_numbered_configuration_change_waits_for_the_ring_only() {
             .unwrap();
         assert_eq!(updates.apply_config(2, &patch(Level::Trace)), Ok(3));
     });
+}
+
+/// Numbers and loss counters are reserved together: with room for one of them
+/// only, nothing is made and the same call works once there is room.
+#[test]
+fn numbers_without_room_for_the_loss_counters_change_nothing() {
+    let plan = crate::routing::observer_tests::plan();
+    let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
+    let before = owner.control_reserved_bytes();
+    let both = Progress::required(1).unwrap() + crate::loss::Bank::required(1, 1, 1).unwrap();
+    let room = owner.core.memory.control_bytes;
+    owner.core.memory.control_bytes = before + both - 1;
+    assert!(matches!(
+        owner.enable_numbers(10),
+        Err(CaptureBuildError::Config(ConfigError::BudgetExceeded { required, .. }))
+            if required == before + both
+    ));
+    assert_eq!(owner.control_reserved_bytes(), before);
+    assert!(owner.core.numbers().is_none() && owner.loss_tracking().is_none());
+    owner.core.memory.control_bytes = room;
+    owner.enable_numbers(10).unwrap();
+    assert_eq!(owner.control_reserved_bytes(), before + both);
 }

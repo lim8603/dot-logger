@@ -610,3 +610,53 @@ fn writers_of_different_sizes_share_the_room_of_a_stalled_disk() {
         assert!(report.is_success(), "{report:?}");
     }
 }
+
+/// Bytes that depend on the write path: following records by number with twice
+/// the ring, against the ledger with copies and queues. A user's quota never
+/// costs more on the new path, whatever its size (ADR-020 decision 5).
+#[test]
+fn numbers_and_twice_the_ring_need_no_more_memory_than_the_ledger() {
+    use crate::capture::CaptureOwner;
+    use crate::completion::Registry;
+    use crate::routing::Router;
+    for bytes in [1, 16, 64, 256, 4096] {
+        for writers in [1, 4, 32] {
+            for slots in [1, 8, 64, 1250] {
+                let quotas = vec![Some(WriterQuota::small(slots, bytes)); writers];
+                let channel = crate::storage::StorageChannel {
+                    channel: crate::capture::ChannelConfig::new(1, 7, 1),
+                    topic: "blob".into(),
+                    payload_encoding: "opaque".into(),
+                    schema: None,
+                };
+                let derived = super::budget::derive(
+                    &Budget::new()
+                        .memory_bytes(usize::MAX / 4)
+                        .sync_every(LONG)
+                        .drop_deadline(LONG),
+                    &quotas,
+                    &[channel],
+                    &[super::output::Selection::files(vec![1])],
+                    &[Retention::continuous(64 * MIB as u64)],
+                    super::budget::Extra::default(),
+                )
+                .unwrap();
+                let window = derived.completion.window_records;
+                let feedback = Some(derived.completion.feedback_events);
+                let ring = |factor: usize| {
+                    let quota = WriterQuota::small(slots * factor, bytes);
+                    writers * CaptureOwner::input_entry_bytes(&quota.producer()).unwrap()
+                };
+                let ledger = Registry::required(writers, window, 1, &derived.routing).unwrap()
+                    + Router::required(writers, &derived.routing, feedback).unwrap()
+                    + ring(1);
+                let numbers = crate::progress::Progress::required(writers).unwrap() + ring(2);
+                assert!(
+                    numbers <= ledger,
+                    "{bytes} B, {writers} writers, {slots} slots: {numbers} > {ledger}"
+                );
+                println!("{bytes} {writers} {slots} {ledger} {numbers}");
+            }
+        }
+    }
+}

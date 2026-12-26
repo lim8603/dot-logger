@@ -274,7 +274,8 @@ pub(crate) struct Shared {
     pub(crate) network_sealed: AtomicBool,
     /// Test-only: where the direct path's writing thread waits in its next
     /// batch: 1 before its records count as ended, 2 before they leave the
-    /// ring. `paused` is the place it is at. 3 and 4 panic at 1 and 2.
+    /// ring. `paused` is the place it is at. 3 and 4 panic at 1 and 2. 5 is
+    /// after a batch that no synchronization asked for.
     #[cfg(test)]
     pub(crate) pause: AtomicU8,
     #[cfg(test)]

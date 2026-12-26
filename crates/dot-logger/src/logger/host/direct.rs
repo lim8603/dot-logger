@@ -13,7 +13,7 @@ use crate::completion::CompletionTotals;
 use crate::control::ShutdownPhase;
 use crate::loss::{Bank, Cause};
 use crate::progress::{Counts, Ended, Progress as Numbers};
-use crate::storage::{Barrier, MAX_PENDING_FILES};
+use crate::storage::{Barrier, Fate, MAX_PENDING_FILES};
 use crate::telemetry::Observation;
 use std::sync::atomic::AtomicBool;
 
@@ -60,9 +60,9 @@ pub(in crate::logger) fn heap_bytes(
 /// Files whose records may not be durable: the open one and those handed over.
 const FILES: usize = MAX_PENDING_FILES + 1;
 
-/// Records per writer and channel in each file that is not durable yet. Files
-/// become durable in order, so what a fault loses are the records of whole
-/// files from one on.
+/// Records per writer and channel in each file that is not durable yet. Each
+/// closed file is published for itself: a fault loses the records of that file
+/// and of the open one, not those of its neighbours.
 struct Unsynced {
     /// `FILES` tables of `writers * channels`; a file has the table of its
     /// sequence modulo `FILES`. A file holds at most `max_records`, 16,384.
@@ -88,10 +88,10 @@ impl Unsynced {
         let at = (file % FILES as u64) as usize * self.pairs;
         &mut self.counts[at..at + self.pairs]
     }
-    /// `file` is open. Those before `durable` are done with: at most `FILES`
-    /// others remain, the log hands no more over.
-    fn follow(&mut self, file: u64, durable: u64) {
-        self.release(durable);
+    /// `file` is open. At most `FILES - 1` before it are undecided: the log
+    /// hands no more over.
+    fn follow(&mut self, file: u64, fate: impl Fn(u64) -> Fate, bank: &Bank) {
+        self.decide(fate, bank);
         if self.first == self.next {
             self.first = file;
         }
@@ -113,24 +113,30 @@ impl Unsynced {
             }
         }
     }
-    /// The files before `durable` are durable.
-    fn release(&mut self, durable: u64) {
-        while self.first < durable.min(self.next) {
-            self.table(self.first).fill(0);
-            self.first += 1;
+    /// Everything written so far is durable.
+    fn clear(&mut self) {
+        for file in self.first..self.next {
+            self.table(file).fill(0);
         }
     }
-    /// The files left will not become durable for certain.
-    fn lose(&mut self, bank: &Bank) {
-        while self.first < self.next {
+    /// Drop the records of durable files and count those of lost ones.
+    fn decide(&mut self, fate: impl Fn(u64) -> Fate, bank: &Bank) {
+        for file in self.first..self.next {
+            let fate = fate(file);
+            if fate == Fate::Open {
+                continue;
+            }
             let channels = self.channels;
-            for (pair, count) in self.table(self.first).iter_mut().enumerate() {
+            for (pair, count) in self.table(file).iter_mut().enumerate() {
                 let count = u64::from(std::mem::take(count));
-                if count > 0 {
+                if count > 0 && fate == Fate::Lost {
                     bank.outputs(pair / channels, pair % channels, 0, Cause::Sync, count);
                 }
             }
-            self.first += 1;
+            // The open file stays the last one until another follows.
+            if file == self.first && file + 1 < self.next {
+                self.first += 1;
+            }
         }
     }
 }
@@ -200,11 +206,12 @@ impl<'a> Writing<'a> {
         };
         let segment = log.active_boundary()?.0;
         let mut unsynced = Unsynced::new(writers, channels);
-        unsynced.follow(segment, 0);
+        let bank = core.loss_bank()?;
+        unsynced.follow(segment, |_| Fate::Open, bank);
         Some(Self {
             core,
             numbers: core.numbers()?,
-            bank: core.loss_bank()?,
+            bank,
             status: config.flags.outputs.first()?,
             flags: config.flags,
             handoff,
@@ -272,6 +279,8 @@ impl<'a> Writing<'a> {
                 self.begin_sync();
             } else if wrote {
                 self.write()?;
+                #[cfg(test)]
+                self.flags.pause_at(5);
             }
             self.published();
             let synced = self.barrier.is_some() && self.poll_sync();
@@ -340,6 +349,7 @@ impl<'a> Writing<'a> {
             self.left[writer] -= take;
             let Self {
                 core,
+                bank,
                 log,
                 unsynced,
                 segment,
@@ -354,7 +364,7 @@ impl<'a> Writing<'a> {
                         Ok(report) => {
                             if report.segment != *segment {
                                 *segment = report.segment;
-                                unsynced.follow(*segment, log.durable_before());
+                                unsynced.follow(*segment, |file| log.fate(file), bank);
                             }
                             // The log took it: the channel is registered.
                             let channel = core.channel_index(record.metadata.channel_id);
@@ -484,11 +494,7 @@ impl<'a> Writing<'a> {
         if self.log.poll_published().is_err() {
             self.fail();
         }
-        self.unsynced.release(self.log.durable_before());
-        // The files handed over before a fault may still get published.
-        if self.log.is_poisoned() && !self.log.hands_over() {
-            self.unsynced.lose(self.bank);
-        }
+        self.unsynced.decide(|file| self.log.fate(file), self.bank);
     }
 
     /// Write every record the rings hold now, however many follow.
@@ -526,8 +532,7 @@ impl<'a> Writing<'a> {
             Ok(()) => {
                 if self.log.is_synchronized() {
                     // Also what was written since it began.
-                    self.unsynced.release(self.segment + 1);
-                    self.unsynced.follow(self.segment, 0);
+                    self.unsynced.clear();
                     for (through, ring) in self.through.iter_mut().zip(&self.rings) {
                         *through = ring.last_released();
                     }
@@ -633,13 +638,22 @@ impl<'a> Writing<'a> {
                     }
                 });
             }
-            // The host waits for those files anyway before it closes.
-            let _ = self.log.wait_published();
-            self.unsynced.release(self.log.durable_before());
-            self.unsynced.lose(self.bank);
         }));
         debug_assert!(counted.is_ok());
+        // Every record is settled for the host's report, which waits for no
+        // disk. The files handed over still decide what is a `Sync` loss.
         self.tell_drained();
+        let decided = catch_unwind(AssertUnwindSafe(|| {
+            let _ = self.log.wait_published();
+            let log = &self.log;
+            // This thread synchronizes nothing more.
+            let fate = |file| match log.fate(file) {
+                Fate::Durable => Fate::Durable,
+                Fate::Open | Fate::Lost => Fate::Lost,
+            };
+            self.unsynced.decide(fate, self.bank);
+        }));
+        debug_assert!(decided.is_ok());
     }
 }
 
@@ -1279,43 +1293,67 @@ mod tests {
         })
     }
 
-    /// The second closed file cannot be published. The first one was, so its
-    /// 100 records are no loss; all later ones are, whoever sees the result
-    /// first: the thread's own look, a synchronization or the wait at the end.
+    /// The second closed file cannot be published; the ones around it were. Its
+    /// records are lost, and those of the open file: whoever sees the results
+    /// first, this thread's look, a synchronization or the wait at the end, and
+    /// whether the other thread published the files or this one does.
     #[test]
     #[cfg_attr(miri, ignore)]
-    fn a_failed_publication_loses_that_file_and_what_follows() {
-        for seen_by in ["look", "synchronization", "wait"] {
+    fn a_failed_publication_loses_that_file_and_the_open_one() {
+        for (seen_by, helped) in ["look", "synchronization", "wait"]
+            .into_iter()
+            .flat_map(|by| [(by, false), (by, true)])
+        {
             let temp = Temp::new();
             let (deletions, work) = Deletions::new();
+            let hooks = Arc::default();
             with_writing(&temp, Some(&deletions), true, |writing, producer, core| {
                 let mut directories = Vec::new();
                 collect_directories(&temp.0, &mut directories);
-                let taken = directories.pop().unwrap().join("1.mcap");
-                std::fs::write(taken, []).unwrap();
+                let directory = directories.pop().unwrap();
+                std::fs::write(directory.join("1.mcap"), []).unwrap();
                 let mut count = 0;
-                for _ in 0..5 {
+                for _ in 0..7 {
                     submit(producer, &[8; 50], &mut count);
                     writing.drain().unwrap();
                 }
-                // Nobody publishes behind this thread: it does it when asked.
-                drop(work);
+                if helped {
+                    std::thread::scope(|scope| {
+                        let files = deletions.clone();
+                        let helper = DeletionThread::spawn(scope, files, work, Arc::clone(&hooks));
+                        let mut helper = helper.unwrap();
+                        while !helper.poll_stopped() {
+                            std::thread::yield_now();
+                        }
+                    });
+                } else {
+                    // Nobody publishes behind this thread: it does it when asked.
+                    drop(work);
+                }
                 match seen_by {
-                    "look" => writing.published(),
+                    "look" => {}
                     "synchronization" => {
                         writing.begin_sync();
                         while !writing.poll_sync() {}
-                        writing.published();
                     }
                     _ => {
                         let _ = writing.log.wait_published();
-                        writing.published();
                     }
                 }
-                // Where files are published at once, the last batch found the
-                // failure and is `Io`.
+                writing.published();
+                let published = std::fs::read_dir(&directory).unwrap().filter(|entry| {
+                    let entry = entry.as_ref().unwrap();
+                    let named = entry.path().extension().is_some_and(|x| x == "mcap");
+                    named && entry.metadata().unwrap().len() > 0
+                });
+                let durable = 100 * published.count() as u64;
+                // Where files are published at once, the batch that closed the
+                // second one found the failure, and the rest is `Io`.
                 let kept = read_counts(core).complete();
-                assert_eq!(losses(core), [250 - kept, kept - 100, 0], "{seen_by}");
+                assert!(kept > durable, "{seen_by} {helped}");
+                assert!(durable == 200 || !cfg!(target_os = "linux"), "{durable}");
+                let expected = [350 - kept, kept - durable, 0];
+                assert_eq!(losses(core), expected, "{seen_by} {helped}");
             });
         }
     }
@@ -1380,28 +1418,44 @@ mod tests {
             (0..bank.len()).map(row).map(|row| row.count).sum()
         };
         let mut unsynced = Unsynced::new(2, 2);
-        unsynced.follow(7, 0);
+        let open = |_| Fate::Open;
+        unsynced.follow(7, open, &bank);
         unsynced.add(7, 1, 0);
         unsynced.add(7, 1, 0);
         unsynced.add(7, 0, 1);
-        unsynced.follow(8, 7);
+        unsynced.follow(8, open, &bank);
         unsynced.add(8, 1, 0);
         // The last two of that pair: one in each file.
         unsynced.sub(1, 0);
         unsynced.sub(1, 0);
-        unsynced.follow(9, 8);
-        unsynced.add(9, 0, 0);
-        unsynced.add(9, 0, 0);
-        unsynced.release(9);
-        unsynced.lose(&bank);
+        unsynced.follow(9, open, &bank);
+        for _ in 0..4 {
+            unsynced.add(9, 0, 0);
+        }
+        // The file in the middle is decided before the first one.
+        let middle = |file| if file == 8 { Fate::Lost } else { Fate::Open };
+        unsynced.decide(middle, &bank);
+        assert_eq!(lost(&bank), 0, "both of its records were taken back");
+        let first = |file| if file == 7 { Fate::Lost } else { Fate::Open };
+        unsynced.decide(first, &bank);
         assert_eq!(lost(&bank), 2);
-        // All tables were used and are empty again.
+        unsynced.decide(|_| Fate::Lost, &bank);
+        assert_eq!(lost(&bank), 6);
+        // Every table is used again, and empty when it is.
         for file in 10..10 + 2 * FILES as u64 {
-            unsynced.follow(file, file);
+            let before = |f: u64| {
+                if f + 4 < file {
+                    Fate::Durable
+                } else {
+                    Fate::Open
+                }
+            };
+            unsynced.follow(file, before, &bank);
             unsynced.add(file, 1, 1);
         }
-        unsynced.lose(&bank);
-        assert_eq!(lost(&bank), 3);
+        unsynced.clear();
+        unsynced.decide(|_| Fate::Lost, &bank);
+        assert_eq!(lost(&bank), 6);
     }
 
     /// The totals and the ranges of one report come from one moment, whatever

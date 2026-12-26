@@ -145,7 +145,12 @@ pub(crate) struct Publish {
 }
 impl Publish {
     fn run(self) {
+        self.run_after(|| ());
+    }
+    /// `taken` runs once the file is this thread's.
+    fn run_after(self, taken: impl FnOnce()) {
         if let Some(file) = take(&self.slot) {
+            taken();
             // The receiver is gone when the log was dropped: nobody asks.
             let _ = self.result.try_send(file.publish());
         }
@@ -184,8 +189,9 @@ impl AheadSync {
 pub(crate) struct DiskHooks {
     pub(crate) hold_writes: AtomicBool,
     pub(crate) hold_syncs: AtomicBool,
-    /// Some call has reached a hold.
+    /// Some call has reached a hold, and a synchronization its own.
     pub(crate) held: AtomicBool,
+    pub(crate) held_sync: AtomicBool,
     /// Writes to files of sequence `sound_files` and later fail.
     pub(crate) fail_writes: AtomicBool,
     pub(crate) sound_files: std::sync::atomic::AtomicU64,
@@ -214,7 +220,11 @@ impl DiskHooks {
     }
     fn sync(&self) -> io::Result<()> {
         let fail = self.fail_syncs.load(Ordering::Acquire);
-        self.stall(&self.hold_syncs);
+        while self.hold_syncs.load(Ordering::Acquire) {
+            self.held_sync.store(true, Ordering::Release);
+            self.held.store(true, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(1));
+        }
         if fail {
             return Err(io::Error::other("injected sync error"));
         }
@@ -545,6 +555,9 @@ impl<'scope> DeletionThread<'scope> {
                         Ok(Work::Publish(publish)) => {
                             #[cfg(test)]
                             hooks.pass();
+                            #[cfg(test)]
+                            publish.run_after(|| hooks.stall_publication());
+                            #[cfg(not(test))]
                             publish.run();
                         }
                         Ok(Work::Stop) | Err(_) => break,
@@ -591,9 +604,18 @@ pub(crate) struct TestHooks {
     pub(crate) hold: AtomicBool,
     /// The thread is stopped at `hold`.
     pub(crate) held: AtomicBool,
+    /// The same for a file it has begun to publish: nobody can take it back.
+    pub(crate) hold_begun: AtomicBool,
+    pub(crate) held_begun: AtomicBool,
 }
 #[cfg(test)]
 impl TestHooks {
+    fn stall_publication(&self) {
+        while self.hold_begun.load(Ordering::Acquire) {
+            self.held_begun.store(true, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
     fn pass(&self) {
         while self.hold.load(Ordering::Acquire) {
             self.held.store(true, Ordering::Release);

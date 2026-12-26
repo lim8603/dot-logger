@@ -267,6 +267,15 @@ pub struct AppendReport {
     /// Limit that forced a rotation before this append.
     pub rotated: Option<RotationReason>,
 }
+/// What became of the records of one of a log's files.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Fate {
+    /// Not known yet: the file is open or being published.
+    Open,
+    Durable,
+    /// Some or all of them will not become durable for certain.
+    Lost,
+}
 /// A synchronization of a log's records, called for until it is not `Busy`.
 pub(crate) struct Barrier {
     /// The file open when it began: its records are in no later one.
@@ -306,9 +315,8 @@ pub struct SegmentLog<S: SegmentStore> {
     /// first. They are in the catalog for its accounting, but are neither
     /// durable nor deletable, and the log stays `dirty` with them.
     pending: std::collections::VecDeque<(u64, u64)>,
-    /// The first handed-over file that was not published: none after it counts
-    /// as durable either.
-    unpublished: Option<u64>,
+    /// Handed-over files that were not published.
+    unpublished: Vec<u64>,
     /// The barrier a Busy `sync_work` returned, the file that was open at its
     /// first call (its records are in no later one), and its calls so far.
     barrier: Option<(crate::control::SyncToken, u64, u32)>,
@@ -512,7 +520,7 @@ impl<S: SegmentStore> SegmentLog<S> {
             appended_records: 0,
             published_records: 0,
             pending: std::collections::VecDeque::with_capacity(MAX_PENDING_FILES),
-            unpublished: None,
+            unpublished: Vec::new(),
             barrier: None,
             now,
             room_left: None,
@@ -547,7 +555,9 @@ impl<S: SegmentStore> SegmentLog<S> {
     /// Take the results of handed-over files, oldest first; `wait` for them
     /// while it says so for the files still outstanding. A failure poisons the
     /// log: the file's records were reported Written and will not be durable.
+    /// The files behind it are still published, each for itself, and asked for.
     fn settle(&mut self, wait: impl Fn(&Self) -> bool) -> Result<(), RetentionError> {
+        let mut result = Ok(());
         while let Some(&(sequence, _)) = self.pending.front() {
             let wait = wait(self);
             match self.store.published(wait) {
@@ -556,22 +566,22 @@ impl<S: SegmentStore> SegmentLog<S> {
                 }
                 Some(Err(e)) => {
                     self.poisoned = true;
-                    self.unpublished = Some(sequence);
-                    // Not published: neither is any file after it.
+                    self.unpublished.push(sequence);
+                    // The catalog ends before it, whatever follows.
                     self.catalog.closed.retain(|s| s.sequence < sequence);
-                    self.pending.clear();
-                    return Err(e.into());
+                    self.pending.pop_front();
+                    result = result.and(Err(e.into()));
                 }
                 None if wait => {
                     self.poisoned = true;
-                    self.unpublished = Some(sequence);
-                    self.pending.clear();
+                    let left = self.pending.drain(..).map(|(sequence, _)| sequence);
+                    self.unpublished.extend(left);
                     return Err(RetentionError::Poisoned);
                 }
                 None => break,
             }
         }
-        Ok(())
+        result
     }
     /// Notice handed-over files that are done, without waiting. The owner calls
     /// it in quiet times too, so a failure does not wait for the next record.
@@ -1196,23 +1206,26 @@ impl<S: SegmentStore> SegmentLog<S> {
         }
         self.settle(concerns).map_err(|_| StorageError::Poisoned)
     }
-    /// A handed-over file has not been reported yet.
-    pub(crate) fn hands_over(&self) -> bool {
-        !self.pending.is_empty()
-    }
-    /// Every file before this one is durable, whoever took its result.
-    pub(crate) fn durable_before(&self) -> u64 {
-        let open = self.active.as_ref().map_or(self.next, |a| a.sequence);
-        let outstanding = self.pending.front().map(|(sequence, _)| *sequence);
-        self.unpublished.or(outstanding).unwrap_or(open)
+    /// What became of `file`, whoever took its result.
+    pub(crate) fn fate(&self, file: u64) -> Fate {
+        if self.unpublished.contains(&file) {
+            Fate::Lost
+        } else if self.pending.iter().any(|(pending, _)| *pending == file) {
+            Fate::Open
+        } else if self.active.as_ref().is_some_and(|a| a.sequence == file) {
+            // A poisoned log synchronizes nothing more.
+            if self.poisoned {
+                Fate::Lost
+            } else {
+                Fate::Open
+            }
+        } else {
+            Fate::Durable
+        }
     }
     /// Every appended record is durable.
     pub(crate) fn is_synchronized(&self) -> bool {
         !self.dirty
-    }
-    /// A fault ended this log: it takes and synchronizes nothing more.
-    pub(crate) fn is_poisoned(&self) -> bool {
-        self.poisoned
     }
     /// The last record of `producer` that was appended, 0 for none.
     pub(crate) fn appended_through(&self, producer: usize) -> u64 {

@@ -1013,23 +1013,104 @@ fn a_due_synchronization_does_not_follow_later_records() {
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let disk = Disk::of(&logger);
     let core = writer.core();
-    pause(&logger, 1, || log(&mut writer, blob, 0, 1, 8));
+    // Stop after a batch no synchronization asked for, which takes one record
+    // after the other until one is not written by a synchronization.
+    let shared = &logger.shared;
+    shared.pause.store(5, Ordering::Release);
+    let mut before = 0;
+    until("the batch pauses", || {
+        log(&mut writer, blob, before, before + 1, 8);
+        before += 1;
+        std::thread::sleep(Duration::from_millis(5));
+        shared.paused.load(Ordering::Acquire) == 5
+    });
     // Enough for a batch at once, and past the next synchronization.
-    log(&mut writer, blob, 1, 65, 8);
+    log(&mut writer, blob, before, before + 64, 8);
     std::thread::sleep(Duration::from_millis(40));
     disk.0.hold_writes.store(true, Ordering::Release);
     disk.0.held.store(false, Ordering::Release);
-    logger.shared.pause.store(0, Ordering::Release);
+    shared.pause.store(0, Ordering::Release);
     until("the batch stalls", || disk.0.held.load(Ordering::Acquire));
-    log(&mut writer, blob, 65, 68, 8);
+    log(&mut writer, blob, before + 64, before + 67, 8);
     disk.0.hold_syncs.store(true, Ordering::Release);
-    disk.0.held.store(false, Ordering::Release);
     disk.0.hold_writes.store(false, Ordering::Release);
-    until("the sync stalls", || disk.0.held.load(Ordering::Acquire));
+    until("the sync stalls", || {
+        disk.0.held_sync.load(Ordering::Acquire)
+    });
     let mut counts = [Default::default()];
     core.numbers().unwrap().read(&mut counts);
-    assert_eq!((counts[0].accepted, counts[0].written.settled), (68, 65));
+    let waited = u64::from(before) + 64;
+    assert_eq!(
+        (counts[0].accepted, counts[0].written.settled),
+        (waited + 3, waited)
+    );
     disk.release();
     drop(writer);
     assert!(closed(logger.shutdown(LONG).unwrap()).is_success());
+}
+
+/// The writing thread panics while a file it handed over cannot be published:
+/// what became of the records is known at once, and the report comes at the
+/// deadline, not when the disk returns.
+#[test]
+#[cfg(target_os = "linux")]
+#[cfg_attr(miri, ignore)]
+fn a_panic_is_reported_while_a_file_is_still_being_published() {
+    const SIZE: usize = 64 * 1024;
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .write_directly(true)
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(LONG)
+                .drop_deadline(LONG)
+                .writer_quota(WriterQuota::small(16, SIZE)),
+        )
+        .file_output(&temp.0, Retention::ring(64 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("w")
+        .start()
+        .unwrap();
+    let mut writer = logger.take_writer("w").unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let core = writer.core();
+    let shared = Arc::clone(&logger.shared);
+    let deletion = Arc::clone(&shared.deletion);
+    deletion.hold_begun.store(true, Ordering::Release);
+    let mut logged = 0;
+    until("a file is being published", || {
+        log(&mut writer, blob, logged, logged + 1, SIZE);
+        logged += 1;
+        deletion.held_begun.load(Ordering::Acquire)
+    });
+    shared.pause.store(3, Ordering::Release);
+    until("admission closes", || {
+        let closing = matches!(writer.try_log(blob, &[0; 8][..]), Err(LogError::Closing));
+        closing || !logger.worker_failed()
+    });
+    until("the records are counted", || {
+        output_losses(&core)
+            .iter()
+            .any(|(_, cause, _)| *cause == Cause::Unconfirmed)
+    });
+    drop(writer);
+    let (report, pending) = incomplete(logger.shutdown(Duration::from_millis(100)).unwrap());
+    let r = report.core.required;
+    assert_eq!((r.records, r.pending), (r.complete + r.unknown, 0));
+    assert!(r.unknown > 0 && report.worker_failed && report.io_failed);
+    deletion.hold_begun.store(false, Ordering::Release);
+    let last = closed(pending.wait(BOUND).unwrap());
+    assert_eq!(last.core.required, r);
+    // The first file was published after all: no record of it that had ended is
+    // a loss. The batch that did not end may have reached into it.
+    let in_files = published(&temp).len() as u64;
+    assert!(in_files > 0);
+    let of = |cause| -> u64 {
+        let losses = output_losses(&core);
+        let rows = losses.iter().filter(|(_, c, _)| *c == cause);
+        rows.map(|(_, _, count)| count).sum()
+    };
+    assert_eq!(of(Cause::Unconfirmed), r.unknown);
+    assert_eq!(of(Cause::Sync), r.complete.saturating_sub(in_files));
 }

@@ -56,6 +56,8 @@ pub mod config;
 pub mod loss;
 pub mod platform;
 pub mod pool;
+#[cfg_attr(not(test), expect(dead_code, reason = "the write path of TASK-065 S3"))]
+mod progress;
 mod sync;
 #[cfg(test)]
 #[allow(unsafe_code)]

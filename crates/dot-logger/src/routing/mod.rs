@@ -31,7 +31,7 @@ pub(crate) use observer::ObserverStats;
 pub(crate) use observer::marker_buffer_bytes;
 pub(crate) use observer::reservation_bytes as observer_reservation_bytes;
 #[cfg(test)]
-mod observer_tests;
+pub(crate) mod observer_tests;
 #[cfg(test)]
 mod returned_tests;
 

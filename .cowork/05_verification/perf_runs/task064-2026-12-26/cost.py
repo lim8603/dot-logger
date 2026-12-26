@@ -3,7 +3,8 @@
 Every logger gets the same records at the same rate (256 B, a burst each millisecond, 3 s). Per run it keeps what the bench
 prints plus, for a 2 s window inside the run: CPU time, sleeps and clock of each thread, bytes written to the disk of ROOT, and
 the CPU used by everything else on the machine. BIN holds bin/ and ros/ (build.sh); BIN=name in --vary runs another dot-logger bench of it. Stops on the first error, a refused or missing
-record included. Exit 3: something else used over 0.5 cores during a run; measure that set again under another name, once."""
+record included. Exit 3: something else used over 0.5 cores during a run; measure that set again under another name.
+`outside_cores` is what the clock ticks of the machine say, `outside_processes` the sum over every other process."""
 import argparse, fcntl, glob, json, os, pathlib, shutil, subprocess, sys, tempfile, time
 a = argparse.ArgumentParser(); a.add_argument("bin"); a.add_argument("root"); a.add_argument("out")
 for k, v in (("rates", "0,1000,100000,500000"), ("loggers", "null,quill,fmtlog,nanolog,rosbag2-crc,dot-logger"), ("set", "a"), ("vary", "")): a.add_argument("--" + k, default=v)
@@ -15,6 +16,13 @@ written = lambda: int(stat.read_text().split()[6]) * 512 if stat.exists() else 0
 # Counting cycles needs kernel.perf_event_paranoid <= 1; without it the clock of the CPU a thread runs on stands in.
 PERF = int(open("/proc/sys/kernel/perf_event_paranoid").read()) <= 1
 def busy(): v = [int(x) for x in open("/proc/stat").readline().split()[1:9]]; return (sum(v) - v[3] - v[4]) / HZ
+def others(pid):
+    o = {}
+    for t in glob.glob("/proc/[0-9]*/stat"):
+        try: s = open(t).read()
+        except OSError: continue
+        f = s.rsplit(")", 1)[1].split(); o[int(s.split()[0])] = (int(f[11]) + int(f[12])) / HZ
+    o.pop(pid, None); return o
 def threads(pid):
     o = {}
     for t in sorted(glob.glob(f"/proc/{pid}/task/*"), key=lambda t: int(t.rsplit("/", 1)[1])):
@@ -47,14 +55,14 @@ def one(n, rate, opts, tag):
         p = subprocess.Popen(command(n, rate, d, opts), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=d)
         pid = bench_pid(p, n); time.sleep(0.6); cyc = {}
         perf = PERF and subprocess.Popen(["perf", "stat", "-x", ",", "-e", "cycles,instructions", "--per-thread", "-p", str(pid), "--", "sleep", "1.9"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        first = last = threads(pid); t0, b0 = time.monotonic(), busy()
+        first = last = threads(pid); p0 = others(pid); t0, b0 = time.monotonic(), busy()
         while time.monotonic() - t0 < 2:
             time.sleep(0.02); now = threads(pid)
             for k, v in now.items():
                 run = v[1] - last.get(k, v)[1]; f = run > 0 and clock(v[2])
                 if f: c = cyc.setdefault(k, [0, 0]); c[0] += run * f; c[1] += run
             last = now
-        dt, other = time.monotonic() - t0, busy() - b0; counted = perf.communicate()[1] if perf else ""
+        dt, other = time.monotonic() - t0, busy() - b0; p1 = others(pid); counted = perf.communicate()[1] if perf else ""
         out, err = p.communicate(timeout=60)
         if p.returncode: sys.exit(f"{n} {rate}: exit {p.returncode}: {err[-400:]}")
         r = {}
@@ -75,9 +83,9 @@ def one(n, rate, opts, tag):
     T = [{"name": "main" if k == pid else v[0], **{e + "_s": x for e, x in hw.get(k, {}).items()}, "ms_s": (v[1] - first[k][1]) / 1e6 / dt, "sleeps_s": (v[3] - first[k][3]) / dt, "preempt_s": (v[4] - first[k][4]) / dt,
           "ghz": round(cyc[k][0] / cyc[k][1], 3) if cyc.get(k, [0, 0])[1] else None} for k, v in last.items() if k in first]
     own = sum(t["ms_s"] for t in T) / 1e3
-    rec = {"set": a.set, "name": n, "opts": opts, **tag, "at": time.strftime("%FT%T%z"), **r, "threads": T, "outside_cores": round(other / dt - own, 3), "disk_bytes": w}
+    rec = {"set": a.set, "name": n, "opts": opts, **tag, "at": time.strftime("%FT%T%z"), **r, "threads": T, "outside_cores": round(other / dt - own, 3), "outside_processes": round(sum(v - p0[k] for k, v in p1.items() if k in p0) / dt, 3), "disk_bytes": w}
     open(a.out, "a").write(json.dumps(rec) + "\n")
-    if rec["outside_cores"] > 0.5 and not n.startswith("rosbag2-"): noisy.append((n, rate, tag["round"], rec["outside_cores"])) # the container runtime counts as outside
+    if rec["outside_cores"] > 0.5: noisy.append((n, rate, tag["round"], rec["outside_cores"], rec["outside_processes"]))
     return w
 noisy = []; total = 0; names = a.loggers.split(","); varied = [{}] + [dict(x.split("=") for x in v.split(",")) for v in a.vary.split(";") if v]
 jobs = [(n, o) for n in names for o in (varied if n == "dot-logger" else [{}])]

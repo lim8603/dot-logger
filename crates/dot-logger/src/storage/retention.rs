@@ -555,11 +555,12 @@ impl<S: SegmentStore> SegmentLog<S> {
     /// Take the results of handed-over files, oldest first; `wait` for them
     /// while it says so for the files still outstanding. A failure poisons the
     /// log: the file's records were reported Written and will not be durable.
-    /// The files behind it are still published, each for itself, and asked for.
+    /// The files behind it are still published, each for itself: they stay
+    /// handed over until asked for again, but nobody waits here after a failure.
     fn settle(&mut self, wait: impl Fn(&Self) -> bool) -> Result<(), RetentionError> {
         let mut result = Ok(());
         while let Some(&(sequence, _)) = self.pending.front() {
-            let wait = wait(self);
+            let wait = result.is_ok() && wait(self);
             match self.store.published(wait) {
                 Some(Ok(())) => {
                     self.pending.pop_front();
@@ -591,9 +592,13 @@ impl<S: SegmentStore> SegmentLog<S> {
         }
         self.settle(|_| false)
     }
-    /// The same, waiting for all of them.
+    /// The same, waiting for all of them, those behind a failed one too.
     pub(crate) fn wait_published(&mut self) -> Result<(), RetentionError> {
-        self.settle(|_| true)
+        let mut result = Ok(());
+        while !self.pending.is_empty() {
+            result = result.and(self.settle(|_| true));
+        }
+        result
     }
     /// Make room for the next segment, deleting files where the mode allows.
     fn room(&mut self, now: u64, rotating: bool) -> Result<(), RetentionError> {
@@ -1378,5 +1383,124 @@ mod tests {
         assert!(!behind(&[32 * MIB], 32 * MIB));
         assert!(behind(&[32 * MIB], 32 * MIB + 1));
         assert!(behind(&[20 * MIB; 3], 5 * MIB));
+    }
+
+    /// A store that publishes what it is told to, and notes who waited.
+    #[derive(Default)]
+    struct Told {
+        results: std::collections::VecDeque<bool>,
+        waited: usize,
+        files: u64,
+    }
+    struct Bytes(io::Cursor<Vec<u8>>);
+    impl io::Write for Bytes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl io::Seek for Bytes {
+        fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+    impl super::super::SyncSink for Bytes {
+        fn sync_all(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl SegmentStore for Told {
+        type Sink = Bytes;
+        fn directory_sync_supported(&self) -> bool {
+            true
+        }
+        fn available_bytes(&mut self) -> io::Result<u64> {
+            Ok(u64::MAX)
+        }
+        fn create(&mut self, _: u64) -> io::Result<Bytes> {
+            self.files += 1;
+            Ok(Bytes(io::Cursor::new(Vec::new())))
+        }
+        fn finalize(&mut self, _: u64) -> io::Result<()> {
+            Ok(())
+        }
+        fn sync_directory(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn remove(&mut self, _: u64) -> io::Result<()> {
+            Ok(())
+        }
+        fn publish_later(&mut self, _: u64, _: Bytes) -> Result<(), Bytes> {
+            Ok(())
+        }
+        fn published(&mut self, wait: bool) -> Option<io::Result<()>> {
+            // Only a caller that waits gets a result.
+            if !wait {
+                return None;
+            }
+            self.waited += 1;
+            let good = self.results.pop_front()?;
+            Some(good.then_some(()).ok_or_else(|| io::Error::other("told")))
+        }
+    }
+
+    /// Of three files handed over the second fails. Whoever waits for them is
+    /// told at once; the third stays outstanding until all are waited for.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_failed_publication_is_answered_without_waiting_for_the_next() {
+        let channel = StorageChannel {
+            channel: crate::capture::ChannelConfig::new(1, 7, 1),
+            topic: "t".into(),
+            payload_encoding: "raw".into(),
+            schema: None,
+        };
+        let config = WriterConfig {
+            max_loss_reports: 0,
+            max_payload_bytes: 64,
+            write_buffer_bytes: 0,
+            chunk_target_bytes: 1024,
+            max_records: 16,
+            max_chunks: 16,
+            max_metadata_bytes: 64,
+        };
+        let retention = RetentionConfig {
+            mode: super::super::RetentionMode::Continuous,
+            disk_bytes: 1 << 30,
+            disk_reserve_bytes: 0,
+            max_age_ns: u64::MAX,
+            max_segment_bytes: 1 << 20,
+            max_segment_ns: u64::MAX,
+            max_segments: 16,
+            max_index_bytes: 1 << 20,
+            max_events: 0,
+            protected_bytes: 0,
+            pre_ns: 0,
+            post_ns: 0,
+            max_pins: 0,
+            max_pin_bytes: 0,
+            max_pin_ns: 0,
+        };
+        let budget = WriterBudget::unrouted(1, 1, 1, 1, 1 << 24, None).unwrap();
+        let store = Told {
+            results: [true, false, true].into(),
+            ..Told::default()
+        };
+        let mut log = SegmentLog::new(budget, config, vec![channel], retention, store, 0).unwrap();
+        for _ in 0..3 {
+            log.rotate(0).unwrap();
+        }
+        assert_eq!((log.pending.len(), log.store.waited), (3, 0));
+        // As a barrier of either write path waits for its files.
+        let answer = log.files_published(2, BARRIER_TRIES);
+        assert!(matches!(answer, Err(StorageError::Poisoned)));
+        assert_eq!(log.store.waited, 2, "waited past the failure");
+        let fates = [0, 1, 2, 3].map(|file| log.fate(file));
+        assert_eq!(fates, [Fate::Durable, Fate::Lost, Fate::Open, Fate::Lost]);
+        // The direct path then asks for the rest.
+        log.wait_published().unwrap();
+        assert_eq!((log.store.waited, log.fate(2)), (3, Fate::Durable));
     }
 }

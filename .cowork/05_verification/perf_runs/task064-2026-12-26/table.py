@@ -1,19 +1,24 @@
-"""table.py FILE...: medians (min-max) per logger, rate and option. ns/rec at rate 0 is shown as ms of CPU per second."""
+"""table.py FILE...: medians (min-max) over the runs. The cost of a logger is the CPU of the calling thread inside the bursts plus
+that of every other thread (the logger's own and the one that synchronizes) in the 2 s window. What the calling thread spends on
+waking each millisecond belongs to the bench and is left out; `null` shows what is left of the bench. Rate 0 is per second.
+Cycles are counted by perf. `~` marks cycles estimated from the clock of the CPU, which are not fit for a verdict."""
 import json, statistics as st, sys
-R = [json.loads(l) for f in sys.argv[1:] for l in open(f)]; key = lambda r: (r["rate"], r["name"], " ".join(f"{k}={v}" for k, v in r["opts"].items()), r["set"])
+R = [json.loads(l) for f in sys.argv[1:] for l in open(f)]
+def cyc(t): return t["cycles_s"] if "cycles_s" in t else t["ms_s"] * 1e6 * (t["ghz"] or 0)
+def show(v): return f"{st.median(v):.0f} ({min(v):.0f}-{max(v):.0f})"
 for rate in sorted({r["rate"] for r in R}):
-    unit = "ns/rec" if rate else "ms/s"; print(f"\nrate {rate}: whole-run CPU {unit} (min-max) | per thread in the window: CPU {unit}, k cycles per record, sleeps/s")
+    per = rate or 1000; print(f"\nrate {rate}: " + ("per record: ns | cycles" if rate else "per second: us | k cycles") + " || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us")
     G = {}
     for r in R:
-        if r["rate"] == rate: G.setdefault(key(r), []).append(r)
-    cpu = lambda r: r["cpu_ns"] / r["n"] if rate else sum(t["ms_s"] for t in r["threads"])
-    for k, g in sorted(G.items(), key=lambda x: st.median(map(cpu, x[1]))):
-        v = [cpu(r) for r in g]; T = {}
+        if r["rate"] == rate: G.setdefault((r["name"], " ".join(f"{k}={v}" for k, v in r["opts"].items()), r["set"]), []).append(r)
+    rows = []
+    for (name, opt, s), g in G.items():
+        real = all(r["burst_cycles"] or not rate for r in g) and all("cycles_s" in t for r in g for t in r["threads"] if t["ms_s"] > 1); mark = "" if real else "~"; C, Y, T = [], [], {}
         for r in g:
-            seen = {}
-            for t in r["threads"]: i = seen[t["name"]] = seen.get(t["name"], 0) + 1; T.setdefault((t["name"], i), []).append(t)
-        part = lambda f, x: st.median(f(t) for t in x); s = []
-        for (name, _), x in T.items():
-            ms = part(lambda t: t["ms_s"], x)
-            if ms > 0.3: ghz = part(lambda t: t["ghz"] or 0, x); c = ms * 1e6 / rate if rate else ms; s.append(f"{name} {c:.0f}" + (f"/{c * ghz / 1e3:.2f}k" if rate else "") + f"@{ghz:.1f}GHz/{part(lambda t: t['sleeps_s'], x):.0f}")
-        print(f"  {k[1] + ' ' + k[2]:28} {k[3]} n={len(g)} {st.median(v):6.0f} ({min(v):.0f}-{max(v):.0f}) | " + " | ".join(s) + f" | outside {max(r['outside_cores'] for r in g):.2f} | burst p99 {st.median(r['burst_p99'] for r in g) / 1e3:.0f} us")
+            n = max(r["n"], 1); m = next(t for t in r["threads"] if t["name"] == "main"); others = [t for t in r["threads"] if t is not m]
+            call = r["burst_cpu_ns"] / n if rate else 0; cc = r["burst_cycles"] / n if rate and real else call * (m["ghz"] or 0)
+            C.append(call + sum(t["ms_s"] for t in others) * 1e6 / per); Y.append(cc + sum(map(cyc, others)) / per); T.setdefault("call", []).append((call, cc, 0)); seen = {}
+            for t in others: seen[t["name"]] = i = seen.get(t["name"], 0) + 1; T.setdefault(t["name"] + (f"#{i}" if i > 1 else ""), []).append((t["ms_s"] * 1e6 / per, cyc(t) / per, t["sleeps_s"]))
+        parts = " ".join(f"{k} " + "/".join(f"{st.median(c):.0f}" for c in zip(*v)) for k, v in T.items())
+        rows.append((st.median(Y), f"  {name + ' ' + opt:30} {s} n={len(g)} {show(C)} | {mark}{show(Y)} || {parts} || {st.median(r['burst_p99'] for r in g) / 1e3:.0f} | outside {max(r['outside_cores'] for r in g):.2f}"))
+    print("\n".join(x for _, x in sorted(rows)))

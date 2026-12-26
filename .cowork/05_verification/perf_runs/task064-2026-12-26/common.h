@@ -12,6 +12,8 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <sys/resource.h>
+#include <sys/syscall.h>
+#include <linux/perf_event.h>
 #include <atomic>
 #include <thread>
 #include <time.h>
@@ -36,10 +38,16 @@ inline long peak_mib() {
   if (f) fclose(f); return kib / 1024;
 }
 inline uint64_t cpu_ns(clockid_t c) { timespec t; clock_gettime(c, &t); return t.tv_sec * 1000000000ull + t.tv_nsec; }
+// Cycles of this thread, kernel included; 0 where perf is not allowed.
+inline uint64_t cycles() {
+  static int f = [] { perf_event_attr a{}; a.size = sizeof a; a.type = PERF_TYPE_HARDWARE; a.config = PERF_COUNT_HW_CPU_CYCLES; return (int)syscall(SYS_perf_event_open, &a, 0, -1, -1, 0); }();
+  uint64_t v = 0; return f >= 0 && read(f, &v, 8) == 8 ? v : 0;
+}
 // Every 100 ms, fdatasync the log from a thread of this process, so that its CPU counts.
 struct Syncer {
   std::atomic<bool> stop{false}; std::thread t; int n = 0;
   Syncer(std::string path) : t([this, path] {
+    pthread_setname_np(pthread_self(), "syncer");
     int f = -1;
     while (!stop) {
       if (f < 0) { if (std::filesystem::is_regular_file(path)) f = open(path.c_str(), O_RDONLY); else if (std::filesystem::is_directory(path)) for (auto& e : std::filesystem::directory_iterator(path)) if (e.path().extension() == ".mcap") f = open(e.path().c_str(), O_RDONLY); }
@@ -54,16 +62,16 @@ template <class Log, class Done> int bench(const char* name, int argc, char** ar
   std::string mode = argv[1]; Payload p;
   for (uint64_t i = 0; i < 2000; i++) log(p.next(i)); // warm up, counted below
   if (mode == "pace") { // RATE records/s for 3 s, a burst every millisecond, as a control loop would; own_sync loggers sync themselves
-    uint64_t rate = atoll(argv[2]), burst = rate / 1000, ticks = 3000; bool sync = !getenv("OWN_SYNC"); std::vector<uint64_t> v; v.reserve(ticks);
+    uint64_t rate = atoll(argv[2]), burst = rate / 1000, ticks = getenv("DUR_S") ? 1000 * atoll(getenv("DUR_S")) : 3000, burst_cpu = 0, burst_cycles = 0; cycles(); bool sync = !getenv("OWN_SYNC"); std::vector<uint64_t> v; v.reserve(ticks);
     std::this_thread::sleep_for(std::chrono::milliseconds(50)); Syncer* s = sync ? new Syncer(argv[3]) : nullptr;
     uint64_t p0 = cpu_ns(CLOCK_PROCESS_CPUTIME_ID), c0 = cpu_ns(CLOCK_THREAD_CPUTIME_ID), i = 0; timespec due; clock_gettime(CLOCK_MONOTONIC, &due);
     for (uint64_t k = 0; k < ticks; k++) {
       due.tv_nsec += 1000000; if (due.tv_nsec >= 1000000000) { due.tv_nsec -= 1000000000; due.tv_sec++; }
       clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &due, nullptr);
-      auto t = Clock::now(); for (uint64_t j = 0; j < burst; j++) log(p.next(i++)); v.push_back(ns(Clock::now() - t));
+      uint64_t y = cycles(), c = cpu_ns(CLOCK_THREAD_CPUTIME_ID); auto t = Clock::now(); for (uint64_t j = 0; j < burst; j++) log(p.next(i++)); v.push_back(ns(Clock::now() - t)); burst_cpu += cpu_ns(CLOCK_THREAD_CPUTIME_ID) - c; burst_cycles += cycles() - y;
     }
     uint64_t c1 = cpu_ns(CLOCK_THREAD_CPUTIME_ID); done(); if (s) s->end(); uint64_t p1 = cpu_ns(CLOCK_PROCESS_CPUTIME_ID); std::sort(v.begin(), v.end());
-    printf("{\"logger\":\"%s\",\"mode\":\"pace\",\"rate\":%lu,\"n\":%lu,\"cpu_ns\":%lu,\"caller_ns\":%lu,\"burst_p50\":%lu,\"burst_p99\":%lu,\"burst_max\":%lu,\"syncs\":%d,\"peak_mib\":%ld,\"records\":%lu}\n", name, rate, i, p1 - p0, c1 - c0, v[ticks / 2], v[ticks * 99 / 100], v[ticks - 1], s ? s->n : -1, peak_mib(), i + 2000);
+    printf("{\"logger\":\"%s\",\"mode\":\"pace\",\"rate\":%lu,\"n\":%lu,\"cpu_ns\":%lu,\"caller_ns\":%lu,\"burst_cpu_ns\":%lu,\"burst_cycles\":%lu,\"burst_p50\":%lu,\"burst_p99\":%lu,\"burst_max\":%lu,\"syncs\":%d,\"peak_mib\":%ld,\"records\":%lu}\n", name, rate, i, p1 - p0, c1 - c0, burst_cpu, burst_cycles, v[ticks / 2], v[ticks * 99 / 100], v[ticks - 1], s ? s->n : -1, peak_mib(), i + 2000);
   } else if (mode == "lat") {
     uint64_t us = atoi(argv[2]), n = us >= 1000 ? 3000 : 200000; std::vector<uint64_t> v; v.reserve(n);
     auto due = Clock::now() + std::chrono::milliseconds(50);

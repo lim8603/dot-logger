@@ -1,8 +1,9 @@
-d924d122c95ab21a  bin/fmtlog
+1d95635c030ae486  bin/fmtlog
 8a5967f87c335eb0  bin/nanodec
-e420eb0d5c99f5cd  bin/nanolog
-a80b3f6bda7efbc4  bin/null
-db5e831fb976b27b  bin/quill
-2ad1bf25424204c7  bin/rsbench
-da0831a09b730353  bin/spdlog
-3916fcfc1aa41770  ros/build/rb
+adf42058d5d0fdea  bin/nanolog
+466a396267c0bcbd  bin/null
+e60e165dcff9f0f5  bin/quill
+87467ac2cef42a77  bin/rsbench
+2f0b2dcd7790c5d0  bin/rsbench-prof
+e584ed76fc86538b  bin/spdlog
+cdc0a6d8429e8743  ros/build/rb

@@ -20,8 +20,24 @@ version.
   `io_or_transport`, after the other sources were recovered.
   `limit` now only means a limit.
 
+### Changed
+
+- `Writer::try_log` derives the wall-clock time of a record from the monotonic
+  clock and an offset that the logger compares with the system clock about
+  every 100 ms. Right after the system clock was set, or after the machine was
+  suspended, records carry the old wall-clock time until the next comparison.
+  Monotonic times and the order of records are not affected. `try_log_at` is
+  unchanged.
+
 ### Performance
 
+- Recording takes less CPU time. The memory of finished records now waits for
+  the next ones instead of being freed whenever none arrived for a moment,
+  marking records as synchronized reads the clock once per pass, and `try_log`
+  reads one clock instead of two. On the test machine, 256-byte records to a
+  file on an SSD take 14 % fewer CPU cycles each at 100,000 records/s and 9 %
+  fewer at 500,000 records/s, and the 99th percentile of a `try_log` call went
+  from 371 to 351 ns.
 - Query pages and replay read neighbouring payloads together instead of one by
   one. On the test machine, paging through all records of an open snapshot
   takes 1.8 to 3.7 times less time from an SSD with a cold page cache, and 1.9

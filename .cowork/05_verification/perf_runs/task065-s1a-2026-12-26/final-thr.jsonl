@@ -1,0 +1,16 @@
+{"root":"/dev/shm","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8360,"file_s":0.8558,"durable_s":0.8573,"cpu_s":2.30,"peak_mib":25,"records":2002000,"retries":3802700}}
+{"root":"/data/db","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":1.0590,"file_s":1.0851,"durable_s":1.0929,"cpu_s":2.87,"peak_mib":25,"records":2002000,"retries":6942825}}
+{"root":"/dev/shm","bin":"rsbench-s1c","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8451,"file_s":0.8636,"durable_s":0.8656,"cpu_s":2.34,"peak_mib":26,"records":2002000,"retries":6374276}}
+{"root":"/data/db","bin":"rsbench-s1c","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":1.0629,"file_s":1.0897,"durable_s":1.0966,"cpu_s":2.85,"peak_mib":25,"records":2002000,"retries":11357512}}
+{"root":"/dev/shm","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8464,"file_s":0.8664,"durable_s":0.8681,"cpu_s":2.19,"peak_mib":26,"records":2002000,"retries":4587342}}
+{"root":"/data/db","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":1.0560,"file_s":1.0814,"durable_s":1.0884,"cpu_s":2.77,"peak_mib":25,"records":2002000,"retries":7102663}}
+{"root":"/dev/shm","bin":"rsbench-s1c","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8549,"file_s":0.8730,"durable_s":0.8745,"cpu_s":2.35,"peak_mib":25,"records":2002000,"retries":6645810}}
+{"root":"/data/db","bin":"rsbench-s1c","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":1.0694,"file_s":1.0949,"durable_s":1.1020,"cpu_s":2.84,"peak_mib":25,"records":2002000,"retries":11706591}}
+{"root":"/dev/shm","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8420,"file_s":0.8618,"durable_s":0.8632,"cpu_s":2.36,"peak_mib":26,"records":2002000,"retries":3668451}}
+{"root":"/data/db","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":1.0709,"file_s":1.1001,"durable_s":1.1066,"cpu_s":2.82,"peak_mib":25,"records":2002000,"retries":7419951}}
+{"root":"/dev/shm","bin":"rsbench-s1c","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8257,"file_s":0.8436,"durable_s":0.8453,"cpu_s":2.30,"peak_mib":26,"records":2002000,"retries":6065119}}
+{"root":"/data/db","bin":"rsbench-s1c","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":1.0537,"file_s":1.0891,"durable_s":1.0964,"cpu_s":2.81,"peak_mib":25,"records":2002000,"retries":11293202}}
+{"root":"/dev/shm","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8365,"file_s":0.8567,"durable_s":0.8585,"cpu_s":2.28,"peak_mib":25,"records":2002000,"retries":3782131}}
+{"root":"/dev/shm","bin":"rsbench-s1c","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8592,"file_s":0.8774,"durable_s":0.8789,"cpu_s":2.26,"peak_mib":26,"records":2002000,"retries":7682773}}
+{"root":"/dev/shm","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8463,"file_s":0.8644,"durable_s":0.8661,"cpu_s":2.35,"peak_mib":25,"records":2002000,"retries":3764740}}
+{"root":"/dev/shm","bin":"rsbench-s1c","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8535,"file_s":0.8715,"durable_s":0.8729,"cpu_s":2.38,"peak_mib":26,"records":2002000,"retries":6338793}}

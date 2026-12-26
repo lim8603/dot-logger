@@ -159,8 +159,9 @@ pub(crate) fn writers_outstanding<T>(mailboxes: &[rtrb::Consumer<T>]) -> usize {
     mailboxes.iter().filter(|m| !m.is_abandoned()).count()
 }
 
-/// Sleep of an idle IO thread: `idle_wait`, shortened only to the remaining
-/// hold time of a batch that is already held.
+/// Sleep of an idle thread: `idle_wait`, shortened only to the remaining hold
+/// time of a batch that an IO thread already holds, or to the host's next check
+/// of the wall clock.
 pub(crate) fn idle_sleep(
     idle_wait: Duration,
     batch_wait: Duration,
@@ -644,6 +645,7 @@ fn run(
             let mut events = vec![None; budget::HOST_EVENTS];
             let mut shutdown: Option<ShutdownState> = None;
             let mut sampled: Option<Instant> = None;
+            let mut wall_checked = config.origin;
             // Keep management waiting state bounded independently of caller count.
             let mut configuring: Option<Configure> = None;
             let closed = loop {
@@ -651,6 +653,10 @@ fn run(
                 #[cfg(test)]
                 if config.flags.inject.load(Ordering::Acquire) == 1 {
                     panic!("injected host panic");
+                }
+                if now.saturating_duration_since(wall_checked) >= WALL_CHECK_PERIOD {
+                    core.wall().check(config.origin);
+                    wall_checked = now;
                 }
                 if let (Some(telemetry), Some(latest)) = (telemetry, &config.flags.telemetry) {
                     if sampled.is_none_or(|t| now.saturating_duration_since(t) >= SAMPLE_PERIOD) {
@@ -834,7 +840,12 @@ fn run(
                     }
                 }
                 if turn.records == 0 && turn.events == 0 {
-                    std::thread::sleep(config.tuning.idle_wait);
+                    // Not past the next check of the wall clock, however long
+                    // `idle_wait` is: nothing wakes the host for a record.
+                    let checked = [wall_checked];
+                    let idle = config.tuning.idle_wait;
+                    let wait = idle_sleep(idle, WALL_CHECK_PERIOD, checked, Instant::now());
+                    std::thread::sleep(wait);
                 }
             };
             let (core_report, reply, mut incomplete_sent, deadline) = closed;
@@ -1059,6 +1070,9 @@ fn files(cells: &[AtomicU64], deadline: Instant, origin: Instant) -> Files {
 
 /// Telemetry samples are retained at one-second resolution.
 const SAMPLE_PERIOD: Duration = Duration::from_secs(1);
+/// How long records can carry the old time after the wall clock was set or the
+/// machine was suspended.
+const WALL_CHECK_PERIOD: Duration = Duration::from_millis(100);
 
 struct ShutdownState {
     reply: Option<Sender<Progress>>,

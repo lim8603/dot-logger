@@ -69,6 +69,7 @@ fn owner((entry, endpoint): (Entry, Endpoint)) -> CaptureOwner {
             telemetry_epoch: 0,
             loss: None,
             updates: None,
+            wall: clock::WallClock::new(),
             memory: crate::config::MemoryBudget {
                 total_bytes: 0,
                 input_bytes: 0,

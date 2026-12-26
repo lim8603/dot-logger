@@ -293,6 +293,13 @@ impl State {
         bank.guards.fetch_add(1, Ordering::Relaxed);
         Some(PlanGuard { bank })
     }
+    /// The posted revision, while guards still hold the bank of the one before
+    /// it: the next change waits for those.
+    pub(crate) fn posted_over_guards(&self) -> Option<u64> {
+        let slot = self.posted.load(Ordering::Acquire);
+        (self.banks[1 - slot].guards.load(Ordering::Acquire) != 0)
+            .then(|| self.banks[slot].revision.load(Ordering::Acquire))
+    }
     fn ready(&self, m: &Management, registry: &Registry) -> bool {
         let Some(old) = m.previous else { return true };
         self.progress.iter().all(|p| {

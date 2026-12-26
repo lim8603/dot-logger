@@ -1,0 +1,8 @@
+d924d122c95ab21a  bin/fmtlog
+8a5967f87c335eb0  bin/nanodec
+e420eb0d5c99f5cd  bin/nanolog
+a80b3f6bda7efbc4  bin/null
+db5e831fb976b27b  bin/quill
+2ad1bf25424204c7  bin/rsbench
+da0831a09b730353  bin/spdlog
+3916fcfc1aa41770  ros/build/rb

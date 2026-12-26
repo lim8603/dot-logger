@@ -769,9 +769,11 @@ fn run(
                 // published a copy or a switch marker (K11): a marker with no
                 // record after it must not wait for the fallback (RV-368).
                 if dispatcher.observer_published() != published {
-                    network.wake();
+                    // Counted first: once woken, the thread can deliver the
+                    // record before this one runs again.
                     #[cfg(all(test, feature = "remote"))]
                     config.flags.network_wakes.fetch_add(1, Ordering::Relaxed);
+                    network.wake();
                 }
                 if let Some(state) = shutdown.as_mut() {
                     #[cfg(test)]

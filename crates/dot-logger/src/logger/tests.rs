@@ -2638,6 +2638,46 @@ pub(super) fn stored(dir: &std::path::Path, all: &mut Vec<(Vec<u8>, u64)>) {
     }
 }
 
+/// An idle host sleeps `idle_wait`, but not past the next check of the wall
+/// clock: records accepted meanwhile would keep a wrong time for that long.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_long_idle_wait_does_not_delay_the_wall_clock_check() {
+    const HOUR: i64 = 3_600_000_000_000;
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_secs(60))
+                .drop_deadline(Duration::from_secs(3))
+                .idle_wait(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("control")
+        .start()
+        .unwrap();
+    let writer = logger.take_writer("control").unwrap();
+    let core = writer.core();
+    let right = core.wall().real_ns(0);
+    // The host is idle by the second round at the latest.
+    for _ in 0..2 {
+        core.wall().shift(-HOUR);
+        let waited = Instant::now();
+        while right - core.wall().real_ns(0) > HOUR / 2 {
+            assert!(
+                waited.elapsed() < Duration::from_millis(2500),
+                "slept past it"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    drop((writer, core));
+    drop(logger);
+}
+
 /// TASK-065 S1: `try_log` reads one clock. A record carries the wall-clock
 /// offset the host keeps, and the host corrects a wrong one.
 #[test]
@@ -2684,7 +2724,9 @@ fn records_carry_the_wall_clock_the_host_keeps_right() {
         let found = records.iter().find(|(data, _)| data == payload);
         i64::try_from(found.expect("stored").1).unwrap()
     };
-    let near = begun - 1_000_000..=ended + 1_000_000;
+    // The host may measure the offset a little off when it loses its CPU; half
+    // the shift tells the right time from the wrong one.
+    let near = begun - HOUR / 2..=ended + HOUR / 2;
     assert!(near.contains(&at(&[0])));
     assert!(
         near.contains(&(at(&[1, shifted]) + HOUR)),

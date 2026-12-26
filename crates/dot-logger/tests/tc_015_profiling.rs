@@ -6,12 +6,18 @@
 #![cfg(all(feature = "profiling", any(unix, windows)))]
 #![allow(clippy::unwrap_used)]
 
-use dot_logger::logger::{Budget, Logger, Retention, Shutdown, WriterQuota};
+use dot_logger::logger::{Budget, Logger, Retention, Shutdown, WritePath, WriterQuota};
 use dot_logger::profiling::{Counter, Section, count, timing};
 use std::time::Duration;
 
 #[test]
 fn a_file_output_counts_the_target_queue_and_every_batch() {
+    // One after the other: the counters are the process's.
+    file_output(WritePath::Direct);
+    file_output(WritePath::Dispatched);
+}
+
+fn file_output(path: WritePath) {
     let dir = std::env::temp_dir().join(format!("dot-logger-prof-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let ring = Retention::ring(64 << 20);
@@ -21,13 +27,17 @@ fn a_file_output_counts_the_target_queue_and_every_batch() {
                 .memory_bytes(64 << 20)
                 .sync_every(Duration::from_millis(20))
                 .drop_deadline(Duration::from_secs(3))
-                .writer_quota(WriterQuota::small(64, 64)),
+                .writer_quota(match path {
+                    WritePath::Direct => WriterQuota::small(64, 64),
+                    _ => WriterQuota::small(64, 64).with_raw(1, 64),
+                }),
         )
         .file_output(&dir, ring)
         .channel::<[u8]>("x")
         .writer("w")
         .start()
         .unwrap();
+    assert_eq!(logger.health().write_path, path);
     let channel = logger.channel::<[u8]>("x").unwrap();
     let mut writer = logger.take_writer("w").unwrap();
     let sections = [
@@ -52,7 +62,12 @@ fn a_file_output_counts_the_target_queue_and_every_batch() {
     assert!(count(Counter::FileBatches) > batches, "batches counted");
     assert_eq!(count(Counter::FileBatchRecords) - records, SENT);
     let [queue, hold, write] = sections.map(timing);
-    assert_eq!(queue.count - before[0].count, SENT, "every delivery queued");
+    let queued = if path == WritePath::Direct { 0 } else { SENT };
+    assert_eq!(
+        queue.count - before[0].count,
+        queued,
+        "every delivery queued"
+    );
     assert!(hold.count > before[1].count, "a batch waited");
     assert!(write.count > before[2].count, "a batch was written");
     // One hold and one write sample per batch.

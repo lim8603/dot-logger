@@ -1818,7 +1818,12 @@ mod tests {
             let store = OutputStore::new(store, &d.retention[0], Some(&deletions));
             let mut log =
                 SegmentLog::new(budget, d.writer, channels, d.retention[0], store, 0).unwrap();
-            let flags = Shared::new(1, false, Duration::from_secs(1));
+            let flags = Shared::new(
+                1,
+                false,
+                Duration::from_secs(1),
+                crate::logger::WritePath::Dispatched,
+            );
             router.scope(|mut dispatch, mut outputs| {
                 let now = Instant::now();
                 let metadata = RecordMetadata {

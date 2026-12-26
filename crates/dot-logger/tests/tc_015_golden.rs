@@ -12,7 +12,7 @@
 
 use dot_logger::logger::{
     Budget, Channel, ChannelOptions, EncodeError, EventWindow, Level, Logger, LoggerBuilder, Plan,
-    Preset, Record, Retention, Schema, Shutdown, StartError, Writer, WriterQuota,
+    Preset, Record, Retention, Schema, Shutdown, StartError, WritePath, Writer, WriterQuota,
 };
 use dot_logger::storage::{LossReader, NativeReader, RetentionError};
 use std::path::{Path, PathBuf};
@@ -213,6 +213,11 @@ fn flatten(plan: &Plan) -> String {
 /// five messages and 20 B, so `l1_remote` (4 subscriptions of 32 KiB) has
 /// 393,296 B more external and the preset's 10 % on top. The Apple line is that same step
 /// computed from its old values (`need + ceil(need / 10)`); CI confirms it.
+/// A second approved change (2026-12-26, ADR-020): `l1_control_1khz` and
+/// `l1_tracing` write their file straight from the writers' queues, which are
+/// twice as long, without copies, output queue and completion ledger. Their
+/// Apple lines add what the lock storage and the sizes of the types that hold a
+/// lock differ by there (required +400, control +136, worker +192).
 /// A second change: the ingress queue has room for the raw slots beside the
 /// small ones. Input grew by 32 B per writer and 160 B per raw slot; worker by
 /// 8 B per writer and, with a raw pool, 16 B per writer and output. The Apple
@@ -226,8 +231,8 @@ fn flatten(plan: &Plan) -> String {
 const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     (
         "l1_control_1khz",
-        "total=15450696 input=521024 raw=0 output=10253309 external=0 control=182219 worker=4494144 required=14046087 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
-        "total=15451136 input=521024 raw=0 output=10253485 external=0 control=182291 worker=4494336 required=14046487 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=14462264 input=1041024 raw=0 output=8961640 external=0 control=1798 worker=4457802 required=13147512 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=14462704 input=1041024 raw=0 output=8961752 external=0 control=1934 worker=4457994 required=13147912 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
     ),
     (
         "explicit_three_outputs",
@@ -251,8 +256,8 @@ const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     ),
     (
         "l1_tracing",
-        "total=18069292 input=548672 raw=0 output=12661787 external=0 control=363857 worker=4494976 required=16426629 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
-        "total=18069732 input=548672 raw=0 output=12661963 external=0 control=363929 worker=4495168 required=16427029 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=16844573 input=1095296 raw=0 output=11287001 external=0 control=3356 worker=4458920 required=15313248 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=16845013 input=1095296 raw=0 output=11287113 external=0 control=3492 worker=4459112 required=15313648 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
     ),
 ];
 
@@ -295,7 +300,10 @@ fn golden_plan_of_representative_configurations() {
             Some((_, profiled)) => profiled,
             None => expected,
         };
-        let actual = flatten(&builder.plan().unwrap());
+        let plan = builder.plan().unwrap();
+        let direct = ["l1_control_1khz", "l1_tracing"].contains(&name);
+        assert_eq!(plan.write_path == WritePath::Direct, direct, "{name}");
+        let actual = flatten(&plan);
         if actual != *expected {
             mismatches.push(format!(
                 "{name}:\n  expected {expected}\n  actual   {actual}"

@@ -333,7 +333,16 @@ impl<'a> Writing<'a> {
     /// ring. A record leaves its ring only after it ended.
     fn write(&mut self) -> Result<(), ReadError> {
         #[cfg(feature = "profiling")]
-        let _span = crate::profiling::span(crate::profiling::Section::BatchWrite);
+        let _span = {
+            use crate::profiling::{Section, record, span};
+            // A synchronization writes what it finds without a wait.
+            let held = self.held_since.map_or(Duration::ZERO, |t| t.elapsed());
+            record(
+                Section::BatchHold,
+                u64::try_from(held.as_nanos()).unwrap_or(u64::MAX),
+            );
+            span(Section::BatchWrite)
+        };
         let now = self.now();
         let start = self.log.begin_batch();
         let (mut appended, mut total) = (0usize, 0usize);
@@ -1140,7 +1149,12 @@ mod tests {
             let (mut producer, input) = scope.next().unwrap();
             let mut router = Router::new(&plan, vec![input], d.routing.clone()).unwrap();
             let mut log = log_into(temp, router.writer_budget(1).unwrap(), &d);
-            let flags = Shared::new(1, false, Duration::from_secs(1));
+            let flags = Shared::new(
+                1,
+                false,
+                Duration::from_secs(1),
+                crate::logger::WritePath::Dispatched,
+            );
             router.scope(|mut dispatch, mut outputs| {
                 let mut target = IoTarget {
                     id: 1,
@@ -1194,7 +1208,12 @@ mod tests {
         let bytes = core.output_bytes();
         let loss = core.loss_bank().filter(|_| loss_reports).cloned();
         let budget = WriterBudget::unrouted(42, 1, 1, TARGET, bytes, loss).unwrap();
-        let flags = Shared::new(1, false, Duration::from_secs(1));
+        let flags = Shared::new(
+            1,
+            false,
+            Duration::from_secs(1),
+            crate::logger::WritePath::Dispatched,
+        );
         let probe: Probe = Box::new(|| Ok(u64::MAX));
         let store = FileStore::new(&temp.0, &budget, probe).unwrap();
         let mut store = OutputStore::new(store, &d.retention[0], deletions);

@@ -278,7 +278,12 @@ fn health_reports_overdue_sync_telemetry_age_and_remote_placement() {
     use crate::telemetry::{Observation, Sample, Unavailable};
     const S: u64 = 1_000_000_000;
     let overdue = Duration::from_secs(1);
-    let shared = Shared::new(1, true, Duration::from_secs(1));
+    let shared = Shared::new(
+        1,
+        true,
+        Duration::from_secs(1),
+        crate::logger::WritePath::Dispatched,
+    );
     let health = shared.health(S / 2, overdue);
     assert_eq!(health.state, HealthState::Running);
     assert_eq!(

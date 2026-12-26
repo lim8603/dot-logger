@@ -112,7 +112,7 @@ pub use config::{LoggerConfig, PlanSources, ValueSource};
 #[cfg(feature = "config-file")]
 pub use config_file::{ConfigFileError, ConfigFileErrorKind};
 pub use event::{EventError, EventMark};
-pub use health::{Degradation, Durability, Failure, Health, HealthState, OutputHealth};
+pub use health::{Degradation, Durability, Failure, Health, HealthState, OutputHealth, WritePath};
 #[cfg(feature = "remote")]
 pub use network::{NetworkHealth, RingCounts, SubscriptionCounts, SubscriptionReport};
 #[cfg(feature = "remote")]
@@ -856,6 +856,8 @@ pub struct Plan {
     /// What a calibration profile on the preset flags, and an Important
     /// classification without reserve; never blocks start.
     pub warnings: Vec<PlanWarning>,
+    /// How records get from the writers to the file.
+    pub write_path: WritePath,
 }
 
 /// A plan exceeds what a calibration profile observed (API §19.8), or
@@ -938,7 +940,7 @@ impl LoggerBuilder {
         if let Some(direct) = self.direct {
             return direct;
         }
-        cfg!(dot_logger_direct)
+        true
     }
     #[cfg(test)]
     pub(crate) fn write_directly(mut self, direct: bool) -> Self {
@@ -1501,6 +1503,7 @@ impl LoggerBuilder {
             preset_filled: resolved.filled,
             batch_records: resolved.derived.tuning.batch_records,
             warnings: resolved.warnings,
+            write_path: WritePath::of(resolved.derived.direct),
         })
     }
 
@@ -1659,6 +1662,7 @@ impl LoggerBuilder {
             self.outputs.file_count(),
             self.telemetry,
             derived.tuning.sync_every,
+            WritePath::of(derived.direct),
         ));
         #[cfg(feature = "remote")]
         shared.placed(remote_placed);

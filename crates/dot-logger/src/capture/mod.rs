@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::completion::{Completion, CompletionConfig, CompletionError, Registry};
+use crate::progress::{Follow, Progress};
 use crate::routing::RoutingConfig;
 
 use crate::config::{ConfigError, ImportancePolicy, MemoryBudget, Resource, ValidatedConfig};
@@ -93,7 +94,7 @@ pub(crate) struct CaptureCore {
     input_reserved_bytes: usize,
     raw_reserved_bytes: usize,
     control_reserved_bytes: usize,
-    completion: Option<Box<Registry>>,
+    follow: Option<Box<Follow>>,
     memory: MemoryBudget,
     telemetry: Option<Box<crate::telemetry::Bank>>,
     telemetry_epoch: u64,
@@ -260,7 +261,7 @@ impl CaptureOwner {
                 input_reserved_bytes,
                 raw_reserved_bytes,
                 control_reserved_bytes: control_bytes,
-                completion: None,
+                follow: None,
                 memory: config.memory.clone(),
                 telemetry: None,
                 telemetry_epoch: 0,
@@ -328,7 +329,7 @@ impl CaptureOwner {
             _ => CaptureBuildError::InvalidCompletion,
         })?;
         owner.core.control_reserved_bytes += registry.reserved();
-        owner.core.completion = Some(Box::new(registry));
+        owner.core.follow = Some(Box::new(Follow::Ledger(registry)));
         Ok(owner)
     }
 
@@ -340,11 +341,13 @@ impl CaptureOwner {
     ) -> Result<(), crate::control::config_update::ConfigUpdateError> {
         use crate::control::config_update::{ConfigUpdateError, State};
         let core = &mut self.core;
-        let registry = core
-            .completion
-            .as_deref()
-            .ok_or(ConfigUpdateError::Untracked)?;
-        if !registry.matches(routing) {
+        // By number, the writing thread takes `routing` from the same plan.
+        let tracked = match core.follow.as_deref() {
+            Some(Follow::Ledger(registry)) => registry.matches(routing),
+            Some(Follow::Numbers(_)) => true,
+            None => false,
+        };
+        if !tracked {
             return Err(ConfigUpdateError::Untracked);
         }
         if core.updates.is_some() {
@@ -370,20 +373,51 @@ impl CaptureOwner {
     /// Requires tracked target registration for exact assignment accounting.
     /// Repeated enable is idempotent; telemetry reset never resets these counters.
     pub fn enable_loss_tracking(&mut self) -> Result<(), CaptureBuildError> {
+        let Some(Follow::Ledger(registry)) = self.core.follow.as_deref() else {
+            return Err(CaptureBuildError::InvalidCompletion);
+        };
+        let targets = registry.targets.iter().map(|t| t.id).collect();
+        self.count_losses(targets)
+    }
+    /// Follow records by number instead of the ledger, for one output that ends
+    /// them in the order they were accepted, and count its losses. The thread
+    /// that writes them keeps the numbers.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the write path of TASK-065 S3"))]
+    pub(crate) fn enable_numbers(&mut self, target: u32) -> Result<(), CaptureBuildError> {
+        let core = &mut self.core;
+        if core.follow.is_some() || core.loss.is_some() {
+            return Err(CaptureBuildError::InvalidCompletion);
+        }
+        // Both reservations fit before either is made: a failure changes nothing.
+        let producers = core.entries.len();
+        let numbers = Progress::required(producers)
+            .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))?;
+        let losses = Self::loss_bytes(core, 1)?;
+        let required = numbers
+            .checked_add(losses)
+            .and_then(|bytes| bytes.checked_add(core.control_reserved_bytes))
+            .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))?;
+        if required > core.memory.control_bytes {
+            return Err(CaptureBuildError::Config(ConfigError::BudgetExceeded {
+                resource: Resource::Control,
+                required,
+                available: core.memory.control_bytes,
+            }));
+        }
+        core.follow = Some(Box::new(Follow::Numbers(Progress::new(producers))));
+        core.control_reserved_bytes += numbers;
+        self.count_losses(vec![target])
+    }
+    fn loss_bytes(core: &CaptureCore, targets: usize) -> Result<usize, CaptureBuildError> {
+        crate::loss::Bank::required(core.entries.len(), core.channels.len(), targets)
+            .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))
+    }
+    fn count_losses(&mut self, targets: Vec<u32>) -> Result<(), CaptureBuildError> {
         let core = &mut self.core;
         if core.loss.is_some() {
             return Ok(());
         }
-        let registry = core
-            .completion
-            .as_mut()
-            .ok_or(CaptureBuildError::InvalidCompletion)?;
-        let bytes = crate::loss::Bank::required(
-            core.entries.len(),
-            core.channels.len(),
-            registry.targets.len(),
-        )
-        .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))?;
+        let bytes = Self::loss_bytes(core, targets.len())?;
         let required = core
             .control_reserved_bytes
             .checked_add(bytes)
@@ -399,9 +433,11 @@ impl CaptureOwner {
             core.session_id,
             core.entries.len(),
             core.channels.iter().map(|c| c.channel_id).collect(),
-            registry.targets.iter().map(|t| t.id).collect(),
+            targets,
         ));
-        registry.loss = Some(bank.clone());
+        if let Some(Follow::Ledger(registry)) = core.follow.as_deref_mut() {
+            registry.loss = Some(bank.clone());
+        }
         core.loss = Some(bank);
         core.control_reserved_bytes = required;
         Ok(())
@@ -559,7 +595,11 @@ impl CaptureCore {
         channel: Option<u32>,
         cause: crate::loss::Cause,
     ) -> Result<(), CaptureError> {
-        let _active = self.completion().map(|c| c.enter(producer as u32));
+        let _active = match self.follow.as_deref() {
+            Some(Follow::Ledger(registry)) => Some(Completion { registry }.enter(producer as u32)),
+            Some(Follow::Numbers(numbers)) => Some(numbers.enter(producer as u32)),
+            None => None,
+        };
         if self.is_closing() {
             return Err(CaptureError::Closing);
         }
@@ -572,6 +612,12 @@ impl CaptureCore {
     }
     pub(crate) fn is_closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
+    }
+    /// Test-only: the loss counters of a facade session.
+    #[cfg(test)]
+    pub(crate) fn loss_tracking(&self) -> Option<crate::loss::Counters<'_>> {
+        let bank = self.loss.as_deref()?;
+        Some(crate::loss::Counters { bank })
     }
     pub(crate) fn prove_loss_quiescent(&self) {
         if let Some(bank) = self.loss.as_deref() {
@@ -609,6 +655,7 @@ impl CaptureCore {
                 .map_or(self.revision, |u| u.applied(id)),
             raw: entry.raw.as_ref(),
             completion: self.completion(),
+            numbers: self.numbers(),
             telemetry: self.telemetry.as_deref().map(|bank| &bank.cells[id]),
             loss: self.loss.as_deref(),
             updates: self.updates.as_deref(),
@@ -638,9 +685,18 @@ impl CaptureCore {
     }
 
     pub(crate) fn completion(&self) -> Option<Completion<'_>> {
-        self.completion
-            .as_ref()
-            .map(|registry| Completion { registry })
+        match self.follow.as_deref() {
+            Some(Follow::Ledger(registry)) => Some(Completion { registry }),
+            _ => None,
+        }
+    }
+
+    /// The numbers records are followed by, without a ledger.
+    pub(crate) fn numbers(&self) -> Option<&Progress> {
+        match self.follow.as_deref() {
+            Some(Follow::Numbers(numbers)) => Some(numbers),
+            _ => None,
+        }
     }
 
     pub(crate) fn control(&self) -> CaptureControl<'_> {
@@ -668,7 +724,7 @@ impl CaptureCore {
     ) -> Option<crate::control::config_update::ConfigUpdates<'_>> {
         Some(crate::control::config_update::ConfigUpdates {
             state: self.updates.as_deref()?,
-            registry: self.completion.as_deref()?,
+            registry: self.completion().map(|c| c.registry),
             closing: &self.closing,
         })
     }
@@ -776,13 +832,22 @@ pub struct Producer<'owner> {
     producer_id: u32,
     revision: u64,
     raw: Option<&'owner RawPool>,
+    /// The ledger, or else the numbers, that follow accepted records.
     completion: Option<Completion<'owner>>,
+    numbers: Option<&'owner Progress>,
     telemetry: Option<&'owner crate::telemetry::CounterCell>,
     loss: Option<&'owner crate::loss::Bank>,
     updates: Option<&'owner crate::control::config_update::State>,
 }
 
 impl<'owner> Producer<'owner> {
+    /// Mark this call as running, for a shutdown that waits for it.
+    fn enter(&self) -> Option<crate::completion::ActiveCall<'owner>> {
+        match self.completion {
+            Some(completion) => Some(completion.enter(self.producer_id)),
+            None => self.numbers.map(|numbers| numbers.enter(self.producer_id)),
+        }
+    }
     /// Adopt a posted policy at this producer boundary. Fixed scans/stores only;
     /// the host must arrange calls on the owning worker even while it is idle.
     /// Without capture or this call, its acknowledgement stays old and later
@@ -827,9 +892,7 @@ impl<'owner> Producer<'owner> {
         metadata: RecordMetadata,
         payload: &[u8],
     ) -> Result<RecordOutcome, CaptureError> {
-        let _active = self
-            .completion
-            .map(|completion| completion.enter(self.producer_id));
+        let _active = self.enter();
         self.apply_pending_config();
         let index = self
             .channels
@@ -927,6 +990,8 @@ impl<'owner> Producer<'owner> {
         bytes.fill_from_iter(payload.iter().copied());
         if let Some(tracking) = tracking {
             tracking.commit();
+        } else if let Some(numbers) = self.numbers {
+            numbers.accept(self.producer_id, sequence);
         }
         self.write.sequence = sequence;
         self.write.small_accepted = self.write.small_accepted.wrapping_add(1);
@@ -985,9 +1050,7 @@ impl<'owner> Producer<'owner> {
         length: usize,
         importance: Importance,
     ) -> Result<Loan<'owner>, CaptureError> {
-        let _active = self
-            .completion
-            .map(|completion| completion.enter(self.producer_id));
+        let _active = self.enter();
         let result = self.acquire_inner(length, importance);
         if let (Some(bank), Err(error)) = (self.loss, &result) {
             bank.acquire(self.producer_id, *error);
@@ -1026,9 +1089,7 @@ impl<'owner> Producer<'owner> {
         metadata: RecordMetadata,
         loan: Loan<'owner>,
     ) -> Result<RawRecordOutcome<'owner>, RawRecordError<'owner>> {
-        let _active = self
-            .completion
-            .map(|completion| completion.enter(self.producer_id));
+        let _active = self.enter();
         self.apply_pending_config();
         let length = loan.len();
         let index = self
@@ -1134,6 +1195,8 @@ impl<'owner> Producer<'owner> {
         let identity = loan.publish();
         if let Some(tracking) = tracking {
             tracking.commit();
+        } else if let Some(numbers) = self.numbers {
+            numbers.accept(self.producer_id, sequence);
         }
         self.write.sequence = sequence;
         records.fill_from_iter(std::iter::once(QueuedRecord {
@@ -1192,10 +1255,7 @@ impl GeneralProducer<'_> {
                 return Err(CaptureError::Closing);
             }
             if Instant::now() >= deadline {
-                let _active = self
-                    .producer
-                    .completion
-                    .map(|c| c.enter(self.producer.producer_id));
+                let _active = self.producer.enter();
                 if self.producer.closing.load(Ordering::SeqCst) {
                     return Err(CaptureError::Closing);
                 }

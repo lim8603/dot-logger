@@ -118,7 +118,9 @@ pub(crate) struct State {
 #[derive(Clone, Copy)]
 pub struct ConfigUpdates<'a> {
     pub(crate) state: &'a State,
-    pub(crate) registry: &'a Registry,
+    /// The ledger, unless records are followed by number: then a record's ring
+    /// slot, which `consumed` counts, is held until the record ended.
+    pub(crate) registry: Option<&'a Registry>,
     pub(crate) closing: &'a std::sync::atomic::AtomicBool,
 }
 impl State {
@@ -300,17 +302,17 @@ impl State {
         (self.banks[1 - slot].guards.load(Ordering::Acquire) != 0)
             .then(|| self.banks[slot].revision.load(Ordering::Acquire))
     }
-    fn ready(&self, m: &Management, registry: &Registry) -> bool {
+    fn ready(&self, m: &Management, registry: Option<&Registry>) -> bool {
         let Some(old) = m.previous else { return true };
         self.progress.iter().all(|p| {
             p.applied.load(Ordering::Acquire) == m.revision
                 && p.consumed.load(Ordering::Acquire) >= p.cutoff.load(Ordering::Acquire)
         }) && self.banks[1 - m.slot].guards.load(Ordering::Acquire) == 0
-            && !registry.pending_revision(old)
+            && !registry.is_some_and(|r| r.pending_revision(old))
     }
     pub(crate) fn observation(
         &self,
-        registry: &Registry,
+        registry: Option<&Registry>,
     ) -> Result<(MutexGuard<'_, Management>, bool), ConfigUpdateError> {
         let m = self
             .management
@@ -477,7 +479,9 @@ impl ConfigUpdates<'_> {
                     .iter()
                     .any(|p| p.channel_id == r.channel_id)
                 || r.targets.len() > self.state.targets.len()
-                || r.targets.len().max(1) > self.registry.limits.feedback
+                || self
+                    .registry
+                    .is_some_and(|l| r.targets.len().max(1) > l.limits.feedback)
                 || r.targets
                     .iter()
                     .enumerate()

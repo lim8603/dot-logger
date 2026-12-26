@@ -1168,6 +1168,18 @@ impl<S: SegmentStore> SegmentLog<S> {
                 work: Some(work),
             });
         }
+        let result = self.synchronize_through(last);
+        work.complete(if result.is_ok() {
+            SyncResult::Synced
+        } else {
+            SyncResult::Failed
+        });
+        result.map_err(|error| SyncWorkError { error, work: None })
+    }
+    /// Synchronize the records up to file `last`, and their file names. Every
+    /// file before the open one must be published. Fails for good.
+    fn synchronize_through(&mut self, last: u64) -> Result<(), StorageError> {
+        let open = self.active.as_ref().map_or(self.next, |a| a.sequence);
         let result = if last < open {
             // Its last file was published, with the directory, meanwhile.
             Ok(())
@@ -1186,12 +1198,7 @@ impl<S: SegmentStore> SegmentLog<S> {
                 a.visible = a.range;
             }
         }
-        work.complete(if result.is_ok() {
-            SyncResult::Synced
-        } else {
-            SyncResult::Failed
-        });
-        result.map_err(|error| SyncWorkError { error, work: None })
+        result
     }
     /// Write a finite target batch across rotations, flush, then report Written.
     /// The free space is read once per batch and file, and again when the batch's

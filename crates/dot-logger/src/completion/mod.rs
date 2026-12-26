@@ -813,10 +813,7 @@ impl<'owner> Completion<'owner> {
     }
     pub(crate) fn enter(self, producer: u32) -> ActiveCall<'owner> {
         let state = &self.registry.producers[producer as usize];
-        state.active.store(true, Ordering::SeqCst);
-        ActiveCall {
-            active: &state.active,
-        }
+        ActiveCall::new(&state.active)
     }
     pub(crate) fn reserve(
         self,
@@ -959,6 +956,12 @@ impl<'owner> Completion<'owner> {
 }
 pub(crate) struct ActiveCall<'a> {
     active: &'a AtomicBool,
+}
+impl<'a> ActiveCall<'a> {
+    pub(crate) fn new(active: &'a AtomicBool) -> Self {
+        active.store(true, Ordering::SeqCst);
+        Self { active }
+    }
 }
 impl Drop for ActiveCall<'_> {
     fn drop(&mut self) {

@@ -124,7 +124,7 @@ impl WriterQuota {
             .checked_add(self.raw_slots.checked_mul(self.raw_slot_bytes)?)
     }
 
-    fn producer(&self) -> ProducerQuota {
+    pub(crate) fn producer(&self) -> ProducerQuota {
         ProducerQuota {
             small: PoolQuota {
                 slots: self.small_slots,

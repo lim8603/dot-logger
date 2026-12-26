@@ -64,7 +64,7 @@ fn owner((entry, endpoint): (Entry, Endpoint)) -> CaptureOwner {
             input_reserved_bytes: 0,
             raw_reserved_bytes: 0,
             control_reserved_bytes: 0,
-            completion: None,
+            follow: None,
             telemetry: None,
             telemetry_epoch: 0,
             loss: None,
@@ -201,4 +201,123 @@ fn acquire_refusals_are_counted_by_cause_with_the_slot_states() {
         "both loans are counted in their state"
     );
     drop((first, second));
+}
+
+/// One writer of 8 small and 2 raw slots whose records are followed by number.
+fn numbered(test: impl FnOnce(&CaptureCore, &mut WriteState, &mut ReadState)) {
+    use crate::routing::{RoutingConfig, Schedule, observer_tests::plan};
+    let mut owner = CaptureOwner::new(&plan(), 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
+    let before = owner.control_reserved_bytes();
+    owner.enable_numbers(10).unwrap();
+    let expected = Progress::required(1).unwrap() + crate::loss::Bank::required(1, 1, 1).unwrap();
+    assert_eq!(owner.control_reserved_bytes() - before, expected);
+    assert!(owner.completion().is_none() && owner.loss_tracking().is_some());
+    let routing = RoutingConfig {
+        targets: vec![],
+        routes: vec![],
+        shared_records: 1,
+        small_copy_bytes: 1,
+        schedule: Schedule {
+            record_quantum: 1,
+            byte_quantum: 1,
+            records_per_turn: 1,
+            bytes_per_turn: 1,
+            retries_per_target: 1,
+            reclaim_slots_per_producer: 1,
+        },
+        observer: None,
+    };
+    owner.enable_config_updates(&routing).unwrap();
+    let (core, mut writes, mut reads) = owner.into_parts();
+    test(&core, &mut writes[0], &mut reads[0]);
+}
+
+/// By number, only the rings bound admission: a refused record takes no number
+/// and nothing answers `CompletionCapacity`.
+#[test]
+fn a_numbered_record_is_accepted_until_the_ring_is_full() {
+    use crate::routing::observer_tests::meta;
+    numbered(|core, write, read| {
+        let numbers = core.numbers().unwrap();
+        let count = || {
+            let mut out = [crate::progress::Counts::default()];
+            numbers.read(&mut out);
+            out[0]
+        };
+        let accepted = || count().accepted;
+        let mut producer = core.producer(0, write);
+        for n in 1..=8 {
+            producer.try_record_small(meta(7), &[1; 4]).unwrap();
+            assert_eq!(accepted(), n);
+        }
+        assert_eq!(
+            producer.try_record_small(meta(7), &[1; 4]),
+            Err(CaptureError::Capacity)
+        );
+        assert_eq!(accepted(), 8);
+        let loan = producer.try_acquire(64, Importance::Normal).unwrap();
+        producer.try_record_raw(meta(7), loan).unwrap();
+        assert_eq!((accepted(), numbers.active_calls()), (9, 0));
+        // A freed ring slot is room again, whatever has ended by then.
+        let mut consumer = core.consumer(0, read);
+        consumer.try_read(&mut [0; 16]).unwrap().unwrap();
+        producer.try_record_small(meta(7), &[1; 4]).unwrap();
+        assert_eq!(accepted(), 10);
+        assert_eq!(count().pending(), 10);
+    });
+}
+
+/// By number, a replaced configuration ends when its records left the ring; the
+/// ledger is not asked. Here the generic consumer empties the ring at once. The
+/// thread that writes the file must count a record as ended before it does.
+#[test]
+fn a_numbered_configuration_change_waits_for_the_ring_only() {
+    use crate::control::config_update::{ChannelPatch, ConfigPatch, ConfigUpdateError};
+    use crate::routing::observer_tests::meta;
+    let patch = |minimum_level| ConfigPatch {
+        channels: vec![ChannelPatch {
+            channel_id: 7,
+            minimum_level,
+            sample_every: 1,
+        }],
+        ..ConfigPatch::default()
+    };
+    numbered(|core, write, read| {
+        let updates = core.config_updates().unwrap();
+        let mut producer = core.producer(0, write);
+        producer.try_record_small(meta(7), &[1; 4]).unwrap();
+        assert_eq!(updates.apply_config(1, &patch(Level::Debug)), Ok(2));
+        producer.apply_pending_config();
+        assert_eq!(
+            updates.apply_config(2, &patch(Level::Trace)),
+            Err(ConfigUpdateError::RevisionBusy)
+        );
+        core.consumer(0, read)
+            .try_read(&mut [0; 16])
+            .unwrap()
+            .unwrap();
+        assert_eq!(updates.apply_config(2, &patch(Level::Trace)), Ok(3));
+    });
+}
+
+/// Numbers and loss counters are reserved together: with room for one of them
+/// only, nothing is made and the same call works once there is room.
+#[test]
+fn numbers_without_room_for_the_loss_counters_change_nothing() {
+    let plan = crate::routing::observer_tests::plan();
+    let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
+    let before = owner.control_reserved_bytes();
+    let both = Progress::required(1).unwrap() + crate::loss::Bank::required(1, 1, 1).unwrap();
+    let room = owner.core.memory.control_bytes;
+    owner.core.memory.control_bytes = before + both - 1;
+    assert!(matches!(
+        owner.enable_numbers(10),
+        Err(CaptureBuildError::Config(ConfigError::BudgetExceeded { required, .. }))
+            if required == before + both
+    ));
+    assert_eq!(owner.control_reserved_bytes(), before);
+    assert!(owner.core.numbers().is_none() && owner.loss_tracking().is_none());
+    owner.core.memory.control_bytes = room;
+    owner.enable_numbers(10).unwrap();
+    assert_eq!(owner.control_reserved_bytes(), before + both);
 }

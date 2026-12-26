@@ -159,8 +159,9 @@ pub(crate) fn writers_outstanding<T>(mailboxes: &[rtrb::Consumer<T>]) -> usize {
     mailboxes.iter().filter(|m| !m.is_abandoned()).count()
 }
 
-/// Sleep of an idle IO thread: `idle_wait`, shortened only to the remaining
-/// hold time of a batch that is already held.
+/// Sleep of an idle thread: `idle_wait`, shortened only to the remaining hold
+/// time of a batch that an IO thread already holds, or to the host's next check
+/// of the wall clock.
 pub(crate) fn idle_sleep(
     idle_wait: Duration,
     batch_wait: Duration,
@@ -839,7 +840,12 @@ fn run(
                     }
                 }
                 if turn.records == 0 && turn.events == 0 {
-                    std::thread::sleep(config.tuning.idle_wait);
+                    // Not past the next check of the wall clock, however long
+                    // `idle_wait` is: nothing wakes the host for a record.
+                    let checked = [wall_checked];
+                    let idle = config.tuning.idle_wait;
+                    let wait = idle_sleep(idle, WALL_CHECK_PERIOD, checked, Instant::now());
+                    std::thread::sleep(wait);
                 }
             };
             let (core_report, reply, mut incomplete_sent, deadline) = closed;

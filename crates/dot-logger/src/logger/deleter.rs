@@ -144,11 +144,8 @@ pub(crate) struct Publish {
     result: SyncSender<io::Result<()>>,
 }
 impl Publish {
-    fn run(self) {
-        self.run_after(|| ());
-    }
     /// `taken` runs once the file is this thread's.
-    fn run_after(self, taken: impl FnOnce()) {
+    fn run(self, taken: impl FnOnce()) {
         if let Some(file) = take(&self.slot) {
             taken();
             // The receiver is gone when the log was dropped: nobody asks.
@@ -556,9 +553,9 @@ impl<'scope> DeletionThread<'scope> {
                             #[cfg(test)]
                             hooks.pass();
                             #[cfg(test)]
-                            publish.run_after(|| hooks.stall_publication());
+                            publish.run(|| hooks.stall_publication());
                             #[cfg(not(test))]
-                            publish.run();
+                            publish.run(|| ());
                         }
                         Ok(Work::Stop) | Err(_) => break,
                     }
@@ -779,7 +776,7 @@ mod tests {
         let Ok(Work::Publish(first)) = work.try_recv() else {
             panic!("handed over");
         };
-        first.run();
+        first.run(|| ());
         assert!(store.published(false).unwrap().is_ok());
         assert!(closed(0) && !closed(1));
         assert!(store.published(true).unwrap().is_ok(), "taken back");
@@ -788,7 +785,7 @@ mod tests {
         let Ok(Work::Publish(second)) = work.try_recv() else {
             panic!("handed over");
         };
-        second.run();
+        second.run(|| ());
         assert!(store.published(true).is_none(), "nothing is outstanding");
         drop(work);
         finish(&mut store, 2);
@@ -855,7 +852,7 @@ mod tests {
             };
             if sequence == 0 {
                 file(&temp, sequence, 1);
-                publish.run();
+                publish.run(|| ());
             } else {
                 // The thread took the file and never answered.
                 drop(take(&publish.slot).unwrap());

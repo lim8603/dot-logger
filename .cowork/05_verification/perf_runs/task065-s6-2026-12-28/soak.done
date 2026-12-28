@@ -1,0 +1,4 @@
+soak exit 0
+reader exit 0
+inspect exit 0
+END

@@ -1,0 +1,3 @@
+{'runs': 64, 'bad_exit': 0, 'shape_closed': 869, 'shape_active': 64, 'shape_torn': 0, 'shape_bad': 0, 'corrupt_payloads': 0, 'duplicates': 0, 'foreign': 0, 'torn_files': 0, 'unreadable_files': 0, 'loss_errors': 0, 'nonzero_loss_rows': 300, 'torn_active': 0, 'loss_errors_active': 0, 'files': 869, 'control_holes': 0, 'frames_holes': 0, 'no_dir': 0} runs with control records 64 fewest frames 74 closed files 869
+loss causes {'OutputFailed/Adapter': 662123}
+PASS []

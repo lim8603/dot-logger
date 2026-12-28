@@ -18,6 +18,14 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only: runs once on this thread between two ledger sections of an
+    /// item, with no lock held.
+    pub(crate) static BETWEEN_SECTIONS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Cloneable general-path admission authority. Dropping the last hub does not
 /// reclaim reservations still owned by streams, pending commands or ACK handles.
 #[derive(Clone)]
@@ -1032,8 +1040,16 @@ impl RemoteHub {
         original: bool,
         owed: &mut [u64],
     ) -> Result<(), RemoteError> {
+        debug_assert_eq!(record.payload_len, payload.len());
+        debug_assert!(owed.len() >= self.shared.limits.subscriptions);
         let (mut next, mut count) = (0, 0);
         loop {
+            #[cfg(test)]
+            if next > 0 {
+                if let Some(between) = BETWEEN_SECTIONS.with(|h| h.borrow_mut().take()) {
+                    between();
+                }
+            }
             // Declared before the ledger, so the handles drop after its guard:
             // a stream's last handle takes the ledger in its destructor (RV-304).
             let mut held = [const { None }; ITEM_HANDLES];

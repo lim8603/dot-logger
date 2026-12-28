@@ -733,10 +733,9 @@ mod imp {
         parked: &'a AtomicBool,
     }
 
-    /// The thread body: take each ring item and account it through the hub
-    /// (item start, one offer per owed subscription, item end). It ends when
-    /// asked to after the ring is empty, or when the hub is sealed: `Ok`.
-    /// A hub or ring error ends it with `Err` (RV-299).
+    /// The thread body: take each ring item and account it through the hub.
+    /// It ends when asked to after the ring is empty, or when the hub is
+    /// sealed: `Ok`. A hub or ring error ends it with `Err` (RV-299).
     fn drain(
         reader: &mut ObserverReader,
         hub: &RemoteHub,

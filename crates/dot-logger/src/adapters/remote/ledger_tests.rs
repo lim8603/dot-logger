@@ -115,7 +115,7 @@ fn sub(hub: &RemoteHub, channel: Option<u32>, records: usize, bytes: usize) -> A
 /// subscriptions were owed a copy.
 fn item(hub: &RemoteHub, seq: u64, channel: u32, payload: &[u8]) -> usize {
     let r = record(seq, channel, payload.len());
-    let mut owed = [0u64; 8];
+    let mut owed = [0u64; 16];
     hub.record_item(r, payload, false, &mut owed).unwrap();
     owed.iter().filter(|id| **id != 0).count()
 }
@@ -1789,15 +1789,93 @@ fn an_item_takes_one_ledger_section_unless_its_copies_are_large() {
     let _big: Vec<_> = (0..3).map(|_| sub(&hub, Some(3), 4, 1 << 20)).collect();
     assert_eq!(sections_of(3, &half), 2, "four copies, two a section");
     assert_eq!(sections_of(3, &whole), 4, "four copies, one a section");
-    // More subscriptions than a section holds handles for.
-    let _more: Vec<_> = (0..4).map(|_| sub(&hub, None, 4, 1024)).collect();
-    let before = hub.counts().totals.targeted.records;
-    let sections_for_ten = sections(1);
-    assert_eq!(hub.counts().totals.targeted.records - before, 10);
-    assert_eq!(sections_for_ten, 1, "seven owed copies");
     let counts = hub.counts();
     assert_eq!(counts.totals.offer_pending, v(0, 0));
     assert!(counts.totals.is_conserved());
+}
+
+/// A section holds eight handles: the copies for more subscriptions go on in
+/// the next one, and every one of them is made.
+#[test]
+fn an_item_for_more_subscriptions_than_a_section_holds_reaches_them_all() {
+    for (n, sections) in [(8, 1), (9, 2), (16, 2)] {
+        let (hub, _inbox, _b) = hub(16);
+        let subs: Vec<_> = (0..n).map(|_| sub(&hub, None, 4, 1024)).collect();
+        let before = hub.shared.published_for_test().publications();
+        assert_eq!(item(&hub, 1, 1, &[7; 8]), n);
+        let taken = hub.shared.published_for_test().publications() - before;
+        assert_eq!(taken, sections, "{n} subscriptions");
+        assert_eq!(hub.counts().totals.enqueued, v(n as u64, 8 * n as u64));
+        assert_eq!(hub.counts().totals.not_offered, v(0, 0));
+        for s in &subs {
+            assert_eq!(chunk(s).data, [7; 8]);
+        }
+    }
+}
+
+/// What may come between two sections of one item, with one copy made and two
+/// still owed: a seal, the hub's close, and the end of a stream still owed.
+#[test]
+fn an_item_interrupted_between_its_sections_counts_each_copy_once() {
+    let len = super::hub::ITEM_SECTION as u64;
+    let payload = vec![5u8; super::hub::ITEM_SECTION];
+    let r = record(1, 1, payload.len());
+    let interrupted = |between: Box<dyn FnOnce()>, hub: &RemoteHub| {
+        super::hub::BETWEEN_SECTIONS.with(|h| *h.borrow_mut() = Some(between));
+        let result = hub.record_item(r, &payload, false, &mut [0u64; 4]);
+        super::hub::BETWEEN_SECTIONS.with(|h| assert!(h.borrow().is_none(), "never ran"));
+        result
+    };
+    let three = |hub: &RemoteHub| [(); 3].map(|()| sub(hub, None, 4, 1 << 20));
+
+    // Sealed: the counts are final and the rest of the item is refused.
+    let (sealed, _inbox, _b) = hub(4);
+    let _subs = three(&sealed);
+    let copied = v(1, len);
+    let seal = {
+        let hub = sealed.clone();
+        Box::new(move || assert!(hub.try_seal(copied)))
+    };
+    assert_eq!(interrupted(seal, &sealed), Err(RemoteError::Gone));
+    let counts = sealed.counts();
+    assert_final(&counts, copied);
+    assert_eq!(counts.totals.targeted, v(3, 3 * len));
+    assert_eq!(counts.totals.cut, v(1, len));
+    assert_eq!(counts.totals.not_offered, v(2, 2 * len));
+
+    // Closed: every stream ended, so the owed copies are never offered.
+    let (closed, _inbox, _b) = hub(4);
+    let _subs = three(&closed);
+    let close = {
+        let hub = closed.clone();
+        Box::new(move || assert!(hub.try_close()))
+    };
+    assert_eq!(interrupted(close, &closed), Ok(()));
+    let counts = closed.counts();
+    assert_eq!(counts.totals.cut, v(1, len));
+    assert_eq!(counts.totals.not_offered, v(2, 2 * len));
+    assert_eq!(counts.totals.offer_pending, v(0, 0));
+    assert!(counts.totals.is_conserved());
+
+    // One owed stream ends, closed or dropped: the others get their copies.
+    for dropped in [false, true] {
+        let (hub, _inbox, _b) = hub(4);
+        let [first, second, third] = three(&hub);
+        let end: Box<dyn FnOnce()> = if dropped {
+            Box::new(move || drop(second))
+        } else {
+            Box::new(move || second.close())
+        };
+        assert_eq!(interrupted(end, &hub), Ok(()));
+        let counts = hub.counts();
+        assert_eq!(counts.totals.enqueued, v(2, 2 * len));
+        assert_eq!(counts.totals.not_offered, v(1, len));
+        assert_eq!(counts.totals.offer_pending, v(0, 0));
+        assert!(counts.totals.is_conserved());
+        for s in [first, third] {
+            assert_eq!(chunk(&s).data.len(), MAX_CHUNK_BYTES.min(payload.len()));
+        }
+    }
 }
 
 /// TASK-065 S7: acknowledgements settle up to `ACK_SECTION` at a time, so a

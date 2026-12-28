@@ -8,7 +8,7 @@ for i in range(rounds):
         for k in ("n1", "fn1", "n3"):
             d = tempfile.mkdtemp(prefix="s7.", dir="/dev/shm")
             try:
-                p = subprocess.run([b, k, "100", "1.2", d, "t-tp/release/dot-logger-throughput"], capture_output=True, text=True, timeout=60)
+                p = subprocess.run([b, k, "100", "1.2", d, "/data/build/t065/s7/t-tp/release/dot-logger-throughput"], capture_output=True, text=True, timeout=60)
                 if p.returncode: sys.exit(p.stderr[-400:])
                 v = json.loads(p.stdout); c = v.pop("client"); v["client"] = {"gap_records": sum(x["gap_records"] for x in c), "duplicates": sum(x["duplicates"] for x in c)}; v["kind"] = f"{k}-{n}"
                 open(out, "a").write(json.dumps(dict(set=S, round=i) | v) + "\n")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""net7.py SET ROUNDS OUT: received rate and gaps of tests/throughput, base and new in turn."""
+"""net7b.py SET ROUNDS OUT (middle rates and three subscribers): received rate and gaps of tests/throughput, base and new in turn."""
 import fcntl, json, subprocess, sys
 S, rounds, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]; T = "/data/build/t065/s7"
 lock = open("/tmp/dot-logger-measure.lock", "a"); fcntl.flock(lock, fcntl.LOCK_EX)

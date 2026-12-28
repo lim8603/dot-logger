@@ -398,10 +398,10 @@ impl CaptureOwner {
         let targets = registry.targets.iter().map(|t| t.id).collect();
         self.count_losses(targets)
     }
-    /// Follow records by number instead of the ledger, for one output that ends
-    /// them in the order they were accepted, and count its losses. The thread
+    /// Follow records by number instead of the ledger, for `targets` that end
+    /// them in the order they were accepted, and count their losses. The thread
     /// that writes them keeps the numbers.
-    pub(crate) fn enable_numbers(&mut self, target: u32) -> Result<(), CaptureBuildError> {
+    pub(crate) fn enable_numbers(&mut self, targets: Vec<u32>) -> Result<(), CaptureBuildError> {
         let core = &mut self.core;
         if core.follow.is_some() || core.loss.is_some() {
             return Err(CaptureBuildError::InvalidCompletion);
@@ -410,7 +410,7 @@ impl CaptureOwner {
         let producers = core.entries.len();
         let numbers = Progress::required(producers)
             .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))?;
-        let losses = Self::loss_bytes(core, 1)?;
+        let losses = Self::loss_bytes(core, targets.len())?;
         let required = numbers
             .checked_add(losses)
             .and_then(|bytes| bytes.checked_add(core.control_reserved_bytes))
@@ -426,7 +426,7 @@ impl CaptureOwner {
         let pools = core.entries.iter_mut().filter_map(|e| e.raw.as_mut());
         pools.for_each(RawPool::lend_returned);
         core.control_reserved_bytes += numbers;
-        self.count_losses(vec![target])
+        self.count_losses(targets)
     }
     fn loss_bytes(core: &CaptureCore, targets: usize) -> Result<usize, CaptureBuildError> {
         crate::loss::Bank::required(core.entries.len(), core.channels.len(), targets)
@@ -1446,13 +1446,13 @@ impl<'owner> CaptureConsumer<'owner> {
         Ok(Some(raw))
     }
 
-    /// Show `each` the next records, as many as `room` allows, without moving
-    /// them; `joined` holds a small payload that wraps around the ring's end.
+    /// Show `each` the next records, as many as `room` allows and until it
+    /// returns `false`, without moving them; `joined` holds a small payload that wraps around the ring's end.
     pub(crate) fn read_batch(
         &mut self,
         room: &mut Room,
         joined: &mut Vec<u8>,
-        mut each: impl FnMut(CapturedRecord, &[u8]),
+        mut each: impl FnMut(CapturedRecord, &[u8]) -> bool,
     ) -> Result<Taken, ReadError> {
         let broken = |_| ReadError::InconsistentQueue;
         let count = self.read.records.slots().min(room.records);
@@ -1487,8 +1487,11 @@ impl<'owner> CaptureConsumer<'owner> {
                     .and_then(|pool| pool.take(identity, record))
                     .ok_or(ReadError::InconsistentQueue)?;
                 room.raw -= 1;
-                each(record, original.payload());
+                let more = each(record, original.payload());
                 original.put_back();
+                if !more {
+                    break;
+                }
                 continue;
             }
             let (from, to) = (taken.bytes, taken.bytes + record.payload_len);
@@ -1505,9 +1508,12 @@ impl<'owner> CaptureConsumer<'owner> {
                 joined.extend_from_slice(&tail[..to - head.len()]);
                 &joined[..]
             };
-            each(record, payload);
+            let more = each(record, payload);
             taken.bytes = to;
             taken.normal += usize::from(record.metadata.importance == Some(Importance::Normal));
+            if !more {
+                break;
+            }
         }
         Ok(taken)
     }
@@ -1556,9 +1562,10 @@ impl<'owner> CaptureConsumer<'owner> {
         }
         Ok(())
     }
-    /// The records in the ring, without their payloads.
-    pub(crate) fn each_waiting(&mut self, mut each: impl FnMut(&CapturedRecord)) {
-        let count = self.read.records.slots();
+    /// The first `count` records in the ring, or as many as wait, without their
+    /// payloads.
+    pub(crate) fn each_waiting(&mut self, count: usize, mut each: impl FnMut(&CapturedRecord)) {
+        let count = self.read.records.slots().min(count);
         if let Ok(records) = self.read.records.read_chunk(count) {
             let (first, second) = records.as_slices();
             for queued in first.iter().chain(second) {

@@ -208,7 +208,7 @@ fn numbered(test: impl FnOnce(&CaptureCore, &mut WriteState, &mut ReadState)) {
     use crate::routing::{RoutingConfig, Schedule, observer_tests::plan};
     let mut owner = CaptureOwner::new(&plan(), 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
     let before = owner.control_reserved_bytes();
-    owner.enable_numbers(10).unwrap();
+    owner.enable_numbers(vec![10]).unwrap();
     let expected = Progress::required(1).unwrap() + crate::loss::Bank::required(1, 1, 1).unwrap();
     assert_eq!(owner.control_reserved_bytes() - before, expected);
     assert!(owner.completion().is_none() && owner.loss_tracking().is_some());
@@ -311,14 +311,14 @@ fn numbers_without_room_for_the_loss_counters_change_nothing() {
     let room = owner.core.memory.control_bytes;
     owner.core.memory.control_bytes = before + both - 1;
     assert!(matches!(
-        owner.enable_numbers(10),
+        owner.enable_numbers(vec![10]),
         Err(CaptureBuildError::Config(ConfigError::BudgetExceeded { required, .. }))
             if required == before + both
     ));
     assert_eq!(owner.control_reserved_bytes(), before);
     assert!(owner.core.numbers().is_none() && owner.loss_tracking().is_none());
     owner.core.memory.control_bytes = room;
-    owner.enable_numbers(10).unwrap();
+    owner.enable_numbers(vec![10]).unwrap();
     assert_eq!(owner.control_reserved_bytes(), before + both);
 }
 
@@ -357,7 +357,7 @@ fn a_batch_read_in_place_gives_its_room_back_only_when_released() {
     .validate(&Default::default())
     .unwrap();
     let mut owner = CaptureOwner::new(&plan, 3, 1, &[ChannelConfig::new(1, 2, 1)]).unwrap();
-    owner.enable_numbers(1).unwrap();
+    owner.enable_numbers(vec![1]).unwrap();
     owner.scope(|mut scope| {
         let (mut producer, mut ring) = scope.next().unwrap();
         let mut next = 0u8;
@@ -382,6 +382,7 @@ fn a_batch_read_in_place_gives_its_room_back_only_when_released() {
                     vec![record.receipt.accepted_seq as u8; payload.len()]
                 );
                 seen.push((record.receipt.accepted_seq, payload.len()));
+                true
             });
             (taken.unwrap(), seen)
         };
@@ -402,7 +403,9 @@ fn a_batch_read_in_place_gives_its_room_back_only_when_released() {
         log(&mut producer, 5).unwrap();
         assert_eq!(log(&mut producer, 1), Err(CaptureError::Capacity));
         let mut waiting = Vec::new();
-        ring.each_waiting(|record| waiting.push(record.receipt.accepted_seq));
+        ring.each_waiting(usize::MAX, |record| {
+            waiting.push(record.receipt.accepted_seq)
+        });
         assert_eq!(waiting, [3, 4, 5]);
         let (taken, seen) = read(&mut ring, 9);
         assert_eq!(seen, [(3, 4), (4, 5), (5, 5)]);
@@ -453,7 +456,7 @@ fn originals_read_in_place_are_lent_again_after_their_room_is_free() {
     .validate(&Default::default())
     .unwrap();
     let mut owner = CaptureOwner::new(&plan, 3, 1, &[ChannelConfig::new(1, 2, 1)]).unwrap();
-    owner.enable_numbers(1).unwrap();
+    owner.enable_numbers(vec![1]).unwrap();
     owner.scope(|mut scope| {
         let (mut producer, mut ring) = scope.next().unwrap();
         std::thread::scope(|threads| {
@@ -495,6 +498,7 @@ fn originals_read_in_place_are_lent_again_after_their_room_is_free() {
                     assert_eq!(payload[..8], next.to_le_bytes());
                     assert!(payload[8..].iter().all(|b| *b == next as u8));
                     next += 1;
+                    true
                 });
                 ring.release_batch(taken.unwrap()).unwrap();
             }

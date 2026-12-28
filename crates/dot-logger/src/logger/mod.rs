@@ -857,7 +857,7 @@ pub struct Plan {
     /// What a calibration profile on the preset flags, and an Important
     /// classification without reserve; never blocks start.
     pub warnings: Vec<PlanWarning>,
-    /// How records get from the writers to the file.
+    /// How records get from the writers to the files.
     pub write_path: WritePath,
 }
 
@@ -895,9 +895,9 @@ pub enum PlanWarning {
     /// [`Plan::sync_every`] is `Duration::ZERO`).
     Unused(Missing),
     /// [`WritePath::Direct`] needs more memory here than
-    /// [`WritePath::Dispatched`] would. It counts records per writer and
-    /// channel, which outweighs what it saves when there are thousands of
-    /// channels and few slots. The path is taken all the same: raise a memory
+    /// [`WritePath::Dispatched`] would. It counts records per writer, channel
+    /// and file, which outweighs what it saves when there are thousands of
+    /// channels, or hundreds and several files, and few slots. The path is taken all the same: raise a memory
     /// budget that `start()` refuses for it.
     DirectMemory {
         /// What the plan needs, [`Plan::required_bytes`].
@@ -946,7 +946,7 @@ pub struct LoggerBuilder {
 const TRACING_WRITER: &str = "dot-logger/tracing";
 
 impl LoggerBuilder {
-    /// Write a single file straight from the rings where that is possible.
+    /// Write the files straight from the rings where that is possible.
     fn direct(&self) -> bool {
         #[cfg(test)]
         if let Some(direct) = self.direct {
@@ -1613,7 +1613,7 @@ impl LoggerBuilder {
         let configs: Vec<ChannelConfig> = storage.iter().map(|c| c.channel).collect();
         let mut owner = if derived.direct {
             let mut owner = CaptureOwner::new(&plan, session, 1, &configs)?;
-            owner.enable_numbers(1)?;
+            owner.enable_numbers((1..=derived.retention.len() as u32).collect())?;
             owner
         } else {
             let mut owner = CaptureOwner::new_tracked(

@@ -236,8 +236,8 @@ const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     ),
     (
         "explicit_three_outputs",
-        "total=67108864 input=23360 raw=131072 output=62436739 external=0 control=33453 worker=4484240 required=40957049 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
-        "total=67108864 input=23360 raw=131072 output=62436475 external=0 control=33525 worker=4484432 required=40957593 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
+        "total=67108864 input=44352 raw=131072 output=62467701 external=0 control=6046 worker=4459693 required=40821783 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
+        "total=67108864 input=44352 raw=131072 output=62467373 external=0 control=6182 worker=4459885 required=40822327 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
     ),
     (
         "partial_budget_io_threads",
@@ -270,7 +270,7 @@ const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
 const PROFILING_GOLDEN: &[(&str, &str)] = &[
     (
         "explicit_three_outputs",
-        "total=67108864 input=23360 raw=131072 output=62436723 external=0 control=33469 worker=4484240 required=40957065 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
+        "total=67108864 input=44352 raw=131072 output=62467685 external=0 control=6062 worker=4459693 required=40821799 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
     ),
     (
         "partial_budget_io_threads",
@@ -301,8 +301,12 @@ fn golden_plan_of_representative_configurations() {
             None => expected,
         };
         let plan = builder.plan().unwrap();
-        let direct = ["l1_control_1khz", "l1_tracing", "events_telemetry"].contains(&name);
-        assert_eq!(plan.write_path == WritePath::Direct, direct, "{name}");
+        let dispatched = ["partial_budget_io_threads", "l1_remote"].contains(&name);
+        assert_eq!(
+            plan.write_path == WritePath::Dispatched,
+            dispatched,
+            "{name}"
+        );
         let actual = flatten(&plan);
         if actual != *expected {
             mismatches.push(format!(

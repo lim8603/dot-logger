@@ -6,8 +6,9 @@
 //! (`direct`, ADR-020), and says where they differ.
 //!
 //! The disk is stalled or failed at the output file (`deleter::DiskHooks`).
-//! Every logger keeps one file output with continuous retention, whose files
-//! are written, synchronized and published on the file thread.
+//! Most loggers keep one file output with continuous retention, whose files are
+//! written, synchronized and published on the file thread; those of `pair`
+//! keep two.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;
@@ -17,9 +18,9 @@ use std::time::{Duration, Instant};
 use super::deleter::DiskHooks;
 use super::tests::{Temp, stored};
 use super::{
-    Budget, Channel, ConfigError, EventError, EventWindow, FacadeReport, Failure, HealthState,
-    Level, LogError, Logged, Logger, LoggerBuilder, PendingShutdown, Retention, Shutdown,
-    WritePath, Writer, WriterQuota,
+    Budget, Channel, ChannelOptions, ConfigError, EventError, EventWindow, FacadeReport, Failure,
+    HealthState, Level, LogError, Logged, Logger, LoggerBuilder, PendingShutdown, Retention,
+    Shutdown, WritePath, Writer, WriterQuota,
 };
 use crate::capture::{CaptureCore, CaptureError, Importance};
 use crate::completion::ProducerRange;
@@ -67,6 +68,13 @@ on_both_paths! {
     a_loan_held_at_the_shutdown_keeps_it_incomplete
     small_and_raw_records_are_stored_in_their_order
     an_unanswered_event_request_ends_with_the_file_thread
+    each_output_stores_what_its_channels_send
+    an_output_that_cannot_write_costs_the_other_nothing
+    an_output_that_refuses_costs_the_other_nothing
+    an_output_that_cannot_synchronize_costs_the_other_nothing
+    one_stalled_output_holds_twice_the_slots
+    raw_records_of_two_outputs_return_their_slots_once_both_have_them
+    events_protect_only_the_output_that_keeps_them
 }
 
 const MIB: usize = 1024 * 1024;
@@ -736,7 +744,15 @@ fn the_direct_path_needs_no_more_memory_than_the_ledger() {
     for bytes in [1, 64, 4096] {
         for writers in [1, 4, 32] {
             for (slots, raw) in [(1, 0), (8, 0), (1250, 0), (1, 1), (8, 64), (250, 250)] {
-                for (channels, events) in [(1, false), (100, false), (1, true)] {
+                for (channels, events, outputs) in [
+                    (1, false, 1),
+                    (100, false, 1),
+                    (1, true, 1),
+                    (1, false, 2),
+                    (100, false, 2),
+                    (1, true, 4),
+                    (100, false, 4),
+                ] {
                     // Only sums: Miri has little to see, and takes minutes.
                     if cfg!(miri) && (bytes > 1 || writers > 1 || slots > 8 || channels > 1) {
                         continue;
@@ -767,8 +783,11 @@ fn the_direct_path_needs_no_more_memory_than_the_ledger() {
                             &budget,
                             &vec![Some(quota); writers],
                             &(1..=channels).map(channel).collect::<Vec<_>>(),
-                            &vec![super::output::Selection::files(vec![1]); channels as usize],
-                            &[retention],
+                            &vec![
+                                super::output::Selection::files((1..=outputs).collect());
+                                channels as usize
+                            ],
+                            &vec![retention; outputs as usize],
                             super::budget::Extra {
                                 direct,
                                 ..Default::default()
@@ -778,11 +797,16 @@ fn the_direct_path_needs_no_more_memory_than_the_ledger() {
                         assert_eq!(derived.direct, direct);
                         derived.required
                     };
+                    // The books of several files outweigh the copies of a few
+                    // slots with a hundred channels: that plan warns.
+                    if outputs > 1 && channels > 1 && slots < 8 {
+                        continue;
+                    }
                     let (ledger, direct) = (required(false), required(true));
                     assert!(
                         direct <= ledger,
-                        "{bytes} B, {writers} writers, {slots} + {raw} slots, {channels} channels: \
-                         {direct} > {ledger}"
+                        "{bytes} B, {writers} writers, {slots} + {raw} slots, {channels} channels, \
+                         {outputs} outputs: {direct} > {ledger}"
                     );
                 }
             }
@@ -981,6 +1005,12 @@ fn a_busy_writer_does_not_delay_the_others() {
 /// The plan's requirement is enough for a session with a shutdown past its
 /// deadline, and is needed to the byte.
 fn the_exact_budget_runs_and_one_byte_less_does_not(direct: bool) {
+    for outputs in [1, 2] {
+        the_exact_budget_of(outputs, direct);
+    }
+}
+
+fn the_exact_budget_of(outputs: u64, direct: bool) {
     let temp = Temp::new();
     let with = |bytes| {
         let mut logger = Logger::builder()
@@ -994,6 +1024,9 @@ fn the_exact_budget_runs_and_one_byte_less_does_not(direct: bool) {
             )
             .file_output(&temp.0, Retention::continuous(64 * MIB as u64))
             .channel::<[u8]>("blob");
+        for _ in 1..outputs {
+            logger = logger.file_output(&temp.0, continuous(64));
+        }
         for name in ["a", "b", "c"] {
             logger = logger.writer(name);
         }
@@ -1009,12 +1042,13 @@ fn the_exact_budget_runs_and_one_byte_less_does_not(direct: bool) {
         log(&mut logger.take_writer(name).unwrap(), blob, 0, 8, 64);
     }
     let (report, pending) = incomplete(logger.shutdown(Duration::from_millis(50)).unwrap());
-    assert_eq!(counts(&report), (24, 0, 0, 24));
+    let waiting = report.core.required;
+    assert_eq!((waiting.records, waiting.complete), (24, 0));
     assert_eq!(report.unconfirmed.len(), 3);
     disk.release();
     assert_eq!(
-        counts(&closed(pending.wait(BOUND).unwrap())),
-        (24, 24, 0, 0)
+        copies(&closed(pending.wait(BOUND).unwrap())),
+        (24, 24 * outputs, 24 * outputs, 0)
     );
 }
 
@@ -1467,4 +1501,380 @@ fn an_unanswered_event_request_ends_with_the_file_thread(direct: bool) {
     drop(writer);
     let report = closed(logger.shutdown(LONG).unwrap());
     assert!(report.worker_failed, "{report:?}");
+}
+
+/// A logger with the outputs `a` and `b` and the writer `w`. The channel `one`
+/// goes to `a`, `two` to `b`, and `all`, which selects none, to both.
+fn pair(
+    direct: bool,
+    temp: &Temp,
+    sync_every: Duration,
+    [a, b]: [Retention; 2],
+    quota: WriterQuota,
+) -> (Logger, [Channel<[u8]>; 3]) {
+    let only = |name: &str| ChannelOptions::new().outputs_named(&[name]);
+    let logger = Logger::builder()
+        .write_directly(direct)
+        .budget(
+            Budget::new()
+                .memory_bytes(128 * MIB)
+                .sync_every(sync_every)
+                .drop_deadline(Duration::from_secs(3)),
+        )
+        .file_output_named("a", &temp.0, a)
+        .file_output_named("b", &temp.0, b)
+        .channel_with::<[u8]>("one", only("a"))
+        .channel_with::<[u8]>("two", only("b"))
+        .channel::<[u8]>("all")
+        .writer_with("w", quota)
+        .start()
+        .unwrap();
+    assert_eq!(logger.health().write_path, WritePath::of(direct));
+    let channels = ["one", "two", "all"].map(|name| logger.channel::<[u8]>(name).unwrap());
+    (logger, channels)
+}
+
+fn continuous(mib: usize) -> Retention {
+    Retention::continuous((mib * MIB) as u64)
+}
+
+/// Topic and number of the user records in one output's closed files, in order.
+fn stored_in(directory: &std::path::Path) -> Vec<(String, u32)> {
+    let mut names: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|x| x == "mcap"))
+        .collect();
+    names.sort_by_key(|p| p.file_stem().unwrap().to_str().unwrap().parse::<u64>().ok());
+    let mut records = Vec::new();
+    for path in names {
+        let bytes = std::fs::read(path).unwrap();
+        for message in mcap::MessageStream::new(&bytes).unwrap() {
+            let message = message.unwrap();
+            if !message.channel.topic.starts_with(".logger") {
+                let number = u32::from_le_bytes(message.data[..4].try_into().unwrap());
+                records.push((message.channel.topic.clone(), number));
+            }
+        }
+    }
+    records
+}
+
+/// (records, copies assigned, complete, failed) of a report without pending or
+/// unknown copies.
+fn copies(report: &FacadeReport) -> (u64, u64, u64, u64) {
+    let r = report.core.required;
+    assert_eq!((r.dropped, r.unknown, r.pending), (0, 0, 0), "{report:?}");
+    assert_eq!(r.assigned, r.complete + r.failed, "{report:?}");
+    (r.records, r.assigned, r.complete, r.failed)
+}
+
+/// Nonzero counts of copies that ended badly, by output and cause.
+fn losses_by_output(core: &CaptureCore) -> Vec<(u32, Cause, u64)> {
+    let counters = core.loss_tracking().unwrap();
+    let mut sums = std::collections::BTreeMap::new();
+    for row in (0..counters.len()).map(|i| counters.get(i).unwrap()) {
+        if let (Some(target), 1..) = (row.target, row.count) {
+            *sums.entry((target, row.cause)).or_insert(0) += row.count;
+        }
+    }
+    sums.into_iter().map(|((t, c), n)| (t, c, n)).collect()
+}
+
+/// Each file has the records of the channels that select it, whole and in the
+/// order they were logged, and the report counts one copy for each output.
+fn each_output_stores_what_its_channels_send(direct: bool) {
+    const ALL: u32 = 30_000;
+    let temp = Temp::new();
+    let quota = WriterQuota::small(256, 64);
+    let files_of = [continuous(64), continuous(64)];
+    let (logger, channels) = pair(direct, &temp, Duration::from_millis(5), files_of, quota);
+    let directories = logger.directories().to_vec();
+    let mut writer = logger.take_writer("w").unwrap();
+    // `one` is logged more often than `two`, `all` least.
+    let channel = |n: u32| [0, 1, 0, 2, 0, 1, 0][(n % 7) as usize];
+    for n in 0..ALL {
+        log(
+            &mut writer,
+            channels[channel(n)],
+            n,
+            n + 1,
+            8 + (n % 50) as usize,
+        );
+    }
+    drop(writer);
+    let report = closed(logger.shutdown(LONG).unwrap());
+    assert!(report.is_success(), "{report:?}");
+    let expected = |own: usize| -> Vec<(String, u32)> {
+        let topics = ["one", "two", "all"];
+        let mine = (0..ALL).filter(|n| channel(*n) == own || channel(*n) == 2);
+        mine.map(|n| (topics[channel(n)].to_owned(), n)).collect()
+    };
+    let [a, b] = [expected(0), expected(1)];
+    let assigned = (a.len() + b.len()) as u64;
+    assert_eq!(copies(&report), (u64::from(ALL), assigned, assigned, 0));
+    assert_eq!(report.unconfirmed, []);
+    assert!(stored_in(&directories[0]) == a, "output a");
+    assert!(stored_in(&directories[1]) == b, "output b");
+    assert!(files(&directories[0], "mcap") > 1, "the files rotated");
+}
+
+/// What the two outputs hold of `ALL` records to both, when `b` failed with
+/// `cause`: `a` all of them, `b` those before, and only `b` counts losses.
+fn one_output_failed(
+    direct: bool,
+    temp: &Temp,
+    files: [Retention; 2],
+    fail_writes: bool,
+    cause: Cause,
+) {
+    const SIZE: usize = 64 * 1024;
+    const ALL: u32 = 192;
+    let quota = WriterQuota::small(16, SIZE);
+    let (logger, [one, two, all]) = pair(direct, temp, LONG, files, quota);
+    let directories = logger.directories().to_vec();
+    let disk = Disk::of(&logger);
+    disk.0.output.store(2, Ordering::Release);
+    disk.0.sound_files.store(1, Ordering::Release);
+    disk.0.fail_writes.store(fail_writes, Ordering::Release);
+    let mut writer = logger.take_writer("w").unwrap();
+    let core = writer.core();
+    log(&mut writer, all, 0, ALL, SIZE);
+    if fail_writes {
+        until("the output fails", || logger.health().outputs[1].failed);
+    }
+    // Admission is open, for either output.
+    log(&mut writer, one, ALL, ALL + 20, 8);
+    log(&mut writer, two, ALL + 20, ALL + 30, 8);
+    drop(writer);
+    let shared = Arc::clone(&logger.shared);
+    let report = closed(logger.shutdown(LONG).unwrap());
+
+    let (accepted, assigned, complete, failed) = copies(&report);
+    assert_eq!(accepted, u64::from(ALL + 30));
+    assert_eq!(assigned, u64::from(2 * ALL + 30));
+    let healthy: Vec<_> = (0..ALL)
+        .map(|n| ("all".to_owned(), n))
+        .chain((ALL..ALL + 20).map(|n| ("one".to_owned(), n)))
+        .collect();
+    assert!(stored_in(&directories[0]) == healthy, "output a");
+    let kept = stored_in(&directories[1]);
+    assert_eq!(complete, (healthy.len() + kept.len()) as u64);
+    assert!(
+        kept.len() < ALL as usize && !kept.is_empty(),
+        "{}",
+        kept.len()
+    );
+    // The records before the fault. After a mere refusal those that fit too, but
+    // for the first ones when they were in the refused batch.
+    let (large, small) = kept.split_at(kept.partition_point(|(_, n)| *n < ALL));
+    assert!(large.iter().map(|(_, n)| *n).eq(0..large.len() as u32));
+    let late = ALL + 30 - small.len() as u32..ALL + 30;
+    assert!(small.iter().map(|(_, n)| *n).eq(late), "{small:?}");
+    assert!(small.is_empty() || !fail_writes, "{small:?}");
+    assert_eq!(losses_by_output(&core), [(2, cause, failed)]);
+    let health = shared.health(0, Duration::from_secs(1));
+    let of = |i: usize| (health.outputs[i].failed, health.outputs[i].failed_records);
+    assert_eq!((of(0), of(1)), ((false, 0), (fail_writes, failed)));
+    assert_eq!(report.io_failed, fail_writes, "{report:?}");
+    assert_eq!(report.core.sync_failed, fail_writes, "{report:?}");
+    assert!(!report.is_success() && !report.worker_failed, "{report:?}");
+    let synced = if fail_writes { 0 } else { accepted };
+    assert_eq!(report.unconfirmed, unconfirmed(direct, synced, accepted));
+}
+
+fn an_output_that_cannot_write_costs_the_other_nothing(direct: bool) {
+    let files = [continuous(64), continuous(64)];
+    one_output_failed(direct, &Temp::new(), files, true, Cause::Io);
+}
+
+/// The smallest valid retention holds about 8 MiB of the 12.
+fn an_output_that_refuses_costs_the_other_nothing(direct: bool) {
+    let files = [continuous(64), continuous(8)];
+    one_output_failed(direct, &Temp::new(), files, false, Cause::Adapter);
+}
+
+/// The last synchronization fails at one output: its records are the losses,
+/// the other's file is published, and the report still names every record.
+fn an_output_that_cannot_synchronize_costs_the_other_nothing(direct: bool) {
+    let temp = Temp::new();
+    let files_of = [continuous(64), continuous(64)];
+    let quota = WriterQuota::small(64, 64);
+    let (logger, [one, _, all]) = pair(direct, &temp, LONG, files_of, quota);
+    let directories = logger.directories().to_vec();
+    let disk = Disk::of(&logger);
+    disk.0.output.store(2, Ordering::Release);
+    disk.0.fail_syncs.store(true, Ordering::Release);
+    let mut writer = logger.take_writer("w").unwrap();
+    let core = writer.core();
+    log(&mut writer, all, 0, 40, 8);
+    log(&mut writer, one, 40, 45, 8);
+    drop(writer);
+    let report = closed(logger.shutdown(LONG).unwrap());
+    assert_eq!(copies(&report), (45, 85, 85, 0));
+    assert_eq!(losses_by_output(&core), [(2, Cause::Sync, 40)]);
+    assert!(report.core.sync_failed && report.io_failed, "{report:?}");
+    assert_eq!(report.unconfirmed, unconfirmed(direct, 0, 45));
+    assert_eq!(stored_in(&directories[0]).len(), 45);
+    assert_eq!(files(&directories[1], "mcap"), 0);
+}
+
+/// One file thread serves both: while one disk stalls, twice the slots wait on
+/// either path, and nothing is lost once it is back.
+fn one_stalled_output_holds_twice_the_slots(direct: bool) {
+    const SLOTS: u32 = 16;
+    let temp = Temp::new();
+    let files_of = [continuous(64), continuous(64)];
+    let quota = WriterQuota::small(SLOTS as usize, 64);
+    let (logger, [_, _, all]) = pair(direct, &temp, LONG, files_of, quota);
+    let directories = logger.directories().to_vec();
+    let disk = Disk::of(&logger);
+    disk.0.output.store(2, Ordering::Release);
+    disk.0.hold_writes.store(true, Ordering::Release);
+    let mut writer = logger.take_writer("w").unwrap();
+    let accepted = fill(&mut writer, all, 2 * SLOTS);
+    assert_eq!(accepted, 2 * SLOTS);
+    drop(writer);
+    let (report, pending) = incomplete(logger.shutdown(Duration::from_millis(50)).unwrap());
+    assert_eq!(report.core.required.records, u64::from(accepted));
+    assert!(!report.is_success(), "{report:?}");
+    disk.release();
+    let all = u64::from(accepted);
+    let report = closed(pending.wait(BOUND).unwrap());
+    assert!(!report.io_failed && !report.worker_failed, "{report:?}");
+    // As with one output, the ledger path gives up the late synchronization.
+    assert_eq!(report.core.sync_failed, !direct, "{report:?}");
+    assert_eq!(copies(&report), (all, 2 * all, 2 * all, 0));
+    assert_eq!(report.unconfirmed, unconfirmed(direct, all, all));
+    for directory in &directories {
+        assert_eq!(stored_in(directory).len(), accepted as usize);
+    }
+}
+
+/// An original goes to both files before its slot is lent again, also when one
+/// of them has failed.
+fn raw_records_of_two_outputs_return_their_slots_once_both_have_them(direct: bool) {
+    const SIZE: usize = 64 * 1024;
+    const ALL: u32 = 192;
+    for fails in [false, true] {
+        let temp = Temp::new();
+        let quota = WriterQuota::small(8, 64).with_raw(4, SIZE);
+        let files_of = [continuous(64), continuous(64)];
+        let (logger, [_, _, all]) = pair(direct, &temp, LONG, files_of, quota);
+        let directories = logger.directories().to_vec();
+        let disk = Disk::of(&logger);
+        disk.0.output.store(1, Ordering::Release);
+        disk.0.sound_files.store(1, Ordering::Release);
+        disk.0.fail_writes.store(fails, Ordering::Release);
+        let mut writer = logger.take_writer("w").unwrap();
+        let core = writer.core();
+        for number in 0..ALL {
+            until("a slot", || try_raw(&mut writer, all, number, SIZE));
+        }
+        drop(writer);
+        let report = closed(logger.shutdown(LONG).unwrap());
+        let (accepted, assigned, _, failed) = copies(&report);
+        assert_eq!((accepted, assigned), (u64::from(ALL), u64::from(2 * ALL)));
+        assert_eq!(failed > 0, fails, "{report:?}");
+        let mut losses = losses_by_output(&core);
+        losses.retain(|(_, cause, _)| *cause == Cause::Io);
+        let expected = [(1, Cause::Io, failed)];
+        assert_eq!(losses, expected[..usize::from(fails)]);
+        let numbers = |i: usize| stored_in(&directories[i]).into_iter().map(|(_, n)| n);
+        assert!(numbers(1).eq(0..ALL), "output b");
+        assert!(numbers(0).eq(0..ALL - failed as u32), "output a");
+    }
+}
+
+/// `mark_event` protects a window in the output declared with events only, and
+/// the other output keeps rotating.
+fn events_protect_only_the_output_that_keeps_them(direct: bool) {
+    let temp = Temp::new();
+    let window = EventWindow::new(LONG, Duration::ZERO)
+        .hold(LONG)
+        .limits(2, 32 * MIB as u64);
+    let ring = Retention::ring(64 * MIB as u64);
+    let files_of = [ring, ring.events(window)];
+    let quota = WriterQuota::small(256, 64);
+    let (logger, [_, _, all]) = pair(direct, &temp, LONG, files_of, quota);
+    let mut writer = logger.take_writer("w").unwrap();
+    log(&mut writer, all, 0, 100, 8);
+    let mark = logger.mark_event().unwrap();
+    assert_eq!(mark.outputs(), 1);
+    log(&mut writer, all, 100, 20_000, 8);
+    logger.release_event(mark).unwrap();
+    drop(writer);
+    let report = closed(logger.shutdown(LONG).unwrap());
+    assert!(report.is_success(), "{report:?}");
+    assert_eq!(copies(&report), (20_000, 40_000, 40_000, 0));
+}
+
+/// The writing thread panics with records for one and for two outputs waiting:
+/// each copy that did not end is counted once, at its own output.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_panic_counts_each_copy_of_two_outputs_once() {
+    for in_batch in [false, true] {
+        let temp = Temp::new();
+        let files_of = [continuous(64), continuous(64)];
+        let quota = WriterQuota::small(64, 64);
+        let (logger, [one, _, all]) = pair(true, &temp, LONG, files_of, quota);
+        let mut writer = logger.take_writer("w").unwrap();
+        let core = writer.core();
+        pause(&logger, 1, || log(&mut writer, all, 0, 1, 8));
+        log(&mut writer, all, 1, 21, 8);
+        log(&mut writer, one, 21, 31, 8);
+        if in_batch {
+            logger.shared.pause.store(3, Ordering::Release);
+        } else {
+            logger.shared.inject.store(2, Ordering::Release);
+            logger.shared.pause.store(0, Ordering::Release);
+        }
+        until("admission closes", || {
+            matches!(writer.try_log(all, &[0; 8][..]), Err(LogError::Closing))
+        });
+        drop(writer);
+        let report = closed(logger.shutdown(LONG).unwrap());
+        let r = report.core.required;
+        // 21 records of two copies and 10 of one, and what was still accepted
+        // while the thread went down.
+        let late = r.records - 31;
+        assert_eq!(r.assigned, 52 + 2 * late, "{report:?}");
+        assert_eq!(r.assigned, r.complete + r.unknown, "{report:?}");
+        assert_eq!((r.failed, r.pending), (0, 0), "{report:?}");
+        let ended = r.complete / 2;
+        let mut expected = vec![
+            (1, Cause::Unconfirmed, 31 + late - ended),
+            (2, Cause::Unconfirmed, 21 + late - ended),
+        ];
+        if ended > 0 {
+            expected.push((1, Cause::Sync, ended));
+            expected.push((2, Cause::Sync, ended));
+        }
+        let mut losses = losses_by_output(&core);
+        losses.sort_by_key(|(target, cause, _)| (*cause != Cause::Unconfirmed, *target));
+        assert_eq!(losses, expected, "in_batch {in_batch}");
+    }
+}
+
+/// Threads asked for keep the disks apart: such a logger is not written by one.
+#[test]
+fn several_file_threads_keep_the_dispatcher() {
+    let plan = |threads: usize, files: usize| {
+        let temp = Temp::new();
+        let budget = Budget::new()
+            .memory_bytes(128 * MIB)
+            .sync_every(LONG)
+            .drop_deadline(LONG)
+            .io_threads(threads)
+            .writer_quota(WriterQuota::small(64, 64));
+        let mut builder = Logger::builder().budget(budget).channel::<[u8]>("blob");
+        for _ in 0..files {
+            builder = builder.file_output(&temp.0, continuous(64));
+        }
+        builder.writer("w").plan().unwrap().write_path
+    };
+    let (direct, dispatched) = (WritePath::Direct, WritePath::Dispatched);
+    assert_eq!([plan(1, 1), plan(2, 1), plan(1, 3)], [direct; 3]);
+    assert_eq!([plan(2, 2), plan(2, 3)], [dispatched; 2]);
 }

@@ -1,0 +1,2 @@
+now sync=5000ms slots=64 sent=16775 refused=0 (0.00%) closed=true bursts=[]
+now sync=5000ms slots=64 sent=16775 refused=0 (0.00%) closed=true bursts=[]

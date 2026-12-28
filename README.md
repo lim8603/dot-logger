@@ -299,7 +299,12 @@ loses but does not hold shutdown for them.
   takes less CPU time per record and, short of thousands of channels with few
   slots (`PlanWarning::DirectMemory`), less memory. A second file, a network
   output or `remote()` moves the logger to the path through a dispatcher; what
-  is stored and guaranteed stays the same.
+  is stored and guaranteed stays the same. It also wakes fewer threads, so cores
+  sleep longer: with small and raw records from a thread that sleeps between its
+  1 ms cycles, the 99th percentile of the first call after waking was 6.9 µs
+  instead of 3.2 on the test machine, and no higher than before when the cores
+  could not sleep. Where that matters, keep cores out of deep idle states, on
+  Linux by holding `/dev/cpu_dma_latency` open with a low value.
   `Plan::write_path` and `Health::write_path` tell which one is used.
 - **Network only:** no record file, directory or IO thread is created;
   the only file written is an explicitly configured

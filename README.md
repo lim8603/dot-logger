@@ -328,23 +328,25 @@ loses but does not hold shutdown for them.
 
 ## Performance
 
-dot-logger is not the fastest logger: it trades speed for checksums, an index,
-loss counters and knowing when a record is on the disk. One thread, records of
-256 B, nothing lost, files on an SSD and synchronized every 100 ms:
+dot-logger is neither the fastest logger nor the cheapest: it spends CPU on
+checksums, an index, loss counters and knowing when a record is on the disk. One
+thread, records of 256 B, nothing lost, files on an SSD and synchronized every
+100 ms:
 
-| Logger | Records per second | Call, median / 99th percentile | CPU per record | Peak memory |
+| Logger | CPU per record at 500,000 rec/s | Call, median / 99th percentile | Most records per second | Peak memory |
 |---|---|---|---|---|
-| NanoLog¹ | 3.04 million | 30 / 130 ns | 544 ns | 133 MiB |
-| Quill | 2.49 million | 40 / 120 ns | 490 ns | 446 MiB |
-| rosbag2 storage² | 2.43 million | 170 / 231 ns | 390 ns | 11 MiB |
-| fmtlog | 2.23 million | 20 / 80 ns | 844 ns | 5 MiB |
-| **dot-logger** | **1.79 million** | **230 / 371 ns** | **1,414 ns** | **26 MiB** |
-| spdlog | 1.67 million | 1,603 / 3,777 ns | 999 ns | 10 MiB |
-| `tracing` | 0.87 million | 2,385 / 3,997 ns | 2,183 ns | 45 MiB |
+| Quill | 2,025 cycles | 40 / 120 ns | 2.57 million | 446 MiB |
+| NanoLog¹ | 2,052 cycles | 30 / 130 ns | 3.02 million | 133 MiB |
+| fmtlog | 2,197 cycles | 20 / 80 ns | 2.24 million | 5 MiB |
+| rosbag2 storage² | 2,354 cycles | 251 / 380 ns | 2.08 million | 11 MiB |
+| **dot-logger** | **2,871 cycles** | **100 / 150 ns** | **2.31 million** | **16 MiB** |
+| spdlog | 3,263 cycles | 1,593 / 3,837 ns | 1.74 million | 10 MiB |
+| `tracing` | 10,789 cycles | 2,344 / 3,687 ns | 0.87 million | 45 MiB |
 
 1. Synchronizes every write.
-2. Default format, without topics or `ros2 bag record`. The longest call of a
-   run took 0.7 ms at the median and up to 1.2 ms. With checksums: 2.08 million.
+2. With checksums and without a cache, topics or `ros2 bag record`. The longest
+   call of a run took 0.7 to 1.2 ms, against 0.8 to 10 µs for dot-logger. Without
+   checksums it writes 2.53 million.
 
 They do not do the same work and are not set up alike; read
 [the comparison](docs/performance.md#compared-with-other-loggers) before using
@@ -355,18 +357,19 @@ in a row, over loopback to one subscriber:
 
 | Record | Default window (128 records) | 512 records |
 |---|---|---|
-| 256 B | none tried held³ | 159,600 rec/s (40.9 MB/s) |
-| 4 KiB | 41,400 rec/s (170 MB/s) | 76,950 rec/s (315 MB/s) |
-| 64 KiB | 12,695 rec/s (832 MB/s) | |
+| 256 B | none tried held³ | 174,363 rec/s (44.6 MB/s) |
+| 4 KiB | 42,365 rec/s (174 MB/s) | 66,913 rec/s (274 MB/s) |
+| 64 KiB | 14,599 rec/s (957 MB/s) | |
 
-3. From 45,754 rec/s up, 25 to 63 of about 3 million records were lost in six
-   of ten 60 s runs. Use a larger window for small records.
+3. From 69,585 rec/s up, 13 to 138 of 4.2 to 5.4 million records were lost in six
+   of eight 60 s runs. Use a larger window for small records.
 
-Paging through files on an SSD takes 0.3 to 0.7 µs per record of 256 B, after
-opening them, which checks every record and takes 0.3 to 0.4 µs each.
+Paging through files on an SSD takes 0.3 µs per record of 256 B that one thread
+wrote and 0.8 to 1.5 µs when several did, after opening them, which checks every
+record and takes 0.4 µs each.
 
-Measured on 2026-12-26 on one PC with the development version after 0.2.0;
-0.2.0 is slower in some of these. All sizes, reading files back, conditions,
+Measured on 2026-12-29 on one PC with the development version after 0.2.0;
+0.2.0 is slower in most of these. All sizes, reading files back, conditions,
 limits and how to measure again: [docs/performance.md](docs/performance.md).
 
 ## Live view and dashboard

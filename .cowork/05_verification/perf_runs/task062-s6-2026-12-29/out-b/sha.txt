@@ -1,0 +1,14 @@
+product code 87ba7d7d, harness hoff: profiling counters compiled out
+aa85038b07f150e3  /data/build/s6b/bin/hoff
+1daadb5129bbdfb2  /data/build/s6b/bin/gen
+22ed06532035d860  /data/build/s6b/bin/q
+d6368a040f818908  /data/build/t066/bin/fmtlog
+8a5967f87c335eb0  /data/build/t066/bin/nanodec
+5d028a5df4d4c7fe  /data/build/t066/bin/nanolog
+f2bc4ae848e14146  /data/build/t066/bin/null
+84c97eca96ffd343  /data/build/t066/bin/quill
+0080cb8ab378c95a  /data/build/t066/bin/rsbench
+88bc411556bd0e4c  /data/build/t066/bin/spdlog
+fd6b25acba694ac6  /data/build/t066/ros/build/rb
+f8614bd41f679940  /data/build/s6b/s6.py
+2ee96c93e98e3c5d  /data/build/s6b/run.py

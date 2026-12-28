@@ -1,0 +1,7 @@
+2026-12-29 06:07:12 stage A others start
+2026-12-29 06:16:10 stage A others done: 9.0 min, 28.3 GB
+2026-12-29 06:16:10 stage C most start
+2026-12-29 06:16:58 stage C most done: 0.8 min, 5.3 GB
+2026-12-29 06:16:58 stage D read back start
+2026-12-29 06:17:21 stage D read back done: 0.4 min, 0.6 GB
+2026-12-29 06:17:21 DONE: 10.1 min, 34.2 GB

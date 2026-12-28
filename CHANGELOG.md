@@ -111,11 +111,20 @@ version.
   40% more 4 KiB records per second with a 512-record window and 10 to 17%
   more with the default one. Nothing waits for a frame to fill.
 
+### Known issues
+
+- Paging through and replaying a file that several threads wrote takes longer
+  than with files of 0.2.0: for 8 threads and 256-byte records 1.2 to 1.5 µs a
+  record instead of 0.55 from an SSD with a cold page cache, and 0.4 to 0.7
+  instead of 0.35 from memory. The direct write path (see Changed) puts the
+  waiting records of one thread after those of another, so a page in the order
+  of time jumps within the file. Files of one thread are not affected.
+
 ### Documentation
 
-- [docs/performance.md](docs/performance.md): a comparison with other loggers,
-  the lossless network rates and the speed of reading files back, measured
-  again with one method. It replaces the README's section on network
+- [docs/performance.md](docs/performance.md): a comparison with other loggers at
+  the same rate and the same synchronization, the lossless network rates and the
+  speed of reading files back. It replaces the README's section on network
   throughput. The two tables are not comparable line by line: the old one used
   one 60 s run per rate with the `profiling` counters on, the new one uses three
   runs for the main sizes and builds without them.

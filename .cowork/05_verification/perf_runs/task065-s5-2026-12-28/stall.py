@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stall.py OUT: one synchronization takes STALL_MS longer; what is refused. Sleeping load, so three at a time."""
+"""stall.py OUT: one synchronization takes STALL_MS longer; what is refused. The load sleeps most of the time, so four run at a time."""
 import concurrent.futures as cf, fcntl, json, os, subprocess, sys, tempfile
 B = "/data/build/t065/s5/bin"; lock = open("/tmp/dot-logger-measure.lock", "a"); fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 def run(j):

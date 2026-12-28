@@ -113,13 +113,9 @@ impl Slot {
         returned: bool,
     ) -> Option<Exclusive<'a>> {
         let current = self.control.load(Ordering::Acquire);
-        match state(current) {
-            SlotState::Free => {}
-            SlotState::ReturnPending if returned => {
-                #[cfg(feature = "profiling")]
-                self.leave(crate::profiling::Section::RawReturnPending);
-            }
-            _ => return None,
+        let pending = state(current) == SlotState::ReturnPending;
+        if state(current) != SlotState::Free && !(pending && returned) {
+            return None;
         }
         let generation = current >> STATE_BITS;
         if generation == MAX_GENERATION {
@@ -142,8 +138,12 @@ impl Slot {
             .ok()?;
         // The free time before a loan is not a hold time: only restart.
         #[cfg(feature = "profiling")]
-        self.stamp
-            .store(crate::profiling::now_ns(), Ordering::Relaxed);
+        if pending {
+            self.leave(crate::profiling::Section::RawReturnPending);
+        } else {
+            self.stamp
+                .store(crate::profiling::now_ns(), Ordering::Relaxed);
+        }
         Some(Exclusive {
             slot: self,
             notice,
@@ -182,20 +182,26 @@ impl Slot {
 
     /// Return an accepted original that no guard holds.
     pub(super) fn give_back(&self, identity: SlotIdentity, notice: &ReturnNotice) -> bool {
-        // Its reader put it back without a stamp: the hold ends here.
+        let queued = word(identity.generation, SlotState::Queued);
+        if identity.generation > MAX_GENERATION || self.control.load(Ordering::Acquire) != queued {
+            return false;
+        }
+        // Its reader put it back without a stamp: the hold ends here, before
+        // the slot can be lent again. Only the one consumer leaves Queued.
         #[cfg(feature = "profiling")]
         self.leave(crate::profiling::Section::RawInUse);
-        let returned = identity.generation <= MAX_GENERATION
-            && self
-                .control
-                .compare_exchange(
-                    word(identity.generation, SlotState::Queued),
-                    word(identity.generation, SlotState::ReturnPending),
-                    Ordering::AcqRel,
-                    Ordering::Relaxed,
-                )
-                .is_ok();
-        let _ = notice.post();
+        let returned = self
+            .control
+            .compare_exchange(
+                queued,
+                word(identity.generation, SlotState::ReturnPending),
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            )
+            .is_ok();
+        if returned {
+            let _ = notice.post();
+        }
         returned
     }
 
@@ -344,7 +350,12 @@ mod tests {
         for _ in 0..2 {
             let view = slot.read(identity, &notice).unwrap();
             assert_eq!(view.payload(), &[7]);
+            #[cfg(feature = "profiling")]
+            let stamp = slot.stamp.load(Ordering::Relaxed);
             assert!(!slot.give_back(identity, &notice), "a guard holds it");
+            assert!(!notice.pending(), "nothing was returned");
+            #[cfg(feature = "profiling")]
+            assert_eq!(slot.stamp.load(Ordering::Relaxed), stamp, "a stage ended");
             view.put_back();
             assert_eq!(slot.state(), SlotState::Queued);
             assert!(slot.acquire(0, &notice, true).is_none());

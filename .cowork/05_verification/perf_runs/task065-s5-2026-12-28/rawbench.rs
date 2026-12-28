@@ -35,7 +35,7 @@ fn main() {
     let mut w = logger.take_writer("w").unwrap();
     let (mut sent, mut refused_small, mut refused_raw) = (0u64, 0u64, 0u64);
     let (small, frame) = ([7u8; 256], vec![9u8; load.size]);
-    let mut lat_small = Vec::with_capacity(4_000_000); let mut lat_raw = Vec::with_capacity(1_000_000);
+    let (mut first, mut second) = (Vec::with_capacity(100_000), Vec::with_capacity(100_000)); let mut lat_small = Vec::with_capacity(4_000_000); let mut lat_raw = Vec::with_capacity(1_000_000);
     let me = unsafe { libc::gettid() };
     let fds: Vec<i32> = std::fs::read_dir("/proc/self/task").unwrap().map(|e| e.unwrap().file_name().to_str().unwrap().parse().unwrap()).filter(|t| *t != me).map(counter).collect();
     let total = || fds.iter().map(|f| read(*f)).sum::<u64>();
@@ -55,19 +55,19 @@ fn main() {
             if ok { sent += 1 } else { std::hint::spin_loop() }
         } }
     } else {
-        let ticks = (seconds * 1000.0) as u64; let mut marked = false;
+        let spin = std::env::var("SPIN").is_ok(); let ticks = (seconds * 1000.0) as u64; let mut marked = false;
         for k in 0..ticks {
-            let due = begun + Duration::from_millis(k); if let Some(d) = due.checked_duration_since(Instant::now()) { std::thread::sleep(d); }
+            let due = begun + Duration::from_millis(k); if spin { while Instant::now() < due { std::hint::spin_loop() } } else if let Some(d) = due.checked_duration_since(Instant::now()) { std::thread::sleep(d); }
             if k == ticks / 5 { (c0, n0) = (total(), sent); } if k == ticks - 100 { (c1, n1) = (total(), sent); }
             if load.events && !marked && k == ticks / 10 { marked = true; logger.mark_event().unwrap(); }
-            for _ in 0..load.small { let t = Instant::now(); let ok = w.try_log(ch, &small[..]).is_ok(); let e = t.elapsed(); if ok { sent += 1; if lat_small.len() < lat_small.capacity() { lat_small.push(e.as_nanos() as u32) } } else { refused_small += 1 } }
+            for j in 0..load.small { let t = Instant::now(); let ok = w.try_log(ch, &small[..]).is_ok(); let e = t.elapsed(); if j == 0 && ok { first.push(e.as_nanos() as u32) } if j == 1 && ok { second.push(e.as_nanos() as u32) } if ok { sent += 1; if lat_small.len() < lat_small.capacity() { lat_small.push(e.as_nanos() as u32) } } else { refused_small += 1 } }
             for _ in 0..(k as usize + 1) * load.raw_num / load.raw_den - k as usize * load.raw_num / load.raw_den { if raw(&mut w, Some(&mut lat_raw)) { sent += 1 } else { refused_raw += 1 } }
         }
     }
     let logged = begun.elapsed(); drop(w);
     let Shutdown::Closed(r) = logger.shutdown(Duration::from_secs(30)).unwrap() else { panic!("not closed") };
     let done = begun.elapsed(); assert!(r.is_success(), "{r:?}"); assert_eq!(r.core.totals.complete, sent);
-    let mut q = |v: &mut Vec<u32>| { v.sort_unstable(); if v.is_empty() { "null".into() } else { format!("[{},{},{}]", v[v.len() / 2], v[v.len() * 99 / 100], v[v.len() - 1]) } };
-    println!("{{\"kind\":\"{kind}\",\"path\":\"{path}\",\"sent\":{sent},\"cycles\":{},\"refused_small\":{refused_small},\"refused_raw\":{refused_raw},\"small\":{},\"raw\":{},\"logged_s\":{:.3},\"done_s\":{:.3},\"peak_mib\":{}}}",
-        if n1 > n0 { (c1 - c0) / (n1 - n0) } else { 0 }, q(&mut lat_small), q(&mut lat_raw), logged.as_secs_f64(), done.as_secs_f64(), peak_mib());
+    let mut q = |v: &mut Vec<u32>| { v.sort_unstable(); if v.is_empty() { "null".into() } else { format!("[{},{},{},{},{}]", v[v.len() / 2], v[v.len() * 99 / 100], v[v.len() - 1], v[v.len() * 9999 / 10000], v.iter().filter(|x| **x > 10_000).count()) } };
+    println!("{{\"kind\":\"{kind}\",\"path\":\"{path}\",\"sent\":{sent},\"cycles\":{},\"refused_small\":{refused_small},\"refused_raw\":{refused_raw},\"small\":{},\"raw\":{},\"first\":{},\"second\":{},\"logged_s\":{:.3},\"done_s\":{:.3},\"peak_mib\":{}}}",
+        if n1 > n0 { (c1 - c0) / (n1 - n0) } else { 0 }, q(&mut lat_small), q(&mut lat_raw), q(&mut first), q(&mut second), logged.as_secs_f64(), done.as_secs_f64(), peak_mib());
 }

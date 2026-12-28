@@ -1,0 +1,95 @@
+# REV-137 — TASK-065 S5 큰 기록과 이벤트 보관 독립 리뷰
+
+| 항목 | 내용 |
+|---|---|
+| 일자 / 리뷰어 | 2026-12-28 / Antigravity 독립 리뷰 세션 `61e5d617` |
+| 요청 | 개발 세션 `3e39b540`, Orca 메시지 `msg_cf8ebf78e0a9` |
+| 대상 | `/data/build/wt-065-s5`, `feature/task-065-s5`, `6db8589e..269c3c45` (`f32c1519` 설계, `65568dcf` 구현, `269c3c45` 측정·문서) |
+| 기준 | [TASK-065 S5·메모리·실패·단계별 조건](../../04_implementation/tasks/TASK-065.md), [ADR-020](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md), [계약 §26](../../03_design_artifacts/interface_contract.md#26-파일-하나의-직접-쓰기-경로-task-065-s4) |
+| 종합 판정 | **Conditional** · P1 0건, P2 1건(`RV-602`), P3 1건(`RV-603`) (다음 번호 `RV-604`) |
+| 상태 | **Open** |
+
+## 1. 요약정리
+
+**큰 기록(raw) 원위치 쓰기·반환과 이벤트 보관의 직접 경로 구현, 동시성·메모리 순서, 종료 보고, 메모리 계산, 공개 문서는 설계 및 계약과 일치하며 Miri를 포함한 실행 검증을 통과했다.** 다만 측정 기록([notes.md](../perf_runs/task065-s5-2026-12-28/notes.md))이 원자료(`raw.jsonl`)에 실제로 관측된 상위 호출 지연 최댓값(S4 48 µs, S5 85·171 µs)을 축소 기록했고 `stall.py` 실행 방식·`max-raw4k` 최대 메모리 표기가 원자료·스크립트와 어긋난다(`RV-602`, P2). 또한 `Slot::give_back`이 상태·세대 검증 전에 `profiling` 스탬프를 갱신하고 실패 시에도 반환 알림을 게시한다(`RV-603`, P3). 큰 칸이 놀 때 작은 기록 접수 한도 차이는 요청대로 Human 확인 대기 사항으로 두어 지적으로 올리지 않았다.
+
+## 2. 파일 변경표
+
+| 변경 | 파일 | 검토 내용 |
+|---|---|---|
+| 수정 | [pool/storage.rs](../../../crates/dot-logger/src/pool/storage.rs), [pool/mod.rs](../../../crates/dot-logger/src/pool/mod.rs) | `unattended` 풀의 `ReturnPending` 직접 재대여, `Shared::put_back`, `Slot::give_back`, `RawPool::loaned` |
+| 수정 | [capture/mod.rs](../../../crates/dot-logger/src/capture/mod.rs), [capture/tests.rs](../../../crates/dot-logger/src/capture/tests.rs) | `Room` 기반 `read_batch`, `release_batch`의 링 자리 선반환 후 슬롯 `give_back`, `raw_waiting`, `raw_loaned`, 동시성 시험 |
+| 수정 | [logger/host/direct.rs](../../../crates/dot-logger/src/logger/host/direct.rs), [logger/host.rs](../../../crates/dot-logger/src/logger/host.rs), [logger/event.rs](../../../crates/dot-logger/src/logger/event.rs) | `BATCH_BYTES`(1 MiB) · `RawSeen` 묶음 제어, `Marks::serve` 추출 및 직접 경로 이벤트 만료·응답·종료, `raw_loaned` 종료 대기 |
+| 수정 | [logger/budget.rs](../../../crates/dot-logger/src/logger/budget.rs), [logger/health.rs](../../../crates/dot-logger/src/logger/health.rs) | `Direct` 선택 조건에서 raw/events 제외 해제, `facade_bytes`에 `raw_bytes`·`held_bytes` 반영, `WritePath::Direct` 문서 갱신 |
+| 수정 | [logger/path_tests.rs](../../../crates/dot-logger/src/logger/path_tests.rs), [tc_013_preset.rs](../../../crates/dot-logger/tests/tc_013_preset.rs), [tc_015_golden.rs](../../../crates/dot-logger/tests/tc_015_golden.rs), [tc_015_profiling.rs](../../../crates/dot-logger/tests/tc_015_profiling.rs) | 두 경로 대조 시험 7종 추가, 메모리 격자 확장, `events_telemetry` 골든 갱신, `Dispatched` 대조 구성 전환 |
+| 수정·추가 | [TASK-065.md](../../04_implementation/tasks/TASK-065.md), [계약 §26](../../03_design_artifacts/interface_contract.md#26-파일-하나의-직접-쓰기-경로-task-065-s4), [README.md](../../../README.md), [CHANGELOG.md](../../../CHANGELOG.md), [S5 측정 기록·원자료](../perf_runs/task065-s5-2026-12-28/notes.md) | S5 설계·공개 계약·변경 기록·측정 스크립트 및 원자료 |
+
+## 3. 타입 변경표
+
+| 타입 | 소속 파일 | 역할 및 변경 내용 |
+|---|---|---|
+| `Room` | [capture/mod.rs](../../../crates/dot-logger/src/capture/mod.rs#L89) | 한 배치가 소비할 남은 건수·바이트(`bytes`)·원본(`raw`) 상한을 `read_batch`로 전달 |
+| `RawPool` | [pool/mod.rs](../../../crates/dot-logger/src/pool/mod.rs#L236) | `unattended: bool` 추가, `lend_returned` · `give_back` · `loaned` 메서드 추가 |
+| `Slot` / `Shared` | [pool/storage.rs](../../../crates/dot-logger/src/pool/storage.rs#L80) | `acquire(..., returned)`로 `ReturnPending` 직접 재대여, `Shared::put_back`, `Slot::give_back` 추가 |
+| `RawSeen` | [logger/host/direct.rs](../../../crates/dot-logger/src/logger/host/direct.rs#L167) | 직접 경로에서 작성자별 링 앞쪽 대기 원본 수(`hold`)와 검사 위치(`seen`) 추적 |
+| `Marks` | [logger/event.rs](../../../crates/dot-logger/src/logger/event.rs#L177) | 공통 이벤트 요청 처리 `serve` 메서드 추출(배분·직접 경로 공유) |
+
+## 4. 리뷰 포인트
+
+| ID | 중요도 | 위치 | 요약 | 상태 |
+|---|---|---|---|---|
+| RV-602 | P2 | [notes.md](../perf_runs/task065-s5-2026-12-28/notes.md#L3), [notes.md](../perf_runs/task065-s5-2026-12-28/notes.md#L40), [notes.md](../perf_runs/task065-s5-2026-12-28/notes.md#L64), [stall.py](../perf_runs/task065-s5-2026-12-28/stall.py#L2) | 측정 기록의 호출 지연 최댓값 범위·`max-raw4k` 최대 메모리·`stall.py` 병렬 실행 서술이 원자료·스크립트와 불일치함 | Open |
+| RV-603 | P3 | [pool/storage.rs](../../../crates/dot-logger/src/pool/storage.rs#L184) | `Slot::give_back`이 세대·`Queued` 상태 검증 전에 `profiling` 스탬프를 갱신하고 실패 시에도 `notice.post()`를 호출함 | Open |
+
+## 5. 상세 내역
+
+### RV-602 — 측정 기록의 호출 지연 최댓값·최대 메모리·실행 방식 서술이 원자료와 맞지 않는다 (P2)
+
+**[리뷰어]** `raw.jsonl`(114행)과 `stall.jsonl`(108행), `raw.py`, `stall.py`를 전수 대조한 결과 세 가지 불일치를 확인했다.
+
+1. **호출 지연 최댓값 축소 기록([notes.md:40](../perf_runs/task065-s5-2026-12-28/notes.md#L40)):** 문서에는 "최댓값은 두 코드 모두 회마다 크게 흔들리고(S4 2 ~ 30 µs, S5 2 ~ 71 µs)"라고 적혀 있다. 그러나 `raw.jsonl`의 `ssd-a`·`ssd-b` 48행 전체를 집계하면 실제 범위는 **S4 `2.2 ~ 48.2 µs`**(`2,173 ns` ~ `48,208 ns`, 30 µs 초과 3건: `31,869`·`36,737`·`48,208 ns`), **S5 `1.5 ~ 171.2 µs`**(`1,463 ns` ~ `171,225 ns`, 71 µs 초과 2건: `mixed ssd-a` small `85,147 ns`, `events ssd-a` small `171,225 ns`)다. TASK-065 「단계마다 지킬 것」은 호출 지연 최댓값을 나빠지면 안 되는 항목으로 관리하므로, 관측된 상위 값(`85 µs`, `171 µs`)이 빠지면 S6 재측정·판정의 기준이 왜곡된다.
+2. **최대 메모리 표기 구분 누락([notes.md:64](../perf_runs/task065-s5-2026-12-28/notes.md#L64)):** 「최대 처리량과 바이트 상한」 절 끝에 "최대 메모리: raw4k 40 → 37 MiB, 이벤트의 최대 처리량 26 → 16 MiB, 나머지는 같다"고 적혀 있다. 원자료에서 `40 → 37 MiB`는 정속 `raw4k`(`ssd-a`·`ssd-b`)의 값이고, 최대 처리량 `max-raw4k`는 `max-ram` `43 → 37 MiB`, `max-ssd` `42 ~ 43 → 37 MiB`다. 정속과 최대 처리량의 수치를 구분해 적어야 원자료와 일치한다.
+3. **실행 방식 서술 불일치([notes.md:3](../perf_runs/task065-s5-2026-12-28/notes.md#L3), [stall.py:2,10](../perf_runs/task065-s5-2026-12-28/stall.py#L2)):** 첫 문단이 `raw.py`·`stall.py`를 함께 묶어 "한 번에 하나씩 순서를 바꿔 가며 돌렸다"고 적었으나, `stall.py` 10줄은 `ThreadPoolExecutor(4)`로 4개씩 병렬 실행하며 같은 파일 2줄 docstring은 `"three at a time"`으로 적혀 있다.
+
+그 외 SSD 사이클 중앙값·비율(`raw64k` 0.93·0.91, `raw4k` 0.72·0.73, `mixed` 0.82·0.80, `events` 0.64·0.64), 거절 0건, 호출 p50/p99 중앙값, `stall.jsonl` 거절 건수, `max-ram`·`max-ssd` 처리량(`sent / done_s` 기준 중앙값·최소~최대), `CHANGELOG.md`·`TASK-065.md` 요약 비율은 모두 원자료와 일치함을 확인했다.
+
+**처리 제안:** `notes.md`의 호출 지연 최댓값 범위를 원자료 전수(`S4 2 ~ 48 µs, S5 1 ~ 171 µs`)로 정정하고, 최대 메모리에서 `raw4k` 정속(`40 → 37 MiB`)과 최대 처리량(`42 ~ 43 → 37 MiB`)을 구분하며, `notes.md`와 `stall.py`의 실행 방식(4개 병렬)을 일치시킨다.
+
+### RV-603 — `Slot::give_back`이 상태·세대 검증 전에 `profiling` 스탬프를 갱신하고 실패 시에도 알림을 게시한다 (P3)
+
+**[리뷰어]** `Slot::give_back`([pool/storage.rs:184-200](../../../crates/dot-logger/src/pool/storage.rs#L184))은 `identity.generation <= MAX_GENERATION`이나 슬롯이 해당 세대의 `SlotState::Queued` 상태인지 확인하지 않고 먼저 `self.leave(Section::RawInUse)`를 호출한다. 이어 `compare_exchange`가 실패해도 `notice.post()`를 호출한다.
+
+`Shared` 가드가 슬롯을 쥔 `InUse` 상태나 이미 반환·재대여된 `ReturnPending`·`Loaned` 상태, 또는 낡은/범위 밖 세대로 `give_back`이 호출되면 `false`를 반환하면서도 현재 소유자의 `self.stamp`를 덮어쓰고 거짓 `Section::RawInUse` 샘플을 기록한다(단위 시험 `a_record_put_back_is_read_again_and_returned_once`의 실패 호출 2건이 실제로 이 경로를 실행한다). 비교 대상으로 `Slot::reclaim`([pool/storage.rs:202-215](../../../crates/dot-logger/src/pool/storage.rs#L202))은 먼저 `state(current) != SlotState::ReturnPending`이면 `false`로 돌아간 뒤 `leave()`를 호출한다. 같은 파일의 `Slot::acquire`([pool/storage.rs:118-121](../../../crates/dot-logger/src/pool/storage.rs#L118))도 `ReturnPending if returned` 분기에서 `generation == MAX_GENERATION` 은퇴나 CAS 실패 전에 `leave(Section::RawReturnPending)`를 먼저 호출한다.
+
+**처리 제안:** `give_back`에서 `identity.generation <= MAX_GENERATION` 및 `self.control.load(Ordering::Acquire) == word(identity.generation, SlotState::Queued)`를 먼저 확인해 불일치 시 `stamp`와 `notice`를 건드리지 않고 즉시 `false`를 반환하며, `notice.post()`는 `if returned`일 때만 호출한다. `Slot::acquire`도 `generation < MAX_GENERATION`과 CAS 성공 기준으로 `RawReturnPending` 기록을 정렬한다.
+
+## 6. 주요 항목 검토 요약 (결함 없음 확인)
+
+- **큰 기록 상태 전이와 두 스레드 순서:** `Shared::put_back`이 `Shared`를 값으로 소비해 payload 빌림이 끝난 뒤 `Queued`를 `Release`로 게시한다. `release_batch`가 32건씩 `records.commit_all()`로 링 자리를 먼저 비운 뒤 `pool.give_back`으로 `Queued → ReturnPending`(`AcqRel`)을 게시하고, `unattended` 풀의 `acquire`가 `Acquire`/`AcqRel`로 이를 받아 세대를 올려 재대여한다. `each` 안 panic으로 `Shared::drop`이 `ReturnPending`을 게시해도 `abandon()`은 `record.receipt`/`metadata`만 읽고 원본 payload에 접근하지 않는다. Miri에서 두 핵심 시험이 통과했다.
+- **묶음 시작 조건·상한·`RawSeen` 불변식:** `raw_holds`가 `limit`을 `.max(1)`로 보장해 raw 풀이 없는 작성자(`held = 0 < 1`)에서 거짓 만원이 나지 않으며 `drain()`에서도 매 `write()`마다 최소 1건이 진행되어 무한 루프가 불가능하다. `0 <= held <= seen <= ring.pending_len()`이 `due()`와 `write()`(`taken`) 전반에서 보존된다.
+- **실패·panic·종료 보고:** `fault` 뒤에도 `read_batch`가 `taken`을 반환하고 `reject`·`settle`·`count_rejected` 뒤 `release_batch`가 모든 raw 슬롯을 반환한다. `manage()`는 `core.raw_loaned() == 0`까지 `Closed`를 보류하며 `lent` 플래그로 지연 반환 시 `deadline_elapsed`를 유지한다. `abandon()`과 `file_thread` `clean`에서 `marks = None`으로 대기 중인 `mark_event`에 즉시 `Closing`을 반환한다.
+- **메모리 계산과 골든:** `facade_bytes`가 `raw_bytes`와 `held_bytes`를 포함하며, `events_telemetry`의 Apple 골든 기대값(`control +208`, `worker +192`, `required +472`, `total = 13539592`, `output = 8877960`)이 `MUTEX_BYTES = 64`와 `l1_control_1khz` 기준 산술과 일치함을 검산했다.
+- **공개 문서 일치:** `README.md`, `CHANGELOG.md`, `계약 §26`, `TASK-065.md`, `health.rs`, `budget.rs`의 `Direct` 선택 조건, `raw_loaned` 종료 조건, 사이클 감소율이 코드·원자료와 일치한다.
+
+## 7. 검증 방법과 범위
+
+- **실제로 실행한 확인:**
+  - `git diff --check 6db8589e 269c3c45` 통과, `65568dcf..269c3c45`가 문서·측정·CHANGELOG 변경뿐임을 확인.
+  - 측정 잠금 `/tmp/dot-logger-measure.lock` 아래 별도 `CARGO_TARGET_DIR=/tmp/dot-logger-rev137-target`, Linux Rust 1.96.0에서 다음 실행 후 모두 통과:
+    - `cargo fmt --check`
+    - `cargo clippy --offline --locked -p dot-logger --all-features --all-targets -- -D warnings`
+    - `cargo clippy --offline --locked -p dot-logger --no-default-features --all-targets -- -D warnings`
+    - `cargo test --offline --locked -p dot-logger --all-features --lib -- pool:: capture:: logger::host::direct::tests logger::path_tests`
+    - `cargo test --offline --locked -p dot-logger --no-default-features --lib -- pool:: capture:: logger::host::direct::tests logger::path_tests`
+    - `cargo test --offline --locked -p dot-logger --all-features --test tc_013_preset --test tc_015_golden --test tc_015_profiling --test tc_013_facade` (11 · 4 · 1 · 47 passed)
+  - 측정 잠금 아래 `CARGO_TARGET_DIR=/tmp/dot-logger-rev137-miri`, `nightly-2026-10-26` Miri 실행 후 모두 통과:
+    - `cargo +nightly-2026-10-26 miri test --offline --locked -p dot-logger --no-default-features --lib -- a_record_put_back_is_read_again_and_returned_once originals_read_in_place_are_lent_again_after_their_room_is_free` (2 passed)
+  - 파이썬으로 `raw.jsonl`(114행)과 `stall.jsonl`(108행) 전 항목을 독립 재집계해 `notes.md`·`CHANGELOG.md`·`TASK-065.md`와 대조.
+- **읽기만 한 확인:** 변경된 23개 파일의 전체 diff, `pool/storage.rs`·`pool/mod.rs`·`capture/mod.rs`·`logger/host.rs`·`logger/host/direct.rs`·`logger/event.rs`·`logger/budget.rs`·`logger/mod.rs`(`mark_event`/`release_event`)·`sync.rs`의 관련 경로, `events_telemetry` Apple 골든 산술 검산.
+- **미실행:** Rust 1.85, Windows·macOS 로컬 실행, 전체 테스트 스위트·외부 소비자·교차 Clippy, 세 OS CI, 성능 벤치마크 재실행. macOS 골든 기대값은 실제 macOS CI에서 최종 확인이 필요하다.
+
+## 8. [처리담당] 조치 (2026-12-28)
+
+- **RV-602 — 조치.** 세 항목 모두 원자료와 대조해 맞는 지적임을 확인했다. ① 최댓값을 회마다의 값으로 모두 적었다. 축소된 범위는 중앙값으로 낸 요약에서 옮긴 잘못이다. S5가 높은 회가 더 많아 글만 고치지 않고 다시 쟀다. 섞은 구성에서 1 ms마다 자고 깨는 호출자의 첫 호출 p99가 3.2 → 6.9 µs로 느려지고, 코어가 잠들지 않으면 S5가 같거나 빠르다(notes 「자고 깨는 호출자의 첫 호출」). ② 최대 메모리를 최대 처리량과 정속으로 나눠 적었다. ③ 멈춘 디스크만 넷씩 함께 돌린 것을 notes와 `stall.py`에 적었다.
+- **RV-603 — 조치.** `give_back`은 세대와 `Queued`를 먼저 확인하고, 맞을 때만 시각을 남기고 CAS 성공 뒤에만 알린다. 시각은 CAS 앞에 남긴다(뒤면 다시 빌린 쪽의 시각을 덮을 수 있다. `Queued`를 떠나게 하는 것은 소비자 하나뿐이다). `acquire`의 `ReturnPending`은 CAS에 성공한 뒤에 남긴다. 시험 `a_record_put_back_is_read_again_and_returned_once`가 실패한 반환이 알림과 시각을 바꾸지 않는 것을 본다. 고치기 전에 실패하는 것은 알림 쪽만 확인했다(시각의 확인보다 먼저 멈춘다).
+- 검사: 로컬 전체 검사 통과(기존 13항목 가운데 전체 시험 둘을 `dot-logger`와 나머지로 나눠 15묶음, 15 / 15). Miri로 위 시험 통과(`profiling`).

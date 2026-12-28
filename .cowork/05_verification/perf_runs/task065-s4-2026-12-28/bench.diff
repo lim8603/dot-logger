@@ -4,27 +4,27 @@
 > dot-logger = { path = "/data/build/wt-065-s4/crates/dot-logger" }
 8a9
 > crc32fast = "1"
-78a79,124
-> /// The MCAP frames of one file, walked without the product: whether its data is over, whether it ends inside a frame, chunks whose
-> /// checksum is wrong, 256-byte messages in the complete chunks, whether it ends with a summary that fits its checksum and magic.
-> struct Shape { data_end: bool, short_tail: bool, bad_chunks: u64, messages: u64, ended: bool }
+78a79,125
+> /// The MCAP frames of one file, walked without the product: whether its data is over, whether it ends inside a frame, chunks,
+> /// data and summary whose checksum is wrong (`bad`), 256-byte messages in the complete chunks, whether it ends with a summary that fits its checksum and magic.
+> struct Shape { data_end: bool, short_tail: bool, bad: u64, messages: u64, ended: bool }
 > fn shape(b: &[u8]) -> Shape {
 >     const MAGIC: &[u8] = b"\x89MCAP0\r\n"; let u64_at = |b: &[u8], i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap()) as usize; let u32_at = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
->     let mut s = Shape { data_end: false, short_tail: !b.starts_with(MAGIC), bad_chunks: 0, messages: 0, ended: false }; if s.short_tail { return s; }
+>     let mut s = Shape { data_end: false, short_tail: !b.starts_with(MAGIC), bad: 0, messages: 0, ended: false }; if s.short_tail { return s; }
 >     let mut at = 8;
 >     while at < b.len() {
->         if s.data_end && &b[at..] == MAGIC { return s; }
 >         if b.len() - at < 9 || b.len() - at - 9 < u64_at(b, at + 1) { s.short_tail = true; s.ended = false; return s; }
->         let (op, body) = (b[at], &b[at + 9..at + 9 + u64_at(b, at + 1)]); at += 9 + body.len(); s.ended = false;
+>         let start_of_frame = at; let (op, body) = (b[at], &b[at + 9..at + 9 + u64_at(b, at + 1)]); at += 9 + body.len(); s.ended = false;
 >         match op {
 >             0x06 => { // start, end, size, crc, compression, records
 >                 let (size, crc, name) = (u64_at(body, 16), u32_at(body, 24), u32_at(body, 28) as usize); let r = &body[32 + name + 8..];
->                 if name != 0 || r.len() != size || crc == 0 || crc32fast::hash(r) != crc { s.bad_chunks += 1; continue; }
+>                 if name != 0 || r.len() != size || crc == 0 || crc32fast::hash(r) != crc { s.bad += 1; continue; }
 >                 let mut i = 0; while i < r.len() { let n = u64_at(r, i + 1); if r[i] == 0x05 && n == 22 + 256 { s.messages += 1; } i += 9 + n; }
 >             }
->             0x0f => s.data_end = true,
+>             0x0f => { s.data_end = true; let crc = u32_at(body, 0); s.bad += u64::from(crc == 0 || crc32fast::hash(&b[..start_of_frame]) != crc); } // of all before it
 >             0x02 => { // footer: summary start, summary offset start, crc of the summary up to that crc
->                 let (start, crc) = (u64_at(body, 0), u32_at(body, 16)); s.ended = s.data_end && start > 0 && crc != 0 && crc32fast::hash(&b[start..at - 4]) == crc && &b[at..] == MAGIC;
+>                 let (start, crc) = (u64_at(body, 0), u32_at(body, 16)); let good = s.data_end && start > 0 && crc != 0 && crc32fast::hash(&b[start..at - 4]) == crc && MAGIC.starts_with(&b[at..]);
+>                 s.bad += u64::from(!good); s.ended = good && b.len() - at == MAGIC.len(); s.short_tail = !s.ended; return s;
 >             }
 >             _ => {}
 >         }
@@ -32,7 +32,8 @@
 >     s
 > }
 > /// Read every file of a log as a consumer does and compare each record with the one that was logged in that place. `faults` counts
-> /// what a stop of the process may not leave: a closed file that is not whole, a damaged chunk, an error of the reader anywhere but
+> /// what a stop of the process may not leave, which is the beginning of a whole file: a closed file that is not whole, a checksum that
+> /// is there and wrong, an error of the reader anywhere but
 > /// at a frame of the data that the open file ends in, and records the reader did not give out though their chunk is whole.
 > fn read(dir: &std::path::Path) {
 >     fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) { for e in std::fs::read_dir(d).unwrap() { let p = e.unwrap().path(); if p.is_dir() { walk(&p, out) } else if p.extension().is_some_and(|e| e == "mcap" || e == "active") { out.push(p) } } }
@@ -47,15 +48,15 @@
 >             let want = if n < 2000 { n } else { n - 2000 }; if r.payload != p.next(want).0 { wrong += 1; } n += 1;
 >         }
 >         torn += u32::from(open && s.short_tail);
->         faults += u32::from(s.bad_chunks > 0 || s.messages != n - before || if open { error != (s.short_tail && !s.data_end) } else { error || s.short_tail || !s.ended });
+>         faults += u32::from(s.bad > 0 || s.messages != n - before || if open { error != (s.short_tail && !s.data_end) } else { error || s.short_tail || !s.ended });
 >     }
 >     println!("{{\"files\":{},\"active\":{active},\"records\":{n},\"wrong\":{wrong},\"unreadable\":{unreadable},\"faults\":{faults},\"torn_active\":{torn}}}", files.len());
 > }
-80a127
+80a128
 >     if a[1] == "read" { return read(std::path::Path::new(&a[2])); }
-95a143
+95a144
 >     let drop_refused = std::env::var("DROP").is_ok();
-97,98c145,147
+97,98c146,148
 <     bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; std::hint::spin_loop(); } r }, |n| {
 <         match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } _ => panic!("not closed") }
 ---

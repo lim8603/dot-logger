@@ -149,7 +149,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | [REV-132](../05_verification/reviews/REV-132_TASK065_S1A_REVIEW.md) | TASK-065 S1, `d8169dd3..87062688` | **Resolved** | 최초 Conditional → 1차 재확인 Pass. RV-571 다중 파일 반환 뒤 설정 변경 정체 해소, RV-572 지연 근거 보강. 호출 p99 증가 Human 수락·전체 검사 대기 |
 | [REV-133](../05_verification/reviews/REV-133_TASK065_S1_CLOCK_REVIEW.md) | TASK-065 S1 기록 시각, `cfeaf81c..db1740e1` | **Resolved** | 최초 Conditional → 1차 재확인 Pass. RV-573~575 조치, 신규 0건. 로컬 전체 검사 27/27(`22b0986a`) |
 | [REV-134](../05_verification/reviews/REV-134_TASK065_S2_REVIEW.md) | TASK-065 S2, `1405dce9..99942328` | **Resolved** | 3차 재확인 Pass. RV-576~580 조치, 신규 0건, 로컬 전체 검사 27/27(`b0868cd0`). 호출 p99 증가 Human 「받아들이고 합치기」 |
-| [REV-136](../05_verification/reviews/REV-136_TASK065_S4_REVIEW.md) | TASK-065 S4 기본 직접 쓰기, 2차 재확인 `f7501174..2054d257` | **Open** | 2차 Conditional. RV-593 해소, 신규 RV-597(P2) 1건. 요약과 footer까지 쓰인 `.active`가 요약 검사값 불일치에도 통과함을 재현했다. |
+| [REV-136](../05_verification/reviews/REV-136_TASK065_S4_REVIEW.md) | TASK-065 S4 기본 직접 쓰기, 3차 재확인 `2054d257..81904fc8` | **Open** | 3차 Conditional. RV-597 해소, 신규 RV-598(P3) 1건. `.active`에서 footer 없이 끝 매직이 남은 경우를 정상 잘림으로 처리함을 재현했다. |
 
 이전 회차별 대상·판정·처리 이력은 [리뷰 문서](../05_verification/reviews/)와 [상태 아카이브](state_archive.md)의 #014·#024·#029 이관을 따른다.
 

@@ -35,7 +35,11 @@ version.
   and the loss causes are the same. What differs:
   - `Plan::memory` and `Plan::required_bytes` are smaller. For
     `Preset::control(1000)` with one writer, `required_bytes` goes from 14.05
-    to 13.15 MB. The input partition doubles, the others shrink.
+    to 13.15 MB. The input partition doubles, the others shrink. With thousands
+    of channels and few slots they are larger instead: 32 writers of 4 slots and
+    5,000 channels need 170.3 MB, not 169.2. `Plan::warnings` then holds
+    `PlanWarning::DirectMemory`, and `start()` refuses a memory budget that was
+    just enough before with `StartError::Budget`, which names the bytes needed.
   - While the disk pauses, each writer gets twice its own small slots accepted.
     Before, the second half was shared, so a small writer could use the room of
     a large one, or lose its own to it.
@@ -50,17 +54,20 @@ version.
 
 - `Plan::write_path` and `Health::write_path` tell which way records take to the
   files: `WritePath::Direct` or `WritePath::Dispatched`.
+- `PlanWarning::DirectMemory`: the direct path needs more memory for this plan
+  than the other one would.
 
 ### Performance
 
 - A logger that writes one file straight from the writers' queues (see Changed)
   no longer copies each record to an output queue or tracks its completion one
-  by one. Together with the next item, 256-byte records to a file on an SSD take
-  42 % fewer CPU cycles each at 100,000 records/s and 35 % fewer at 500,000
-  records/s on the test machine, and the 99th percentile of a `try_log` call
-  went from 371 to 190 ns. With more records offered than fit, 2.41 million a
-  second reached the SSD instead of 1.85 million, and the process peaked at 16
-  MiB instead of 26.
+  by one. The 99th percentile of a `try_log` call went from 371 to 200 ns on the
+  test machine. With more 256-byte records offered than fit, 2.40 million a
+  second reached the SSD instead of 1.83 million, and the process peaked at 16
+  MiB instead of 26. Together with the next item, 256-byte records to a file on
+  an SSD took 42 % fewer CPU cycles each at 100,000 records/s and 35 % fewer at
+  500,000 records/s; these two were measured on the code just before this path
+  became the default.
 - Recording takes less CPU time. The memory of finished records now waits for
   the next ones instead of being freed whenever none arrived for a moment,
   marking records as synchronized reads the clock once per pass, and `try_log`

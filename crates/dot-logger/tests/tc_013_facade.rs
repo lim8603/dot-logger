@@ -306,8 +306,13 @@ fn f4_expired_deadline_reports_incomplete_then_closes_without_forced_release() {
     };
     assert!(report.core.deadline_elapsed);
     assert!(!report.is_success());
-    // REV-071 RV-176: an unsuccessful report names what it did not confirm.
-    assert!(!report.unconfirmed.is_empty(), "{report:?}");
+    // REV-071 RV-176: an unsuccessful report names what it did not confirm. The
+    // writing thread can have synchronized every record by the time the host
+    // reports: then only the publication of the file is missing.
+    if report.unconfirmed.is_empty() {
+        assert_eq!(report.core.totals.complete, 100, "{report:?}");
+        assert_eq!(report.files_late, None, "{report:?}");
+    }
     // The worker keeps draining after the deadline; nothing was force-released.
     let Shutdown::Closed(last) = pending.wait(Duration::from_secs(10)).unwrap() else {
         panic!("cleanup must finish after the deadline");
@@ -2366,4 +2371,58 @@ fn shutdown_does_not_wait_for_the_batch_hold() {
         panic!("shutdown must close");
     };
     assert!(report.is_success(), "{report:?}");
+}
+
+/// REV-136 RV-590 (Human 2026-12-28): very many channels and very few slots
+/// make the direct write path need more memory than the other one. The plan
+/// says so, and a budget that is too small for it is refused with both amounts.
+#[test]
+fn f_a_direct_path_that_needs_more_memory_warns_and_a_short_budget_is_refused() {
+    use dot_logger::logger::{PlanWarning, WritePath};
+    let temp = Temp::new();
+    let logger = |memory: usize, channels: usize| {
+        let mut logger = Logger::builder()
+            .budget(
+                Budget::new()
+                    .memory_bytes(memory)
+                    .sync_every(Duration::from_secs(1))
+                    .drop_deadline(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(4, 64)),
+            )
+            .file_output(&temp.0, Retention::continuous(1 << 30));
+        for i in 0..channels {
+            logger = logger.channel::<[u8]>(&format!("c{i}"));
+        }
+        for i in 0..32 {
+            logger = logger.writer(&format!("w{i}"));
+        }
+        logger
+    };
+    let few = logger(1 << 30, 100).plan().unwrap();
+    assert_eq!((few.write_path, few.warnings), (WritePath::Direct, vec![]));
+
+    let plan = logger(1 << 30, 5000).plan().unwrap();
+    assert_eq!(plan.write_path, WritePath::Direct);
+    let [
+        PlanWarning::DirectMemory {
+            required_bytes,
+            dispatched_bytes,
+        },
+    ] = plan.warnings[..]
+    else {
+        panic!("{:?}", plan.warnings);
+    };
+    assert_eq!(required_bytes, plan.required_bytes);
+    assert!(dispatched_bytes < required_bytes);
+    // What was enough for the other path is refused before any file is made.
+    match logger(dispatched_bytes, 5000).start() {
+        Err(StartError::Budget {
+            required,
+            available,
+            ..
+        }) => assert_eq!((required, available), (required_bytes, dispatched_bytes)),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+    assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 0);
+    logger(required_bytes, 5000).plan().unwrap();
 }

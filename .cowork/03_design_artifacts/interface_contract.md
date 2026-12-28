@@ -1861,6 +1861,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 항목 | 계약 |
 |---|---|
 | `WritePath` | `#[non_exhaustive]` enum, `Copy`. `Direct`(파일 스레드가 작성자의 링에서 바로 씀) · `Dispatched`(배분기가 출력마다 복사해 넘김) |
+| `PlanWarning::DirectMemory` | 이 계획에서 `Direct`가 `Dispatched`보다 메모리를 더 쓴다. 두 값을 함께 준다. 시작을 막지 않는다 |
 | `Plan::write_path` · `Health::write_path` | 이 로거가 쓰는 경로. 시작할 때 정해지고 도는 중에 바뀌지 않는다. 고르는 설정은 없다 |
 
 **`Direct`의 조건:** 파일 출력이 정확히 하나이고, 네트워크 출력 · `remote()` · raw 풀(`WriterQuota::with_raw`) · `Retention::events`가 모두 없다. 하나라도 있으면 `Dispatched`다. raw 풀과 이벤트의 조건은 S5에서 없앤다.
@@ -1872,8 +1873,8 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 항목 | 계약 |
 |---|---|
 | 접수 한도(디스크가 멈춘 동안) | 작은 기록은 작성자마다 `2 × small_slots`까지, 그 가운데 Normal은 `2 × small_slots − important_slots`까지. `Dispatched`는 두 번째 몫(모든 작성자의 칸 수 합)을 작성자들이 나눠 쓴다 |
-| `Plan::memory` · `required_bytes` | 복사본 · 출력 큐 · 완료 칸이 없고 입력 링이 두 배다. 요구량은 `Dispatched`보다 늘지 않는다. `Plan::writer_quota`와 `batch_records`는 사용자가 정한 값 그대로다 |
+| `Plan::memory` · `required_bytes` | 복사본 · 출력 큐 · 완료 칸이 없고 입력 링이 두 배다. 요구량은 보통 `Dispatched`보다 적다. 작성자 × 채널마다 세는 표가 있어 **채널이 수천 개이고 칸이 아주 적으면 더 클 수 있다**(작성자 32, 칸 4, 채널 5,000에서 169.2 → 170.3 MB). 그때도 경로는 바꾸지 않는다. 예산이 충분하면 `Plan::warnings`에 `PlanWarning::DirectMemory { required_bytes, dispatched_bytes }`를 넣고 시작하며, 모자라면 `StartError::Budget`로 거절한다(2026-12-28 Human). `Plan::writer_quota`는 사용자가 정한 값 그대로다. `Plan::batch_records`는 두 경로에서 같은 식(정한 묶음 크기, 모든 작성자 칸 수 합의 절반까지)이고, 묶음 하나에 든 모든 작성자의 기록을 합친 상한이다 |
 | 종료 보고의 단계 | 끝나지 않은 기록은 모두 `ShutdownReport::ingress`에 있고(= `totals.pending`) `queued` · `pending` · `in_flight` · `feedback` · `raw_*`는 0이다. `totals`에서 `records = complete + failed + pending + unknown`은 늘 맞는다 |
 | 동기화 실패의 수 | 마지막으로 성공한 동기화 뒤에 쓴 기록을 모두 `Sync`로 센다 |
-| 쓰기 스레드의 panic | 접수를 바로 닫고, 5 s의 여유를 기다리지 않고 실패로 보고한다 |
+| 쓰기 스레드의 panic | 접수를 바로 닫고 `Health`에 바로 실패가 보인다. 끝나지 않은 기록은 `Unconfirmed`로 한 번 세고 종료 보고에서는 `totals.unknown`에 있다(`pending`은 0). `shutdown(시한)`은 남은 파일의 발행이 끝나면 `Closed`를, 발행이 멈춰 있으면 시한에 `Incomplete`를 돌려주고 최종 `Closed`는 발행이 끝난 뒤 온다. 응답이 없다고 보고 더 기다리는 5 s의 여유는 쓰지 않는다 |
 | `profiling` | 배분기를 재는 구간(`TargetQueue` 등)과 계수는 0이다 |

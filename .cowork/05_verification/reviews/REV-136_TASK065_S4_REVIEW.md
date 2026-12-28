@@ -1,0 +1,97 @@
+# REV-136 — TASK-065 S4 기본 직접 쓰기 경로 독립 리뷰
+
+| 항목 | 내용 |
+|---|---|
+| 일자 / 리뷰어 | 2026-12-28 / Codex 독립 리뷰 세션 `6de39e1e` |
+| 요청 | 개발 세션 `90a2b31b`, Orca 메시지 `msg_daf9afa34f84` |
+| 대상 | `/data/build/wt-065-s4`, `feature/task-065-s4`, `d790f407..800fcf49` |
+| 기준 | [TASK-065 S4·메모리·단계별 조건](../../04_implementation/tasks/TASK-065.md), [ADR-020](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md) |
+| 종합 판정 | **Conditional** · P1 0건, P2 6건, P3 1건 |
+| 상태 | **Open** |
+
+## 1. 요약정리
+
+**직접 경로를 기본으로 켜면 기존 메모리 예산에서 실패하는 구성이 있고, 배치 상한을 넘길 수 있다.** 공개 API로 두 동작을 S3와 비교해 재현했다. TASK-065의 메모리 수락 조건에 따라 기본 전환 전에 Human 판단이 필요하다. 파일 개수·네트워크·raw·이벤트에 따른 경로 선택 및 `Plan`과 `Health`의 표시는 설계와 일치한다. 변경된 통합 시험 16개는 통과했다. 측정 원자료는 처리량과 p99 개선을 뒷받침한다. 최대 호출 지연의 원인과 강제 종료 뒤 기록의 유효성은 이 자료로 판정할 수 없다.
+
+## 2. 파일 변경표
+
+| 변경 | 파일 | 검토 내용 |
+|---|---|---|
+| 수정 | [logger/mod.rs](../../../crates/dot-logger/src/logger/mod.rs), [logger/budget.rs](../../../crates/dot-logger/src/logger/budget.rs), [logger/health.rs](../../../crates/dot-logger/src/logger/health.rs), [Cargo.toml](../../../crates/dot-logger/Cargo.toml) | 내부 스위치 제거, 경로 선택과 예산, 계획·상태의 공개 필드 |
+| 수정 | [logger/host.rs](../../../crates/dot-logger/src/logger/host.rs), [logger/host/direct.rs](../../../crates/dot-logger/src/logger/host/direct.rs), [logger/tests.rs](../../../crates/dot-logger/src/logger/tests.rs), [profiling.rs](../../../crates/dot-logger/src/profiling.rs) | 상태 생성과 직접 경로의 배치 대기 계측 |
+| 수정 | [tc_013_preset.rs](../../../crates/dot-logger/tests/tc_013_preset.rs), [tc_015_golden.rs](../../../crates/dot-logger/tests/tc_015_golden.rs), [tc_015_profiling.rs](../../../crates/dot-logger/tests/tc_015_profiling.rs), [공개 표면](../../../tests/api-surface/logger.txt) | 양쪽 경로의 예약·계수, 구성별 골든, API 표면 |
+| 수정·추가 | [계약 §26](../../03_design_artifacts/interface_contract.md#26-파일-하나의-직접-쓰기-경로-task-065-s4), [TASK-065](../../04_implementation/tasks/TASK-065.md), [README](../../../README.md), [CHANGELOG](../../../CHANGELOG.md), [재측정 기록·원자료](../perf_runs/task065-s4-2026-12-28/notes.md) | 공개 설명과 재측정 결론 |
+
+## 3. 타입 변경표
+
+| 타입 | 역할 |
+|---|---|
+| `WritePath` | `Direct`와 `Dispatched`를 표시하는 공개 `#[non_exhaustive]` 열거형 |
+| `Plan`, `Health`, `Shared` | 같은 `Derived::direct`로 계산한 경로를 계획과 시작된 로거에 표시 |
+| `Writing`, `Unsynced` | 기존 직접 경로의 배치 실행·계측과 파일별 미동기화 계수. S4부터 적격 로거의 기본값 |
+
+## 4. 리뷰 포인트
+
+| ID | 중요도 | 위치 | 요약 | 상태 |
+|---|---|---|---|---|
+| RV-590 | P2 | [direct.rs](../../../crates/dot-logger/src/logger/host/direct.rs#L40), [계약 §26](../../03_design_artifacts/interface_contract.md#26-파일-하나의-직접-쓰기-경로-task-065-s4) | 작성자·채널 조합에 따라 기존 메모리 예산이 거부됨 | Open |
+| RV-591 | P2 | [direct.rs](../../../crates/dot-logger/src/logger/host/direct.rs#L351), [Budget::batching](../../../crates/dot-logger/src/logger/budget.rs#L246) | 출력 전체 배치 상한을 링마다 적용함 | Open |
+| RV-592 | P2 | [계약 §26](../../03_design_artifacts/interface_contract.md#26-파일-하나의-직접-쓰기-경로-task-065-s4), [종료 시험](../../../crates/dot-logger/src/logger/path_tests.rs#L1087) | 상태에서 즉시 보이는 panic과 시한에 오는 종료 응답을 구별하지 않음 | Open |
+| RV-593 | P2 | [s4.py](../perf_runs/task065-s4-2026-12-28/s4.py#L19), [강제 종료](../perf_runs/task065-s4-2026-12-28/notes.md#강제-종료) | 바이트 패턴만 검사해 파일·레코드의 유효성을 확인하지 못함 | Open |
+| RV-594 | P2 | [호출 지연](../perf_runs/task065-s4-2026-12-28/notes.md#호출-하나), [TASK-065 수락 조건](../../04_implementation/tasks/TASK-065.md#단계마다-지킬-것) | 더 큰 최대 지연 관측을 원인 근거 없이 제외함 | Open |
+| RV-595 | P2 | [s4.py](../perf_runs/task065-s4-2026-12-28/s4.py#L14), [디스크 멈춤](../perf_runs/task065-s4-2026-12-28/notes.md#디스크가-멈췄을-때) | 종료 보고의 완료 계수를 파일에서 센 수로 서술함 | Open |
+| RV-596 | P3 | [CHANGELOG](../../../CHANGELOG.md#L56) | S3의 SSD 사이클과 S4 실측 수치의 측정 대상을 밝히지 않음 | Open |
+
+## 5. 상세 내역
+
+### RV-590 — 같은 구성에서 기존 메모리 예산이 거부된다
+
+**[리뷰어]** 단일 continuous 파일, `WriterQuota::small(4, 64)`, 작성자 32명, 채널 5,000개, raw·네트워크·이벤트 없이 `plan()`을 실행했다. `batching(2, 1s)`, `sync_every(10s)`다. S3 기본 배분 경로는 169,218,301 B를 요구하고 이 예산으로 계획을 반환한다. S4 기본 직접 경로는 170,293,848 B를 요구하며, 같은 예산에서 `Budget { resource: Total, required: 170293848, available: 169218301 }`을 반환한다. 증가량은 1,075,547 B다. `start()`도 같은 `resolve()`를 거친다. 직접 경로는 쓰기 스레드에 파일별 `writer × channel` 계수표를 둔다. 기존 시험은 채널 1개와 100개를 확인하므로 이 증가를 잡지 못한다. Human에게 관측값을 전달하고, 자동 선택 정책 또는 메모리 설계를 확정한 뒤 기존 예산의 회귀 시험을 추가한다.
+
+- **[처리담당] RV-590:** 수용. 관측값을 Human에게 알렸고 2026-12-28 Human이 정했다: 경로는 그대로 두고, 더 큰 요구량은 계획의 경고로 알리고, 모자란 예산은 거절한다. `PlanWarning::DirectMemory`를 더했다. 시험 `f_a_direct_path_that_needs_more_memory_warns_and_a_short_budget_is_refused`가 이 구성의 경고와 두 값, 옛 요구량을 준 예산의 거절과 파일이 생기지 않는 것, 채널 100개에서 경고가 없는 것을 본다. 경고를 넣기 전에 실패했다. ADR-020 결정 5, 계약 §26, CHANGELOG, README를 고쳤다.
+
+### RV-591 — 다중 작성자의 배치가 공개 상한을 넘는다
+
+**[리뷰어]** `Budget::batching`은 최대 배치 건수를, `Plan::batch_records`는 실제 IO 배치 크기를 설명한다. `Writing::write`는 `batch_records`를 링마다 적용하면서 하나의 `begin_batch()`와 `flush()`로 처리한다. 공개 API와 `profiling`으로 작성자 2명에게 두 건씩 넣었을 때 `Plan::batch_records = 2`인 S4에서 `FileBatches = 1`, `FileBatchRecords = 4`를 확인했다. 같은 입력에서 S3는 배치 2개, 기록 4건이었다. 새 설계는 링마다 상한을 쓰므로 공개 설정과 계획 문서에도 그 의미를 밝히고, 정상 배치와 동기화 시 배치 경계를 시험으로 고정한다. 기존 공개 상한을 유지해야 한다면 출력 전체 한도를 지키되 작성자 간 순회 및 동기화 절단점을 보존한다. §26의 `batch_records` 설명에는 기존 절반 상한으로 계산한다는 점도 포함한다.
+
+- **[처리담당] RV-591:** 수용. 공개 상한을 지키는 쪽으로 고쳤다. `Writing::write`는 모든 링을 합쳐 `batch_records`까지만 담고 다음 묶음은 다음 링에서 시작한다. 시험 `batches_of_two_writers_keep_the_limit`(`tc_015_profiling`)이 두 경로에서 짧은 동기화와 긴 동기화(종료 때 비우기)를 본다. 고치기 전 코드에서 「66 records in 17 batches」로 실패했다. `a_busy_writer_does_not_delay_the_others`는 바쁜 작성자가 먼저 차례를 받는 순서로 바꿨다. TASK-065의 「한 바퀴」 2번과 계약 §26의 `batch_records`도 고쳤다.
+
+### RV-592 — panic이 보이는 시점과 종료 보고 시한이 다르다
+
+**[리뷰어]** §26은 쓰기 스레드 panic을 5초의 여유를 기다리지 않고 보고한다고 적는다. `Writing::abandon`은 실패를 게시하고 접수를 바로 닫지만, 파일 발행이 멈춘 동안 `shutdown()` 응답은 요청 시한의 `Incomplete`까지 대기할 수 있다. 기존 장애 주입 시험이 이 동작을 확인했고, 이번 HEAD에서 다시 통과했다. 같은 시험의 `required.pending = 0`, `required.unknown > 0`은 진행 상태에 따라 끝나지 않은 기록이 `unknown`으로 정산될 수 있음도 보여 준다. §26에서 즉시 보이는 `Health`·접수 상태, `Incomplete` 시한, 최종 `Closed`와 `unknown`을 구분한다. REV-135에서 수용한 종료 동작을 문서에 정확히 옮기면 된다.
+
+- **[처리담당] RV-592:** 수용. §26에서 바로 보이는 접수 닫힘과 `Health`, `Unconfirmed`와 `totals.unknown`, 발행이 멈췄을 때의 `Incomplete`와 최종 `Closed`를 나눠 적었다.
+
+### RV-593 — 강제 종료 뒤 기록의 유효성을 검증하지 않는다
+
+**[리뷰어]** 정규식은 각 파일에서 `8자리 숫자 + 고정 문자열`을 찾고, 찾은 개수만큼 기대 순번을 만든다. 빈 입력과 `not a file: 00000000ijklmnopqrstuvwxyz` 모두 현재 비교식을 통과한다. 헤더·길이·메시지 내용이 손상돼도 패턴이 남으면 유효한 기록처럼 세며, 검출한 마지막 패턴 이후의 누락이나 손상도 구별하지 못한다. 원자료 32회는 모두 양수 기록을 찾았고 `bad=[]`다. 현재 결론은 발견한 패턴의 순서에 한정하고, 기록의 유효성까지 주장하려면 MCAP 판독기 또는 복구 경로로 유효 레코드의 순번과 내용 및 절단된 꼬리를 확인한다.
+
+- **[처리담당] RV-593:** 수용. 벤치에 `read`를 더해 제품의 `NativeReader`로 파일을 읽고 순번과 256 B 내용 전체를 견준다. 기록이 0건이거나, 읽지 못한 파일이 있거나, 닫힌 파일이 잘렸으면 실패다. 32회를 다시 돌려 모두 통과했고 쓰던 파일의 잘린 꼬리는 3회다.
+
+### RV-594 — 최대 호출 지연의 수락 판단이 남았다
+
+**[리뷰어]** 10쌍에서 p99 중앙값은 371 → 190 ns, 최대값의 중앙값은 10,594 → 6,973 ns다. 동시에 관측한 최댓값은 34,634 → 56,294 ns이고, 10쌍 중 6쌍에서 S4의 최대가 높았다. 기록에 운영체제 개입을 식별한 근거가 없다. 분포만으로 제품 회귀도 확정할 수 없다. 원인 미확인으로 바로잡고 TASK-065에 따라 관측값을 Human에게 제시한다. 필요하면 스케줄링을 같이 관측해 원인을 확인한다.
+
+- **[처리담당] RV-594:** 수용. 로거 없는 같은 반복문을 셋째로 넣어 20회씩 다시 쟀다. 최대의 중앙값은 앞 8,791, S4 7,945, 로거 없음 8,180 ns이고 S4가 앞보다 높은 회는 8회다. 늘었다는 증거가 없다고 적고, 앞의 10회에서 본 56,294 ns와 원인을 추적하지 않은 것도 남겼다. 관측값은 Human에게 보고한다.
+
+### RV-595 — 디스크 멈춤 시험에서 읽은 것은 완료 계수다
+
+**[리뷰어]** 56회에 대해 `s4.py`는 `bench.diff`가 stderr에 쓴 `core.totals.complete`와 `retries`의 합을 `records`와 비교한다. 파일의 레코드 수를 읽지 않으며, JSONL에 세 원계수를 남기지도 않는다. 내부 합계 확인으로 문구를 정정하고 재실행 시 원계수를 함께 남긴다. 파일 보존 건수가 수락 근거라면 실제 파일을 읽어 따로 대조한다.
+
+- **[처리담당] RV-595:** 수용. 문구를 고치고, 56회를 다시 돌려 파일에서 읽은 기록 수(`in_files`)를 완료 수와 대조했다. 원계수 넷을 원자료에 남긴다.
+
+### RV-596 — SSD 사이클 감소율의 측정 대상을 명시한다
+
+**[리뷰어]** 릴리즈 노트가 SSD 사이클 42%·35%와 S4의 호출·처리량 수치를 같은 항목에 적는다. 해당 비율은 [S3의 SSD 측정](../perf_runs/task065-s3-2026-12-26/notes.md)에서 지원된다. S4 원자료에는 SSD 건당 사이클이 없다. 사이클은 S3 코드에서 얻은 값이라고 문장에 밝히고, S4 실측 항목의 범위를 구분한다.
+
+- **[처리담당] RV-596:** 수용. CHANGELOG에서 S4 실측과 사이클을 나누고, 사이클은 이 경로가 기본이 되기 직전 코드의 값이라고 적었다.
+
+## 6. 검증 방법과 범위
+
+- `git diff --check d790f407 800fcf49` 통과. `09e8f1ec`와 `800fcf49`의 `crates` 및 API 표면 파일에 차이가 없음을 확인했다. 단일 파일의 올바른 경로는 파일 ID 1이고, 네트워크와 `remote()`에는 추가 스레드가 예약된다. `Retention::events`와 어느 작성자의 raw 풀도 직접 경로를 제외한다. `Plan`과 `Health`는 같은 경로 선택값을 사용한다.
+- 측정 잠금 `/tmp/dot-logger-measure.lock` 아래 Linux Rust 1.96.0으로 `cargo test --offline --locked -p dot-logger --all-features --test tc_013_preset --test tc_015_golden --test tc_015_profiling` 실행. 11·4·1건 통과. 같은 기능으로 메모리 격자 시험과 발행 중 panic 시험 각각 통과. 기존 기대값 갱신은 예산의 정확한 차이, 경로 표시, 큐·배치 계수를 계속 검사한다. 다중 작성자의 배치 상한과 많은 채널의 메모리는 해당 통과 범위 밖이며 별도 공개 API 실행으로 재현했다.
+- 동일 공개 API 호출을 `d790f407`과 `800fcf49`의 Linux 라이브러리에 연결해 RV-590과 RV-591을 재현했다. 메모리 비교는 두 커밋에 동일한 구성과 명시 예산을 사용했다. 배치 비교는 생산자별 두 건을 기록하고 종료한 뒤 `FileBatches`와 `FileBatchRecords` 차이를 사용했다.
+- 원자료 검산에서 SSD 중앙값은 1,846,523 → 2,406,539건/s, SSD 포화 실행의 최대 RSS는 25~26 → 16 MiB다. 메모리 디스크 포화 측정의 S4 값은 16~17 MiB다. 디스크 멈춤 56회의 묶음 입력 최대는 366.915 µs였다. 회차별 호출 지연, 디스크 멈춤 계수, 강제 종료 판별식은 별도 검산 후 직접 대조했다.
+- **미실행** — 이 리뷰에서 Rust 1.85, Windows·macOS, 외부 소비자, 전체 CI 및 성능 재측정을 실행하지 않았다. Apple 골든 수치는 실제 대상 OS CI에서 확인할 항목이다.
+
+- **[처리담당] 리뷰 밖에서 고친 것:** 전체 검사에서 `f4_expired_deadline_reports_incomplete_then_closes_without_forced_release`가 한 번 실패했다. 시한 0의 보고 앞에 쓰기 스레드가 100건의 동기화를 끝내, 확인되지 않은 범위가 비고 파일 발행만 남은 옳은 보고였다(보고의 `complete` 100, `files_late` 없음). 시험이 그 경우에 두 값을 확인하게 했다. 단독 반복 약 3만 번에서는 다시 나오지 않았다.

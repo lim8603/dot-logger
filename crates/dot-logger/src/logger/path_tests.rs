@@ -651,7 +651,8 @@ fn writers_of_different_sizes_on_a_stalled_disk(direct: bool) {
     }
 }
 
-/// A user's quota never costs more on the direct path, whatever its size
+/// A user's quota costs no more on the direct path with up to 100 channels; with
+/// thousands and few slots the plan warns (`PlanWarning::DirectMemory`)
 /// (ADR-020 decision 5): the plan's whole requirement, with twice the ring.
 #[test]
 fn the_direct_path_needs_no_more_memory_than_the_ledger() {
@@ -850,15 +851,15 @@ fn a_configuration_is_released_only_after_its_records_ended() {
     assert!(closed(logger.shutdown(LONG).unwrap()).is_success());
 }
 
-/// One writer that never stops does not keep the others waiting: every batch
-/// takes from every ring.
+/// One writer that never stops does not keep the others waiting: it fills a
+/// whole batch when it is first, and the next batch begins with the next ring.
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_busy_writer_does_not_delay_the_others() {
     const BATCH: u32 = 256;
     let temp = Temp::new();
     let quota = WriterQuota::small(2 * BATCH as usize, 64);
-    let logger = direct_with(&temp, &["busy", "b", "c"], quota, LONG);
+    let logger = direct_with(&temp, &["b", "busy", "c"], quota, LONG);
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let [mut busy, mut b, mut c] = ["busy", "b", "c"].map(|n| logger.take_writer(n).unwrap());
     pause(&logger, 1, || log(&mut busy, blob, 0, 1, 8));

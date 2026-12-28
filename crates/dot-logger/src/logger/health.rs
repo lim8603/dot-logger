@@ -59,11 +59,13 @@ pub enum WritePath {
     /// by a logger with exactly one file output and nothing that needs a
     /// second reader or an original kept in place: no network output, no
     /// `remote()`, no raw pool ([`WriterQuota::with_raw`]) and no
-    /// [`Retention::events`]. Takes less
-    /// CPU time and memory than `Dispatched`.
+    /// [`Retention::events`]. Takes less CPU time than `Dispatched`, and less
+    /// memory unless there are thousands of channels and few slots
+    /// ([`PlanWarning::DirectMemory`]).
     ///
     /// [`WriterQuota::with_raw`]: super::WriterQuota::with_raw
     /// [`Retention::events`]: super::Retention::events
+    /// [`PlanWarning::DirectMemory`]: super::PlanWarning::DirectMemory
     Direct,
     /// A dispatcher copies records to the queue of each output.
     Dispatched,

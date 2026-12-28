@@ -306,8 +306,7 @@ impl<'a> Writing<'a> {
         idle_sleep(wait, self.tuning.sync_every, [self.last_sync], now)
     }
 
-    /// Whether to write a batch now, which then takes up to `batch_records` of
-    /// what each ring holds: no ring waits for another one's records.
+    /// Whether to write a batch now, of what the rings hold at this moment.
     fn due(&mut self, now: Instant, at_once: bool) -> bool {
         let batch = self.tuning.batch_records;
         let mut all = 0usize;
@@ -329,8 +328,10 @@ impl<'a> Writing<'a> {
             || now.saturating_duration_since(since) >= self.tuning.batch_wait
     }
 
-    /// Write one batch: at most `batch_records` of the `left` records of each
-    /// ring. A record leaves its ring only after it ended.
+    /// Write one batch: at most `batch_records` of the `left` records, of all
+    /// rings together. Each batch begins with the next ring, so one that is
+    /// always full does not keep the others waiting. A record leaves its ring
+    /// only after it ended.
     fn write(&mut self) -> Result<(), ReadError> {
         #[cfg(feature = "profiling")]
         let _span = {
@@ -351,7 +352,11 @@ impl<'a> Writing<'a> {
         let writers = self.rings.len();
         for offset in 0..writers {
             let writer = (self.first + offset) % writers;
-            let take = self.left[writer].min(self.tuning.batch_records);
+            let room = self.tuning.batch_records.saturating_sub(total);
+            if room == 0 {
+                break;
+            }
+            let take = self.left[writer].min(room);
             if take == 0 {
                 continue;
             }

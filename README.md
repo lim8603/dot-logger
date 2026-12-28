@@ -297,7 +297,8 @@ loses but does not hold shutdown for them.
 - **One file only:** a logger with exactly one file output, no network output,
   no `remote()`, no raw pool (`WriterQuota::with_raw`) and no event window
   writes the file straight from the writers' queues, which takes less CPU time
-  and memory per record. Adding any of these moves the logger to the path
+  per record and, short of thousands of channels with few slots
+  (`PlanWarning::DirectMemory`), less memory. Adding any of these moves the logger to the path
   through a dispatcher; what is stored and guaranteed stays the same.
   `Plan::write_path` and `Health::write_path` tell which one is used.
 - **Network only:** no record file, directory or IO thread is created;

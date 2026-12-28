@@ -15,6 +15,7 @@ fn a_file_output_counts_the_target_queue_and_every_batch() {
     // One after the other: the counters are the process's.
     file_output(WritePath::Direct);
     file_output(WritePath::Dispatched);
+    batches_of_two_writers_keep_the_limit();
 }
 
 fn file_output(path: WritePath) {
@@ -75,4 +76,64 @@ fn file_output(path: WritePath) {
         hold.count - before[1].count,
         count(Counter::FileBatches) - batches
     );
+}
+
+/// REV-136 RV-591: a batch holds at most `Plan::batch_records` records of all
+/// writers together, whether it is written because it is full, for a
+/// synchronization or at the end.
+fn batches_of_two_writers_keep_the_limit() {
+    const LIMIT: usize = 2;
+    const LONG: Duration = Duration::from_secs(60);
+    for (quota, path) in [
+        (WriterQuota::small(64, 64), WritePath::Direct),
+        (
+            WriterQuota::small(64, 64).with_raw(1, 64),
+            WritePath::Dispatched,
+        ),
+    ] {
+        for sync in [Duration::from_millis(20), LONG] {
+            let dir = std::env::temp_dir().join(format!("dot-logger-limit-{}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            let logger = Logger::builder()
+                .budget(
+                    Budget::new()
+                        .memory_bytes(64 << 20)
+                        .sync_every(sync)
+                        .drop_deadline(Duration::from_secs(3))
+                        .writer_quota(quota)
+                        .batching(LIMIT, LONG),
+                )
+                .file_output(&dir, Retention::ring(64 << 20))
+                .channel::<[u8]>("x")
+                .writer("a")
+                .writer("b")
+                .start()
+                .unwrap();
+            assert_eq!(logger.health().write_path, path);
+            let channel = logger.channel::<[u8]>("x").unwrap();
+            let before = [Counter::FileBatches, Counter::FileBatchRecords].map(count);
+            let mut sent = 0;
+            for name in ["a", "b"] {
+                let mut writer = logger.take_writer(name).unwrap();
+                for _ in 0..33 {
+                    writer.try_log(channel, &[7; 8][..]).unwrap();
+                    sent += 1;
+                }
+            }
+            if sync != LONG {
+                std::thread::sleep(sync * 3);
+            }
+            match logger.shutdown(Duration::from_secs(10)).unwrap() {
+                Shutdown::Closed(report) => assert!(report.is_success(), "{report:?}"),
+                other => panic!("{other:?}"),
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+            let batches = count(Counter::FileBatches) - before[0];
+            assert_eq!(count(Counter::FileBatchRecords) - before[1], sent);
+            assert!(
+                batches * LIMIT as u64 >= sent,
+                "{path:?}, sync {sync:?}: {sent} records in {batches} batches"
+            );
+        }
+    }
 }

@@ -1,6 +1,24 @@
-95a96
+78a79,93
+> /// Read every file of a log as a consumer does and compare each record with the one that was logged in that place.
+> fn read(dir: &std::path::Path) {
+>     fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) { for e in std::fs::read_dir(d).unwrap() { let p = e.unwrap().path(); if p.is_dir() { walk(&p, out) } else if p.extension().is_some_and(|e| e == "mcap" || e == "active") { out.push(p) } } }
+>     let mut files = Vec::new(); walk(dir, &mut files); files.sort_by_key(|p| p.file_stem().unwrap().to_str().unwrap().parse::<u64>().unwrap());
+>     let (mut p, mut n, mut wrong, mut unreadable, mut torn_closed, mut torn_active, mut active) = (Payload::new(), 0u64, 0u64, 0, 0, 0, 0);
+>     for f in &files {
+>         let open = f.extension().unwrap() == "active"; active += u32::from(open); let bytes = std::fs::read(f).unwrap();
+>         let Ok(reader) = dot_logger::storage::NativeReader::new(&bytes, 256, 1) else { unreadable += 1; continue };
+>         for item in reader {
+>             let Ok(r) = item else { if open { torn_active += 1 } else { torn_closed += 1 } break };
+>             let want = if n < 2000 { n } else { n - 2000 }; if r.payload != p.next(want).0 { wrong += 1; } n += 1;
+>         }
+>     }
+>     println!("{{\"files\":{},\"active\":{active},\"records\":{n},\"wrong\":{wrong},\"unreadable\":{unreadable},\"torn_closed\":{torn_closed},\"torn_active\":{torn_active}}}", files.len());
+> }
+80a96
+>     if a[1] == "read" { return read(std::path::Path::new(&a[2])); }
+95a112
 >     let drop_refused = std::env::var("DROP").is_ok();
-97,98c98,100
+97,98c114,116
 <     bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; std::hint::spin_loop(); } r }, |n| {
 <         match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } _ => panic!("not closed") }
 ---

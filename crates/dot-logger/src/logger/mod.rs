@@ -860,10 +860,10 @@ pub struct Plan {
     pub write_path: WritePath,
 }
 
-/// A plan exceeds what a calibration profile observed (API §19.8), or
-/// classifies records Important without reserving room for them (API §22.4).
-/// These are warnings, not start errors: the profile is a snapshot, and a
-/// reserve of 0 is the default (D3).
+/// Something about a plan to look at: it exceeds what a calibration profile
+/// observed (API §19.8), or classifies records Important without reserving room
+/// for them (API §22.4), or as each variant says. These are warnings, not start
+/// errors: the profile is a snapshot, and a reserve of 0 is the default (D3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum PlanWarning {
@@ -893,6 +893,17 @@ pub enum PlanWarning {
     /// output (a network-only logger has no periodic sync; its
     /// [`Plan::sync_every`] is `Duration::ZERO`).
     Unused(Missing),
+    /// [`WritePath::Direct`] needs more memory here than
+    /// [`WritePath::Dispatched`] would. It counts records per writer and
+    /// channel, which outweighs what it saves when there are thousands of
+    /// channels and few slots. The path is taken all the same: raise a memory
+    /// budget that `start()` refuses for it.
+    DirectMemory {
+        /// What the plan needs, [`Plan::required_bytes`].
+        required_bytes: usize,
+        /// What the other path would need.
+        dispatched_bytes: usize,
+    },
 }
 
 /// Collects declarations; allocates nothing until [`start`](Self::start).
@@ -1374,7 +1385,6 @@ impl LoggerBuilder {
                 Some((limits, reserve))
             }
         };
-        #[allow(unused_mut)]
         let mut extra = budget::Extra {
             telemetry: self.telemetry,
             direct: self.direct(),
@@ -1418,6 +1428,21 @@ impl LoggerBuilder {
         }
         if !files && sync_given {
             warnings.push(PlanWarning::Unused(Missing::SyncEvery));
+        }
+        if derived.direct {
+            // The same plan on the other path, whatever memory it is given.
+            let budget = budget.clone().memory_bytes(usize::MAX / 4);
+            extra.direct = false;
+            // A path that is not taken refuses nothing: its error is no warning.
+            let other = budget::derive(&budget, &quotas, &storage, &routes, &retention, extra);
+            if let Some(dispatched_bytes) = other.ok().map(|other| other.required) {
+                if derived.required > dispatched_bytes {
+                    warnings.push(PlanWarning::DirectMemory {
+                        required_bytes: derived.required,
+                        dispatched_bytes,
+                    });
+                }
+            }
         }
         Ok(Resolved {
             sources,

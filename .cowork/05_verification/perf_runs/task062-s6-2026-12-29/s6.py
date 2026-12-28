@@ -73,10 +73,10 @@ def read_back():
     finally: shutil.rmtree(m, ignore_errors=True); shutil.rmtree(c, ignore_errors=True)
 
 # mode, profile, window, start rate, 60 s runs that must pass one after another, SSD budget in GB
-CELLS = [("net", "size:256", 128, 68000, 3, 0), ("net", "size:4096", 128, 36000, 3, 0), ("net", "size:65536", 128, 14600, 3, 0), ("net", "h6", 128, 8.75, 3, 0),
-         ("net", "size:256", 512, 168000, 3, 0), ("net", "size:4096", 512, 81000, 3, 0),
-         ("net", "size:64", 128, 68000, 1, 0), ("net", "size:1024", 128, 50000, 1, 0), ("net", "size:1048576", 8, 640, 1, 0), ("net", "size:1024", 512, 120000, 1, 0),
-         ("file-net", "size:256", 128, 47500, 1, 5), ("file-net", "size:4096", 128, 36000, 1, 38), ("file-net", "size:65536", 128, 1935, 1, 32)]
+CELLS = [("net", "size:256", 128, 59130, 3, 0), ("net", "size:4096", 128, 41400, 3, 0), ("net", "size:65536", 128, 12695, 3, 0), ("net", "h6", 128, 12.47, 3, 0),
+         ("net", "size:256", 512, 159600, 3, 0), ("net", "size:4096", 512, 76950, 3, 0),
+         ("net", "size:64", 128, 78200, 1, 0), ("net", "size:1024", 128, 57499, 1, 0), ("net", "size:1048576", 8, 640, 1, 0), ("net", "size:1024", 512, 158700, 1, 0),
+         ("file-net", "size:256", 128, 47500, 1, 5), ("file-net", "size:4096", 128, 41400, 1, 38), ("file-net", "size:65536", 128, 2431, 1, 32)]
 class Budget(Exception): pass
 def lossless():
     for cell in CELLS[::6] if SMOKE else CELLS:

@@ -95,7 +95,7 @@ dot-logger는 앞의 경우 그 출력을 실패로 표시하고 원인별로 �
 - 스레드별 `_failure_counter`(버림 또는 막힌 횟수)와 `_oversized_drop_counter`: `core/ThreadContextManager.h:217-229, 288-289`.
 - 보는 곳: 백엔드가 `error_notifier` 문자열로 알리고 0으로 되돌린다 — `backend/BackendWorker.h:2295-2360`. 기본 notifier는 stderr(`backend/BackendOptions.h:32`), 비우면 확인 자체를 안 한다(`:2299`). 값을 읽는 공개 API는 못 찾았다(`failure|dropped`를 `Frontend.h`·`Logger.h`에서 검색; 로그 함수의 `bool` 반환은 있다).
 - 원인 구분: 큐 가득 / 너무 큼 / 막힘. 파일 안에는 없음.
-- 디스크 실패: 예외를 잡아 알리기만 하고 건수를 세지 않는다(`backend/BackendWorker.h:287-300`, `sinks/StreamSink.h:318-345, 407-417`). 부분 쓰기는 다시 시도하는 경로가 있다(`sinks/FileSink.h:896-903, 1262-1268`).
+- 디스크 실패: 예외를 잡아 알리기만 하고 건수를 세지 않는다(`backend/BackendWorker.h:311, 489-512, 1851`, `sinks/StreamSink.h:318-345, 407-417`). 부분 쓰기는 다시 시도하는 경로가 있다(`sinks/FileSink.h:896-903, 1262-1268`).
 
 **③ 없음** — `include/`에서 `mcap` 0건. `BinaryWriter.h`, `PcapWriter.h`, `CsvWriter.h`, `JsonSink.h`는 다른 형식. 사용자 `Sink`는 만들 수 있다(`sinks/Sink.h:50, 147`).
 
@@ -110,7 +110,7 @@ dot-logger는 앞의 경우 그 출력을 실패로 표시하고 원인별로 �
 
 **①**
 - 기본 로거는 동기: 호출 스레드가 서식화하고 sink에 쓴다(`logger.h:324-332`). 아래는 async 로거.
-- 정책 `block`(기본) / `overrun_oldest` / `discard_new`: `async_logger.h:22-27, 43`, 큐 8192: `async.h:22-23`.
+- 정책 `block`(기본) / `overrun_oldest` / `discard_new`: `async_logger.h:22-27, 43`, 큐 8192: `async.h:28`.
 - 어느 정책이든 `std::mutex` + condvar notify: `details/mpmc_blocking_q.h:31-66`. 호출 스레드에서 서식화하며 250바이트를 넘으면 힙(`common.h:178`, `details/log_msg_buffer-inl.h:13-17`). 우리 256바이트 메시지는 여기 해당.
 
 **②** `thread_pool()->overrun_counter()`(덮어씀) · `discard_counter()`(새 것 버림): `details/thread_pool-inl.h`, `details/circular_q.h:51-54, 95`, `details/mpmc_blocking_q.h:150-167`. 파일 안 없음. 디스크 실패는 예외 → error handler: 기본 처리기는 stderr에 오류 일련번호를 초당 1번까지 찍는다(`logger-inl.h:171-195`). 잃은 레코드 수 API는 없다.

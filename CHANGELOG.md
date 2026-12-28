@@ -28,9 +28,45 @@ version.
   suspended, records carry the old wall-clock time until the next comparison.
   Monotonic times and the order of records are not affected. `try_log_at` is
   unchanged.
+- A logger with exactly one file output, no network output, no `remote()`, no
+  raw pool (`WriterQuota::with_raw`) and no `Retention::events` now writes its
+  file straight from the writers' queues (see Performance). It is chosen at the
+  start and needs no setting. What the files hold, the meaning of `sync_every`
+  and the loss causes are the same. What differs:
+  - `Plan::memory` and `Plan::required_bytes` are smaller. For
+    `Preset::control(1000)` with one writer, `required_bytes` goes from 14.05
+    to 13.15 MB. The input partition doubles, the others shrink. With thousands
+    of channels and few slots they are larger instead: 32 writers of 4 slots and
+    5,000 channels need 170.3 MB, not 169.2. `Plan::warnings` then holds
+    `PlanWarning::DirectMemory`, and `start()` refuses a memory budget that was
+    just enough before with `StartError::Budget`, which names the bytes needed.
+  - While the disk pauses, each writer gets twice its own small slots accepted.
+    Before, the second half was shared, so a small writer could use the room of
+    a large one, or lose its own to it.
+  - After a failed synchronization the loss counters hold every record written
+    since the last good one. Before, records whose tracking slot had been used
+    again were missing from them.
+  - In the shutdown report every accepted record that did not end counts as
+    `ingress`; the stages behind it (`queued`, `pending`, `in_flight`, `raw_*`)
+    are 0.
+
+### Added
+
+- `Plan::write_path` and `Health::write_path` tell which way records take to the
+  files: `WritePath::Direct` or `WritePath::Dispatched`.
+- `PlanWarning::DirectMemory`: the direct path needs more memory for this plan
+  than the other one would.
 
 ### Performance
 
+- A logger that writes one file straight from the writers' queues (see Changed)
+  no longer copies each record to an output queue or tracks its completion one
+  by one. The 99th percentile of a `try_log` call went from 371 to 200 ns on the
+  test machine. With more 256-byte records offered than fit, 2.40 million a
+  second reached the SSD instead of 1.83 million, and the process peaked at 16
+  MiB instead of 26. Together with the next item, 256-byte records to a file on
+  an SSD take 41 % fewer CPU cycles each at 100,000 records/s and 35 % fewer at
+  500,000 records/s.
 - Recording takes less CPU time. The memory of finished records now waits for
   the next ones instead of being freed whenever none arrived for a moment,
   marking records as synchronized reads the clock once per pass, and `try_log`

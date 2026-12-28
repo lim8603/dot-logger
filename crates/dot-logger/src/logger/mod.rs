@@ -112,7 +112,7 @@ pub use config::{LoggerConfig, PlanSources, ValueSource};
 #[cfg(feature = "config-file")]
 pub use config_file::{ConfigFileError, ConfigFileErrorKind};
 pub use event::{EventError, EventMark};
-pub use health::{Degradation, Durability, Failure, Health, HealthState, OutputHealth};
+pub use health::{Degradation, Durability, Failure, Health, HealthState, OutputHealth, WritePath};
 #[cfg(feature = "remote")]
 pub use network::{NetworkHealth, RingCounts, SubscriptionCounts, SubscriptionReport};
 #[cfg(feature = "remote")]
@@ -401,7 +401,8 @@ pub struct FacadeReport {
     /// A file write, sync or final publication failed.
     pub io_failed: bool,
     /// Producer ranges frozen at close whose synchronization was not confirmed.
-    /// Empty on success.
+    /// Every accepted record when they were synchronized but their last file
+    /// could not be published. Empty on success.
     pub unconfirmed: Vec<ProducerRange>,
     /// When the last file segment was published: the latest IO thread's
     /// time right after its last `finish`. `None` until every IO thread
@@ -856,12 +857,14 @@ pub struct Plan {
     /// What a calibration profile on the preset flags, and an Important
     /// classification without reserve; never blocks start.
     pub warnings: Vec<PlanWarning>,
+    /// How records get from the writers to the file.
+    pub write_path: WritePath,
 }
 
-/// A plan exceeds what a calibration profile observed (API §19.8), or
-/// classifies records Important without reserving room for them (API §22.4).
-/// These are warnings, not start errors: the profile is a snapshot, and a
-/// reserve of 0 is the default (D3).
+/// Something about a plan to look at: it exceeds what a calibration profile
+/// observed (API §19.8), or classifies records Important without reserving room
+/// for them (API §22.4), or as each variant says. These are warnings, not start
+/// errors: the profile is a snapshot, and a reserve of 0 is the default (D3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum PlanWarning {
@@ -891,6 +894,17 @@ pub enum PlanWarning {
     /// output (a network-only logger has no periodic sync; its
     /// [`Plan::sync_every`] is `Duration::ZERO`).
     Unused(Missing),
+    /// [`WritePath::Direct`] needs more memory here than
+    /// [`WritePath::Dispatched`] would. It counts records per writer and
+    /// channel, which outweighs what it saves when there are thousands of
+    /// channels and few slots. The path is taken all the same: raise a memory
+    /// budget that `start()` refuses for it.
+    DirectMemory {
+        /// What the plan needs, [`Plan::required_bytes`].
+        required_bytes: usize,
+        /// What the other path would need.
+        dispatched_bytes: usize,
+    },
 }
 
 /// Collects declarations; allocates nothing until [`start`](Self::start).
@@ -938,7 +952,7 @@ impl LoggerBuilder {
         if let Some(direct) = self.direct {
             return direct;
         }
-        cfg!(dot_logger_direct)
+        true
     }
     #[cfg(test)]
     pub(crate) fn write_directly(mut self, direct: bool) -> Self {
@@ -1372,7 +1386,6 @@ impl LoggerBuilder {
                 Some((limits, reserve))
             }
         };
-        #[allow(unused_mut)]
         let mut extra = budget::Extra {
             telemetry: self.telemetry,
             direct: self.direct(),
@@ -1416,6 +1429,21 @@ impl LoggerBuilder {
         }
         if !files && sync_given {
             warnings.push(PlanWarning::Unused(Missing::SyncEvery));
+        }
+        if derived.direct {
+            // The same plan on the other path, whatever memory it is given.
+            let budget = budget.clone().memory_bytes(usize::MAX / 4);
+            extra.direct = false;
+            // A path that is not taken refuses nothing: its error is no warning.
+            let other = budget::derive(&budget, &quotas, &storage, &routes, &retention, extra);
+            if let Some(dispatched_bytes) = other.ok().map(|other| other.required) {
+                if derived.required > dispatched_bytes {
+                    warnings.push(PlanWarning::DirectMemory {
+                        required_bytes: derived.required,
+                        dispatched_bytes,
+                    });
+                }
+            }
         }
         Ok(Resolved {
             sources,
@@ -1501,6 +1529,7 @@ impl LoggerBuilder {
             preset_filled: resolved.filled,
             batch_records: resolved.derived.tuning.batch_records,
             warnings: resolved.warnings,
+            write_path: WritePath::of(resolved.derived.direct),
         })
     }
 
@@ -1659,6 +1688,7 @@ impl LoggerBuilder {
             self.outputs.file_count(),
             self.telemetry,
             derived.tuning.sync_every,
+            WritePath::of(derived.direct),
         ));
         #[cfg(feature = "remote")]
         shared.placed(remote_placed);

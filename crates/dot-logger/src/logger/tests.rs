@@ -41,6 +41,10 @@ impl Drop for Temp {
 }
 
 fn start(temp: &Temp) -> Logger {
+    builder(temp).start().unwrap()
+}
+
+fn builder(temp: &Temp) -> super::LoggerBuilder {
     Logger::builder()
         .budget(
             Budget::new()
@@ -52,8 +56,6 @@ fn start(temp: &Temp) -> Logger {
         .file_output(&temp.0, Retention::ring(256 * MIB as u64))
         .channel::<[u8]>("blob")
         .writer("control")
-        .start()
-        .unwrap()
 }
 
 /// Retry `try_log` until the logger rejects with `Closing`, within `limit`.
@@ -278,7 +280,12 @@ fn health_reports_overdue_sync_telemetry_age_and_remote_placement() {
     use crate::telemetry::{Observation, Sample, Unavailable};
     const S: u64 = 1_000_000_000;
     let overdue = Duration::from_secs(1);
-    let shared = Shared::new(1, true, Duration::from_secs(1));
+    let shared = Shared::new(
+        1,
+        true,
+        Duration::from_secs(1),
+        crate::logger::WritePath::Dispatched,
+    );
     let health = shared.health(S / 2, overdue);
     assert_eq!(health.state, HealthState::Running);
     assert_eq!(
@@ -1201,6 +1208,53 @@ fn a_failed_publication_of_one_output_fails_the_files_side() {
     assert_eq!(report.files_late, None);
     assert!(report.files_closed_at.is_none());
     assert!(!report.is_success() && !report.is_lossless());
+}
+
+/// RV-600: at the deadline every record is synchronized and the last file is
+/// not published. A report that says the file side failed names the records;
+/// one that only waits for the publication names none on the direct path.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_deadline_report_names_records_by_the_failure_it_says() {
+    for (direct, fails) in [(false, false), (false, true), (true, false), (true, true)] {
+        let temp = Temp::new();
+        let logger = builder(&temp).write_directly(direct).start().unwrap();
+        logger
+            .shared
+            .fail_finish
+            .store(u64::from(fails), Ordering::Release);
+        let (report, last) = shutdown_held(
+            logger,
+            |s, on| {
+                if fails {
+                    s.hold_io_cell.store(u64::from(on), Ordering::Release);
+                } else {
+                    s.hold_io_finish.store(on, Ordering::Release);
+                }
+            },
+            move |s| match fails {
+                true => bits(&s.io_reached, 1),
+                false => s.core_closed.load(Ordering::Acquire),
+            },
+        );
+        let all = [crate::completion::ProducerRange {
+            producer_id: 0,
+            first: 1,
+            last: 8,
+        }];
+        assert_eq!((report.io_failed, last.io_failed), (fails, fails));
+        assert!(!report.core.sync_failed, "{report:?}");
+        assert_eq!(report.files_settled(), fails, "{report:?}");
+        let named = if direct && !fails {
+            &all[..0]
+        } else {
+            &all[..]
+        };
+        assert_eq!(report.unconfirmed, named, "direct {direct}, fails {fails}");
+        // Published after the deadline is no success either.
+        assert!(!last.is_success() && last.files_settled(), "{last:?}");
+        assert_eq!(last.unconfirmed, named, "direct {direct}, fails {fails}");
+    }
 }
 
 /// RV-301: of two IO threads, one ends without writing its cell (the host's

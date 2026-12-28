@@ -49,6 +49,37 @@ pub enum Durability {
     None,
 }
 
+/// How records get from the writers to the files, decided once at the start.
+/// What is stored and how losses are counted do not depend on it; the CPU time
+/// per record and the memory do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum WritePath {
+    /// The file thread writes records straight from the writers' queues. Taken
+    /// by a logger with exactly one file output and nothing that needs a
+    /// second reader or an original kept in place: no network output, no
+    /// `remote()`, no raw pool ([`WriterQuota::with_raw`]) and no
+    /// [`Retention::events`]. Takes less CPU time than `Dispatched`, and less
+    /// memory unless there are thousands of channels and few slots
+    /// ([`PlanWarning::DirectMemory`]).
+    ///
+    /// [`WriterQuota::with_raw`]: super::WriterQuota::with_raw
+    /// [`Retention::events`]: super::Retention::events
+    /// [`PlanWarning::DirectMemory`]: super::PlanWarning::DirectMemory
+    Direct,
+    /// A dispatcher copies records to the queue of each output.
+    Dispatched,
+}
+impl WritePath {
+    pub(crate) fn of(direct: bool) -> Self {
+        if direct {
+            Self::Direct
+        } else {
+            Self::Dispatched
+        }
+    }
+}
+
 /// Why required recording stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -92,6 +123,8 @@ pub struct Health {
     pub tracing_dropped: Option<u64>,
     /// File outputs' durability, or `None` for a network-only logger.
     pub durability: Durability,
+    /// How records get from the writers to the file.
+    pub write_path: WritePath,
     /// The network output's loss accounting; `None` without
     /// `LoggerBuilder::network_output` (including `remote()` alone).
     #[cfg(feature = "remote")]
@@ -187,6 +220,7 @@ pub(crate) struct Shared {
     network_last: Mutex<crate::routing::ObserverCounts>,
     /// File outputs' sync interval.
     sync_every: Duration,
+    write_path: WritePath,
     /// Test-only fault injection: 1 panics the host, 2 panics an IO thread,
     /// 3 panics its cleanup, 4 fails its start.
     #[cfg(test)]
@@ -290,7 +324,12 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub(crate) fn new(outputs: usize, telemetry: bool, sync_every: Duration) -> Self {
+    pub(crate) fn new(
+        outputs: usize,
+        telemetry: bool,
+        sync_every: Duration,
+        write_path: WritePath,
+    ) -> Self {
         Self {
             worker_failed: AtomicBool::new(false),
             io_failed: AtomicBool::new(false),
@@ -316,6 +355,7 @@ impl Shared {
             #[cfg(feature = "remote")]
             network_last: crate::sync::warm_mutex(Default::default()),
             sync_every,
+            write_path,
             #[cfg(test)]
             inject: AtomicU8::new(0),
             #[cfg(test)]
@@ -494,6 +534,7 @@ impl Shared {
                     sync_every: self.sync_every,
                 }
             },
+            write_path: self.write_path,
             #[cfg(feature = "remote")]
             network: self.network_health(),
             #[cfg(feature = "remote")]

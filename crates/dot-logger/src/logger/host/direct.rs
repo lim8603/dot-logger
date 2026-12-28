@@ -306,8 +306,7 @@ impl<'a> Writing<'a> {
         idle_sleep(wait, self.tuning.sync_every, [self.last_sync], now)
     }
 
-    /// Whether to write a batch now, which then takes up to `batch_records` of
-    /// what each ring holds: no ring waits for another one's records.
+    /// Whether to write a batch now, of what the rings hold at this moment.
     fn due(&mut self, now: Instant, at_once: bool) -> bool {
         let batch = self.tuning.batch_records;
         let mut all = 0usize;
@@ -329,11 +328,22 @@ impl<'a> Writing<'a> {
             || now.saturating_duration_since(since) >= self.tuning.batch_wait
     }
 
-    /// Write one batch: at most `batch_records` of the `left` records of each
-    /// ring. A record leaves its ring only after it ended.
+    /// Write one batch: at most `batch_records` of the `left` records, of all
+    /// rings together. Each batch begins with the next ring, so one that is
+    /// always full does not keep the others waiting. A record leaves its ring
+    /// only after it ended.
     fn write(&mut self) -> Result<(), ReadError> {
         #[cfg(feature = "profiling")]
-        let _span = crate::profiling::span(crate::profiling::Section::BatchWrite);
+        let _span = {
+            use crate::profiling::{Section, record, span};
+            // A synchronization writes what it finds without a wait.
+            let held = self.held_since.map_or(Duration::ZERO, |t| t.elapsed());
+            record(
+                Section::BatchHold,
+                u64::try_from(held.as_nanos()).unwrap_or(u64::MAX),
+            );
+            span(Section::BatchWrite)
+        };
         let now = self.now();
         let start = self.log.begin_batch();
         let (mut appended, mut total) = (0usize, 0usize);
@@ -342,7 +352,11 @@ impl<'a> Writing<'a> {
         let writers = self.rings.len();
         for offset in 0..writers {
             let writer = (self.first + offset) % writers;
-            let take = self.left[writer].min(self.tuning.batch_records);
+            let room = self.tuning.batch_records.saturating_sub(total);
+            if room == 0 {
+                break;
+            }
+            let take = self.left[writer].min(room);
             if take == 0 {
                 continue;
             }
@@ -701,6 +715,25 @@ impl Books<'_> {
         }
         totals
     }
+    /// What the last [`report`](Self::report), which is no success, names: its
+    /// `unsynced` ranges. If there are none and an output `failed`, the records
+    /// are synchronized in a file that could not be published: then all, as on
+    /// the ledger's path.
+    fn unconfirmed(&self, unsynced: Vec<ProducerRange>, failed: bool) -> Vec<ProducerRange> {
+        if !failed || !unsynced.is_empty() {
+            return unsynced;
+        }
+        // Those `report` read: calls still running may add records since.
+        let counts = self.counts.borrow();
+        let ranges = (0u32..)
+            .zip(counts.iter())
+            .map(|(producer_id, count)| ProducerRange {
+                producer_id,
+                first: 1,
+                last: count.accepted,
+            });
+        ranges.filter(|range| range.last > 0).collect()
+    }
     /// The core's part of a report, `closed` once every record ended, and its
     /// unconfirmed ranges.
     fn report(&self, closed: bool, deadline_elapsed: bool) -> (ShutdownReport, Vec<ProducerRange>) {
@@ -823,7 +856,7 @@ pub(super) fn run(
                 manage(core, mailboxes, held, commands, config, &books, &writer);
             #[cfg(test)]
             flags.core_closed.store(true, Ordering::Release);
-            let (core_report, unconfirmed) = books.report(true, drained_at >= ordered.deadline);
+            let (core_report, unsynced) = books.report(true, drained_at >= ordered.deadline);
             // Only returned writers and a successful, fully drained shutdown
             // prove that nothing can still change a loss counter.
             if core_report.is_success()
@@ -850,7 +883,7 @@ pub(super) fn run(
                 remote,
                 Default::default(),
                 &|state, net| {
-                    let ranges = || unconfirmed.clone();
+                    let ranges = |failed| books.unconfirmed(unsynced.clone(), failed);
                     facade_report(core_report, ranges, mailboxes, config, state, net)
                 },
             );
@@ -949,9 +982,9 @@ fn manage(
                         closed_at: None,
                         late: None,
                     };
-                    let (core_report, ranges) = books.report(false, true);
-                    let report =
-                        facade_report(core_report, || ranges, mailboxes, config, files, None);
+                    let (core_report, unsynced) = books.report(false, true);
+                    let ranges = |failed| books.unconfirmed(unsynced, failed);
+                    let report = facade_report(core_report, ranges, mailboxes, config, files, None);
                     let _ = reply.send(Progress::Incomplete(report));
                 }
             }
@@ -1140,7 +1173,12 @@ mod tests {
             let (mut producer, input) = scope.next().unwrap();
             let mut router = Router::new(&plan, vec![input], d.routing.clone()).unwrap();
             let mut log = log_into(temp, router.writer_budget(1).unwrap(), &d);
-            let flags = Shared::new(1, false, Duration::from_secs(1));
+            let flags = Shared::new(
+                1,
+                false,
+                Duration::from_secs(1),
+                crate::logger::WritePath::Dispatched,
+            );
             router.scope(|mut dispatch, mut outputs| {
                 let mut target = IoTarget {
                     id: 1,
@@ -1194,7 +1232,12 @@ mod tests {
         let bytes = core.output_bytes();
         let loss = core.loss_bank().filter(|_| loss_reports).cloned();
         let budget = WriterBudget::unrouted(42, 1, 1, TARGET, bytes, loss).unwrap();
-        let flags = Shared::new(1, false, Duration::from_secs(1));
+        let flags = Shared::new(
+            1,
+            false,
+            Duration::from_secs(1),
+            crate::logger::WritePath::Dispatched,
+        );
         let probe: Probe = Box::new(|| Ok(u64::MAX));
         let store = FileStore::new(&temp.0, &budget, probe).unwrap();
         let mut store = OutputStore::new(store, &d.retention[0], deletions);
@@ -1457,6 +1500,45 @@ mod tests {
         unsynced.clear();
         unsynced.decide(|_| Fate::Lost, &bank);
         assert_eq!(lost(&bank), 6);
+    }
+
+    /// RV-601: a call that was running at the deadline has its record accepted
+    /// while the report is made. The report's failed output names the records
+    /// of its totals, not that one.
+    #[test]
+    fn a_record_accepted_meanwhile_is_in_no_part_of_the_report() {
+        let numbers = Numbers::new(2);
+        let handoff = Handoff {
+            all_in: AtomicBool::new(false),
+            drained: AtomicU64::new(CELL_PENDING),
+            syncing: AtomicBool::new(false),
+            sync_failed: AtomicBool::new(false),
+        };
+        let books = Books {
+            numbers: &numbers,
+            handoff: &handoff,
+            counts: vec![Counts::default(); 2].into_boxed_slice().into(),
+        };
+        numbers.accept(0, 3);
+        numbers.settle(&[
+            Ended {
+                records: 3,
+                failed: 0,
+            },
+            Ended::default(),
+        ]);
+        numbers.synchronized(&[3, 0]);
+        let (report, unsynced) = books.report(false, true);
+        numbers.accept(0, 4);
+        numbers.accept(1, 1);
+        assert_eq!((report.totals.records, unsynced.len()), (3, 0));
+        let named = books.unconfirmed(unsynced, true);
+        let first = ProducerRange {
+            producer_id: 0,
+            first: 1,
+            last: 3,
+        };
+        assert_eq!(named, [first]);
     }
 
     /// The totals and the ranges of one report come from one moment, whatever

@@ -51,9 +51,17 @@ const SEGMENT_FLOOR: u64 = 8 * 1024 * 1024;
 /// Fixed ingress slots of one writer. Slot counts bound how much a burst can
 /// queue before RT admission is rejected, so they are loss values.
 ///
+/// The slot counts are a minimum. While the file output pauses, more small
+/// records are accepted. On [`WritePath::Direct`] every writer has twice its
+/// small slots. On [`WritePath::Dispatched`] the writers share as many copies
+/// as they have slots together, so what one of them gets depends on the others.
+///
 /// They must last through the longest pause of the file output. A file
 /// synchronization is one, and it grows with the data written since the last
 /// one: a longer [`Budget::sync_every`] needs more slots.
+///
+/// [`WritePath::Direct`]: crate::logger::WritePath::Direct
+/// [`WritePath::Dispatched`]: crate::logger::WritePath::Dispatched
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WriterQuota {
     /// Small-record slots copied by `try_log`.
@@ -91,7 +99,8 @@ impl WriterQuota {
 
     /// Reserve `slots` of the small slots for Important records (API §22.4,
     /// core `PoolQuota::important_slots`). Normal records are then rejected
-    /// with `Capacity` once `small_slots - slots` of them are queued, so the
+    /// with `Capacity` while `slots` of the queue are still free (never before
+    /// `small_slots - slots` of them are queued), so the
     /// reserved slots stay free for records marked with
     /// [`Channel::important`] or classified by
     /// [`ChannelOptions::important_from`]. Important records may also use the

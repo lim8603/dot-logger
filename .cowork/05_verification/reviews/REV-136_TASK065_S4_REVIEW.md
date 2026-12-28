@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `90a2b31b`, Orca 메시지 `msg_daf9afa34f84` |
 | 대상 | `/data/build/wt-065-s4`, `feature/task-065-s4`, `d790f407..800fcf49` |
 | 기준 | [TASK-065 S4·메모리·단계별 조건](../../04_implementation/tasks/TASK-065.md), [ADR-020](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md) |
-| 종합 판정 | **7차 재확인 Conditional** · RV-600 해소, 신규 P3 1건(RV-601) |
-| 상태 | **Open** |
+| 종합 판정 | **8차 재확인 Pass** · RV-590~601 해소, 신규 0건 |
+| 상태 | **Resolved** |
 
 ## 1. 요약정리
 
@@ -260,3 +260,32 @@
   - `cargo test --offline --locked -p dot-logger --all-features --test tc_013_facade -- f5_file_failure_is_reported_and_never_success` (1 passed)
 - **읽기만 한 확인:** `host.rs` (`facade_report`, `publish_files`, `files`, `file_thread`, `io_main`, 배분 경로 시한 보고), `host/direct.rs` (`Books`, `Writing`, `run`, `manage`), `progress.rs`, `capture/mod.rs` (`try_record_small`, `classify`, `accept`), `control/mod.rs` (`drive_shutdown`, `shutdown_ranges`), `logger/mod.rs` (`FacadeReport`), `logger/tests.rs` (`shutdown_held`, `expire_when`, `a_deadline_report_names_records_by_the_failure_it_says`), `TASK-065.md` 「번호와 수」, 계약 §26.
 - **미실행:** Rust 1.85, Windows·macOS 로컬 실행, 전체 테스트 스위트, Miri, 성능 재측정, 두 `numbers.read()` 사이 경합 강제 시험. 현재 HEAD `ee4d6da0`의 세 OS CI run `52228584323`은 확인 시점 진행 중이었다.
+
+## 14. 8차 재확인 (2026-12-28, `ee4d6da0..411e4569`, 리뷰 세션 `61e5d617`)
+
+**Pass (`Resolved`).** RV-601 해소, 신규 0건이다. 다음 지적 번호는 `RV-602`다.
+
+| 지적 | 상태 | 재확인 결과 |
+|---|---|---|
+| RV-601 | Resolved | `Books::unconfirmed`가 `self.numbers.read()`를 다시 호출하지 않고 직전 `Books::report`가 채운 `self.counts.borrow()`에서 범위를 만든다. `manage()` 시한 보고(985~986줄)와 `run()`의 `publish_files` 구간(859~886줄) 어느 쪽에서도 `books.report`와 `books.unconfirmed` 사이에 `books.read`가 호출되지 않으므로, 한 보고서의 `totals`와 `unconfirmed`가 항상 같은 스냅샷에서 계산된다. 새 단위 시험 `a_record_accepted_meanwhile_is_in_no_part_of_the_report`는 `books.report`와 `books.unconfirmed` 사이에 기존·신규 생산자 기록이 각각 접수되는 순서를 직접 재현해 `totals.records` 범위만 반환함을 검증한다. [Books::unconfirmed](../../../crates/dot-logger/src/logger/host/direct.rs#L722) · [회귀 시험](../../../crates/dot-logger/src/logger/host/direct.rs#L1509) |
+
+### 한 보고 안의 개별 읽기 점검 결과 (신규 지적 0건)
+
+- **`Books::counts` 스냅샷 수명:** `self.counts.borrow_mut()`은 `Books::read` 한 곳이며, 호출처는 `manage()`의 telemetry 샘플링(928줄), `manage()` 시한 보고(985줄), `run()` 최종 보고(859줄)뿐이다. 보고 생성과 `books.unconfirmed` 사이에 덮어쓰기나 재진입 대여 경로가 없다.
+- **`sync_failed` · `io_failed` 순서:** 쓰기 쪽이 `io_failed` 뒤 `sync_failed`를 `Release`로 쓰고(`direct.rs:560-561`, `625-626`), 읽기 쪽이 `Books::report`에서 `sync_failed`(`Acquire`)를 먼저 읽은 뒤 `facade_report`에서 `io_failed`(`Acquire`)를 읽으므로 `sync_failed == true`인데 `io_failed == false`인 모순은 불가능하다.
+- **기타 관측 필드:** `producer_calls`, `sync_in_flight`, `writers_outstanding`은 각자 독립된 상태 관측값이며, `publish_files`의 `files(cells, ...)`는 셀 배열을 한 번 읽어 `Files`로 넘긴다. (참고: `worker_failed`와 `io_failed`는 기존 `host.rs:911-912`·`1274-1277` 및 `direct.rs:624-625`에서 모두 `worker_failed`를 먼저 쓰고 먼저 읽어 panic 직후 `worker_failed == true, io_failed == false`의 좁은 창은 이론상 존재하나, 이 경우에도 `report.is_success()`는 `false`이며 이번 변경으로 도입된 결함이 아니므로 지적으로 올리지 않았다.)
+
+### 검증 범위
+
+- **실제로 실행한 확인:** `git diff --check ee4d6da0 411e4569` 통과. 측정 잠금 `/tmp/dot-logger-measure.lock` 아래 별도 `CARGO_TARGET_DIR=/tmp/dot-logger-rev136-target`, Linux Rust 1.96.0에서 다음을 실행해 모두 통과했다:
+  - `cargo fmt --check`
+  - `cargo clippy --offline --locked -p dot-logger --all-features --all-targets -- -D warnings`
+  - `cargo clippy --offline --locked -p dot-logger --no-default-features --all-targets -- -D warnings`
+  - `cargo test --offline --locked -p dot-logger --all-features --lib -- logger::host::direct::tests` (7 passed, 새 시험 포함)
+  - `cargo test --offline --locked -p dot-logger --no-default-features --lib -- logger::host::direct::tests` (7 passed, 새 시험 포함)
+  - `cargo test --offline --locked -p dot-logger --all-features --lib -- a_deadline_report_names_records_by_the_failure_it_says` (1 passed)
+  - `cargo test --offline --locked -p dot-logger --no-default-features --lib -- a_deadline_report_names_records_by_the_failure_it_says` (1 passed)
+  - `cargo test --offline --locked -p dot-logger --all-features --lib -- logger::path_tests` (33 passed)
+  - `cargo test --offline --locked -p dot-logger --all-features --test tc_013_facade -- f5_file_failure_is_reported_and_never_success` (1 passed)
+- **읽기만 한 확인:** `host/direct.rs`의 `Books::counts` 전체 사용처 및 `manage()`/`run()` 보고 생성 경로, `host.rs`의 `facade_report`·`publish_files`·`file_thread`, 새 시험 `a_record_accepted_meanwhile_is_in_no_part_of_the_report`.
+- **미실행:** Rust 1.85, Windows·macOS 로컬 실행, 전체 테스트 스위트, Miri, 세 OS CI(재확인 뒤 실행 예정).

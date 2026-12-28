@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `39d84734`, Orca 메시지 `msg_00a45a15e5fa` |
 | 대상 | `/home/lim8603/src/dot-logger`, `feature/task-065-s7`, `a490db81..48fa3bb6` (26개 파일, +1,366 / -402) |
 | 기준 | [TASK-065](../../04_implementation/tasks/TASK-065.md) 「여러 파일 (S7 ②)」 · 「단계마다 지킬 것」 · S7 행, [ADR-020](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md), [interface_contract.md §26](../../03_design_artifacts/interface_contract.md#26-파일-출력의-직접-쓰기-경로-task-065), [S7 측정 기록](../perf_runs/task065-s7-2026-12-29/notes.md) |
-| 종합 판정 | **Conditional** (`RV-614` P2 1건, P1 0건 · 다음 번호 `RV-615`) |
-| 상태 | **Open** |
+| 종합 판정 | **Pass** (1차 재확인 2026-12-29, `48fa3bb6..c7fa2c38`) · 기존 `RV-614` 1건 해소, 신규 0건 (다음 번호 `RV-615`) |
+| 상태 | **Resolved** |
 
 ## 1. 요약정리
 
@@ -46,7 +46,7 @@
 
 | ID | 중요도 | 위치 | 요약 | 상태 |
 |---|---|---|---|---|
-| RV-614 | P2 | [tc_015_profiling.rs:98-159](../../../crates/dot-logger/tests/tc_015_profiling.rs#L98-L159), [direct.rs:649](../../../crates/dot-logger/src/logger/host/direct.rs#L649), [direct.rs:679-681](../../../crates/dot-logger/src/logger/host/direct.rs#L679-L681) | `batches_of_two_writers_keep_the_limit`의 `(WritePath::Direct, 2)` 시험에서 4건마다 두 출력이 모두 1건 이상 받아 `Counter::FileBatches`가 2씩 증가하므로, 파일별 묶음 상한(`ends |= output.offered >= limit`)을 제거해 출력 0이 상한(`2`)을 넘겨 3건씩 써도 `batches * LIMIT >= sent`가 그대로 통과함 | Open |
+| RV-614 | P2 | [tc_015_profiling.rs:98-159](../../../crates/dot-logger/tests/tc_015_profiling.rs#L98-L159), [direct.rs:649](../../../crates/dot-logger/src/logger/host/direct.rs#L649), [direct.rs:679-681](../../../crates/dot-logger/src/logger/host/direct.rs#L679-L681) | `batches_of_two_writers_keep_the_limit`의 `(WritePath::Direct, 2)` 시험에서 4건마다 두 출력이 모두 1건 이상 받아 `Counter::FileBatches`가 2씩 증가하므로, 파일별 묶음 상한(`ends |= output.offered >= limit`)을 제거해 출력 0이 상한(`2`)을 넘겨 3건씩 써도 `batches * LIMIT >= sent`가 그대로 통과함 | Resolved |
 
 ## 5. 상세 내역
 
@@ -72,3 +72,20 @@
   - 파이썬 스크립트로 `files.jsonl`(56행), `filesmax-ssd.jsonl`(48행), `filesmax-mem.jsonl`(16행) 전수 재집계(120행 모두 `ok == true`, `files.jsonl` 전 행 `refused == 0`, `notes.md`·`TASK-065.md`·`CHANGELOG.md` 모든 수치 일치 확인).
 - **읽기만 한 확인:** 변경된 26개 파일 전체 diff 및 `direct.rs`(1~2,090줄 전수), `progress.rs`(1~307줄 전수), `retention.rs`(`fate`·`published_since`·`synchronize`·`finish`·`is_synchronized`), `host.rs`(`open_logs`·`facade_report`·`prove_loss_quiescent`), `loss.rs`(`Bank::required`), `logger/tests.rs`(`a_failed_publication_of_one_output_fails_the_files_side`), `/data/build/t065/s7/chk/result.txt`(로컬 16/16 통과 로그, Miri 포함).
 - **미실행:** 로컬 16개 전체 게이트 전수 재실행(위 89개 핵심 단위·통합·골든·프로파일링 시험만 직접 재실행), Miri·MSRV·Windows/macOS 실기 CI 실행, 벤치마크(`files.py`·`filesmax.py`) 재측정, 서로 다른 물리 디스크에 걸친 다중 파일 측정, 다중 파일 구성의 강제 종료(`SIGKILL`) 및 장시간(1시간) 실행.
+
+## 7. 1차 재확인 (2026-12-29, `48fa3bb6..c7fa2c38`)
+
+- **리뷰어 / 요청:** Antigravity 독립 리뷰 세션 `61e5d617` / 개발 세션 `39d84734`(`msg_dfe9608db24b`)
+- **대상:** `/home/lim8603/src/dot-logger`, `feature/task-065-s7`, `48fa3bb6..c7fa2c38` (6개 파일, +235 / -8, 제품 코드 변경 없음)
+- **판정:** **Pass** (상태 **Resolved**) — `RV-614` 해소, 잔여·신규 지적 **0건** (다음 번호 `RV-615`)
+
+| ID | 원래 심각도 | 판정 | 확인 근거 |
+|---|---|---|---|
+| RV-614 | P2 | **Resolved** | [tc_015_profiling.rs:124-158](../../../crates/dot-logger/tests/tc_015_profiling.rs#L124-L158)에서 `(WritePath::Direct, 2)`가 출력 1 전용 채널 `"y"`는 선언만 해 `Routes::spread() == 2`(`most == 4`)를 유지하고 66건 전부를 출력 0 채널 `"x"`로 보내도록 수정됨. 출력 1은 `offered == 0`이라 `Counter::FileBatches`를 올리지 않으므로 `direct.rs:649`의 `ends |= output.offered >= limit` 제거 변이는 66건을 4건씩 17묶음(`17 * 2 = 34 < 66`)으로 써 즉시 실패하고 제품 코드는 통과함 |
+
+- **지적 밖 변경 확인:**
+  - 다중 파일 강제 종료 검증 도구([killfiles.py](../perf_runs/task065-s7-2026-12-29/killfiles.py), [shape.py](../perf_runs/task065-s7-2026-12-29/shape.py)), 원자료([killfiles.jsonl](../perf_runs/task065-s7-2026-12-29/killfiles.jsonl) 60행), 요약([notes.md:109-111](../perf_runs/task065-s7-2026-12-29/notes.md#L109-L111)) 추가 확인.
+  - `shape.py`는 S6의 `shape.py`와 바이트 단위로 동일(`diff -u` 0 B)하며, `killfiles.jsonl` 60행(`f2` 20 · `f4` 20 · `b2` 20) 독립 재집계 결과 출력 160개(출력당 최소 28,949건), 온전한 청크 기록 12,948,507건, 번호 빈틈(`holes`) 0, 첫 번호 불일치 0, 닫힌 파일 732개·쓰던 파일 160개 구조·CRC 불량(`bad`) 0으로 `notes.md` 서술과 정확히 일치함.
+- **실제로 실행한 확인:** `git diff --stat/--check 48fa3bb6 c7fa2c38`(경고 0건), `diff -u`로 S6/S7 `shape.py` 일치 확인, 파이썬 스크립트로 `killfiles.jsonl` 60행 전수 재집계.
+- **읽기만 한 확인:** `tc_015_profiling.rs`, `c7fa2c38` 시점의 `killfiles.py`·`shape.py`·`notes.md`, `/data/build/t065/s7/chk/result.txt`(`02:29:59` 로컬 16/16 통과) 및 `test-all.log`·`msrv-test.log`(`tc_015_profiling` 통과 기록).
+- **미실행:** 개발 세션의 다중 파일 1시간 실행 측정과 겹치지 않도록 이번 재확인에서는 `cargo test` 빌드를 다시 돌리지 않음(제품 코드 무변경). 세 OS CI 및 다중 파일 1시간 실행 결과 확인은 범위 밖.

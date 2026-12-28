@@ -272,6 +272,14 @@ pub(crate) struct Shared {
     pub(crate) network_seal_tries: AtomicU64,
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_sealed: AtomicBool,
+    /// Test-only: where the direct path's writing thread waits in its next
+    /// batch: 1 before its records count as ended, 2 before they leave the
+    /// ring. `paused` is the place it is at. 3 and 4 panic at 1 and 2. 5 is
+    /// after a batch that no synchronization asked for.
+    #[cfg(test)]
+    pub(crate) pause: AtomicU8,
+    #[cfg(test)]
+    pub(crate) paused: AtomicU8,
     /// Test-only: the host is stopped at `hold_host` (REV-094 RV-375).
     #[cfg(test)]
     pub(crate) host_held: AtomicBool,
@@ -359,10 +367,26 @@ impl Shared {
             #[cfg(all(test, feature = "remote"))]
             network_sealed: AtomicBool::new(false),
             #[cfg(test)]
+            pause: AtomicU8::new(0),
+            #[cfg(test)]
+            paused: AtomicU8::new(0),
+            #[cfg(test)]
             host_held: AtomicBool::new(false),
             #[cfg(test)]
             report_receive: std::sync::Arc::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_at(&self, place: u8) {
+        if self.pause.load(Ordering::Acquire) == 2 + place {
+            panic!("injected panic in a batch");
+        }
+        while self.pause.load(Ordering::Acquire) == place {
+            self.paused.store(place, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.paused.store(0, Ordering::Release);
     }
 
     /// Record a worker placement result observed outside the host (remote thread).

@@ -321,3 +321,88 @@ fn numbers_without_room_for_the_loss_counters_change_nothing() {
     owner.enable_numbers(10).unwrap();
     assert_eq!(owner.control_reserved_bytes(), before + both);
 }
+
+/// A batch read where it lies keeps its records and their room until it is
+/// released, also when payloads wrap around the end of the ring.
+#[test]
+fn a_batch_read_in_place_gives_its_room_back_only_when_released() {
+    use crate::config::*;
+    let plan = SessionBuilder::new(SessionConfig {
+        memory: MemoryBudget {
+            total_bytes: 256 * 1024,
+            input_bytes: 64 * 1024,
+            raw_bytes: 0,
+            output_bytes: 64 * 1024,
+            external_bytes: 0,
+            control_bytes: 64 * 1024,
+            worker_bytes: 64 * 1024,
+        },
+        producers: vec![ProducerQuota {
+            small: PoolQuota {
+                slots: 4,
+                slot_bytes: 5,
+                important_slots: 1,
+            },
+            raw: None,
+        }],
+        importance: ImportancePolicy::PrioritizeImportant,
+        workers: WorkerThreadingConfig {
+            count: 1,
+            stack_bytes: 4096,
+            cpu_ids: vec![],
+            affinity: crate::platform::Requirement::Optional,
+        },
+        capabilities: vec![],
+    })
+    .validate(&Default::default())
+    .unwrap();
+    let mut owner = CaptureOwner::new(&plan, 3, 1, &[ChannelConfig::new(1, 2, 1)]).unwrap();
+    owner.enable_numbers(1).unwrap();
+    owner.scope(|mut scope| {
+        let (mut producer, mut ring) = scope.next().unwrap();
+        let mut next = 0u8;
+        let mut log = |producer: &mut Producer<'_>, len: usize| {
+            next += 1;
+            let result = producer.try_record_small(metadata(), &[next; 5][..len]);
+            if result.is_err() {
+                next -= 1;
+            }
+            result.map(|_| ())
+        };
+        let read = |ring: &mut CaptureConsumer<'_>, max| {
+            let (mut joined, mut seen) = (Vec::with_capacity(5), Vec::new());
+            let taken = ring.read_batch(max, &mut joined, |record, payload| {
+                assert_eq!(
+                    payload,
+                    vec![record.receipt.accepted_seq as u8; payload.len()]
+                );
+                seen.push((record.receipt.accepted_seq, payload.len()));
+            });
+            (taken.unwrap(), seen)
+        };
+        // Three of 20 bytes' worth of five: the next round wraps inside one.
+        for _ in 0..3 {
+            log(&mut producer, 4).unwrap();
+        }
+        assert_eq!(log(&mut producer, 1), Err(CaptureError::Capacity));
+        let (taken, seen) = read(&mut ring, 2);
+        assert_eq!(seen, [(1, 4), (2, 4)]);
+        // Still there, for the writer and for another look.
+        assert_eq!(log(&mut producer, 1), Err(CaptureError::Capacity));
+        assert_eq!((ring.pending_len(), ring.last_released()), (3, 0));
+        assert_eq!(read(&mut ring, 9).1, [(1, 4), (2, 4), (3, 4)]);
+        ring.release_batch(taken).unwrap();
+        assert_eq!((ring.pending_len(), ring.last_released()), (1, 2));
+        log(&mut producer, 5).unwrap();
+        log(&mut producer, 5).unwrap();
+        assert_eq!(log(&mut producer, 1), Err(CaptureError::Capacity));
+        let mut waiting = Vec::new();
+        ring.each_waiting(|record| waiting.push(record.receipt.accepted_seq));
+        assert_eq!(waiting, [3, 4, 5]);
+        let (taken, seen) = read(&mut ring, 9);
+        assert_eq!(seen, [(3, 4), (4, 5), (5, 5)]);
+        ring.release_batch(taken).unwrap();
+        assert_eq!((ring.pending_len(), ring.last_released()), (0, 5));
+        assert_eq!(read(&mut ring, 9).1, []);
+    });
+}

@@ -914,6 +914,9 @@ pub struct LoggerBuilder {
     /// Writer quota assignments in call order.
     quotas: Vec<(String, WriterQuota, ValueSource)>,
     telemetry: bool,
+    /// Test-only: which write path to take where both can.
+    #[cfg(test)]
+    direct: Option<bool>,
     preset: Option<Sizing>,
     #[cfg(feature = "tracing-adapter")]
     tracing: Option<(String, ::tracing::Level, WriterQuota)>,
@@ -929,6 +932,19 @@ pub struct LoggerBuilder {
 const TRACING_WRITER: &str = "dot-logger/tracing";
 
 impl LoggerBuilder {
+    /// Write a single file straight from the rings where that is possible.
+    fn direct(&self) -> bool {
+        #[cfg(test)]
+        if let Some(direct) = self.direct {
+            return direct;
+        }
+        cfg!(dot_logger_direct)
+    }
+    #[cfg(test)]
+    pub(crate) fn write_directly(mut self, direct: bool) -> Self {
+        self.direct = Some(direct);
+        self
+    }
     /// Explicit budget; required (here, in a [`LoggerConfig`] or through a
     /// preset). A later call overrides only the fields its budget sets
     /// (API §25.3): `budget(b1).budget(b2)` keeps what `b2` leaves unset.
@@ -1359,6 +1375,7 @@ impl LoggerBuilder {
         #[allow(unused_mut)]
         let mut extra = budget::Extra {
             telemetry: self.telemetry,
+            direct: self.direct(),
             ..budget::Extra::default()
         };
         #[cfg(feature = "remote")]
@@ -1565,15 +1582,22 @@ impl LoggerBuilder {
             }
         };
         let configs: Vec<ChannelConfig> = storage.iter().map(|c| c.channel).collect();
-        let mut owner = CaptureOwner::new_tracked(
-            &plan,
-            session,
-            1,
-            &configs,
-            &derived.routing,
-            derived.completion,
-        )?;
-        owner.enable_loss_tracking()?;
+        let mut owner = if derived.direct {
+            let mut owner = CaptureOwner::new(&plan, session, 1, &configs)?;
+            owner.enable_numbers(1)?;
+            owner
+        } else {
+            let mut owner = CaptureOwner::new_tracked(
+                &plan,
+                session,
+                1,
+                &configs,
+                &derived.routing,
+                derived.completion,
+            )?;
+            owner.enable_loss_tracking()?;
+            owner
+        };
         if self.telemetry {
             owner.enable_telemetry()?;
         }
@@ -1679,6 +1703,7 @@ impl LoggerBuilder {
             cpus: derived.cpus,
             remote: running,
             held: held.clone(),
+            direct: derived.direct.then(|| commands.clone()),
         };
         let (directories, _detached) = match host::spawn(host, receive) {
             Ok(started) => started,

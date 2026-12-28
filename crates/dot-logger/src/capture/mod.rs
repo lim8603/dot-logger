@@ -75,6 +75,16 @@ struct Entry {
     raw: Option<RawPool>,
 }
 
+/// Small records read from a ring where they lie. They stay there, and keep
+/// their room, until [`CaptureConsumer::release_batch`].
+#[derive(Clone, Copy)]
+pub(crate) struct Taken {
+    pub(crate) records: usize,
+    bytes: usize,
+    normal: usize,
+    last: u64,
+}
+
 /// Unique per-producer queue endpoints. Kept apart from [`CaptureCore`] so an
 /// owning facade can move one writer endpoint to an application thread while
 /// the shared registration stays behind one management-held `Arc`.
@@ -382,7 +392,6 @@ impl CaptureOwner {
     /// Follow records by number instead of the ledger, for one output that ends
     /// them in the order they were accepted, and count its losses. The thread
     /// that writes them keeps the numbers.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the write path of TASK-065 S3"))]
     pub(crate) fn enable_numbers(&mut self, target: u32) -> Result<(), CaptureBuildError> {
         let core = &mut self.core;
         if core.follow.is_some() || core.loss.is_some() {
@@ -618,6 +627,20 @@ impl CaptureCore {
     pub(crate) fn loss_tracking(&self) -> Option<crate::loss::Counters<'_>> {
         let bank = self.loss.as_deref()?;
         Some(crate::loss::Counters { bank })
+    }
+    pub(crate) fn loss_bank(&self) -> Option<&std::sync::Arc<crate::loss::Bank>> {
+        self.loss.as_ref()
+    }
+    /// Index of a registered channel.
+    pub(crate) fn channel_index(&self, channel: u32) -> Option<usize> {
+        self.channels.iter().position(|c| c.channel_id == channel)
+    }
+    pub(crate) fn output_bytes(&self) -> usize {
+        self.memory.output_bytes
+    }
+    /// The revision the session began with.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
     pub(crate) fn prove_loss_quiescent(&self) {
         if let Some(bank) = self.loss.as_deref() {
@@ -1405,6 +1428,94 @@ impl<'owner> CaptureConsumer<'owner> {
             u.consumed(self.producer_id, queued.record.receipt.accepted_seq);
         }
         Ok(Some(raw))
+    }
+
+    /// Show `each` the next records, at most `max` and small ones only, without
+    /// moving them; `joined` holds a payload that wraps around the ring's end.
+    pub(crate) fn read_batch(
+        &mut self,
+        max: usize,
+        joined: &mut Vec<u8>,
+        mut each: impl FnMut(CapturedRecord, &[u8]),
+    ) -> Result<Taken, ReadError> {
+        let broken = |_| ReadError::InconsistentQueue;
+        let count = self.read.records.slots().min(max);
+        let records = self.read.records.read_chunk(count).map_err(broken)?;
+        // Published before the envelopes: at least their payloads are here.
+        let available = self.read.bytes.slots();
+        let bytes = self.read.bytes.read_chunk(available).map_err(broken)?;
+        let (head, tail) = bytes.as_slices();
+        let mut taken = Taken {
+            records: count,
+            bytes: 0,
+            normal: 0,
+            last: self.read.last_sequence,
+        };
+        let (first, second) = records.as_slices();
+        for queued in first.iter().chain(second) {
+            let record = queued.record;
+            if queued.raw.is_some() {
+                return Err(ReadError::PayloadKindMismatch);
+            }
+            // The numbers that follow records count on it.
+            if Some(record.receipt.accepted_seq) != taken.last.checked_add(1) {
+                return Err(ReadError::InconsistentQueue);
+            }
+            let (from, to) = (taken.bytes, taken.bytes + record.payload_len);
+            if to > available {
+                return Err(ReadError::InconsistentQueue);
+            }
+            let payload = if to <= head.len() {
+                &head[from..to]
+            } else if from >= head.len() {
+                &tail[from - head.len()..to - head.len()]
+            } else {
+                joined.clear();
+                joined.extend_from_slice(&head[from..]);
+                joined.extend_from_slice(&tail[..to - head.len()]);
+                &joined[..]
+            };
+            each(record, payload);
+            taken.bytes = to;
+            taken.normal += usize::from(record.metadata.importance == Some(Importance::Normal));
+            taken.last = record.receipt.accepted_seq;
+        }
+        Ok(taken)
+    }
+    /// Give the room of a read batch back. Call it after its records ended: a
+    /// configuration change takes a released record for ended.
+    pub(crate) fn release_batch(&mut self, taken: Taken) -> Result<(), ReadError> {
+        let broken = |_| ReadError::InconsistentQueue;
+        // Bytes before the envelopes, then the ingress quota.
+        let bytes = self.read.bytes.read_chunk(taken.bytes).map_err(broken)?;
+        bytes.commit_all();
+        let records = self.read.records.read_chunk(taken.records);
+        records.map_err(broken)?.commit_all();
+        let read = &mut *self.read;
+        read.last_sequence = taken.last;
+        read.normal_consumed = read.normal_consumed.wrapping_add(taken.normal);
+        read.small_consumed = read.small_consumed.wrapping_add(taken.records);
+        let Consumed { normal, small } = self.consumed;
+        normal.store(read.normal_consumed, Ordering::Release);
+        small.store(read.small_consumed, Ordering::Release);
+        if let Some(u) = self.updates {
+            u.consumed(self.producer_id, taken.last);
+        }
+        Ok(())
+    }
+    /// The records in the ring, without their payloads.
+    pub(crate) fn each_waiting(&mut self, mut each: impl FnMut(&CapturedRecord)) {
+        let count = self.read.records.slots();
+        if let Ok(records) = self.read.records.read_chunk(count) {
+            let (first, second) = records.as_slices();
+            for queued in first.iter().chain(second) {
+                each(&queued.record);
+            }
+        }
+    }
+    /// The last record whose room was given back.
+    pub(crate) fn last_released(&self) -> u64 {
+        self.read.last_sequence
     }
 
     pub(crate) fn pending_len(&mut self) -> usize {

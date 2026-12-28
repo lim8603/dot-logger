@@ -60,6 +60,9 @@ rustix = { workspace = true, features = ["thread", "time", "mm"] }
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
+# `--cfg dot_logger_direct`: file loggers that can write straight from their
+# rings do (TASK-065 S3), until that is the default.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(dot_logger_direct)"] }
 
 [lints.clippy]
 unwrap_used = "warn"

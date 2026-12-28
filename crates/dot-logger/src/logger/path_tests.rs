@@ -1139,9 +1139,12 @@ fn both_paths_store_what_each_writer_logged(direct: bool) {
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_due_synchronization_does_not_follow_later_records() {
+    // Far more than a batch waits (10 ms), however late a thread wakes: else a
+    // synchronization could always come first.
+    const SYNC: Duration = Duration::from_millis(300);
     let temp = Temp::new();
     let quota = WriterQuota::small(64, 64);
-    let logger = direct_with(&temp, &["w"], quota, Duration::from_millis(20));
+    let logger = direct_with(&temp, &["w"], quota, SYNC);
     let mut writer = logger.take_writer("w").unwrap();
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let disk = Disk::of(&logger);
@@ -1159,7 +1162,7 @@ fn a_due_synchronization_does_not_follow_later_records() {
     });
     // Enough for a batch at once, and past the next synchronization.
     log(&mut writer, blob, before, before + 64, 8);
-    std::thread::sleep(Duration::from_millis(40));
+    std::thread::sleep(2 * SYNC);
     disk.0.hold_writes.store(true, Ordering::Release);
     disk.0.held.store(false, Ordering::Release);
     shared.pause.store(0, Ordering::Release);

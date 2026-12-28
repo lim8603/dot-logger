@@ -56,6 +56,7 @@ pub mod config;
 pub mod loss;
 pub mod platform;
 pub mod pool;
+mod progress;
 mod sync;
 #[cfg(test)]
 #[allow(unsafe_code)]

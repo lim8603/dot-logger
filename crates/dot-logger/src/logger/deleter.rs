@@ -144,8 +144,10 @@ pub(crate) struct Publish {
     result: SyncSender<io::Result<()>>,
 }
 impl Publish {
-    fn run(self) {
+    /// `taken` runs once the file is this thread's.
+    fn run(self, taken: impl FnOnce()) {
         if let Some(file) = take(&self.slot) {
+            taken();
             // The receiver is gone when the log was dropped: nobody asks.
             let _ = self.result.try_send(file.publish());
         }
@@ -177,14 +179,84 @@ impl AheadSync {
     }
 }
 
+/// Test-only: stalls or fails the writes and synchronizations of one logger's
+/// output files. The deletion thread's publications do not pass through it.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct DiskHooks {
+    /// The only output, by target ID, that stalls and fails; 0 for all.
+    pub(crate) output: std::sync::atomic::AtomicU32,
+    pub(crate) hold_writes: AtomicBool,
+    pub(crate) hold_syncs: AtomicBool,
+    /// Some call has reached a hold, and a synchronization its own.
+    pub(crate) held: AtomicBool,
+    pub(crate) held_sync: AtomicBool,
+    /// Writes to files of sequence `sound_files` and later fail.
+    pub(crate) fail_writes: AtomicBool,
+    pub(crate) sound_files: std::sync::atomic::AtomicU64,
+    /// Synchronizations that start while this is set fail, also after a hold.
+    pub(crate) fail_syncs: AtomicBool,
+    /// Synchronizations let through to the file.
+    pub(crate) syncs: std::sync::atomic::AtomicU64,
+}
+
+#[cfg(test)]
+impl DiskHooks {
+    fn stall(&self, hold: &AtomicBool) {
+        while hold.load(Ordering::Acquire) {
+            self.held.store(true, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    fn spares(&self, target: u32) -> bool {
+        let output = self.output.load(Ordering::Acquire);
+        output != 0 && output != target
+    }
+    fn write(&self, target: u32, sequence: u64) -> io::Result<()> {
+        if self.spares(target) {
+            return Ok(());
+        }
+        self.stall(&self.hold_writes);
+        if self.fail_writes.load(Ordering::Acquire)
+            && sequence >= self.sound_files.load(Ordering::Acquire)
+        {
+            return Err(io::Error::other("injected write error"));
+        }
+        Ok(())
+    }
+    fn sync(&self, target: u32) -> io::Result<()> {
+        if self.spares(target) {
+            return Ok(());
+        }
+        let fail = self.fail_syncs.load(Ordering::Acquire);
+        while self.hold_syncs.load(Ordering::Acquire) {
+            self.held_sync.store(true, Ordering::Release);
+            self.held.store(true, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if fail {
+            return Err(io::Error::other("injected sync error"));
+        }
+        self.syncs.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+}
+
 /// The open file of an output.
 pub(crate) struct OutputFile {
     file: File,
     /// `None` without a thread, and on systems other than Linux.
     ahead: Option<AheadSync>,
+    /// The logger's test hooks, this file's output and its sequence.
+    #[cfg(test)]
+    disk: Option<(Arc<DiskHooks>, u32, u64)>,
 }
 impl Write for OutputFile {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        #[cfg(test)]
+        if let Some((disk, target, sequence)) = &self.disk {
+            disk.write(*target, *sequence)?;
+        }
         let written = self.file.write(bytes)?;
         if let Some(ahead) = &mut self.ahead {
             ahead.wrote(written);
@@ -204,6 +276,10 @@ impl SyncSink for OutputFile {
     fn sync_all(&mut self) -> io::Result<()> {
         if let Some(ahead) = &mut self.ahead {
             ahead.written = 0;
+        }
+        #[cfg(test)]
+        if let Some((disk, target, _)) = &self.disk {
+            disk.sync(*target)?;
         }
         self.file.sync_all()
     }
@@ -295,6 +371,8 @@ pub(crate) struct OutputStore<F: FnMut() -> io::Result<u64>> {
     syncing: Arc<AtomicBool>,
     /// Results of the files being published, oldest first.
     publishing: VecDeque<(Slot, Receiver<io::Result<()>>)>,
+    #[cfg(test)]
+    pub(crate) disk: Option<(Arc<DiskHooks>, u32)>,
 }
 
 impl<F: FnMut() -> io::Result<u64>> OutputStore<F> {
@@ -316,6 +394,8 @@ impl<F: FnMut() -> io::Result<u64>> OutputStore<F> {
             free_needed: retention.free_needed(),
             syncing: Arc::default(),
             publishing: VecDeque::new(),
+            #[cfg(test)]
+            disk: None,
         }
     }
 
@@ -384,7 +464,15 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
                     written: 0,
                 })
             });
-        Ok(OutputFile { file, ahead })
+        Ok(OutputFile {
+            file,
+            ahead,
+            #[cfg(test)]
+            disk: self
+                .disk
+                .clone()
+                .map(|(disk, target)| (disk, target, sequence)),
+        })
     }
     fn finalize(&mut self, sequence: u64) -> io::Result<()> {
         self.files.finalize(sequence)
@@ -479,7 +567,10 @@ impl<'scope> DeletionThread<'scope> {
                         Ok(Work::Publish(publish)) => {
                             #[cfg(test)]
                             hooks.pass();
-                            publish.run();
+                            #[cfg(test)]
+                            publish.run(|| hooks.stall_publication());
+                            #[cfg(not(test))]
+                            publish.run(|| ());
                         }
                         Ok(Work::Stop) | Err(_) => break,
                     }
@@ -525,9 +616,18 @@ pub(crate) struct TestHooks {
     pub(crate) hold: AtomicBool,
     /// The thread is stopped at `hold`.
     pub(crate) held: AtomicBool,
+    /// The same for a file it has begun to publish: nobody can take it back.
+    pub(crate) hold_begun: AtomicBool,
+    pub(crate) held_begun: AtomicBool,
 }
 #[cfg(test)]
 impl TestHooks {
+    fn stall_publication(&self) {
+        while self.hold_begun.load(Ordering::Acquire) {
+            self.held_begun.store(true, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
     fn pass(&self) {
         while self.hold.load(Ordering::Acquire) {
             self.held.store(true, Ordering::Release);
@@ -691,7 +791,7 @@ mod tests {
         let Ok(Work::Publish(first)) = work.try_recv() else {
             panic!("handed over");
         };
-        first.run();
+        first.run(|| ());
         assert!(store.published(false).unwrap().is_ok());
         assert!(closed(0) && !closed(1));
         assert!(store.published(true).unwrap().is_ok(), "taken back");
@@ -700,7 +800,7 @@ mod tests {
         let Ok(Work::Publish(second)) = work.try_recv() else {
             panic!("handed over");
         };
-        second.run();
+        second.run(|| ());
         assert!(store.published(true).is_none(), "nothing is outstanding");
         drop(work);
         finish(&mut store, 2);
@@ -767,7 +867,7 @@ mod tests {
             };
             if sequence == 0 {
                 file(&temp, sequence, 1);
-                publish.run();
+                publish.run(|| ());
             } else {
                 // The thread took the file and never answered.
                 drop(take(&publish.slot).unwrap());

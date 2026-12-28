@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use crate::capture::{
     CaptureCore, CaptureError, CaptureReceipt, Importance, Level, Producer, RecordMetadata,
@@ -318,21 +318,36 @@ impl Writer {
         self.producer().apply_pending_config()
     }
 
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used)]
+    pub(crate) fn core(&self) -> Arc<CaptureCore> {
+        Arc::clone(&self.state.as_ref().unwrap().core)
+    }
+
     /// Session monotonic time of this logger, in nanoseconds.
     pub fn now_ns(&self) -> u64 {
         u64::try_from(self.origin.elapsed().as_nanos()).unwrap_or(u64::MAX)
     }
 
     /// Encode and admit one record at the current time. Never waits or allocates.
+    ///
+    /// Reads the monotonic clock once. The record's wall-clock time is that
+    /// reading plus an offset the logger's host compares with the system clock
+    /// about every 100 ms: after the system clock was set, or after the machine
+    /// was suspended, records carry the old time until the next comparison.
+    /// Their monotonic time and order are not affected. Use
+    /// [`try_log_at`](Self::try_log_at) to supply both times.
     pub fn try_log<T: Record + ?Sized>(
         &mut self,
         channel: Channel<T>,
         message: &T,
     ) -> Result<Logged, LogError> {
-        let real = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX));
-        self.try_log_at(channel, message, self.now_ns(), real)
+        let mono = self.now_ns();
+        let real = match &self.state {
+            Some(owned) => owned.core.wall().real_ns(mono),
+            None => return Err(LogError::Closing),
+        };
+        self.try_log_at(channel, message, mono, real)
     }
 
     /// Like [`try_log`](Self::try_log) with caller-supplied session monotonic

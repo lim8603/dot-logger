@@ -12,7 +12,7 @@
 
 use dot_logger::logger::{
     Budget, Channel, ChannelOptions, EncodeError, EventWindow, Level, Logger, LoggerBuilder, Plan,
-    Preset, Record, Retention, Schema, Shutdown, StartError, Writer, WriterQuota,
+    Preset, Record, Retention, Schema, Shutdown, StartError, WritePath, Writer, WriterQuota,
 };
 use dot_logger::storage::{LossReader, NativeReader, RetentionError};
 use std::path::{Path, PathBuf};
@@ -213,6 +213,11 @@ fn flatten(plan: &Plan) -> String {
 /// five messages and 20 B, so `l1_remote` (4 subscriptions of 32 KiB) has
 /// 393,296 B more external and the preset's 10 % on top. The Apple line is that same step
 /// computed from its old values (`need + ceil(need / 10)`); CI confirms it.
+/// A second approved change (2026-12-26, ADR-020): `l1_control_1khz` and
+/// `l1_tracing` write their file straight from the writers' queues, which are
+/// twice as long, without copies, output queue and completion ledger. Their
+/// Apple lines add what the lock storage and the sizes of the types that hold a
+/// lock differ by there (required +400, control +136, worker +192).
 /// A second change: the ingress queue has room for the raw slots beside the
 /// small ones. Input grew by 32 B per writer and 160 B per raw slot; worker by
 /// 8 B per writer and, with a raw pool, 16 B per writer and output. The Apple
@@ -226,13 +231,13 @@ fn flatten(plan: &Plan) -> String {
 const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     (
         "l1_control_1khz",
-        "total=15450696 input=521024 raw=0 output=10253309 external=0 control=182219 worker=4494144 required=14046087 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
-        "total=15451136 input=521024 raw=0 output=10253485 external=0 control=182291 worker=4494336 required=14046487 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=14462264 input=1041024 raw=0 output=8961640 external=0 control=1798 worker=4457802 required=13147512 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=14462704 input=1041024 raw=0 output=8961752 external=0 control=1934 worker=4457994 required=13147912 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
     ),
     (
         "explicit_three_outputs",
-        "total=67108864 input=23360 raw=131072 output=62436739 external=0 control=33453 worker=4484240 required=40957049 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
-        "total=67108864 input=23360 raw=131072 output=62436475 external=0 control=33525 worker=4484432 required=40957593 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
+        "total=67108864 input=44352 raw=131072 output=62467701 external=0 control=6046 worker=4459693 required=40821783 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
+        "total=67108864 input=44352 raw=131072 output=62467373 external=0 control=6182 worker=4459885 required=40822327 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
     ),
     (
         "partial_budget_io_threads",
@@ -241,8 +246,8 @@ const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     ),
     (
         "events_telemetry",
-        "total=13659034 input=53024 raw=0 output=9010559 external=0 control=116731 worker=4478720 required=12417303 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
-        "total=13659553 input=53024 raw=0 output=9010742 external=0 control=116875 worker=4478912 required=12417775 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
+        "total=13539073 input=105024 raw=0 output=8877841 external=0 control=98310 worker=4457898 required=12308248 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
+        "total=13539592 input=105024 raw=0 output=8877960 external=0 control=98518 worker=4458090 required=12308720 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
     ),
     (
         "l1_remote",
@@ -251,8 +256,8 @@ const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     ),
     (
         "l1_tracing",
-        "total=18069292 input=548672 raw=0 output=12661787 external=0 control=363857 worker=4494976 required=16426629 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
-        "total=18069732 input=548672 raw=0 output=12661963 external=0 control=363929 worker=4495168 required=16427029 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=16844573 input=1095296 raw=0 output=11287001 external=0 control=3356 worker=4458920 required=15313248 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
+        "total=16845013 input=1095296 raw=0 output=11287113 external=0 control=3492 worker=4459112 required=15313648 sync_every=1s drop_deadline=3s batch=256 quota=Some((1250, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[]",
     ),
 ];
 
@@ -265,7 +270,7 @@ const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
 const PROFILING_GOLDEN: &[(&str, &str)] = &[
     (
         "explicit_three_outputs",
-        "total=67108864 input=23360 raw=131072 output=62436723 external=0 control=33469 worker=4484240 required=40957065 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
+        "total=67108864 input=44352 raw=131072 output=62467685 external=0 control=6062 worker=4459693 required=40821799 sync_every=20ms drop_deadline=3s batch=41 quota=Some((64, 64, 0, 0, 0)) filled=[] warnings=[]",
     ),
     (
         "partial_budget_io_threads",
@@ -295,7 +300,14 @@ fn golden_plan_of_representative_configurations() {
             Some((_, profiled)) => profiled,
             None => expected,
         };
-        let actual = flatten(&builder.plan().unwrap());
+        let plan = builder.plan().unwrap();
+        let dispatched = ["partial_budget_io_threads", "l1_remote"].contains(&name);
+        assert_eq!(
+            plan.write_path == WritePath::Dispatched,
+            dispatched,
+            "{name}"
+        );
+        let actual = flatten(&plan);
         if actual != *expected {
             mismatches.push(format!(
                 "{name}:\n  expected {expected}\n  actual   {actual}"

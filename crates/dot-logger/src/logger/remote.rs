@@ -733,10 +733,9 @@ mod imp {
         parked: &'a AtomicBool,
     }
 
-    /// The thread body: take each ring item and account it through the hub
-    /// (item start, one offer per owed subscription, item end). It ends when
-    /// asked to after the ring is empty, or when the hub is sealed: `Ok`.
-    /// A hub or ring error ends it with `Err` (RV-299).
+    /// The thread body: take each ring item and account it through the hub.
+    /// It ends when asked to after the ring is empty, or when the hub is
+    /// sealed: `Ok`. A hub or ring error ends it with `Err` (RV-299).
     fn drain(
         reader: &mut ObserverReader,
         hub: &RemoteHub,
@@ -786,16 +785,7 @@ mod imp {
                         panic!("injected network output fault");
                     }
                     let bytes = &payload[..item.len];
-                    let count = match hub.begin_item(&item.record, item.original, owed) {
-                        Ok(count) => count,
-                        Err(e) => return ended(e),
-                    };
-                    for &id in &owed[..count] {
-                        if let Err(e) = hub.offer_item(id, item.record, bytes, item.original) {
-                            return ended(e);
-                        }
-                    }
-                    if let Err(e) = hub.end_item() {
+                    if let Err(e) = hub.record_item(item.record, bytes, item.original, owed) {
                         return ended(e);
                     }
                     drop(span);

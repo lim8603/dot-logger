@@ -171,6 +171,35 @@ impl Marks {
         }
     }
 
+    /// Answer every request that waits. `clock` is read for each, so the log's
+    /// time never goes backwards; `fault` sees what the log failed with.
+    /// Returns whether there was one.
+    pub(crate) fn serve<S: SegmentStore>(
+        &mut self,
+        log: &mut SegmentLog<S>,
+        clock: impl Fn() -> u64,
+        mut fault: impl FnMut(&RetentionError),
+    ) -> bool {
+        let mut served = false;
+        while let Ok(work) = self.work.try_recv() {
+            served = true;
+            match work {
+                EventWork::Mark { id, at, reply } => {
+                    let result = self.mark(log, id, at, clock()).map_err(|(answer, error)| {
+                        error.iter().for_each(&mut fault);
+                        answer
+                    });
+                    let _ = reply.send(result);
+                }
+                EventWork::Release { id, reply } => {
+                    self.release(log, id);
+                    let _ = reply.send(Ok(()));
+                }
+            }
+        }
+        served
+    }
+
     /// Expire windows whose hold passed, in the core and in `held`.
     pub(crate) fn expire<S: SegmentStore>(
         &mut self,

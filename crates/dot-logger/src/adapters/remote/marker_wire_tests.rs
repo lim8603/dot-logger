@@ -645,11 +645,9 @@ mod sockets {
                 payload_len: 4,
             };
             let mut owed = [0u64; 8];
-            let n = self.hub.begin_item(&r, false, &mut owed).unwrap();
-            for &id in &owed[..n] {
-                self.hub.offer_item(id, r, &[seq as u8; 4], false).unwrap();
-            }
-            self.hub.end_item().unwrap();
+            self.hub
+                .record_item(r, &[seq as u8; 4], false, &mut owed)
+                .unwrap();
         }
         fn marker(&self, epoch: u64, enabled: bool, boundary: [u64; P]) {
             let le: Vec<u8> = boundary.iter().flat_map(|v| v.to_le_bytes()).collect();

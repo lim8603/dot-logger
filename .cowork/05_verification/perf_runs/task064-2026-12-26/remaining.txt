@@ -1,0 +1,40 @@
+dot-logger-host 100000/s: 3005 cycles per record
+     666  22.2 %  file: record -> MCAP
+     658  21.9 %  kernel: write
+     532  17.7 %  routing + hand-over
+     354  11.8 %  completion ledger
+     188   6.3 %  kernel: sleep and wake
+     138   4.6 %  file: segments, space
+     132   4.4 %  sync sweep + control
+      98   3.3 %  capture ring
+      94   3.1 %  logger loop
+      69   2.3 %  clock
+      57   1.9 %  allocate/free
+      14   0.5 %  kernel: fsync
+       6   0.2 %  kernel: other
+      kernel   591  __syscall_cancel_arch_end < __GI___libc_write < ::write (inlined) < ::write (inlined) < ::write (inlined) < ::write < ::write < ger::storage::writer::
+      kernel   188  __syscall_cancel_arch_end < clock_nanosleep@GLIBC_2.2.5 < std::sys::thread::unix::sleep (inlined) < std::thread::functions::sleep < ger::host::run::{{
+      kernel    34  ::is_null::runtime (inlined) < core::ptr::const_ptr::::is_null (inlined) < core::ptr::mut_ptr::::is_null (inlined) < rustix::backend::reg::RetReg::is_
+      kernel     7  llseek@GLIBC_2.2.5 < ::seek (inlined) < ger::storage::writer::Sink as std::io::Seek>::seek < mcap::write::ChunkWriter::finish (inlined) < mcap::write:
+      kernel     5  __syscall_cancel_arch_end < __GI___libc_open < ::is_minus_one (inlined) < std::sys::pal::unix::cvt:: (inlined) < nix::cvt_r::<i32, ::open_c::{closure#
+      kernel     3  core::ptr::write (inlined) < alloc::vec::Vec::extend_with (inlined) < ::from_elem (inlined) < alloc::vec::from_elem (inlined) < dot_logger::routing::F
+dot-logger-host 500000/s: 2589 cycles per record
+     654  25.2 %  file: record -> MCAP
+     647  25.0 %  kernel: write
+     503  19.4 %  routing + hand-over
+     263  10.1 %  completion ledger
+     114   4.4 %  file: segments, space
+      99   3.8 %  capture ring
+      81   3.1 %  allocate/free
+      79   3.0 %  sync sweep + control
+      55   2.1 %  clock
+      51   2.0 %  logger loop
+      31   1.2 %  kernel: sleep and wake
+      12   0.5 %  kernel: fsync
+       1   0.0 %  kernel: other
+      kernel   582  __syscall_cancel_arch_end < __GI___libc_write < ::write (inlined) < ::write (inlined) < ::write (inlined) < ::write < ::write < ger::storage::writer::
+      kernel    33  ::is_null::runtime (inlined) < core::ptr::const_ptr::::is_null (inlined) < core::ptr::mut_ptr::::is_null (inlined) < rustix::backend::reg::RetReg::is_
+      kernel    31  __syscall_cancel_arch_end < clock_nanosleep@GLIBC_2.2.5 < std::sys::thread::unix::sleep (inlined) < std::thread::functions::sleep < ger::host::run::{{
+      kernel     9  llseek@GLIBC_2.2.5 < ::seek (inlined) < ger::storage::writer::Sink as std::io::Seek>::seek < mcap::write::ChunkWriter::finish (inlined) < mcap::write:
+      kernel     7  __syscall_cancel_arch_end < __GI___libc_open < ::is_minus_one (inlined) < std::sys::pal::unix::cvt:: (inlined) < nix::cvt_r::<i32, ::open_c::{closure#
+      kernel     4  syscall < ::try_select (inlined) < ::notify < std::sync::mpmc::list::Channel::write (inlined) < std::sync::mpmc::list::Channel::send < std::sync::mpmc

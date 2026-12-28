@@ -830,7 +830,7 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 |---|---|
 | `Logger::channel::<T>(topic) -> Result<Channel<T>, LookupError>` | 등록 topic과 `T::SCHEMA` 대조(일반 경로). `Channel<T>`는 `Copy`이며 메모리를 소유하지 않는다. |
 | `Logger::take_writer(name) -> Result<Writer, LookupError>` | 각 writer를 한 번만 꺼낸다. 두 번째 호출은 `AlreadyTaken`. |
-| `Writer::try_log(&mut self, Channel<T>, &T) -> Result<Logged, LogError>` | 무대기·무할당·Arc clone 0. 단조·실시간 시계를 읽는다. 사전 할당 scratch에 encode한 뒤 기존 `try_record_small`을 호출한다. slot 직접 encode는 2026-11-07 Human 결정으로 S3에서 제외했고, TASK-023 S2 P1 측정 결과에 따라 별도 설계한다(이월 T4). `Logged::{Accepted(receipt), Skipped}`. |
+| `Writer::try_log(&mut self, Channel<T>, &T) -> Result<Logged, LogError>` | 무대기·무할당·Arc clone 0. 단조 시계를 한 번 읽고 실시간은 「단조 + 기준점」으로 만든다(TASK-065 S1). 기준점은 host가 약 100 ms마다 확인하므로, 시스템 시각을 바꾸거나 절전에서 깨어난 직후에는 다음 확인까지 옛 실시간이 붙는다. 단조 시각과 순서는 영향이 없고, `try_log_at`은 받은 시각을 그대로 쓴다. 사전 할당 scratch에 encode한 뒤 기존 `try_record_small`을 호출한다. slot 직접 encode는 2026-11-07 Human 결정으로 S3에서 제외했고, TASK-023 S2 P1 측정 결과에 따라 별도 설계한다(이월 T4). `Logged::{Accepted(receipt), Skipped}`. |
 | `Writer::try_log_at(.., Stamp)` / `try_log_with(.., Meta)` | 시각·level·importance·source time을 호출자가 지정한다. 시계를 읽지 않는다. |
 | `Writer::producer(&mut self) -> Producer<'_>` | 고급 경로. 기존 `try_acquire`/`Loan`/`try_record_raw`/`apply_pending_config`를 그대로 쓰는 빌림 뷰(ADR-012 §2). |
 | `Channel<T>::metadata(&self, mono_ns, real_ns) -> RecordMetadata` | 고급 경로용 메타데이터: 채널 id·level·`T::SCHEMA` id/version, source time·importance 없음. 시계를 읽지 않고 할당하지 않는다. `try_record_raw`에 그대로 쓴다(2026-11-08 Human 「메타데이터 헬퍼」, TASK-023 S2c). |
@@ -1851,3 +1851,31 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 **S4에서 정한 것(승인 결정 범위 안):** 표시 요청 API 모양(client 설정 메서드 + 구독의 답 조회), `Epoch` 경계를 `Vec<u64>`(생산자 ID 색인)로 돌려줌, heartbeat 비공개, 잘못된 경계·모르는 이유 코드 `Corrupt`, End 때 응답 대기 RPC 중단, End 뒤 EOF 자리의 frame은 `Corrupt` 한 번·오류 상태는 End 앞과 같은 분류 한 번(REV-096 RV-387, 오류 상태 분류는 S5에서 후속 의견 반영 — 규약을 지키는 서버에서는 승인 표의 `Ended` 행 그대로 `Ok(None)`).
 
 **S4 시험:** 단위(시험 빌드에서만 frame 원천·ACK RPC 응답을 시험이 정하고 tokio 정지 시계로 기한을 진행 — 실제 시간 단정 없음, `transport_marker_tests.rs` 25개 — REV-096 조치 5개 포함: 대기 중 RPC 뒤의 끝난 실패, 대기 도중 ACK 실패와 End가 함께 도착, ACK 창 가득 중 End, `next()`가 시작 순간 첫 Gone을 관측한 같은 기한, End 없는 EOF·End 뒤 오류·frame·늦은 EOF): ACK 응답 대기 중 End(늦은 응답·다른 worker의 늦은 성공도 `acknowledged()` 불변, End 뒤 `next`·`handoff`·`flush`·불변식), 대기 ACK와 handoff 전 기록의 End 계수, 모두 확인 뒤 End, Gone과 End가 함께 준비(heartbeat 사이, End), Gone 아닌 실패와 End(End 없음, sticky), 묶음 ACK 부분 반영 뒤 Gone(`flush` 즉시·스트림 유지·묶음 전체 미확인), `AckGone` 중 `handoff`(데이터 전달·ACK 없음), Gone 뒤 EOF, `flush`가 Gone 아닌 실패를 먼저 받음, `AckGone` 기한 고정(이벤트·두 번째 Gone이 늘리지 않음, 기한 직전 End·기한 뒤 `Failed`, 기한 뒤 `handoff`·`flush`는 consumer 미호출 `Failed`), `next()`가 첫 Gone을 관측한 뒤 호출 기한 먼저(`TimedOut`) → 두 기한 사이 End 또는 `AckGone` 기한에 `Failed`, 두 기한이 같으면 `Failed`, 표시·멀티 chunk 기록의 순서와 End, 일반 구독의 kind 3·4·5 `Corrupt`·Gone `Failed`, 잘못된 표시·End frame, 이유 코드, 핸드셰이크 답 표. 돌연변이 7종 중 6종 검출(호출 기한·`AckGone` 기한 같을 때 우선, reap 선행, 기한 재설정, 기한 무시, 고정값 대신 실시간 값, Gone을 실패로) — 남은 1종(`AckGone`에서 ACK 송신 허용)은 진입 때 대기 ACK를 비우므로 결과가 같다. 실제 gRPC(`tc_015_network.rs` 3개): Preferred 구독의 초기 표시·토글 표시 2개(경계 = 영수증 경계, 기록 사이 제자리)·꺼진 동안 기록 미도착·종료 `End(Shutdown, 0, 0, 0)` → `Ok(None)`·무손실 보고, Required + `Disconnect` 창 넘침 → handoff ACK `Gone`(`AcknowledgementUnknown`, 스트림 유지) → `Gap` → `End(Limit, 0, 1, 1)`, legacy tap의 Required `Unsupported`·Preferred 표시 없음.
+
+## 26. 파일 출력의 직접 쓰기 경로 (TASK-065)
+
+설계 원본은 [TASK-065](../04_implementation/tasks/TASK-065.md) 「구조」, 결정은 [ADR-020](adrs/ADR-020_direct_file_path.md)이다. 이 절은 공개 계약만 적는다.
+
+**공개 추가(facade):**
+
+| 항목 | 계약 |
+|---|---|
+| `WritePath` | `#[non_exhaustive]` enum, `Copy`. `Direct`(파일 스레드가 작성자의 링에서 바로 씀) · `Dispatched`(배분기가 출력마다 복사해 넘김) |
+| `PlanWarning::DirectMemory` | 이 계획에서 `Direct`가 `Dispatched`보다 메모리를 더 쓴다. 두 값을 함께 준다. 시작을 막지 않는다 |
+| `Plan::write_path` · `Health::write_path` | 이 로거가 쓰는 경로. 시작할 때 정해지고 도는 중에 바뀌지 않는다. 고르는 설정은 없다 |
+
+**`Direct`의 조건:** 파일 출력만 있고(하나 이상) 네트워크 출력과 `remote()`가 없다. 파일이 둘 이상이면 `Budget::io_threads`가 1(기본)이어야 한다. 아니면 `Dispatched`다. raw 풀(`WriterQuota::with_raw`)과 `Retention::events`는 경로를 바꾸지 않는다. 한 파일의 쓰기 · 거절 · 동기화 실패는 두 경로 모두 그 출력의 사본만 잃는다. 파일 스레드가 하나면 디스크 하나가 멈춘 동안 다른 파일도 기다린다(두 경로 같음).
+
+**두 경로에서 같은 것:** 작성자마다의 기록 순서와 내용, 파일 형식과 메타데이터, `sync_every`의 뜻, 손실 원인, 종료 시한의 뜻, 실시간 호출이 기다리지 않는 것.
+
+**`Direct`에서 다른 것:**
+
+| 항목 | 계약 |
+|---|---|
+| 접수 한도(디스크가 멈춘 동안) | 작은 기록은 작성자마다 `2 × small_slots`까지, 그 가운데 Normal은 `2 × small_slots − important_slots`까지. `Dispatched`는 두 번째 몫(모든 작성자의 칸 수 합, raw 칸 포함)을 작성자들이 나눠 쓴다. raw 기록은 두 경로 모두 `raw_slots`까지다. 칸은 기록이 끝날 때까지 잡혀 있다 |
+| `Plan::memory` · `required_bytes` | 복사본 · 출력 큐 · 완료 칸이 없고 입력 링이 두 배다. 요구량은 보통 `Dispatched`보다 적다. 작성자 × 채널 × 파일마다 세는 표가 있어 **채널이 수천 개이거나(파일이 여럿이면 수백 개) 칸이 아주 적으면 더 클 수 있다**(작성자 32, 칸 4, 채널 5,000에서 169.2 → 170.3 MB. 작성자 32, 칸 1, 채널 100, 파일 2에서 38.190 → 38.193 MB). 그때도 경로는 바꾸지 않는다. 예산이 충분하면 `Plan::warnings`에 `PlanWarning::DirectMemory { required_bytes, dispatched_bytes }`를 넣고 시작하며, 모자라면 `StartError::Budget`로 거절한다(2026-12-28 Human). `Plan::writer_quota`는 사용자가 정한 값 그대로다. `Plan::batch_records`는 두 경로에서 같은 식(정한 묶음 크기, 모든 작성자 칸 수 합의 절반까지)이고, 묶음 하나에 든 모든 작성자의 기록을 합친 상한이며 파일마다 따로다 |
+| 종료 보고의 단계 | 끝나지 않은 기록은 모두 `ShutdownReport::ingress`에 있고(= `totals.pending`) `queued` · `pending` · `in_flight` · `feedback` · `raw_in_use` · `raw_queued` · `raw_return_pending`은 0이다. `raw_loaned`는 앱이 들고 있는 raw 칸의 수다. 0이 되어야 `Closed`가 온다(두 경로 같음). `totals`에서 `assigned = complete + failed + pending + unknown`은 늘 맞는다. 파일이 여럿이면 한 기록이 가는 파일마다 사본 하나로 센다. 끝나지 않은 기록이 있는 `Incomplete`에서는 그 기록을 사본 하나로 세고, `Closed`에서는 모든 사본을 센다 |
+| `FacadeReport::unconfirmed` | 마지막으로 성공한 동기화 뒤의 기록만 싣는다(`Dispatched`는 받은 기록 전체). 동기화는 끝났고 시한 안에 발행만 못 했으면 비어 있다. 마지막 파일의 발행이 실패했으면 받은 기록 전체를 싣는다 |
+| 동기화 실패의 수 | 마지막으로 성공한 동기화 뒤에 쓴 기록을 모두 `Sync`로 센다 |
+| 쓰기 스레드의 panic | 접수를 바로 닫고 `Health`에 바로 실패가 보인다. 끝나지 않은 기록은 `Unconfirmed`로 한 번 세고 종료 보고에서는 `totals.unknown`에 있다(`pending`은 0). `shutdown(시한)`은 남은 파일의 발행이 끝나면 `Closed`를, 발행이 멈춰 있으면 시한에 `Incomplete`를 돌려주고 최종 `Closed`는 발행이 끝난 뒤 온다. 응답이 없다고 보고 더 기다리는 5 s의 여유는 쓰지 않는다 |
+| `profiling` | 배분기를 재는 구간(`TargetQueue` 등)과 계수는 0이다 |

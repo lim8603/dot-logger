@@ -111,16 +111,13 @@ fn sub(hub: &RemoteHub, channel: Option<u32>, records: usize, bytes: usize) -> A
     )
     .unwrap()
 }
-/// One whole ring item: start, offer every owed copy, end.
+/// One whole ring item as the network thread carries it; returns how many
+/// subscriptions were owed a copy.
 fn item(hub: &RemoteHub, seq: u64, channel: u32, payload: &[u8]) -> usize {
     let r = record(seq, channel, payload.len());
-    let mut owed = [0u64; 8];
-    let n = hub.begin_item(&r, false, &mut owed).unwrap();
-    for &id in &owed[..n] {
-        hub.offer_item(id, r, payload, false).unwrap();
-    }
-    hub.end_item().unwrap();
-    n
+    let mut owed = [0u64; 16];
+    hub.record_item(r, payload, false, &mut owed).unwrap();
+    owed.iter().filter(|id| **id != 0).count()
 }
 fn chunk(s: &Subscription) -> super::types::Chunk {
     match s.next(&waker()).unwrap() {
@@ -1758,4 +1755,213 @@ fn tap_tally_snapshots_are_consistent_while_a_writer_counts() {
     let c = tally.snapshot().unwrap();
     assert_eq!(c.offered.records, 5 * 400_000);
     assert_eq!(c.cut.records, 2 * 400_000);
+}
+
+/// TASK-065 S7: the network and remote threads meet on the ledger for every
+/// record, so a small item takes one section for all its copies. Copies of a
+/// large one take a section each: a hold stays as long as one copy.
+#[test]
+fn an_item_takes_one_ledger_section_unless_its_copies_are_large() {
+    let (hub, _inbox, _b) = hub(10);
+    let sections_of = |channel: u32, payload: &[u8]| {
+        let before = hub.shared.published_for_test().publications();
+        item(&hub, 1, channel, payload);
+        hub.shared.published_for_test().publications() - before
+    };
+    let sections = |channel| sections_of(channel, &[1; 8]);
+    assert_eq!(sections(1), 1, "no subscriber");
+    let _a = sub(&hub, Some(1), 4, 1024);
+    assert_eq!(sections(1), 1, "one copy");
+    assert_eq!(sections(2), 1, "filtered");
+    let _b = sub(&hub, None, 4, 1024);
+    let _c = sub(&hub, Some(1), 4, 1024);
+    assert_eq!(sections(1), 1, "three copies");
+    let counts = hub.counts();
+    assert_eq!(counts.ring.no_subscriber, v(1, 8));
+    assert_eq!(counts.ring.dispatched, v(3, 24));
+    assert_eq!(counts.totals.enqueued, v(4, 32));
+    assert_eq!(counts.totals.filtered, v(1, 8));
+    assert_eq!(counts.totals.offer_pending, v(0, 0));
+    assert!(counts.totals.is_conserved());
+    // Larger copies, for `_b` (over its window: `too_large`) and three more.
+    let half = vec![1; super::hub::ITEM_SECTION / 2];
+    let whole = vec![1; super::hub::ITEM_SECTION];
+    let _big: Vec<_> = (0..3).map(|_| sub(&hub, Some(3), 4, 1 << 20)).collect();
+    assert_eq!(sections_of(3, &half), 2, "four copies, two a section");
+    assert_eq!(sections_of(3, &whole), 4, "four copies, one a section");
+    let counts = hub.counts();
+    assert_eq!(counts.totals.offer_pending, v(0, 0));
+    assert!(counts.totals.is_conserved());
+}
+
+/// A section holds eight handles: the copies for more subscriptions go on in
+/// the next one, and every one of them is made.
+#[test]
+fn an_item_for_more_subscriptions_than_a_section_holds_reaches_them_all() {
+    for (n, sections) in [(8, 1), (9, 2), (16, 2)] {
+        let (hub, _inbox, _b) = hub(16);
+        let subs: Vec<_> = (0..n).map(|_| sub(&hub, None, 4, 1024)).collect();
+        let before = hub.shared.published_for_test().publications();
+        assert_eq!(item(&hub, 1, 1, &[7; 8]), n);
+        let taken = hub.shared.published_for_test().publications() - before;
+        assert_eq!(taken, sections, "{n} subscriptions");
+        assert_eq!(hub.counts().totals.enqueued, v(n as u64, 8 * n as u64));
+        assert_eq!(hub.counts().totals.not_offered, v(0, 0));
+        for s in &subs {
+            assert_eq!(chunk(s).data, [7; 8]);
+        }
+    }
+}
+
+/// What may come between two sections of one item, with one copy made and two
+/// still owed: a seal, the hub's close, and the end of a stream still owed.
+#[test]
+fn an_item_interrupted_between_its_sections_counts_each_copy_once() {
+    let len = super::hub::ITEM_SECTION as u64;
+    let payload = vec![5u8; super::hub::ITEM_SECTION];
+    let r = record(1, 1, payload.len());
+    let interrupted = |between: Box<dyn FnOnce()>, hub: &RemoteHub| {
+        super::hub::BETWEEN_SECTIONS.with(|h| *h.borrow_mut() = Some(between));
+        let result = hub.record_item(r, &payload, false, &mut [0u64; 4]);
+        super::hub::BETWEEN_SECTIONS.with(|h| assert!(h.borrow().is_none(), "never ran"));
+        result
+    };
+    let three = |hub: &RemoteHub| [(); 3].map(|()| sub(hub, None, 4, 1 << 20));
+
+    // Sealed: the counts are final and the rest of the item is refused.
+    let (sealed, _inbox, _b) = hub(4);
+    let _subs = three(&sealed);
+    let copied = v(1, len);
+    let seal = {
+        let hub = sealed.clone();
+        Box::new(move || assert!(hub.try_seal(copied)))
+    };
+    assert_eq!(interrupted(seal, &sealed), Err(RemoteError::Gone));
+    let counts = sealed.counts();
+    assert_final(&counts, copied);
+    assert_eq!(counts.totals.targeted, v(3, 3 * len));
+    assert_eq!(counts.totals.cut, v(1, len));
+    assert_eq!(counts.totals.not_offered, v(2, 2 * len));
+
+    // Closed: every stream ended, so the owed copies are never offered.
+    let (closed, _inbox, _b) = hub(4);
+    let _subs = three(&closed);
+    let close = {
+        let hub = closed.clone();
+        Box::new(move || assert!(hub.try_close()))
+    };
+    assert_eq!(interrupted(close, &closed), Ok(()));
+    let counts = closed.counts();
+    assert_eq!(counts.totals.cut, v(1, len));
+    assert_eq!(counts.totals.not_offered, v(2, 2 * len));
+    assert_eq!(counts.totals.offer_pending, v(0, 0));
+    assert!(counts.totals.is_conserved());
+
+    // One owed stream ends, closed or dropped: the others get their copies.
+    for dropped in [false, true] {
+        let (hub, _inbox, _b) = hub(4);
+        let [first, second, third] = three(&hub);
+        let end: Box<dyn FnOnce()> = if dropped {
+            Box::new(move || drop(second))
+        } else {
+            Box::new(move || second.close())
+        };
+        assert_eq!(interrupted(end, &hub), Ok(()));
+        let counts = hub.counts();
+        assert_eq!(counts.totals.enqueued, v(2, 2 * len));
+        assert_eq!(counts.totals.not_offered, v(1, len));
+        assert_eq!(counts.totals.offer_pending, v(0, 0));
+        assert!(counts.totals.is_conserved());
+        for s in [first, third] {
+            assert_eq!(chunk(&s).data.len(), MAX_CHUNK_BYTES.min(payload.len()));
+        }
+    }
+}
+
+/// TASK-065 S7: acknowledgements settle up to `ACK_SECTION` at a time, so a
+/// long batch neither locks once per item nor holds the ledger throughout.
+#[test]
+fn a_batch_of_acks_takes_one_ledger_section_per_part() {
+    let b = budget();
+    let limits = RemoteLimits {
+        subscription_records: 256,
+        ..limits(1)
+    };
+    let (hub, _inbox) = RemoteHub::accounting(&b, limits, None).unwrap();
+    let s = sub(&hub, None, 256, 4096);
+    let n = 2 * super::hub::ACK_SECTION + 2;
+    let mut acks: Vec<Ack> = (1..=n as u64)
+        .map(|seq| {
+            item(&hub, seq, 1, &[1; 8]);
+            let c = chunk(&s);
+            Ack {
+                subscription: c.subscription,
+                transfer: c.transfer,
+                generation: c.generation,
+                receipt: c.record.receipt,
+            }
+        })
+        .collect();
+    // The last one was acknowledged already: the batch fails there.
+    hub.ack_batch(vec![acks[n - 1]], peer()).unwrap();
+    let before = hub.shared.published_for_test().publications();
+    assert_eq!(hub.ack_batch(acks.clone(), peer()), Err(RemoteError::Gone));
+    assert_eq!(hub.shared.published_for_test().publications() - before, 3);
+    let counts = hub.counts();
+    assert_eq!(counts.totals.acked.records, n as u64);
+    assert_eq!(counts.totals.ack_pending, v(0, 0));
+    // A failure in the first part leaves the later parts alone.
+    for seq in 1..=n as u64 {
+        item(&hub, n as u64 + seq, 1, &[1; 8]);
+        let c = chunk(&s);
+        acks[seq as usize - 1].transfer = c.transfer;
+        acks[seq as usize - 1].receipt = c.record.receipt;
+    }
+    acks[1].transfer = 1;
+    assert_eq!(hub.ack_batch(acks, peer()), Err(RemoteError::Gone));
+    let counts = hub.counts();
+    assert_eq!(counts.totals.acked.records, n as u64 + 1);
+    assert_eq!(counts.totals.ack_pending.records, n as u64 - 1);
+    assert!(counts.totals.is_conserved());
+}
+
+/// RV-304 for the whole item: a stream whose last outside handle goes while
+/// its copy is made ends after the ledger is free (its destructor takes it).
+#[test]
+fn streams_dropped_during_items_end_without_deadlock() {
+    let (hub, _inbox, _b) = hub(2);
+    let (done, finished) = std::sync::mpsc::channel();
+    let streams = {
+        let hub = hub.clone();
+        std::thread::spawn(move || {
+            for _ in 0..300 {
+                let s = sub(&hub, None, 4, 1024);
+                std::thread::yield_now();
+                drop(s);
+            }
+        })
+    };
+    let items = {
+        let hub = hub.clone();
+        std::thread::spawn(move || {
+            let mut seq = 0;
+            while !streams.is_finished() || seq < 300 {
+                seq += 1;
+                item(&hub, seq, 1, &[1; 8]);
+            }
+            streams.join().unwrap();
+            done.send(seq).unwrap();
+        })
+    };
+    // A timeout here is a destructor waiting for the ledger its thread holds.
+    let seq = finished.recv_timeout(Duration::from_secs(60)).unwrap();
+    items.join().unwrap();
+    let counts = hub.counts();
+    assert_eq!(
+        counts.ring.dispatched.records + counts.ring.no_subscriber.records,
+        seq
+    );
+    assert_eq!(counts.totals.offer_pending, v(0, 0));
+    assert_eq!(counts.totals.in_queue, v(0, 0));
+    assert!(counts.totals.is_conserved());
 }

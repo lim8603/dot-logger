@@ -41,6 +41,10 @@ impl Drop for Temp {
 }
 
 fn start(temp: &Temp) -> Logger {
+    builder(temp).start().unwrap()
+}
+
+fn builder(temp: &Temp) -> super::LoggerBuilder {
     Logger::builder()
         .budget(
             Budget::new()
@@ -52,8 +56,6 @@ fn start(temp: &Temp) -> Logger {
         .file_output(&temp.0, Retention::ring(256 * MIB as u64))
         .channel::<[u8]>("blob")
         .writer("control")
-        .start()
-        .unwrap()
 }
 
 /// Retry `try_log` until the logger rejects with `Closing`, within `limit`.
@@ -278,7 +280,12 @@ fn health_reports_overdue_sync_telemetry_age_and_remote_placement() {
     use crate::telemetry::{Observation, Sample, Unavailable};
     const S: u64 = 1_000_000_000;
     let overdue = Duration::from_secs(1);
-    let shared = Shared::new(1, true, Duration::from_secs(1));
+    let shared = Shared::new(
+        1,
+        true,
+        Duration::from_secs(1),
+        crate::logger::WritePath::Dispatched,
+    );
     let health = shared.health(S / 2, overdue);
     assert_eq!(health.state, HealthState::Running);
     assert_eq!(
@@ -1201,6 +1208,53 @@ fn a_failed_publication_of_one_output_fails_the_files_side() {
     assert_eq!(report.files_late, None);
     assert!(report.files_closed_at.is_none());
     assert!(!report.is_success() && !report.is_lossless());
+}
+
+/// RV-600: at the deadline every record is synchronized and the last file is
+/// not published. A report that says the file side failed names the records;
+/// one that only waits for the publication names none on the direct path.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_deadline_report_names_records_by_the_failure_it_says() {
+    for (direct, fails) in [(false, false), (false, true), (true, false), (true, true)] {
+        let temp = Temp::new();
+        let logger = builder(&temp).write_directly(direct).start().unwrap();
+        logger
+            .shared
+            .fail_finish
+            .store(u64::from(fails), Ordering::Release);
+        let (report, last) = shutdown_held(
+            logger,
+            |s, on| {
+                if fails {
+                    s.hold_io_cell.store(u64::from(on), Ordering::Release);
+                } else {
+                    s.hold_io_finish.store(on, Ordering::Release);
+                }
+            },
+            move |s| match fails {
+                true => bits(&s.io_reached, 1),
+                false => s.core_closed.load(Ordering::Acquire),
+            },
+        );
+        let all = [crate::completion::ProducerRange {
+            producer_id: 0,
+            first: 1,
+            last: 8,
+        }];
+        assert_eq!((report.io_failed, last.io_failed), (fails, fails));
+        assert!(!report.core.sync_failed, "{report:?}");
+        assert_eq!(report.files_settled(), fails, "{report:?}");
+        let named = if direct && !fails {
+            &all[..0]
+        } else {
+            &all[..]
+        };
+        assert_eq!(report.unconfirmed, named, "direct {direct}, fails {fails}");
+        // Published after the deadline is no success either.
+        assert!(!last.is_success() && last.files_settled(), "{last:?}");
+        assert_eq!(last.unconfirmed, named, "direct {direct}, fails {fails}");
+    }
 }
 
 /// RV-301: of two IO threads, one ends without writing its cell (the host's
@@ -2618,4 +2672,119 @@ fn a_process_killed_during_a_deletion_leaves_nothing_open() {
         "the deleted name came back"
     );
     std::fs::remove_dir_all(&session).unwrap();
+}
+
+/// Every record under `dir` on the topic `blob`: its payload and Unix time.
+pub(super) fn stored(dir: &std::path::Path, all: &mut Vec<(Vec<u8>, u64)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            stored(&path, all);
+        } else if path.extension().is_some_and(|e| e == "mcap") {
+            let bytes = std::fs::read(path).unwrap();
+            for message in mcap::MessageStream::new(&bytes).unwrap() {
+                let message = message.unwrap();
+                if message.channel.topic == "blob" {
+                    all.push((message.data.to_vec(), message.log_time));
+                }
+            }
+        }
+    }
+}
+
+/// An idle host sleeps `idle_wait`, but not past the next check of the wall
+/// clock: records accepted meanwhile would keep a wrong time for that long.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_long_idle_wait_does_not_delay_the_wall_clock_check() {
+    const HOUR: i64 = 3_600_000_000_000;
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(Duration::from_secs(60))
+                .drop_deadline(Duration::from_secs(3))
+                .idle_wait(Duration::from_secs(3))
+                .writer_quota(WriterQuota::small(64, 64)),
+        )
+        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer("control")
+        .start()
+        .unwrap();
+    let writer = logger.take_writer("control").unwrap();
+    let core = writer.core();
+    let right = core.wall().real_ns(0);
+    // The host is idle by the second round at the latest.
+    for _ in 0..2 {
+        core.wall().shift(-HOUR);
+        let waited = Instant::now();
+        while right - core.wall().real_ns(0) > HOUR / 2 {
+            assert!(
+                waited.elapsed() < Duration::from_millis(2500),
+                "slept past it"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    drop((writer, core));
+    drop(logger);
+}
+
+/// TASK-065 S1: `try_log` reads one clock. A record carries the wall-clock
+/// offset the host keeps, and the host corrects a wrong one.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn records_carry_the_wall_clock_the_host_keeps_right() {
+    const HOUR: i64 = 3_600_000_000_000;
+    let unix = || {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        i64::try_from(now.as_nanos()).unwrap()
+    };
+    let temp = Temp::new();
+    let logger = start(&temp);
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let mut writer = logger.take_writer("control").unwrap();
+    let core = writer.core();
+    let begun = unix();
+    writer.try_log(blob, &[0][..]).unwrap();
+    // As if the wall clock had been set an hour ahead since the last check. A
+    // check between the two lines undoes it early: then try again.
+    let mut tries = 0..100u8;
+    let shifted = loop {
+        let round = tries.next().expect("the host checks far too often");
+        core.wall().shift(-HOUR);
+        writer.try_log(blob, &[1, round][..]).unwrap();
+        if unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
+            break round;
+        }
+    };
+    let waited = Instant::now();
+    while unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
+        assert!(waited.elapsed() < Duration::from_secs(10), "never checked");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    writer.try_log(blob, &[2][..]).unwrap();
+    let ended = unix();
+    drop((writer, core));
+    assert!(matches!(
+        logger.shutdown(Duration::from_secs(10)),
+        Ok(Shutdown::Closed(_))
+    ));
+    let mut records = Vec::new();
+    stored(&temp.0, &mut records);
+    let at = |payload: &[u8]| {
+        let found = records.iter().find(|(data, _)| data == payload);
+        i64::try_from(found.expect("stored").1).unwrap()
+    };
+    // The host may measure the offset a little off when it loses its CPU; half
+    // the shift tells the right time from the wrong one.
+    let near = begun - HOUR / 2..=ended + HOUR / 2;
+    assert!(near.contains(&at(&[0])));
+    assert!(
+        near.contains(&(at(&[1, shifted]) + HOUR)),
+        "one clock per record"
+    );
+    assert!(near.contains(&at(&[2])));
 }

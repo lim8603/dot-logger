@@ -1,0 +1,20 @@
+
+rate 100000: per record: ns | cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  rosbag2-crc                    b n=3 821 (802-1040) | 1842 (1837-1913) || call 813/1839/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 7/3/10 || 687 | outside 0.01
+  rosbag2-crc                    a n=3 815 (810-1259) | 1855 (1838-2242) || call 811/1852/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 4/2/10 || 695 | outside 0.03
+  dot-logger BIN=rsbench-e10b    a n=3 1112 (1095-1179) | 2294 (2283-2320) || call 276/577/0 dot-logger-host 828/1707/1652 dot-logger-del 7/8/6 || 42 | outside 0.09
+  dot-logger BIN=rsbench-e10b    b n=3 1126 (1117-1181) | 2304 (2304-2353) || call 276/580/0 dot-logger-host 849/1717/1647 dot-logger-del 8/8/6 || 42 | outside 0.12
+  dot-logger BIN=rsbench-e10     a n=3 1158 (1151-1161) | 2319 (2309-2340) || call 277/577/0 dot-logger-host 854/1726/1646 dot-logger-del 26/15/33 || 43 | outside 0.10
+  dot-logger BIN=rsbench-e10     b n=3 1154 (1142-1174) | 2329 (2318-2332) || call 277/577/0 dot-logger-host 852/1737/1648 dot-logger-del 21/15/33 || 41 | outside 0.09
+  dot-logger                     b n=3 2342 (2315-2410) | 4790 (4765-4884) || call 410/849/0 dot-logger-host 933/1887/1633 dot-logger-del 20/15/33 dot-logger-io 990/2043/1622 || 60 | outside 0.07
+  dot-logger                     a n=3 2378 (2336-2381) | 4824 (4810-4958) || call 410/838/0 dot-logger-host 944/1931/1630 dot-logger-del 15/14/32 dot-logger-io 979/2031/1624 || 69 | outside 0.94
+
+rate 500000: per record: ns | cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  rosbag2-crc                    a n=3 682 (678-757) | 1791 (1774-1879) || call 681/1791/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 1/1/10 || 1242 | outside 0.51
+  rosbag2-crc                    b n=3 692 (684-694) | 1809 (1793-1822) || call 691/1809/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 1/1/10 || 1139 | outside 0.72
+  dot-logger BIN=rsbench-e10b    a n=3 826 (804-829) | 1995 (1991-1998) || call 238/511/0 dot-logger-host 575/1476/1279 dot-logger-del 7/8/30 || 207 | outside 0.11
+  dot-logger BIN=rsbench-e10b    b n=3 824 (817-825) | 2010 (1999-2014) || call 234/511/0 dot-logger-host 576/1491/1276 dot-logger-del 7/8/31 || 197 | outside 0.19
+  dot-logger BIN=rsbench-e10     a n=3 826 (811-857) | 2026 (1997-2037) || call 255/548/0 dot-logger-host 574/1465/1285 dot-logger-del 15/14/182 || 185 | outside 0.65
+  dot-logger BIN=rsbench-e10     b n=3 843 (809-863) | 2034 (2025-2057) || call 244/544/0 dot-logger-host 580/1492/1278 dot-logger-del 19/15/183 || 187 | outside 0.61
+  dot-logger                     b n=3 1486 (1481-1522) | 3739 (3738-3749) || call 321/771/0 dot-logger-host 490/1164/1354 dot-logger-del 19/15/182 dot-logger-io 675/1797/1192 || 273 | outside -0.12
+  dot-logger                     a n=3 1519 (1519-1545) | 3752 (3733-3776) || call 327/774/0 dot-logger-host 493/1161/1356 dot-logger-del 15/15/183 dot-logger-io 694/1795/1170 || 276 | outside 0.82

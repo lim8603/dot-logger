@@ -227,6 +227,10 @@ impl RawRecord<'_> {
     pub fn payload(&self) -> &[u8] {
         &self.access.payload()[..self.record.payload_len]
     }
+    /// End this read; the record stays accepted, for another one.
+    pub(crate) fn put_back(self) {
+        self.access.put_back();
+    }
 }
 
 pub(crate) struct RawPool {
@@ -234,9 +238,26 @@ pub(crate) struct RawPool {
     notice: storage::ReturnNotice,
     slot_bytes: usize,
     normal_slots: usize,
+    /// Nobody reclaims: [`acquire`](Self::acquire) lends returned slots, too.
+    unattended: bool,
 }
 
 impl RawPool {
+    /// Lend returned slots without a reclaim: for a pool whose consumer can
+    /// wait for a disk, which must not keep dropped loans from the writer.
+    pub(crate) fn lend_returned(&mut self) {
+        self.unattended = true;
+    }
+    /// Return the original of a record no reader holds.
+    pub(crate) fn give_back(&self, identity: SlotIdentity) -> bool {
+        let slot = self.slots.get(identity.slot_id);
+        slot.is_some_and(|slot| slot.give_back(identity, &self.notice))
+    }
+    /// Originals the application holds now.
+    pub(crate) fn loaned(&self) -> usize {
+        let loaned = |slot: &&storage::Slot| slot.state() == SlotState::Loaned;
+        self.slots.iter().filter(loaned).count()
+    }
     pub(crate) fn layout(&self) -> (usize, usize) {
         (self.slots.len(), self.slot_bytes)
     }
@@ -256,6 +277,7 @@ impl RawPool {
             notice: storage::ReturnNotice::new(),
             slot_bytes: quota.slot_bytes,
             normal_slots: quota.slots - quota.important_slots,
+            unattended: false,
         }
     }
 
@@ -282,7 +304,9 @@ impl RawPool {
                     continue;
                 }
                 eligible += 1;
-                if let Some(access) = self.slots[index].acquire(index, &self.notice) {
+                if let Some(access) =
+                    self.slots[index].acquire(index, &self.notice, self.unattended)
+                {
                     *cursor = (index + 1) % self.slots.len();
                     return Ok(Loan {
                         access,

@@ -1,0 +1,16 @@
+
+rate 100000: per record: ns | cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  rosbag2-crc                    a n=3 1124 (1093-1128) | 2414 (2405-2419) || call 949/2155/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 170/262/437 || 1081 | outside 0.03
+  rosbag2-crc                    b n=3 1124 (1094-1172) | 2425 (2422-2456) || call 957/2163/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 146/261/393 || 1108 | outside 0.03
+  dot-logger                     b n=3 1673 (1601-1682) | 3172 (3168-3204) || call 260/518/0 dot-logger-host 0/0/0 dot-logger-del 244/383/969 dot-logger-io 1124/2272/1797 || 36 | outside 0.15
+  dot-logger                     a n=3 1650 (1645-1666) | 3222 (3135-3243) || call 258/522/0 dot-logger-host 0/0/0 dot-logger-del 276/386/923 dot-logger-io 1114/2313/1801 || 37 | outside 0.31
+  rosbag2-crc+cache              a n=3 2363 (2278-2454) | 5076 (4993-5327) || call 803/1801/0 rb-ust 0/0/0 rb-ust#2 0/0/0 rb 1398/3062/1437 syncer 152/257/399 || 162 | outside 1.72
+  rosbag2-crc+cache              b n=3 2356 (2328-2379) | 5220 (5065-5309) || call 804/1833/0 rb-ust 0/0/0 rb-ust#2 0/0/0 rb 1385/3080/1544 syncer 151/263/454 || 178 | outside 0.99
+
+rate 500000: per record: ns | cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  rosbag2-crc                    b n=3 911 (807-914) | 2337 (2319-2466) || call 817/2110/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 92/227/445 || 1615 | outside -0.08
+  rosbag2-crc                    a n=3 920 (919-937) | 2375 (2360-2450) || call 824/2128/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 97/247/460 || 1554 | outside -0.12
+  dot-logger                     a n=3 1210 (1204-1211) | 2856 (2841-2863) || call 212/458/0 dot-logger-host 0/0/0 dot-logger-del 247/407/6005 dot-logger-io 751/1991/1431 || 159 | outside 0.35
+  dot-logger                     b n=3 1231 (1226-1242) | 2868 (2865-2880) || call 217/463/0 dot-logger-host 0/0/0 dot-logger-del 252/412/6563 dot-logger-io 759/1993/1470 || 171 | outside 0.64
+  rosbag2-crc+cache              a n=3 1559 (1532-1583) | 5547 (5431-5657) || call 610/1974/0 rb-ust 0/0/0 rb-ust#2 0/0/0 rb 880/3322/8926 syncer 72/237/462 || 651 | outside 1.18
+  rosbag2-crc+cache              b n=3 1563 (1529-1581) | 5560 (5494-5686) || call 599/1967/0 rb-ust 0/0/0 rb-ust#2 0/0/0 rb 892/3347/8700 syncer 73/246/447 || 655 | outside 1.11

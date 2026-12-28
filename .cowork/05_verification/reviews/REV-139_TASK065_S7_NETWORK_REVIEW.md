@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `39d84734`, Orca 메시지 `msg_2371b3322625` |
 | 대상 | `/home/lim8603/src/dot-logger`, `feature/task-065-s7`, `a9c8fa9d..413f8d32` (23개 파일, +915 / -101) |
 | 기준 | [TASK-065](../../04_implementation/tasks/TASK-065.md) S7 행 · 「단계마다 지킬 것」, [S7 측정 기록](../perf_runs/task065-s7-2026-12-29/notes.md), [MS-013](../../04_implementation/milestones/MS-013.md) §5.4 · 락 순서 규칙(RV-304) |
-| 종합 판정 | **Conditional** · P1 0건, P2 1건(`RV-612`), P3 1건(`RV-613`) (다음 번호 `RV-614`) |
-| 상태 | **Open** |
+| 종합 판정 | **Pass** (1차 재확인 2026-12-29, `413f8d32..29f90e12`) · 기존 `RV-612`~`RV-613` 2건 모두 해소, 신규 0건 (다음 번호 `RV-614`) |
+| 상태 | **Resolved** |
 
 ## 1. 요약정리
 
@@ -41,8 +41,8 @@
 
 | ID | 중요도 | 위치 | 요약 | 상태 |
 |---|---|---|---|---|
-| RV-612 | P2 | [ledger_tests.rs:116](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L116), [ledger_tests.rs:1792](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1792), [hub.rs:1032](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1032), [ledger.rs:598](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L598) | `ITEM_HANDLES = 8` 초과 다중 섹션 경계가 필터 때문에 미실행(7개·1섹션)되었고 `item()`의 `[0u64; 8]`이 9+ 구독을 절단하며, `record_item` 다중 섹션 도중 `try_seal` 시험과 입력 길이 `debug_assert`가 없음 | Open |
-| RV-613 | P3 | [TASK-065.md:209](../../04_implementation/tasks/TASK-065.md#L209), [ab.py:12](../perf_runs/task065-s7-2026-12-29/ab.py#L12), [net7b.py:2](../perf_runs/task065-s7-2026-12-29/net7b.py#L2), [notes.md:72](../perf_runs/task065-s7-2026-12-29/notes.md#L72) | `TASK-065.md` S7 행에 시제품 수치만 있고 ① 구현 결과 미반영, `ab.py` 상대 경로 의존·`net7b.py` 주석 오기, `net7b.jsonl`의 `3sub-256-60k` 표 생략 | Open |
+| RV-612 | P2 | [ledger_tests.rs:116](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L116), [ledger_tests.rs:1792](../../../crates/dot-logger/src/adapters/remote/ledger_tests.rs#L1792), [hub.rs:1032](../../../crates/dot-logger/src/adapters/remote/hub.rs#L1032), [ledger.rs:598](../../../crates/dot-logger/src/adapters/remote/ledger.rs#L598) | `ITEM_HANDLES = 8` 초과 다중 섹션 경계가 필터 때문에 미실행(7개·1섹션)되었고 `item()`의 `[0u64; 8]`이 9+ 구독을 절단하며, `record_item` 다중 섹션 도중 `try_seal` 시험과 입력 길이 `debug_assert`가 없음 | Resolved |
+| RV-613 | P3 | [TASK-065.md:209](../../04_implementation/tasks/TASK-065.md#L209), [ab.py:12](../perf_runs/task065-s7-2026-12-29/ab.py#L12), [net7b.py:2](../perf_runs/task065-s7-2026-12-29/net7b.py#L2), [notes.md:72](../perf_runs/task065-s7-2026-12-29/notes.md#L72) | `TASK-065.md` S7 행에 시제품 수치만 있고 ① 구현 결과 미반영, `ab.py` 상대 경로 의존·`net7b.py` 주석 오기, `net7b.jsonl`의 `3sub-256-60k` 표 생략 | Resolved |
 
 ## 5. 상세 내역
 
@@ -76,3 +76,19 @@
   - `sum-out.py out.jsonl`, `sum7.py net7.jsonl`, `sum7.py net7b.jsonl` 실행 및 파이썬 독립 스크립트로 `out.jsonl`(60행), `ab.jsonl`(40행), `ab2.jsonl`(48행), `ab3.jsonl`(32행), `ab4.jsonl`(48행), `net7.jsonl`(48행), `net7b.jsonl`(20행) 전수 재집계(`notes.md`·`CHANGELOG.md` 모든 수치 및 `out`/`ab*` 228회 전수 `ok == true`, `refused == 0`, `gap == 0`, `dup == 0` 확인).
 - **읽기만 한 확인:** `hub.rs` 전체(1~1,533줄 전수 락 순서·핸들 수명·회계 전이 감사), `ledger.rs`, `logger/remote.rs`, `routing/observer.rs`, `adapters/remote/server.rs`, `ledger_tests.rs`, `marker_wire_tests.rs`, `MS-013.md` §5.4, `REV-086`(`RV-304`)·`REV-118`(`RV-473`), `/data/build/t065/s7/chk/result.txt`(로컬 16/16 기록) 및 `chk.sh`.
 - **미실행:** 로컬 16개 전체 품질 게이트 재실행(`remote` 81개 단위 시험만 직접 재실행), Miri·MSRV·Windows/macOS CI 실행, 벤치마크(`out.py`·`ab.py`·`net7*.py`) 재측정, TLS 및 실제 물리 네트워크 측정.
+
+## 7. 1차 재확인 (2026-12-29, `413f8d32..29f90e12`)
+
+- **리뷰어 / 요청:** Antigravity 독립 리뷰 세션 `61e5d617` / 개발 세션 `39d84734`(`msg_f97ae72fd670`)
+- **대상:** `/home/lim8603/src/dot-logger`, `feature/task-065-s7`, `413f8d32..29f90e12` (8개 파일, +186 / -14)
+- **판정:** **Pass** (상태 **Resolved**) — `RV-612`·`RV-613` 모두 해소, 잔여·신규 지적 **0건** (다음 번호 `RV-614`)
+
+| ID | 원래 심각도 | 판정 | 확인 근거 |
+|---|---|---|---|
+| RV-612 | P2 | **Resolved** | ① `ledger_tests.rs:1797`(`an_item_for_more_subscriptions_than_a_section_holds_reaches_them_all`) 추가로 구독 `(8, 1)`·`(9, 2)`·`(16, 2)` 구간 수와 전 사본 도착·`not_offered == 0` 검증 및 옛 잘못된 단락 제거. ② `item()`의 `owed`를 `[0u64; 16]`으로 확장하고 `hub.rs:1043-1044`(`record_item`)에 `debug_assert_eq!(record.payload_len, payload.len())` 및 `debug_assert!(owed.len() >= self.shared.limits.subscriptions)` 추가. ③ 시험 전용 1회성 훅 `BETWEEN_SECTIONS`(`hub.rs:1048`, 첫 구간 `ledger`·`held` 해제 직후 실행 및 `take()`로 즉시 비움)와 `an_item_interrupted_between_its_sections_counts_each_copy_once`(`ledger_tests.rs:1817`)로 구간 사이 `try_seal`(`Err(Gone)`·`assert_final`), `try_close`(`cut=1`·`not_offered=2`), 개별 구독 `close`/`drop`(`enqueued=2`·`not_offered=1`) 모두 검증 |
+| RV-613 | P3 | **Resolved** | `TASK-065.md:210` S7 행에 ① 구현 결과(구독자 1 −16~−17%, 파일+네트워크 −13%, 구독자 3 −6~−8%, 70만 넘침 5.6만 → 38.5만 건/s) 반영, `ab.py:12` 절대 경로 통일, `net7b.py:2` docstring 정정, `notes.md:79`에 `구독자 3, 256 B 6만(한 묶음)` 무손실 행 추가(`net7b.jsonl` 일치) |
+
+- **지적 밖 변경 확인:** `logger/remote.rs:736-738` `drain` 주석에서 옛 3단계 설명을 제거해 현재 `record_item` 단일 호출과 일치시킨 변경 확인.
+- **실제로 실행한 확인:** `git diff --stat/--check 413f8d32 29f90e12`(경고 0건), `flock /tmp/dot-logger-measure.lock` 및 별도 `CARGO_TARGET_DIR` 아래 `cargo test -p dot-logger --all-features --lib remote` 실행(**83 passed, 0 failed**, 신규 시험 2건 통과 확인).
+- **읽기만 한 확인:** `hub.rs`, `ledger_tests.rs`, `logger/remote.rs`, `TASK-065.md`, `notes.md`, `ab.py`, `net7b.py`, `/data/build/t065/s7/chk/result.txt`(로컬 16/16 기록).
+- **미실행:** 로컬 16개 전체 게이트 재실행(`remote` 83개만 직접 재실행), 세 OS CI, 벤치마크 재측정.

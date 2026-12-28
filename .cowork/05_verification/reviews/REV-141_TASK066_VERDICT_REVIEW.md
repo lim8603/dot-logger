@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `39d84734`, Orca 메시지 `msg_5389d1839a7f` |
 | 대상 | `/home/lim8603/src/dot-logger`, `feature/task-066-remeasure`, `99c74004..35cdcfa4` (13개 파일, +703 / -7, 제품 코드 변경 없음) |
 | 기준 | [TASK-066](../../04_implementation/tasks/TASK-066.md) 단계 · 「기준 (재기 전에 정함)」, [TASK-064 측정 계획](../perf_runs/task064-2026-12-26/plan.md) 「재는 방법」 |
-| 종합 판정 | **Conditional** (`RV-615` P2 1건, `RV-616` P3 1건, P1 0건 · 다음 번호 `RV-617`) |
-| 상태 | **Open** |
+| 종합 판정 | **Pass** (1차 재확인 2026-12-29, `35cdcfa4..627f7f31`) · 기존 `RV-615`~`RV-616` 2건 모두 해소, 신규 0건 (다음 번호 `RV-617`) |
+| 상태 | **Resolved** |
 
 ## 1. 요약정리
 
@@ -42,8 +42,8 @@
 
 | ID | 중요도 | 위치 | 요약 | 상태 |
 |---|---|---|---|---|
-| RV-615 | P2 | [TASK-066.md:18](../../04_implementation/tasks/TASK-066.md#L18), [verdict.md:3](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L3), [verdict.md:17](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L17), [verdict.md:19](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L19), [verdict.md:37](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L37), [verdict.md:58-60](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L58-L60) | 원자료 재집계 시 판정 핵심 비율 `rosbag2` 10만 건/s 묶음 `b`는 `1.33`이 아니라 `1.32`(`3196.8 / 2413.1 = 1.3248`, `ratio.py`도 `1.32x`), `fmtlog` 50만 건/s 묶음 `b`는 `1.31`이 아니라 `1.30`(`2874.4 / 2203.2 = 1.3046`), `tracing` 1 ms 최대 지연은 `15,415`가 아니라 `15,419`(`more.txt:15`)임 | Open |
-| RV-616 | P3 | [verdict.md:26-67](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L26-L67), [guarantees.md:97](../../05_verification/perf_runs/task066-2026-12-29/guarantees.md#L97), [guarantees.md:106](../../05_verification/perf_runs/task066-2026-12-29/guarantees.md#L106) | `more.py`(`lat`·`thr`)의 동기화·무손실 배압 조건 차이 한 줄 명시, 권고 1번/반대 근거에 `ns` 비율(`1.34 ~ 1.50배`) 및 지연 조건 병기, `guarantees.md`의 Quill·spdlog 줄 번호 인용 2건 정정 | Open |
+| RV-615 | P2 | [TASK-066.md:18](../../04_implementation/tasks/TASK-066.md#L18), [verdict.md:3](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L3), [verdict.md:17](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L17), [verdict.md:19](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L19), [verdict.md:37](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L37), [verdict.md:58-60](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L58-L60) | 원자료 재집계 시 판정 핵심 비율 `rosbag2` 10만 건/s 묶음 `b`는 `1.33`이 아니라 `1.32`(`3196.8 / 2413.1 = 1.3248`, `ratio.py`도 `1.32x`), `fmtlog` 50만 건/s 묶음 `b`는 `1.31`이 아니라 `1.30`(`2874.4 / 2203.2 = 1.3046`), `tracing` 1 ms 최대 지연은 `15,415`가 아니라 `15,419`(`more.txt:15`)임 | Resolved |
+| RV-616 | P3 | [verdict.md:26-67](../../05_verification/perf_runs/task066-2026-12-29/verdict.md#L26-L67), [guarantees.md:97](../../05_verification/perf_runs/task066-2026-12-29/guarantees.md#L97), [guarantees.md:106](../../05_verification/perf_runs/task066-2026-12-29/guarantees.md#L106) | `more.py`(`lat`·`thr`)의 동기화·무손실 배압 조건 차이 한 줄 명시, 권고 1번/반대 근거에 `ns` 비율(`1.34 ~ 1.50배`) 및 지연 조건 병기, `guarantees.md`의 Quill·spdlog 줄 번호 인용 2건 정정 | Resolved |
 
 ## 5. 상세 내역
 
@@ -87,3 +87,18 @@
   - `task064-2026-12-26/{plan.md, verdict.md, cost.py, table.py, build.sh, common.h, quill.cpp, fmtlog.cpp, spdlog.cpp, nanolog.cpp, ros/rb.cpp, rs/src/main.rs}`.
   - `dot-logger` 소스(`sink.rs`, `remote.rs`, `health.rs`, `path_tests.rs`, `retention.rs` 등), `/data/build/s6/src/{quill, spdlog, fmtlog, nanolog}` 원본 헤더·구현 파일, `~/.cargo/registry/.../tracing-appender-0.2.6/{non_blocking.rs, worker.rs}`.
 - **미실행:** 벤치마크(`main.sh`, `more.py`, `rosbag2-full.sh`, `rosbag2-cut.sh`) 재실행, 비교 로거의 런타임 `strace`/할당 계수 실측, `verdict.md` 「미확인」에 명시된 항목(`rosbag2` 캐시 활성화 비교, 4·64 KiB 큰 기록 비교, RT 스케줄링 비교, 타 하드웨어).
+
+## 7. 1차 재확인 (2026-12-29, `35cdcfa4..627f7f31`)
+
+- **리뷰어 / 요청:** Antigravity 독립 리뷰 세션 `61e5d617` / 개발 세션 `39d84734`(`msg_35d733ccedf0`)
+- **대상:** `/home/lim8603/src/dot-logger`, `feature/task-066-remeasure`, `35cdcfa4..627f7f31` (4개 문서 파일, +100 / -9, 제품 코드·원자료 변경 없음)
+- **판정:** **Pass** (상태 **Resolved**) — `RV-615`·`RV-616` 모두 해소, 잔여·신규 지적 **0건** (다음 번호 `RV-617`)
+
+| ID | 원래 심각도 | 판정 | 확인 근거 |
+|---|---|---|---|
+| RV-615 | P2 | **Resolved** | [TASK-066.md:18](../../04_implementation/tasks/TASK-066.md#L18) 및 [verdict.md:3, 16, 60, 62](../perf_runs/task066-2026-12-29/verdict.md#L3)의 네 비율을 `1.32 · 1.32 · 1.22 · 1.22`(`사이클로 22 ~ 32%`, `1.32배 · 1.22배`)로, [verdict.md:18](../perf_runs/task066-2026-12-29/verdict.md#L18)의 `fmtlog` 50만 건/s 비율을 `1.31 · 1.30`으로, [verdict.md:35](../perf_runs/task066-2026-12-29/verdict.md#L35)의 `tracing` 1 ms 최대 지연을 `15,419 · 14,647`로 정정하여 `main.jsonl`·`more.jsonl` 재집계 값과 전 항목 일치 확인 |
+| RV-616 | P3 | **Resolved** | [verdict.md:51](../perf_runs/task066-2026-12-29/verdict.md#L51)에 100만 건 연속 측정의 실행 중 동기화(`dot-logger`·`NanoLog`만 수행) 및 배압 방식(`dot-logger` 16 MiB 재시도 대기 대 `Quill` 228 MiB 큐 확장) 차이를 명시하고, [verdict.md:60](../perf_runs/task066-2026-12-29/verdict.md#L60) 권고 1번에 `시간(ns)으로 34 ~ 50%`와 지연 전제(`256 B, 코어가 잠들지 않음, rosbag2는 캐시 0`)를 병기했으며, [guarantees.md:98, 113](../perf_runs/task066-2026-12-29/guarantees.md#L98)의 줄 번호를 `BackendWorker.h:311, 489-512, 1851`과 `async.h:28`로 정정 확인 |
+
+- **실제로 실행한 확인:** `git diff --stat/--check 35cdcfa4 627f7f31`(경고 0건).
+- **읽기만 한 확인:** 갱신된 `TASK-066.md`, `verdict.md`, `guarantees.md` 전문 대조.
+- **미실행:** 원자료·코드 변경이 없어 벤치마크 및 시험 재실행 없음.

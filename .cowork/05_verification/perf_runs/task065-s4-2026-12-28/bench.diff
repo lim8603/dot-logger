@@ -4,24 +4,24 @@
 > dot-logger = { path = "/data/build/wt-065-s4/crates/dot-logger" }
 8a9
 > crc32fast = "1"
-78a79,135
+78a79,139
 > /// The MCAP frames of one file, walked without the product: whether its data is over, whether it ends inside a frame, how many
 > /// checksums are wrong and frames cannot be there (`bad`), 256-byte messages in the whole chunks, whether it ends with a summary
 > /// that fits its checksum and the magic.
-> struct Shape { data_end: bool, short_tail: bool, bad: u64, messages: u64, ended: bool }
+> struct Shape { chunks: u64, data_end: bool, short_tail: bool, bad: u64, messages: u64, ended: bool }
 > fn shape(b: &[u8]) -> Shape {
 >     const MAGIC: &[u8] = b"\x89MCAP0\r\n"; let u64_at = |b: &[u8], i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap()) as usize; let u32_at = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
->     let mut s = Shape { data_end: false, short_tail: !b.starts_with(MAGIC), bad: 0, messages: 0, ended: false }; if s.short_tail { return s; }
+>     let mut s = Shape { chunks: 0, data_end: false, short_tail: !b.starts_with(MAGIC), bad: u64::from(!b.starts_with(MAGIC) && !MAGIC.starts_with(b)), messages: 0, ended: false }; if s.short_tail { return s; }
 >     let mut at = 8;
 >     while at < b.len() {
 >         // The writer begins a chunk with a head to fill in later: until then it is the last one, with nothing but messages behind.
 >         let mut head = [0xffu8; 49]; head[0] = 0x06; head[9..25].fill(0); head[37..41].fill(0); let rest = &b[at..];
 >         if !s.data_end && rest.len() >= 2 && rest[1] == 0xff && rest[..rest.len().min(49)] == head[..rest.len().min(49)] {
 >             let mut i = 49; while i < rest.len() { s.bad += u64::from(rest[i] != 0x05 || rest.len() - i >= 9 && u64_at(rest, i + 1) > 1 << 20); if rest.len() - i < 9 { break; } i = i.saturating_add(9).saturating_add(u64_at(rest, i + 1)); }
->             s.short_tail = true; return s;
+>             s.chunks += 1; s.short_tail = true; return s;
 >         }
 >         // Only frames of the data, then of the summary; what is there of a length must fit: a chunk says its size twice.
->         s.bad += u64::from(!(if s.data_end { &[0x02, 0x03, 0x04, 0x08, 0x0a, 0x0b, 0x0d, 0x0e][..] } else { &[0x01, 0x03, 0x04, 0x06, 0x07, 0x0c, 0x0f][..] }).contains(&b[at]));
+>         s.chunks += u64::from(b[at] == 0x06); s.bad += u64::from(!(if s.data_end { &[0x02, 0x03, 0x04, 0x08, 0x0a, 0x0b, 0x0d, 0x0e][..] } else { &[0x01, 0x03, 0x04, 0x06, 0x07, 0x0c, 0x0f][..] }).contains(&b[at]));
 >         if b.len() - at >= 9 { let n = u64_at(b, at + 1); s.bad += u64::from(n > 1 << 20 || b[at] == 0x06 && b.len() - at >= 9 + 24 && u64_at(b, at + 9 + 16) + 40 != n); }
 >         if b.len() - at < 9 || b.len() - at - 9 < u64_at(b, at + 1) { s.short_tail = true; s.ended = false; return s; }
 >         let start_of_frame = at; let (op, body) = (b[at], &b[at + 9..at + 9 + u64_at(b, at + 1)]); at += 9 + body.len(); s.ended = false;
@@ -45,28 +45,32 @@
 > /// what a stop of the process may not leave, which is the beginning of a whole file, its last chunk perhaps without its head: a closed file that is not whole, a checksum that
 > /// is there and wrong, an error of the reader anywhere but
 > /// at a frame of the data that the open file ends in, and records the reader did not give out though their chunk is whole.
+> /// `bad` is the one verdict: any of these, a file the reader refuses (but the newest, open one before its first chunk, `begun`), a wrong record, or no record at all.
 > fn read(dir: &std::path::Path) {
 >     fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) { for e in std::fs::read_dir(d).unwrap() { let p = e.unwrap().path(); if p.is_dir() { walk(&p, out) } else if p.extension().is_some_and(|e| e == "mcap" || e == "active") { out.push(p) } } }
 >     let mut files = Vec::new(); walk(dir, &mut files); files.sort_by_key(|p| p.file_stem().unwrap().to_str().unwrap().parse::<u64>().unwrap());
->     let (mut p, mut n, mut wrong, mut unreadable, mut torn, mut active, mut faults) = (Payload::new(), 0u64, 0u64, 0, 0, 0, 0);
+>     let (mut p, mut n, mut wrong, mut unreadable, mut torn, mut active, mut faults, mut begun) = (Payload::new(), 0u64, 0u64, 0u64, 0, 0, 0u64, 0);
 >     for f in &files {
 >         let open = f.extension().unwrap() == "active"; active += u32::from(open); let bytes = std::fs::read(f).unwrap(); let s = shape(&bytes);
->         let Ok(reader) = dot_logger::storage::NativeReader::new(&bytes, 256, 1) else { unreadable += 1; continue };
+>         let Ok(reader) = dot_logger::storage::NativeReader::new(&bytes, 256, 1) else {
+>             // the newest file, before its first chunk: it was only just made
+>             if open && f == files.last().unwrap() && s.bad == 0 && s.chunks == 0 && !s.data_end { begun += 1 } else { unreadable += 1 } continue
+>         };
 >         let (before, mut error) = (n, false);
 >         for item in reader {
 >             let Ok(r) = item else { error = true; break };
 >             let want = if n < 2000 { n } else { n - 2000 }; if r.payload != p.next(want).0 { wrong += 1; } n += 1;
 >         }
 >         torn += u32::from(open && s.short_tail);
->         faults += u32::from(s.bad > 0 || s.messages != n - before || if open { error != (s.short_tail && !s.data_end) } else { error || s.short_tail || !s.ended });
+>         faults += u64::from(s.bad > 0 || s.messages != n - before || if open { error != (s.short_tail && !s.data_end) } else { error || s.short_tail || !s.ended });
 >     }
->     println!("{{\"files\":{},\"active\":{active},\"records\":{n},\"wrong\":{wrong},\"unreadable\":{unreadable},\"faults\":{faults},\"torn_active\":{torn}}}", files.len());
+>     println!("{{\"files\":{},\"active\":{active},\"records\":{n},\"wrong\":{wrong},\"unreadable\":{unreadable},\"faults\":{faults},\"torn_active\":{torn},\"begun\":{begun},\"bad\":{}}}", files.len(), n == 0 || wrong + unreadable + faults > 0);
 > }
-80a138
+80a142
 >     if a[1] == "read" { return read(std::path::Path::new(&a[2])); }
-95a154
+95a158
 >     let drop_refused = std::env::var("DROP").is_ok();
-97,98c156,158
+97,98c160,162
 <     bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; std::hint::spin_loop(); } r }, |n| {
 <         match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } _ => panic!("not closed") }
 ---

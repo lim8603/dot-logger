@@ -23,7 +23,7 @@ def kill(b, rate, after, i):
     with tempfile.TemporaryDirectory(prefix="s4.", dir=RAM) as d:
         os.mkdir(d + "/log"); p = subprocess.Popen([f"{B}/{b}", "pace", str(rate), d + "/log", "dot-logger"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=os.environ | {"DUR_S": "10"})
         time.sleep(after); p.send_signal(signal.SIGKILL); p.wait(); f = read(d + "/log")
-        return dict(test="kill", bin=b, rate=rate, after_s=after, round=i, **f, bad=not f["records"] or bool(f["wrong"] or f["unreadable"] or f["faults"]))
+        return dict(test="kill", bin=b, rate=rate, after_s=after, round=i, **f)
 bins = ("rsbench-e0", "rsbench-s4")
 jobs = [(b, r, m, i) for i in range(2) for r in (100000, 500000) for m in (0, 50, 100, 200, 300, 400, 800) for b in ("rsbench-e0-drop", "rsbench-s4")]
 with cf.ThreadPoolExecutor(4) as x: S = [keep(**r) for r in x.map(stall, jobs)] if "stall" in PARTS else []
@@ -38,5 +38,6 @@ for rate in (0, 1000, 100000, 500000) if "pace" in PARTS else ():
     for b in bins: g = [r for r in T if r["bin"] == b]; print(f"pace {rate} {b[8:]}: worker CPU {[round((r['cpu_ns'] - r['caller_ns']) / 3e7, 2) for r in g]} % of a core, peak {[r['peak_mib'] for r in g]} MiB", flush=True)
 jobs = [(b, r, a, i) for i, a in enumerate((0.7, 1.1, 1.53, 1.97, 2.42, 2.9, 3.31, 3.78)) for r in (100000, 500000) for b in bins] if "kill" in PARTS else []
 with cf.ThreadPoolExecutor(4) as x: K = [keep(**r) for r in x.map(lambda j: kill(*j), jobs)]
-print("kill", len(K), "runs, bad:", [r for r in K if r["bad"]])
+bad = [r for r in K if r["bad"]]; print("kill", len(K), "runs, bad:", bad)
 for b in bins: print(" ", b[8:], [(r["rate"] // 1000, r["records"], r["torn_active"]) for r in K if r["bin"] == b])
+sys.exit(bool(bad))

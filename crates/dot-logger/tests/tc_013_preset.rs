@@ -250,7 +250,9 @@ fn f15_facade_buffers_are_charged_to_the_worker_partition() {
                     .sync_every(Duration::from_secs(1))
                     .drop_deadline(Duration::from_secs(3))
                     .writer_quota(quota)
-                    .batching(batch, Duration::from_millis(10)),
+                    .batching(batch, Duration::from_millis(10))
+                    // A second file with a thread of its own goes the other way.
+                    .io_threads(1 + usize::from(path == WritePath::Dispatched)),
             )
             .plan()
             .unwrap();

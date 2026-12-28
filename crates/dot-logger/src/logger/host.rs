@@ -86,7 +86,7 @@ pub(crate) struct HostPlan {
     pub(crate) remote: Remote,
     /// Writers the `Logger` holds; acknowledged before a channel change.
     pub(crate) held: Held,
-    /// The host's own command channel, for a file written straight from the
+    /// The host's own command channel, for files written straight from the
     /// rings ([`direct`]); `None` for the path through the dispatcher.
     pub(crate) direct: Option<Sender<Command>>,
 }
@@ -230,13 +230,15 @@ fn host_main(
                 held: &held,
             };
             if let Some(wake) = direct {
-                let marks = marks.into_iter().next().flatten();
                 return direct::run(
                     &core,
                     &mut reads,
                     &mut mailboxes,
+                    direct::Declared {
+                        routing: &routing,
+                        marks,
+                    },
                     &config,
-                    marks,
                     links,
                     wake,
                 );
@@ -372,7 +374,7 @@ fn open_logs(
             #[cfg(test)]
             let store = {
                 let mut store = store;
-                store.disk = Some(Arc::clone(&config.flags.disk));
+                store.disk = Some((Arc::clone(&config.flags.disk), target));
                 store
             };
             logs.push(SegmentLog::new(

@@ -108,17 +108,19 @@ pub struct WriterBudget {
     pub(crate) target_state: Arc<TargetLedger>,
 }
 impl WriterBudget {
-    /// The budget of a session's only file, written without a router.
+    /// The budget of the first of `outputs` files written without a router; the
+    /// others' come from [`also_for`](Self::also_for).
     pub(crate) fn unrouted(
         session: u128,
         revision: u64,
         producers: usize,
-        target: u32,
+        outputs: usize,
         output_bytes: usize,
         loss: Option<Arc<crate::loss::Bank>>,
     ) -> Option<Self> {
         let mut ledger = SharedLedger::default();
-        ledger.storage_limit = output_bytes.checked_sub(Self::unrouted_bytes(producers)?)?;
+        ledger.storage_limit =
+            output_bytes.checked_sub(Self::unrouted_bytes(producers, outputs)?)?;
         let mut target_state = TargetLedger::default();
         target_state.files = FileLedger::new(producers);
         Some(Self {
@@ -127,18 +129,31 @@ impl WriterBudget {
             revision,
             loss,
             recovered_file: None,
-            target,
+            target: 1,
             producers,
             target_state: Arc::new(target_state),
         })
     }
-    /// Output bytes `unrouted` keeps for itself.
-    pub(crate) fn unrouted_bytes(producers: usize) -> Option<usize> {
+    /// The budget of another file of the same session: it shares the output
+    /// partition and has books of its own.
+    pub(crate) fn also_for(&self, target: u32) -> Self {
+        let mut target_state = TargetLedger::default();
+        target_state.files = FileLedger::new(self.producers);
+        Self {
+            target,
+            target_state: Arc::new(target_state),
+            ..self.clone()
+        }
+    }
+    /// Output bytes `unrouted` and `also_for` keep for `outputs` files.
+    pub(crate) fn unrouted_bytes(producers: usize, outputs: usize) -> Option<usize> {
         // Each `Arc` allocation also holds its two counts.
-        let shared = size_of::<SharedLedger>() + size_of::<TargetLedger>() + 4 * size_of::<usize>();
+        let arc = 2 * size_of::<usize>();
         producers
             .checked_mul(FileLedger::PRODUCER_BYTES)?
-            .checked_add(shared + FileLedger::LEDGER_BYTES)
+            .checked_add(size_of::<TargetLedger>() + arc + FileLedger::LEDGER_BYTES)?
+            .checked_mul(outputs)?
+            .checked_add(size_of::<SharedLedger>() + arc)
     }
     pub(crate) fn loss_rows(&self) -> usize {
         self.loss.as_ref().map_or_else(

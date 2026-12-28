@@ -22,6 +22,11 @@ fn a_file_output_counts_the_target_queue_and_every_batch() {
 
 /// Add channel `x` of the only file, or of the first of two: the second gets no
 /// record, but with it the logger dispatches.
+/// Two file threads keep a second file from the direct path.
+fn threads(path: WritePath) -> usize {
+    1 + usize::from(path == WritePath::Dispatched)
+}
+
 fn on(path: WritePath, builder: LoggerBuilder, dir: &std::path::Path) -> LoggerBuilder {
     let first = ChannelOptions::new().outputs(&[0]);
     let builder = builder.channel_with::<[u8]>("x", first);
@@ -41,7 +46,8 @@ fn file_output(path: WritePath) {
                 .memory_bytes(64 << 20)
                 .sync_every(Duration::from_millis(20))
                 .drop_deadline(Duration::from_secs(3))
-                .writer_quota(WriterQuota::small(64, 64)),
+                .writer_quota(WriterQuota::small(64, 64))
+                .io_threads(threads(path)),
         )
         .file_output(&dir, ring)
         .writer("w");
@@ -92,7 +98,12 @@ fn file_output(path: WritePath) {
 fn batches_of_two_writers_keep_the_limit() {
     const LIMIT: usize = 2;
     const LONG: Duration = Duration::from_secs(60);
-    for path in [WritePath::Direct, WritePath::Dispatched] {
+    // Two files of the direct path have the limit each.
+    for (path, files) in [
+        (WritePath::Direct, 1),
+        (WritePath::Direct, 2),
+        (WritePath::Dispatched, 2),
+    ] {
         for sync in [Duration::from_millis(20), LONG] {
             let dir = std::env::temp_dir().join(format!("dot-logger-limit-{}", std::process::id()));
             std::fs::create_dir(&dir).unwrap();
@@ -103,19 +114,31 @@ fn batches_of_two_writers_keep_the_limit() {
                         .sync_every(sync)
                         .drop_deadline(Duration::from_secs(3))
                         .writer_quota(WriterQuota::small(64, 64))
+                        .io_threads(threads(path))
                         .batching(LIMIT, LONG),
                 )
                 .file_output(&dir, Retention::ring(64 << 20))
                 .writer("a")
                 .writer("b");
-            let logger = on(path, builder, &dir).start().unwrap();
+            let mut builder = on(path, builder, &dir);
+            let split = path == WritePath::Direct && files == 2;
+            if split {
+                let second = ChannelOptions::new().outputs(&[1]);
+                builder = builder
+                    .file_output(&dir, Retention::ring(64 << 20))
+                    .channel_with::<[u8]>("y", second);
+            }
+            let logger = builder.start().unwrap();
             assert_eq!(logger.health().write_path, path);
-            let channel = logger.channel::<[u8]>("x").unwrap();
+            let channels = ["x", if split { "y" } else { "x" }];
+            let channels = channels.map(|name| logger.channel::<[u8]>(name).unwrap());
             let before = [Counter::FileBatches, Counter::FileBatchRecords].map(count);
             let mut sent = 0;
             for name in ["a", "b"] {
                 let mut writer = logger.take_writer(name).unwrap();
-                for _ in 0..33 {
+                for n in 0..33 {
+                    // Most go to the first file.
+                    let channel = channels[usize::from(n % 4 == 3)];
                     writer.try_log(channel, &[7; 8][..]).unwrap();
                     sent += 1;
                 }
@@ -132,7 +155,7 @@ fn batches_of_two_writers_keep_the_limit() {
             assert_eq!(count(Counter::FileBatchRecords) - before[1], sent);
             assert!(
                 batches * LIMIT as u64 >= sent,
-                "{path:?}, sync {sync:?}: {sent} records in {batches} batches"
+                "{path:?}, {files} files, sync {sync:?}: {sent} records in {batches} batches"
             );
         }
     }

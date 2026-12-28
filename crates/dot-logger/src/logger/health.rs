@@ -56,11 +56,13 @@ pub enum Durability {
 #[non_exhaustive]
 pub enum WritePath {
     /// The file thread writes records straight from the writers' queues. Taken
-    /// by a logger with exactly one file output and no second reader of its
-    /// records: no network output and no `remote()`. Takes less CPU time than
-    /// `Dispatched`, and less memory unless there are thousands of channels and
-    /// few slots ([`PlanWarning::DirectMemory`]).
+    /// by a logger with file outputs only: no network output, no `remote()`,
+    /// and with several files no more than the default one of
+    /// [`Budget::io_threads`]. Takes less CPU time than `Dispatched`, and less
+    /// memory unless there are very many channels and few slots
+    /// ([`PlanWarning::DirectMemory`]).
     ///
+    /// [`Budget::io_threads`]: super::Budget::io_threads
     /// [`PlanWarning::DirectMemory`]: super::PlanWarning::DirectMemory
     Direct,
     /// A dispatcher copies records to the queue of each output.

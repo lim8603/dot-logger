@@ -239,17 +239,24 @@ impl Budget {
         self
     }
     /// File IO threads; targets are assigned round-robin. Default 1. A
-    /// network-only logger starts none.
+    /// network-only logger starts none. One thread waits for the slowest disk;
+    /// more keep files on different disks apart, and records then go through a
+    /// dispatcher ([`WritePath::Dispatched`]), which takes more CPU time.
+    ///
+    /// [`WritePath::Dispatched`]: crate::logger::WritePath::Dispatched
     pub fn io_threads(mut self, threads: usize) -> Self {
         self.io_threads = threads;
         self.given |= 1 << IO_THREADS;
         self
     }
-    /// Largest write batch and longest hold before flushing it. The batch is
+    /// Largest write batch of a file and longest hold before flushing it. It is
     /// capped at half of a target's record budget (all writers' slots); see
     /// `Plan::batch_records`. It is also flushed early once it holds a
-    /// writer's share of raw originals: half of that writer's raw slots,
-    /// divided by the number of file outputs (at least one).
+    /// writer's share of raw originals: half of that writer's raw slots, on
+    /// [`WritePath::Dispatched`] divided by the number of file outputs (at
+    /// least one).
+    ///
+    /// [`WritePath::Dispatched`]: crate::logger::WritePath::Dispatched
     pub fn batching(mut self, records: usize, wait: Duration) -> Self {
         self.batch_records = records;
         self.batch_wait = wait;
@@ -565,7 +572,7 @@ pub(crate) fn facade_bytes(
         } else {
             0
         };
-        return super::host::direct::heap_bytes(quotas.len(), channels, largest)?
+        return super::host::direct::heap_bytes(quotas.len(), channels, largest, outputs)?
             .checked_add(writers)?
             .checked_add(raw)?
             .checked_add(marks)?
@@ -631,7 +638,7 @@ pub(crate) struct Tuning {
 
 /// Every core configuration the default worker needs.
 pub(crate) struct Derived {
-    /// The file is written straight from the rings ([`host::direct`]), whose
+    /// The files are written straight from the rings ([`host::direct`]), whose
     /// slots are twice the quota: no copy waits behind them.
     ///
     /// [`host::direct`]: super::host::direct
@@ -702,7 +709,7 @@ fn budget_error(resource: Resource, required: usize, available: usize) -> StartE
 /// Memory and threads an optional adapter (remote) adds to the plan.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Extra {
-    /// Write a single file straight from the rings where that is possible.
+    /// Write the files straight from the rings where that is possible.
     pub(crate) direct: bool,
     /// Adapter buffers charged to the external partition.
     pub(crate) external_bytes: usize,
@@ -779,8 +786,10 @@ pub(crate) fn derive(
     let overflow = || StartError::InvalidBudget;
     let direct = extra.direct
         && extra.threads == 0
-        && retention.len() == 1
-        && routes.iter().all(|r| r.targets == [1] && !r.observe);
+        // Threads asked for keep disks apart; the direct path has one.
+        && files
+        && (retention.len() == 1 || budget.io_threads == 1)
+        && routes.iter().all(|r| !r.targets.is_empty() && !r.observe);
     let mut producers: Vec<ProducerQuota> = quotas.iter().map(WriterQuota::producer).collect();
     if direct {
         // The reserve for Important records stays: it is not doubled today. Nor
@@ -1126,7 +1135,7 @@ pub(crate) fn derive(
         control_need = control_need.checked_add(part).ok_or_else(overflow)?;
     }
     let mut output_need = if direct {
-        WriterBudget::unrouted_bytes(producer_count).ok_or_else(overflow)?
+        WriterBudget::unrouted_bytes(producer_count, retention.len()).ok_or_else(overflow)?
     } else {
         Router::required(producer_count, &routing, Some(feedback)).map_err(|_| overflow())?
     };

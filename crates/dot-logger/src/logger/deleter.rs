@@ -184,6 +184,8 @@ impl AheadSync {
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct DiskHooks {
+    /// The only output, by target ID, that stalls and fails; 0 for all.
+    pub(crate) output: std::sync::atomic::AtomicU32,
     pub(crate) hold_writes: AtomicBool,
     pub(crate) hold_syncs: AtomicBool,
     /// Some call has reached a hold, and a synchronization its own.
@@ -206,7 +208,14 @@ impl DiskHooks {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
-    fn write(&self, sequence: u64) -> io::Result<()> {
+    fn spares(&self, target: u32) -> bool {
+        let output = self.output.load(Ordering::Acquire);
+        output != 0 && output != target
+    }
+    fn write(&self, target: u32, sequence: u64) -> io::Result<()> {
+        if self.spares(target) {
+            return Ok(());
+        }
         self.stall(&self.hold_writes);
         if self.fail_writes.load(Ordering::Acquire)
             && sequence >= self.sound_files.load(Ordering::Acquire)
@@ -215,7 +224,10 @@ impl DiskHooks {
         }
         Ok(())
     }
-    fn sync(&self) -> io::Result<()> {
+    fn sync(&self, target: u32) -> io::Result<()> {
+        if self.spares(target) {
+            return Ok(());
+        }
         let fail = self.fail_syncs.load(Ordering::Acquire);
         while self.hold_syncs.load(Ordering::Acquire) {
             self.held_sync.store(true, Ordering::Release);
@@ -235,15 +247,15 @@ pub(crate) struct OutputFile {
     file: File,
     /// `None` without a thread, and on systems other than Linux.
     ahead: Option<AheadSync>,
-    /// The logger's test hooks and this file's sequence.
+    /// The logger's test hooks, this file's output and its sequence.
     #[cfg(test)]
-    disk: Option<(Arc<DiskHooks>, u64)>,
+    disk: Option<(Arc<DiskHooks>, u32, u64)>,
 }
 impl Write for OutputFile {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         #[cfg(test)]
-        if let Some((disk, sequence)) = &self.disk {
-            disk.write(*sequence)?;
+        if let Some((disk, target, sequence)) = &self.disk {
+            disk.write(*target, *sequence)?;
         }
         let written = self.file.write(bytes)?;
         if let Some(ahead) = &mut self.ahead {
@@ -266,8 +278,8 @@ impl SyncSink for OutputFile {
             ahead.written = 0;
         }
         #[cfg(test)]
-        if let Some((disk, _)) = &self.disk {
-            disk.sync()?;
+        if let Some((disk, target, _)) = &self.disk {
+            disk.sync(*target)?;
         }
         self.file.sync_all()
     }
@@ -360,7 +372,7 @@ pub(crate) struct OutputStore<F: FnMut() -> io::Result<u64>> {
     /// Results of the files being published, oldest first.
     publishing: VecDeque<(Slot, Receiver<io::Result<()>>)>,
     #[cfg(test)]
-    pub(crate) disk: Option<Arc<DiskHooks>>,
+    pub(crate) disk: Option<(Arc<DiskHooks>, u32)>,
 }
 
 impl<F: FnMut() -> io::Result<u64>> OutputStore<F> {
@@ -456,7 +468,10 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
             file,
             ahead,
             #[cfg(test)]
-            disk: self.disk.clone().map(|disk| (disk, sequence)),
+            disk: self
+                .disk
+                .clone()
+                .map(|(disk, target)| (disk, target, sequence)),
         })
     }
     fn finalize(&mut self, sequence: u64) -> io::Result<()> {

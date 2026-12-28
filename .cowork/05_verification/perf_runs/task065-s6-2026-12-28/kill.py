@@ -2,7 +2,7 @@
 """kill.py OUT RUNS: SIGKILL a running `soak run` (control records, 64 KiB frames, event marks: the direct path)
 and read what is left with `soak inspect --active`."""
 import concurrent.futures as cf, fcntl, json, os, signal, subprocess, sys, tempfile, time
-sys.path.insert(0, "/data/build/t065/s6"); import shape
+import shape
 S = "/data/build/t065/s6/bin/soak-head"; out, runs = sys.argv[1], int(sys.argv[2])
 lock = open("/tmp/dot-logger-measure.lock", "a"); fcntl.flock(lock, fcntl.LOCK_EX)
 def one(i):

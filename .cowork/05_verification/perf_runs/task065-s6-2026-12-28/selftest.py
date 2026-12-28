@@ -1,5 +1,5 @@
-import subprocess, tempfile, pathlib, struct, sys
-sys.path.insert(0, "/data/build/t065/s6"); import shape
+import subprocess, tempfile, pathlib, struct
+import shape
 with tempfile.TemporaryDirectory(dir="/dev/shm") as d:
     subprocess.run(["timeout", "-s", "KILL", "12", "/data/build/t065/s6/bin/soak-head", "run", d, "60", "5", "64"], capture_output=True)
     files = sorted(pathlib.Path(d).rglob("*.mcap")); b = files[-1].read_bytes(); a = next(pathlib.Path(d).rglob("*.active")).read_bytes()

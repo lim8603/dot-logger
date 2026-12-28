@@ -3,7 +3,7 @@
 checks (shape.py), and that its record numbers follow each other as they were logged."""
 import concurrent.futures as cf, fcntl, json, pathlib, signal, struct, subprocess, sys, tempfile, time
 import shape
-B = "/data/build/t065/s7/t-bench/release/outbench"; out, runs = sys.argv[1], int(sys.argv[2])
+B = "/data/build/t065/s7/t-bench/release/outbench"
 STEP = {"f2": 2, "f4": 4, "b2": 1}
 def numbers(b):
     """Numbers of the user records of a file, over its whole chunks."""
@@ -34,6 +34,7 @@ def one(i):
             res.append(dict(files=len(files), records=len(N), first=N[0] if N else None, holes=holes)); last.append(N[-1] if N else -1)
         return dict(run=i, kind=kind, after_s=round(after, 3), outputs=res, last=last, shape=shape.tree(d))
 if __name__ == "__main__":
+    out, runs = sys.argv[1], int(sys.argv[2])
     lock = open("/tmp/dot-logger-measure.lock", "a"); fcntl.flock(lock, fcntl.LOCK_EX)
     with cf.ThreadPoolExecutor(4) as x: R = list(x.map(one, range(runs)))
     open(out, "w").writelines(json.dumps(r) + "\n" for r in R)

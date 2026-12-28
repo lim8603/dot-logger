@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `a47dd0a5`, Orca 메시지 `msg_cedbeb9a173c` |
 | 대상 | `/home/lim8603/src/dot-logger`, `feature/task-065-s6`, `3828830b..82c6c3f0` (제품 코드 무변경 — 측정·문서 38개 파일) |
 | 기준 | [TASK-065](../../04_implementation/tasks/TASK-065.md) 「단계마다 지킬 것」 · S6 행, [S6 측정 기록](../perf_runs/task065-s6-2026-12-28/notes.md), [쓰기 경로 조사](../perf_runs/write-path-2026-12-28/notes.md) |
-| 종합 판정 | **Conditional** (1차 재확인 2026-12-29, `82c6c3f0..a94e21e0`) · 기존 `RV-604`~`RV-609` 6건 해소, 신규 P1 0건 · P2 0건 · P3 2건(`RV-610`~`RV-611`) (다음 번호 `RV-612`) |
-| 상태 | **Open** |
+| 종합 판정 | **Pass** (2차 재확인 2026-12-29, `a94e21e0..1d5f999a`) · 기존 `RV-604`~`RV-611` 8건 전부 해소, 신규 0건 (다음 번호 `RV-612`) |
+| 상태 | **Resolved** |
 
 ## 1. 요약정리
 
@@ -129,8 +129,8 @@
 
 | ID | 중요도 | 위치 | 요약 | 상태 |
 |---|---|---|---|---|
-| RV-610 | P3 | [notes.md](../perf_runs/task065-s6-2026-12-28/notes.md#L38), [notes.md](../perf_runs/task065-s6-2026-12-28/notes.md#L93), [TASK-065.md](../../04_implementation/tasks/TASK-065.md#L208) | 새로 추가·갱신한 문서 수치·지표 오기 3건: `mixed raw` 최댓값을 `p99`로 오기, `256-80k` 총 건수 `24만`을 `16만`으로 오기, `TASK-065.md` LTO 수치 옛값(`10 ~ 12%`) 잔존 | Open |
-| RV-611 | P3 | [bisect.py](../perf_runs/task065-s6-2026-12-28/bisect.py), [selftest.py](../perf_runs/task065-s6-2026-12-28/selftest.py#L2), [kill.py](../perf_runs/task065-s6-2026-12-28/kill.py#L5) | 저장소 폴더의 `bisect.py`가 표준 라이브러리 `bisect`를 가려 `selftest.py` 등 직접 실행 시 `ImportError` 실패, `shape` 임포트도 외부 경로(`/data/build/t065/s6`) 하드코딩 | Open |
+| RV-610 | P3 | [notes.md](../perf_runs/task065-s6-2026-12-28/notes.md#L38), [notes.md](../perf_runs/task065-s6-2026-12-28/notes.md#L93), [TASK-065.md](../../04_implementation/tasks/TASK-065.md#L208) | 새로 추가·갱신한 문서 수치·지표 오기 3건: `mixed raw` 최댓값을 `p99`로 오기, `256-80k` 총 건수 `24만`을 `16만`으로 오기, `TASK-065.md` LTO 수치 옛값(`10 ~ 12%`) 잔존 | Resolved |
+| RV-611 | P3 | [bisect.py](../perf_runs/task065-s6-2026-12-28/bisect.py), [selftest.py](../perf_runs/task065-s6-2026-12-28/selftest.py#L2), [kill.py](../perf_runs/task065-s6-2026-12-28/kill.py#L5) | 저장소 폴더의 `bisect.py`가 표준 라이브러리 `bisect`를 가려 `selftest.py` 등 직접 실행 시 `ImportError` 실패, `shape` 임포트도 외부 경로(`/data/build/t065/s6`) 하드코딩 | Resolved |
 
 ### 7.3 신규 지적 상세 내역
 
@@ -165,3 +165,19 @@
   - `gh run view 52284414109`로 develop CI 진행 상태 확인(macOS 2개 작업 `queued`).
 - **읽기만 한 확인:** `notes.md`(S6·write-path), `inspect.json`, `kill-sum.txt`, `shape.py`, `selftest.py`, `kill.py`, `sum-kill.py`, `layout.py`, `idle2.py`, `idle3.py`, `net.py`, `rawbench.rs`, `TASK-065.md`, `project_state.md`.
 - **미실행:** 제품 빌드·테스트(제품 코드 무변경), `kill.py` 64회·`layout.py`·`idle2.py`·`idle3.py` 재측정, `soak` 1시간 재실행.
+
+## 8. 2차 재확인 (2026-12-29, `a94e21e0..1d5f999a`)
+
+- **리뷰어 / 요청:** Antigravity 독립 리뷰 세션 `61e5d617` / 개발 세션 `39d84734`(`msg_d594f54f954d`)
+- **대상:** `/home/lim8603/src/dot-logger`, `feature/task-065-s6`, `a94e21e0..1d5f999a` (측정 문서·도구 6개 파일, 제품 코드 무변경 확인)
+- **판정:** **Pass** (상태 **Resolved**) — `RV-610`·`RV-611` 모두 해소, 잔여·신규 지적 **0건** (다음 번호 `RV-612`)
+
+| ID | 원래 심각도 | 판정 | 확인 근거 |
+|---|---|---|---|
+| RV-610 | P3 | **Resolved** | `notes.md:18,38`에 `mixed raw` `p99 / 최대 0.7 / 1.5 → 0.6 / 1.6(FIFO 0.6 / 1.3 → 0.5 / 1.5)` 및 500표본 `p99.99 == max` 예외 반영(원자료 일치), `notes.md:93` `24만 건 가운데` 정정, `TASK-065.md:208` LTO `7 ~ 8%` 일치 |
+| RV-611 | P3 | **Resolved** | `bisect.py` → `stages.py` 개명(`notes.md:82` 갱신), `selftest.py`·`kill.py` 외부 `sys.path` 하드코딩 제거 및 같은 폴더 `import shape` 전환. 표준 라이브러리(`tempfile`, `statistics`) 충돌 없음과 저장소 `shape.py` 임포트 실행 확인 |
+
+- **지적 밖 변경 확인:** `notes.md:97`의 develop CI run `52284414109` 최종 결과(`exchange-write (macos-15)`·`contracts (macos-15, 1.85.0, 0)` 취소, `exchange-read` skipped, 최종 `failure`)를 `gh run view 52284414109`로 대조 확인.
+- **실행한 확인:** `git diff --stat/--check a94e21e0 1d5f999a`(공백 경고 0건), 저장소 경로 `sys.path`에서 `tempfile`·`statistics`·`shape` 임포트 실행 확인, `gh run view 52284414109`.
+- **읽기만 한 확인:** `TASK-065.md:205-212`, `notes.md`, `kill.py`, `selftest.py` diff.
+- **미실행:** `selftest.py`·`kill.py` 재실행(1차 재확인에서 저장소 `shape.py` 변조 검출 및 `sum-kill.py` PASS 실행 확인됨, 개발 세션 2회 실행 보고), 제품 빌드·테스트(제품 코드 무변경).

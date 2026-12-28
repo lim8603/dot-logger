@@ -4,7 +4,7 @@
 > dot-logger = { path = "/data/build/wt-065-s4/crates/dot-logger" }
 8a9
 > crc32fast = "1"
-78a79,129
+78a79,135
 > /// The MCAP frames of one file, walked without the product: whether its data is over, whether it ends inside a frame, how many
 > /// checksums are wrong and frames cannot be there (`bad`), 256-byte messages in the whole chunks, whether it ends with a summary
 > /// that fits its checksum and the magic.
@@ -14,6 +14,12 @@
 >     let mut s = Shape { data_end: false, short_tail: !b.starts_with(MAGIC), bad: 0, messages: 0, ended: false }; if s.short_tail { return s; }
 >     let mut at = 8;
 >     while at < b.len() {
+>         // The writer begins a chunk with a head to fill in later: until then it is the last one, with nothing but messages behind.
+>         let mut head = [0xffu8; 49]; head[0] = 0x06; head[9..25].fill(0); head[37..41].fill(0); let rest = &b[at..];
+>         if !s.data_end && rest.len() >= 2 && rest[1] == 0xff && rest[..rest.len().min(49)] == head[..rest.len().min(49)] {
+>             let mut i = 49; while i < rest.len() { s.bad += u64::from(rest[i] != 0x05 || rest.len() - i >= 9 && u64_at(rest, i + 1) > 1 << 20); if rest.len() - i < 9 { break; } i = i.saturating_add(9).saturating_add(u64_at(rest, i + 1)); }
+>             s.short_tail = true; return s;
+>         }
 >         // Only frames of the data, then of the summary; what is there of a length must fit: a chunk says its size twice.
 >         s.bad += u64::from(!(if s.data_end { &[0x02, 0x03, 0x04, 0x08, 0x0a, 0x0b, 0x0d, 0x0e][..] } else { &[0x01, 0x03, 0x04, 0x06, 0x07, 0x0c, 0x0f][..] }).contains(&b[at]));
 >         if b.len() - at >= 9 { let n = u64_at(b, at + 1); s.bad += u64::from(n > 1 << 20 || b[at] == 0x06 && b.len() - at >= 9 + 24 && u64_at(b, at + 9 + 16) + 40 != n); }
@@ -36,7 +42,7 @@
 >     s
 > }
 > /// Read every file of a log as a consumer does and compare each record with the one that was logged in that place. `faults` counts
-> /// what a stop of the process may not leave, which is the beginning of a whole file: a closed file that is not whole, a checksum that
+> /// what a stop of the process may not leave, which is the beginning of a whole file, its last chunk perhaps without its head: a closed file that is not whole, a checksum that
 > /// is there and wrong, an error of the reader anywhere but
 > /// at a frame of the data that the open file ends in, and records the reader did not give out though their chunk is whole.
 > fn read(dir: &std::path::Path) {
@@ -56,11 +62,11 @@
 >     }
 >     println!("{{\"files\":{},\"active\":{active},\"records\":{n},\"wrong\":{wrong},\"unreadable\":{unreadable},\"faults\":{faults},\"torn_active\":{torn}}}", files.len());
 > }
-80a132
+80a138
 >     if a[1] == "read" { return read(std::path::Path::new(&a[2])); }
-95a148
+95a154
 >     let drop_refused = std::env::var("DROP").is_ok();
-97,98c150,152
+97,98c156,158
 <     bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; std::hint::spin_loop(); } r }, |n| {
 <         match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } _ => panic!("not closed") }
 ---

@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `c4a58163`, Orca 메시지 `msg_8a3485a894b1` |
 | 대상 | `/data/build/wt-s6`, `feature/task-062-s6`, `b2cd16fe..92b7387a` ([docs/performance.md](../../../docs/performance.md), [README.md](../../../README.md), [CHANGELOG.md](../../../CHANGELOG.md), [verification_evidence.md](../verification_evidence.md#ev-197), `perf_runs/task062-s6-2026-12-29/{notes.md, tables.txt, code.txt, out-acd/*, out-b/*}`, 21개 파일, +1,664 / -130, 제품 코드 변경 없음) |
 | 기준 | [2026-12-29 S6 계획](../perf_runs/task062-s6-2026-12-29/plan.md) · [2026-12-26 S6 계획](../perf_runs/task062-s6-2026-12-26/plan.md) (싣는 규칙 1~12), [TASK-066 측정](../perf_runs/task066-2026-12-29/verdict.md), `REV-143`, `REV-128` |
-| 종합 판정 | **Conditional** (수치 불일치 0건 · 재측정 필요 단계 0건 · P1 0건, P2 0건, P3 1건: `RV-620` · 다음 번호 `RV-621`) |
-| 상태 | **Open** |
+| 종합 판정 | **Pass** (1차 재확인 2026-12-29, `92b7387a..4fd53105` · 기존 `RV-620` 1건 해소, 신규 0건 · 다음 번호 `RV-621`) |
+| 상태 | **Resolved** |
 
 ## 1. 요약정리
 
@@ -46,7 +46,7 @@
 
 | ID | 중요도 | 위치 | 요약 | 상태 |
 |---|---|---|---|---|
-| RV-620 | P3 | [docs/performance.md:7-14](../../../docs/performance.md#L7-L14), [README.md:331-351](../../../README.md#L331-L351) | `docs/performance.md` 첫 불릿이 CPU 열세에서 `fmtlog`를 빠뜨려(규칙 10) 다음 문장의 쓰기 속도와 엇갈려 읽힐 수 있고, `README.md` 비교 표에 `dot-logger`의 `Most records per second`가 재시도 대기(`10 ~ 11M`회) 결과라는 설명(규칙 9)이 없음 | Open |
+| RV-620 | P3 | [docs/performance.md:7-14](../../../docs/performance.md#L7-L14), [README.md:331-351](../../../README.md#L331-L351) | `docs/performance.md` 첫 불릿이 CPU 열세에서 `fmtlog`를 빠뜨려(규칙 10) 다음 문장의 쓰기 속도와 엇갈려 읽힐 수 있고, `README.md` 비교 표에 `dot-logger`의 `Most records per second`가 재시도 대기(`10 ~ 11M`회) 결과라는 설명(규칙 9)이 없음 | Resolved |
 
 ## 5. 상세 내역
 
@@ -70,3 +70,14 @@
 - **읽기만 한 확인:**
   - `docs/performance.md`, `README.md`, `CHANGELOG.md`, `EV-197`, `task062-s6-2026-12-29/{notes.md, tables.txt, out-acd/{sha,env,progress}.txt, out-b/{sha,env,progress}.txt}`, `task062-s6-2026-12-26/q.rs`, `crates/dot-logger/src/logger/host/direct.rs:610`, `crates/dot-logger/src/query/{mod.rs, window.rs}`, `crates/dot-logger/src/replay/mod.rs:125-235`.
 - **미실행:** 벤치마크 재실행, 전체 `cargo test`.
+
+## 7. 1차 재확인 (2026-12-29, `92b7387a..4fd53105`)
+
+- **판정:** **Pass (`Resolved`)** — 기존 `RV-620` 1건 해소, 신규 지적 0건(다음 번호 `RV-621`).
+- **`RV-620` 해소 확인:**
+  1. [docs/performance.md:7-10](../../../docs/performance.md#L7-L10): 첫 불릿에 `rosbag2's storage layer`의 CPU 시간 배율(`1.3 to 1.5 times the CPU time`)과 `fmtlog` CPU 배율(`1.3 times those of fmtlog`)이 추가됐다. `task066-2026-12-29/main.jsonl` 원자료 비율(`rosbag2-crc` CPU 시간 `1.34 ~ 1.50×`, `fmtlog` CPU 사이클 `1.27 ~ 1.31×`)과 일치한다.
+  2. [README.md:339, 347-348, 362, 366](../../../README.md#L339-L366): 비교 표의 `**dot-logger**³`에 각주 `3`(`At its most records per second it loses nothing because the test calls again after each refusal. A caller that does not loses what does not fit.`)이 추가됐고, 다음 무손실 표의 기존 각주 `3`은 각주 `4`(`none tried held⁴` / `4. From 69,585 rec/s up...`)로 재번호 매김됐다.
+- **검증 방법과 범위:**
+  - **실제로 실행한 확인:** `git -C /data/build/wt-s6 diff --check 92b7387a 4fd53105`(경고 0건), `(cd /data/build/wt-s6 && python3 scripts/check-integration-surface.py --no-run)`(Pass).
+  - **읽기만 한 확인:** [docs/performance.md:1-30](../../../docs/performance.md#L1-L30), [README.md:325-375](../../../README.md#L325-L375), `REV-144` 처리담당 기록.
+  - **미실행:** 벤치마크 재실행, 전체 `cargo test`.

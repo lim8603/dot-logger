@@ -737,6 +737,10 @@ fn the_direct_path_needs_no_more_memory_than_the_ledger() {
         for writers in [1, 4, 32] {
             for (slots, raw) in [(1, 0), (8, 0), (1250, 0), (1, 1), (8, 64), (250, 250)] {
                 for (channels, events) in [(1, false), (100, false), (1, true)] {
+                    // Only sums: Miri has little to see, and takes minutes.
+                    if cfg!(miri) && (bytes > 1 || writers > 1 || slots > 8 || channels > 1) {
+                        continue;
+                    }
                     let required = |direct| {
                         let quota = WriterQuota::small(slots, bytes);
                         let quota = if raw > 0 {
@@ -1344,9 +1348,12 @@ fn half_of_the_raw_slots_make_a_batch_due(direct: bool) {
     let mut writer = logger.take_writer("w").unwrap();
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let directory = logger.directories()[0].clone();
+    // Of the files themselves: on Windows a directory lists an open file with
+    // the size it had when it was last closed.
     let bytes = || -> u64 {
         let files = std::fs::read_dir(&directory).unwrap();
-        files.map(|e| e.unwrap().metadata().unwrap().len()).sum()
+        let size = |path| std::fs::metadata(path).unwrap().len();
+        files.map(|e| size(e.unwrap().path())).sum()
     };
     let before = bytes();
     log(&mut writer, blob, 0, 4, 8);

@@ -1,0 +1,9 @@
+95a96
+>     let drop_refused = std::env::var("DROP").is_ok();
+97,98c98,100
+<     bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; std::hint::spin_loop(); } r }, |n| {
+<         match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } _ => panic!("not closed") }
+---
+>     eprintln!("path {:?}", l.health().write_path);
+>     bench("dot-logger", &a, move |m| { let mut r = 0; while w.try_log(ch, m).is_err() { r += 1; if drop_refused { break; } std::hint::spin_loop(); } r }, |n| {
+>         match l.shutdown(Duration::from_secs(20)).unwrap() { Shutdown::Closed(r) => { if drop_refused { eprintln!("{:?} of {n}", r.core.totals); } else { assert!(r.is_success()); assert_eq!(r.core.totals.complete, n); } } _ => panic!("not closed") }

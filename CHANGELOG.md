@@ -58,7 +58,9 @@ version.
   by one. Together with the next item, 256-byte records to a file on an SSD take
   42 % fewer CPU cycles each at 100,000 records/s and 35 % fewer at 500,000
   records/s on the test machine, and the 99th percentile of a `try_log` call
-  went from 371 to 200 ns.
+  went from 371 to 190 ns. With more records offered than fit, 2.41 million a
+  second reached the SSD instead of 1.85 million, and the process peaked at 16
+  MiB instead of 26.
 - Recording takes less CPU time. The memory of finished records now waits for
   the next ones instead of being freed whenever none arrived for a moment,
   marking records as synchronized reads the clock once per pass, and `try_log`

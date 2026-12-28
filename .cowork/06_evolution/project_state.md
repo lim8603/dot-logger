@@ -154,7 +154,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | [REV-138](../05_verification/reviews/REV-138_TASK065_S6_REVIEW.md) | TASK-065 S6 회귀 확인, `3828830b..1d5f999a` | **Resolved** | 2차 재확인 Pass(`61e5d617`). RV-604 ~ 611(측정 근거 · 서술 · 도구) 조치, 신규 0건. 제품 코드 변경 없음. 로컬 전체 검사 16/16 |
 | [REV-139](../05_verification/reviews/REV-139_TASK065_S7_NETWORK_REVIEW.md) | TASK-065 S7 ① 네트워크 락 줄이기, `a9c8fa9d..29f90e12` | **Resolved** | 1차 재확인 Pass(`61e5d617`). RV-612 · 613(시험 경계 · 문서) 조치, 신규 0건. 로컬 전체 검사 16/16 |
 | [REV-140](../05_verification/reviews/REV-140_TASK065_S7_FILES_REVIEW.md) | TASK-065 S7 ② 여러 파일을 새 경로로, `a490db81..c7fa2c38` | **Resolved** | 1차 재확인 Pass(`61e5d617`). RV-614(묶음 상한 시험) 조치, 신규 0건. 로컬 전체 검사 16/16 |
-| [REV-141](../05_verification/reviews/REV-141_TASK066_VERDICT_REVIEW.md) | TASK-066 재측정과 판정 자료, `99c74004..627f7f31` | **Resolved** | 1차 재확인 Pass(`61e5d617`). RV-615 · 616(반올림 · 전제 표기) 조치, 신규 0건. 그 뒤에 더한 rosbag2 캐시 절은 리뷰 전 |
+| [REV-141](../05_verification/reviews/REV-141_TASK066_VERDICT_REVIEW.md) | TASK-066 재측정과 판정 자료, `99c74004..627f7f31` | **Resolved** | 1차 재확인 Pass(`61e5d617`). RV-615 · 616(반올림 · 전제 표기) 조치, 신규 0건. 그 뒤에 더한 rosbag2 캐시 절과 최대 호출 시간의 정정은 REV-142로 리뷰 중 |
 
 이전 회차별 대상·판정·처리 이력은 [리뷰 문서](../05_verification/reviews/)와 [상태 아카이브](state_archive.md)의 #014·#024·#029 이관을 따른다.
 

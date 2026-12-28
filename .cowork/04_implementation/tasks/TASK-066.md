@@ -7,7 +7,7 @@
 | 담당 | AI(판정은 Human) |
 | 상태 | In Progress(S3 판정 대기) |
 | 마지막 갱신일 | 2026-12-29 |
-| 다음 액션 | S3 판정(Human). 판정 자료의 「rosbag2의 캐시를 켜면」 절은 REV-141 뒤에 더해 리뷰 전 |
+| 다음 액션 | S3 판정(Human). 판정 자료의 「rosbag2의 캐시를 켜면」 절과 최대 호출 시간의 정정(dot-logger 0.5 ~ 22 µs)은 REV-141 뒤의 것이라 REV-142로 리뷰 중 |
 | 의존 | [TASK-065](TASK-065.md) |
 | 브랜치 | `feature/task-066-remeasure`(`feature/task-065-s7` 위) |
 

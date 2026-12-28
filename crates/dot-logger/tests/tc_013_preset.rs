@@ -239,11 +239,11 @@ fn f15_facade_buffers_are_charged_to_the_worker_partition() {
     let temp = Temp::new();
     let plan = |path: WritePath, slot_bytes: usize, batch: usize| {
         let quota = WriterQuota::small(64, slot_bytes);
-        let quota = match path {
-            WritePath::Direct => quota,
-            _ => quota.with_raw(1, 64),
-        };
-        let plan = declared(&temp)
+        let mut builder = declared(&temp);
+        if path == WritePath::Dispatched {
+            builder = builder.file_output(&temp.0, Retention::ring(256 * MIB as u64));
+        }
+        let plan = builder
             .budget(
                 Budget::new()
                     .memory_bytes(64 * MIB)
@@ -269,7 +269,7 @@ fn f15_facade_buffers_are_charged_to_the_worker_partition() {
             wide.memory.worker_bytes - base.memory.worker_bytes,
             scratches * (64 * 1024 - 64)
         );
-        // One output: a larger batch holds more copies, if there are any.
+        // A larger batch holds more copies, if there are any.
         let copies = path == WritePath::Dispatched;
         let more = batched.memory.worker_bytes - base.memory.worker_bytes;
         assert_eq!(more > 0, copies);

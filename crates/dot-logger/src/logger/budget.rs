@@ -55,6 +55,8 @@ const SEGMENT_FLOOR: u64 = 8 * 1024 * 1024;
 /// records are accepted. On [`WritePath::Direct`] every writer has twice its
 /// small slots. On [`WritePath::Dispatched`] the writers share as many copies
 /// as they have slots together, so what one of them gets depends on the others.
+/// Raw slots are not doubled on either path: an original keeps its slot until
+/// its record is in the file.
 ///
 /// They must last through the longest pause of the file output. A file
 /// synchronization is one, and it grows with the data written since the last
@@ -554,16 +556,25 @@ pub(crate) fn facade_bytes(
         sum.checked_add(q.small_slot_bytes.checked_add(mailbox)?)
     })?;
     let locks = FACADE_LOCKS.checked_mul(crate::sync::MUTEX_BYTES)?;
+    let any_raw = quotas.iter().any(|q| q.raw_slots > 0);
+    let marks = super::event::held_bytes(events)?;
     if let Some(channels) = direct_channels {
         let largest = quotas.iter().map(|q| q.small_slot_bytes).max()?;
+        let raw = if any_raw {
+            super::host::direct::raw_bytes(quotas.len())?
+        } else {
+            0
+        };
         return super::host::direct::heap_bytes(quotas.len(), channels, largest)?
             .checked_add(writers)?
+            .checked_add(raw)?
+            .checked_add(marks)?
             .checked_add(locks);
     }
     let batches = outputs
         .checked_mul(batch_records)?
         .checked_mul(size_of::<Delivery<'static>>())?;
-    let raw_holds = if quotas.iter().any(|q| q.raw_slots > 0) {
+    let raw_holds = if any_raw {
         outputs
             .checked_mul(quotas.len())?
             .checked_mul(size_of::<RawHold>())?
@@ -582,7 +593,7 @@ pub(crate) fn facade_bytes(
         .checked_add(batches)?
         .checked_add(raw_holds)?
         .checked_add(host)?
-        .checked_add(super::event::held_bytes(events)?)?
+        .checked_add(marks)?
         .checked_add(locks)
 }
 
@@ -768,12 +779,12 @@ pub(crate) fn derive(
     let overflow = || StartError::InvalidBudget;
     let direct = extra.direct
         && extra.threads == 0
-        && matches!(retention, [only] if only.events.is_none())
-        && routes.iter().all(|r| r.targets == [1] && !r.observe)
-        && quotas.iter().all(|q| q.raw_slots == 0);
+        && retention.len() == 1
+        && routes.iter().all(|r| r.targets == [1] && !r.observe);
     let mut producers: Vec<ProducerQuota> = quotas.iter().map(WriterQuota::producer).collect();
     if direct {
-        // The reserve for Important records stays: it is not doubled today.
+        // The reserve for Important records stays: it is not doubled today. Nor
+        // are raw slots: on either path a record holds its own until it ended.
         for p in &mut producers {
             p.small.slots = p.small.slots.checked_mul(2).ok_or_else(overflow)?;
         }

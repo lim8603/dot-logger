@@ -75,14 +75,23 @@ struct Entry {
     raw: Option<RawPool>,
 }
 
-/// Small records read from a ring where they lie. They stay there, and keep
-/// their room, until [`CaptureConsumer::release_batch`].
+/// Records read from a ring where they lie. They stay there, and keep their
+/// room and their originals, until [`CaptureConsumer::release_batch`].
 #[derive(Clone, Copy)]
 pub(crate) struct Taken {
     pub(crate) records: usize,
     bytes: usize,
     normal: usize,
     last: u64,
+}
+
+/// What one batch may still take; [`CaptureConsumer::read_batch`] counts it down.
+pub(crate) struct Room {
+    pub(crate) records: usize,
+    /// Payload bytes. The record that uses up the last one is taken whole.
+    pub(crate) bytes: usize,
+    /// Originals of the ring that is read.
+    pub(crate) raw: usize,
 }
 
 /// Unique per-producer queue endpoints. Kept apart from [`CaptureCore`] so an
@@ -414,6 +423,8 @@ impl CaptureOwner {
             }));
         }
         core.follow = Some(Box::new(Follow::Numbers(Progress::new(producers))));
+        let pools = core.entries.iter_mut().filter_map(|e| e.raw.as_mut());
+        pools.for_each(RawPool::lend_returned);
         core.control_reserved_bytes += numbers;
         self.count_losses(vec![target])
     }
@@ -618,6 +629,11 @@ impl CaptureCore {
             bank.ingress(producer as u32, index, cause);
         }
         Ok(())
+    }
+    /// Originals the applications hold, of all producers.
+    pub(crate) fn raw_loaned(&self) -> usize {
+        let pools = self.entries.iter().filter_map(|e| e.raw.as_ref());
+        pools.map(RawPool::loaned).sum()
     }
     pub(crate) fn is_closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
@@ -1430,23 +1446,23 @@ impl<'owner> CaptureConsumer<'owner> {
         Ok(Some(raw))
     }
 
-    /// Show `each` the next records, at most `max` and small ones only, without
-    /// moving them; `joined` holds a payload that wraps around the ring's end.
+    /// Show `each` the next records, as many as `room` allows, without moving
+    /// them; `joined` holds a small payload that wraps around the ring's end.
     pub(crate) fn read_batch(
         &mut self,
-        max: usize,
+        room: &mut Room,
         joined: &mut Vec<u8>,
         mut each: impl FnMut(CapturedRecord, &[u8]),
     ) -> Result<Taken, ReadError> {
         let broken = |_| ReadError::InconsistentQueue;
-        let count = self.read.records.slots().min(max);
+        let count = self.read.records.slots().min(room.records);
         let records = self.read.records.read_chunk(count).map_err(broken)?;
         // Published before the envelopes: at least their payloads are here.
         let available = self.read.bytes.slots();
         let bytes = self.read.bytes.read_chunk(available).map_err(broken)?;
         let (head, tail) = bytes.as_slices();
         let mut taken = Taken {
-            records: count,
+            records: 0,
             bytes: 0,
             normal: 0,
             last: self.read.last_sequence,
@@ -1454,12 +1470,26 @@ impl<'owner> CaptureConsumer<'owner> {
         let (first, second) = records.as_slices();
         for queued in first.iter().chain(second) {
             let record = queued.record;
-            if queued.raw.is_some() {
-                return Err(ReadError::PayloadKindMismatch);
+            if room.bytes == 0 || (queued.raw.is_some() && room.raw == 0) {
+                break;
             }
             // The numbers that follow records count on it.
             if Some(record.receipt.accepted_seq) != taken.last.checked_add(1) {
                 return Err(ReadError::InconsistentQueue);
+            }
+            taken.records += 1;
+            taken.last = record.receipt.accepted_seq;
+            room.records -= 1;
+            room.bytes = room.bytes.saturating_sub(record.payload_len);
+            if let Some(identity) = queued.raw {
+                let original = self
+                    .raw
+                    .and_then(|pool| pool.take(identity, record))
+                    .ok_or(ReadError::InconsistentQueue)?;
+                room.raw -= 1;
+                each(record, original.payload());
+                original.put_back();
+                continue;
             }
             let (from, to) = (taken.bytes, taken.bytes + record.payload_len);
             if to > available {
@@ -1478,7 +1508,6 @@ impl<'owner> CaptureConsumer<'owner> {
             each(record, payload);
             taken.bytes = to;
             taken.normal += usize::from(record.metadata.importance == Some(Importance::Normal));
-            taken.last = record.receipt.accepted_seq;
         }
         Ok(taken)
     }
@@ -1489,12 +1518,36 @@ impl<'owner> CaptureConsumer<'owner> {
         // Bytes before the envelopes, then the ingress quota.
         let bytes = self.read.bytes.read_chunk(taken.bytes).map_err(broken)?;
         bytes.commit_all();
-        let records = self.read.records.read_chunk(taken.records);
-        records.map_err(broken)?.commit_all();
+        let mut small = taken.records;
+        if let Some(pool) = self.raw {
+            // The queue has room for every slot only if a record's room is free
+            // before its original can be taken again.
+            let mut originals = [None; 32];
+            let mut left = taken.records;
+            while left > 0 {
+                let count = left.min(originals.len());
+                let records = self.read.records.read_chunk(count).map_err(broken)?;
+                let (first, second) = records.as_slices();
+                for (original, queued) in originals.iter_mut().zip(first.iter().chain(second)) {
+                    *original = queued.raw;
+                }
+                records.commit_all();
+                for identity in originals[..count].iter().flatten() {
+                    if !pool.give_back(*identity) {
+                        return Err(ReadError::InconsistentQueue);
+                    }
+                    small -= 1;
+                }
+                left -= count;
+            }
+        } else {
+            let records = self.read.records.read_chunk(taken.records);
+            records.map_err(broken)?.commit_all();
+        }
         let read = &mut *self.read;
         read.last_sequence = taken.last;
         read.normal_consumed = read.normal_consumed.wrapping_add(taken.normal);
-        read.small_consumed = read.small_consumed.wrapping_add(taken.records);
+        read.small_consumed = read.small_consumed.wrapping_add(small);
         let Consumed { normal, small } = self.consumed;
         normal.store(read.normal_consumed, Ordering::Release);
         small.store(read.small_consumed, Ordering::Release);
@@ -1512,6 +1565,17 @@ impl<'owner> CaptureConsumer<'owner> {
                 each(&queued.record);
             }
         }
+    }
+    /// How many of the records from place `seen` up to `waiting` are originals.
+    pub(crate) fn raw_waiting(&mut self, seen: usize, waiting: usize) -> usize {
+        let Ok(records) = self.read.records.read_chunk(waiting) else {
+            return 0;
+        };
+        let (first, second) = records.as_slices();
+        let tail = second.get(seen.saturating_sub(first.len())..);
+        let news = first.get(seen..).unwrap_or_default().iter();
+        let news = news.chain(tail.unwrap_or_default());
+        news.filter(|queued| queued.raw.is_some()).count()
     }
     /// The last record whose room was given back.
     pub(crate) fn last_released(&self) -> u64 {

@@ -17,12 +17,14 @@ use std::time::{Duration, Instant};
 use super::deleter::DiskHooks;
 use super::tests::{Temp, stored};
 use super::{
-    Budget, Channel, ConfigError, FacadeReport, Failure, HealthState, Level, LogError, Logged,
-    Logger, LoggerBuilder, PendingShutdown, Retention, Shutdown, Writer, WriterQuota,
+    Budget, Channel, ConfigError, EventError, EventWindow, FacadeReport, Failure, HealthState,
+    Level, LogError, Logged, Logger, LoggerBuilder, PendingShutdown, Retention, Shutdown,
+    WritePath, Writer, WriterQuota,
 };
-use crate::capture::CaptureCore;
+use crate::capture::{CaptureCore, CaptureError, Importance};
 use crate::completion::ProducerRange;
 use crate::loss::{Cause, Scope};
+use crate::pool::RawRecordOutcome;
 use crate::storage::LossReader;
 
 /// Run each test on both write paths.
@@ -58,6 +60,13 @@ on_both_paths! {
     a_last_file_that_cannot_be_published_names_its_records
     a_stalled_disk_admits_twice_the_slots_and_keeps_the_important_reserve
     writers_of_different_sizes_on_a_stalled_disk
+    a_stalled_disk_admits_each_raw_slot_once_beside_the_small_ones
+    a_loan_dropped_while_the_disk_stalls_can_be_taken_again
+    refused_and_failed_raw_records_return_their_slots
+    half_of_the_raw_slots_make_a_batch_due
+    a_loan_held_at_the_shutdown_keeps_it_incomplete
+    small_and_raw_records_are_stored_in_their_order
+    an_unanswered_event_request_ends_with_the_file_thread
 }
 
 const MIB: usize = 1024 * 1024;
@@ -95,6 +104,52 @@ fn single(
     let writer = logger.take_writer("w").unwrap();
     let blob = logger.channel::<[u8]>("blob").unwrap();
     (logger, writer, blob)
+}
+
+/// `single` with a raw pool or event windows, on the path it asks for.
+fn started(
+    direct: bool,
+    temp: &Temp,
+    sync_every: Duration,
+    retention: Retention,
+    quota: WriterQuota,
+) -> (Logger, Writer, Channel<[u8]>) {
+    let logger = Logger::builder()
+        .write_directly(direct)
+        .budget(
+            Budget::new()
+                .memory_bytes(128 * MIB)
+                .sync_every(sync_every)
+                .drop_deadline(Duration::from_secs(3)),
+        )
+        .file_output(&temp.0, retention)
+        .channel::<[u8]>("blob")
+        .writer_with("w", quota)
+        .start()
+        .unwrap();
+    assert_eq!(logger.health().write_path, WritePath::of(direct));
+    let writer = logger.take_writer("w").unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    (logger, writer, blob)
+}
+
+/// Submit one original of `size` bytes led by its number, or `false` when no
+/// slot is free. Admission must stay open.
+fn try_raw(writer: &mut Writer, blob: Channel<[u8]>, number: u32, size: usize) -> bool {
+    let metadata = blob.metadata(writer.now_ns(), 1_798_000_000_000_000_000);
+    let mut producer = writer.producer();
+    let mut loan = match producer.try_acquire(size, Importance::Normal) {
+        Ok(loan) => loan,
+        Err(CaptureError::Capacity) => return false,
+        Err(other) => panic!("record {number}: {other:?}"),
+    };
+    loan.payload_mut().fill(number as u8);
+    loan.payload_mut()[..4].copy_from_slice(&number.to_le_bytes());
+    match producer.try_record_raw(metadata, loan) {
+        Ok(RawRecordOutcome::Accepted(_)) => true,
+        // The queue has room for every slot: only an empty pool refuses.
+        other => panic!("record {number}: {other:?}"),
+    }
 }
 
 /// The logger's disk. Dropping it releases both holds, so a failed assertion
@@ -680,10 +735,24 @@ fn writers_of_different_sizes_on_a_stalled_disk(direct: bool) {
 fn the_direct_path_needs_no_more_memory_than_the_ledger() {
     for bytes in [1, 64, 4096] {
         for writers in [1, 4, 32] {
-            for slots in [1, 8, 1250] {
-                for channels in [1, 100] {
+            for (slots, raw) in [(1, 0), (8, 0), (1250, 0), (1, 1), (8, 64), (250, 250)] {
+                for (channels, events) in [(1, false), (100, false), (1, true)] {
+                    // Only sums: Miri has little to see, and takes minutes.
+                    if cfg!(miri) && (bytes > 1 || writers > 1 || slots > 8 || channels > 1) {
+                        continue;
+                    }
                     let required = |direct| {
                         let quota = WriterQuota::small(slots, bytes);
+                        let quota = if raw > 0 {
+                            quota.with_raw(raw, 4096)
+                        } else {
+                            quota
+                        };
+                        let mut retention = Retention::ring(1024 * MIB as u64);
+                        if events {
+                            let window = EventWindow::new(LONG, LONG).hold(LONG);
+                            retention = retention.events(window.limits(16, 64 * MIB as u64));
+                        }
                         let channel = |id: u32| crate::storage::StorageChannel {
                             channel: crate::capture::ChannelConfig::new(id, 7, 1),
                             topic: format!("blob{id}"),
@@ -699,7 +768,7 @@ fn the_direct_path_needs_no_more_memory_than_the_ledger() {
                             &vec![Some(quota); writers],
                             &(1..=channels).map(channel).collect::<Vec<_>>(),
                             &vec![super::output::Selection::files(vec![1]); channels as usize],
-                            &[Retention::continuous(1024 * MIB as u64)],
+                            &[retention],
                             super::budget::Extra {
                                 direct,
                                 ..Default::default()
@@ -712,7 +781,7 @@ fn the_direct_path_needs_no_more_memory_than_the_ledger() {
                     let (ledger, direct) = (required(false), required(true));
                     assert!(
                         direct <= ledger,
-                        "{bytes} B, {writers} writers, {slots} slots, {channels} channels: \
+                        "{bytes} B, {writers} writers, {slots} + {raw} slots, {channels} channels: \
                          {direct} > {ledger}"
                     );
                 }
@@ -746,15 +815,22 @@ fn pause(logger: &Logger, place: u8, log: impl FnOnce()) {
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_panic_of_the_writing_thread_counts_what_did_not_end_once() {
-    for in_batch in [false, true] {
+    for (in_batch, raw) in [(false, false), (true, false), (false, true), (true, true)] {
         let temp = Temp::new();
-        let quota = WriterQuota::small(64, 64);
+        let quota = WriterQuota::small(64, 64).with_raw(64, 64);
         let logger = direct_with(&temp, &["w"], quota, LONG);
         let mut writer = logger.take_writer("w").unwrap();
         let blob = logger.channel::<[u8]>("blob").unwrap();
         let core = writer.core();
         pause(&logger, 1, || log(&mut writer, blob, 0, 1, 8));
-        log(&mut writer, blob, 1, 41, 8);
+        log(&mut writer, blob, 1, 21, 8);
+        for number in 21..41 {
+            if raw {
+                assert!(try_raw(&mut writer, blob, number, 64));
+            } else {
+                log(&mut writer, blob, number, number + 1, 8);
+            }
+        }
         // One record ends; the panic comes before, or within, the next batch.
         if in_batch {
             logger.shared.pause.store(3, Ordering::Release);
@@ -1136,4 +1212,259 @@ fn a_panic_is_reported_while_a_file_is_still_being_published() {
     };
     assert_eq!(of(Cause::Unconfirmed), r.unknown);
     assert_eq!(of(Cause::Sync), r.complete.saturating_sub(in_files));
+}
+
+/// Submit originals until `expected` are accepted and no more follow, as `fill`.
+fn fill_raw(writer: &mut Writer, blob: Channel<[u8]>, expected: u32, size: usize) -> u32 {
+    let (mut accepted, mut last) = (0, Instant::now());
+    loop {
+        if try_raw(writer, blob, accepted, size) {
+            accepted += 1;
+            last = Instant::now();
+            continue;
+        }
+        let quiet = last.elapsed();
+        if quiet > Duration::from_secs(5)
+            || (accepted >= expected && quiet > Duration::from_millis(100))
+        {
+            return accepted;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Stalled disk: a raw slot is held until its record is in the file, so there
+/// are as many originals as slots, and twice the small slots beside them. On
+/// the ledger path small records also take the records of its shared budget
+/// that no original uses, as long as their bytes fit.
+fn a_stalled_disk_admits_each_raw_slot_once_beside_the_small_ones(direct: bool) {
+    const SMALL: u32 = 8;
+    const RAW: u32 = 6;
+    for raw_first in [true, false] {
+        let temp = Temp::new();
+        let quota = WriterQuota::small(SMALL as usize, 64).with_raw(RAW as usize, 4096);
+        let ring = Retention::continuous(64 * MIB as u64);
+        let (logger, mut writer, blob) = started(direct, &temp, LONG, ring, quota);
+        let disk = Disk::of(&logger);
+        disk.0.hold_writes.store(true, Ordering::Release);
+        let small = if raw_first || direct {
+            2 * SMALL
+        } else {
+            2 * SMALL + RAW
+        };
+        let got = if raw_first {
+            let raw = fill_raw(&mut writer, blob, RAW, 4096);
+            (raw, fill(&mut writer, blob, small))
+        } else {
+            let got = fill(&mut writer, blob, small);
+            (fill_raw(&mut writer, blob, RAW, 4096), got)
+        };
+        assert_eq!(got, (RAW, small), "raw first: {raw_first}");
+        drop(writer);
+        disk.release();
+        let report = closed(logger.shutdown(LONG).unwrap());
+        assert!(report.is_success(), "{report:?}");
+        let all = u64::from(RAW + small);
+        assert_eq!(counts(&report), (all, all, 0, 0));
+    }
+}
+
+/// Originals taken and not submitted come back although the thread that writes
+/// the file waits for the disk.
+fn a_loan_dropped_while_the_disk_stalls_can_be_taken_again(direct: bool) {
+    let temp = Temp::new();
+    let quota = WriterQuota::small(8, 64).with_raw(2, 4096);
+    let ring = Retention::continuous(64 * MIB as u64);
+    let (logger, mut writer, blob) = started(direct, &temp, LONG, ring, quota);
+    let disk = Disk::of(&logger);
+    disk.0.hold_writes.store(true, Ordering::Release);
+    assert!(try_raw(&mut writer, blob, 0, 4096));
+    until("the write stalls", || disk.0.held.load(Ordering::Acquire));
+    for _ in 0..20 {
+        until("a slot", || {
+            match writer.producer().try_acquire(4096, Importance::Normal) {
+                Ok(_) => true,
+                Err(CaptureError::Capacity) => false,
+                Err(other) => panic!("{other:?}"),
+            }
+        });
+    }
+    drop(writer);
+    disk.release();
+    let report = closed(logger.shutdown(LONG).unwrap());
+    assert!(report.is_success(), "{report:?}");
+    assert_eq!(counts(&report), (1, 1, 0, 0));
+}
+
+/// Originals that a full retention refuses, or that a write error loses, give
+/// their slots back: far more records than slots go through, and they count
+/// like small ones.
+fn refused_and_failed_raw_records_return_their_slots(direct: bool) {
+    const SIZE: usize = 64 * 1024;
+    const ALL: u32 = 192;
+    for (mib, fails, cause) in [(8, false, Cause::Adapter), (64, true, Cause::Io)] {
+        let temp = Temp::new();
+        let quota = WriterQuota::small(8, 64).with_raw(4, SIZE);
+        let files = Retention::continuous(mib * MIB as u64);
+        let (logger, mut writer, blob) = started(direct, &temp, LONG, files, quota);
+        let disk = Disk::of(&logger);
+        disk.0.sound_files.store(1, Ordering::Release);
+        disk.0.fail_writes.store(fails, Ordering::Release);
+        let core = writer.core();
+        for number in 0..ALL {
+            until("a slot", || try_raw(&mut writer, blob, number, SIZE));
+        }
+        drop(writer);
+        let report = closed(logger.shutdown(LONG).unwrap());
+        let (accepted, complete, failed, pending) = counts(&report);
+        assert_eq!((accepted, pending), (u64::from(ALL), 0));
+        assert!(complete > 0 && failed > 0, "{report:?}");
+        assert_eq!(complete + failed, accepted);
+        assert_eq!(report.io_failed, fails);
+        assert_eq!(published(&temp), (0..complete as u32).collect::<Vec<_>>());
+        assert_eq!(output_losses(&core), [(Scope::OutputFailed, cause, failed)]);
+    }
+}
+
+/// `Budget::batching`: half of a writer's raw slots end the wait for a batch.
+/// The small records beside them do not count towards that.
+fn half_of_the_raw_slots_make_a_batch_due(direct: bool) {
+    let temp = Temp::new();
+    let logger = Logger::builder()
+        .write_directly(direct)
+        .budget(
+            Budget::new()
+                .memory_bytes(64 * MIB)
+                .sync_every(LONG)
+                .drop_deadline(Duration::from_secs(3))
+                .batching(256, LONG),
+        )
+        .file_output(&temp.0, Retention::continuous(64 * MIB as u64))
+        .channel::<[u8]>("blob")
+        .writer_with("w", WriterQuota::small(64, 64).with_raw(6, 4096))
+        .start()
+        .unwrap();
+    assert_eq!(logger.health().write_path, WritePath::of(direct));
+    let mut writer = logger.take_writer("w").unwrap();
+    let blob = logger.channel::<[u8]>("blob").unwrap();
+    let directory = logger.directories()[0].clone();
+    // Of the files themselves: on Windows a directory lists an open file with
+    // the size it had when it was last closed.
+    let bytes = || -> u64 {
+        let files = std::fs::read_dir(&directory).unwrap();
+        let size = |path| std::fs::metadata(path).unwrap().len();
+        files.map(|e| size(e.unwrap().path())).sum()
+    };
+    let before = bytes();
+    log(&mut writer, blob, 0, 4, 8);
+    for number in 4..6 {
+        assert!(try_raw(&mut writer, blob, number, 4096));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(bytes(), before, "written before the batch was due");
+    assert!(try_raw(&mut writer, blob, 6, 4096));
+    until("the batch is written", || bytes() > before + 3 * 4096);
+    drop(writer);
+    assert!(closed(logger.shutdown(LONG).unwrap()).is_success());
+    assert_eq!(published(&temp), (0..7).collect::<Vec<_>>());
+}
+
+/// The application still holds an original at the deadline: the report says so,
+/// and the logger closes once it is back. Every record is stored meanwhile.
+fn a_loan_held_at_the_shutdown_keeps_it_incomplete(direct: bool) {
+    let temp = Temp::new();
+    let quota = WriterQuota::small(8, 64).with_raw(2, 4096);
+    let files = Retention::continuous(64 * MIB as u64);
+    let (logger, mut writer, blob) = started(direct, &temp, LONG, files, quota);
+    assert!(try_raw(&mut writer, blob, 0, 4096));
+    let mut producer = writer.producer();
+    let mut loan = None;
+    until("a slot", || {
+        loan = producer.try_acquire(16, Importance::Normal).ok();
+        loan.is_some()
+    });
+    let (report, pending) = incomplete(logger.shutdown(Duration::from_millis(300)).unwrap());
+    assert_eq!(report.core.raw_loaned, 1, "{report:?}");
+    assert_eq!(counts(&report), (1, 1, 0, 0));
+    drop(loan);
+    let report = closed(pending.wait(BOUND).unwrap());
+    assert_eq!(report.core.raw_loaned, 0);
+    assert_eq!(report.core.raw_return_pending, 0);
+    assert!(report.core.deadline_elapsed, "{report:?}");
+    assert_eq!(counts(&report), (1, 1, 0, 0));
+    drop(writer);
+    assert_eq!(published(&temp), [0]);
+}
+
+/// Small records and originals of one writer in turn, with more bytes than one
+/// batch takes: each is stored once, whole, in the order it was accepted.
+fn small_and_raw_records_are_stored_in_their_order(direct: bool) {
+    const SIZE: usize = 200 * 1024;
+    const ALL: u32 = 120;
+    let temp = Temp::new();
+    let quota = WriterQuota::small(16, 64).with_raw(16, SIZE);
+    let files = Retention::continuous(64 * MIB as u64);
+    let sync = Duration::from_millis(5);
+    let (logger, mut writer, blob) = started(direct, &temp, sync, files, quota);
+    for number in 0..ALL {
+        if number % 3 == 0 {
+            log(&mut writer, blob, number, number + 1, 8);
+        } else {
+            let size = SIZE - number as usize;
+            until("a slot", || try_raw(&mut writer, blob, number, size));
+        }
+    }
+    drop(writer);
+    let report = closed(logger.shutdown(LONG).unwrap());
+    assert!(report.is_success(), "{report:?}");
+    let mut records = Vec::new();
+    stored(&temp.0, &mut records);
+    assert_eq!(records.len(), ALL as usize);
+    assert_eq!(published(&temp), (0..ALL).collect::<Vec<_>>());
+    for (data, _) in &records {
+        let number = u32::from_le_bytes(data[..4].try_into().unwrap());
+        if number % 3 != 0 {
+            assert_eq!(data.len(), SIZE - number as usize);
+            assert!(data[4..].iter().all(|b| *b == number as u8), "{number}");
+        }
+    }
+}
+
+/// A `mark_event` whose request waits when the file thread dies is answered at
+/// once, not at its deadline, four synchronization periods later.
+fn an_unanswered_event_request_ends_with_the_file_thread(direct: bool) {
+    let temp = Temp::new();
+    let window = EventWindow::new(Duration::from_millis(10), Duration::from_millis(10))
+        .hold(LONG)
+        .limits(2, 16 * MIB as u64);
+    let ring = Retention::ring(64 * MIB as u64).events(window);
+    let quota = WriterQuota::small(64, 64);
+    let (logger, mut writer, blob) = started(direct, &temp, LONG, ring, quota);
+    let mark = logger.mark_event().unwrap();
+    logger.release_event(mark).unwrap();
+    let disk = Disk::of(&logger);
+    disk.0.hold_writes.store(true, Ordering::Release);
+    log(&mut writer, blob, 0, 1, 8);
+    until("the write stalls", || disk.0.held.load(Ordering::Acquire));
+    std::thread::scope(|threads| {
+        let asked = threads.spawn(|| logger.mark_event());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!asked.is_finished(), "answered while the disk stalls");
+        logger.shared.inject.store(2, Ordering::Release);
+        disk.release();
+        let begun = Instant::now();
+        // Served after that write, or closed by the panic of the next turn.
+        let answer = asked.join().unwrap();
+        assert!(begun.elapsed() < BOUND);
+        assert!(
+            matches!(answer, Ok(_) | Err(EventError::Closing)),
+            "{answer:?}"
+        );
+    });
+    until("the thread is gone", || {
+        logger.mark_event() == Err(EventError::Closing)
+    });
+    drop(writer);
+    let report = closed(logger.shutdown(LONG).unwrap());
+    assert!(report.worker_failed, "{report:?}");
 }

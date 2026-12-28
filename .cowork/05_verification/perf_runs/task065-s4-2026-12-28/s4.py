@@ -16,14 +16,14 @@ def bench(b, mode, arg, root, env={}, look=False):
 def stall(j):
     b, rate, ms, i = j
     r, err, f = bench(b, "pace", rate, RAM, {"DROP": "1", "STALL_AT_MS": "1000", "STALL_MS": str(ms), "LD_PRELOAD": B + "/stall.so"}, True)
-    done = int(re.search(r"complete: (\d+)", err).group(1)); assert done + r["retries"] == r["records"] and f["records"] == done and not (f["unreadable"] or f["torn_closed"] or f["active"]), (j, done, r, f)
+    done = int(re.search(r"complete: (\d+)", err).group(1)); assert done + r["retries"] == r["records"] and f["records"] == done and not (f["unreadable"] or f["faults"] or f["active"]), (j, done, r, f)
     return dict(test="stall", bin=b, rate=rate, stall_ms=ms, round=i, sent=r["records"], complete=done, in_files=f["records"], refused=r["retries"], burst_max_us=r["burst_max"] / 1e3, peak_mib=r["peak_mib"])
 def kill(b, rate, after, i):
     """SIGKILL while it records: the product's reader must find the first records, each as it was logged, up to a torn end of the open file."""
     with tempfile.TemporaryDirectory(prefix="s4.", dir=RAM) as d:
         os.mkdir(d + "/log"); p = subprocess.Popen([f"{B}/{b}", "pace", str(rate), d + "/log", "dot-logger"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=os.environ | {"DUR_S": "10"})
         time.sleep(after); p.send_signal(signal.SIGKILL); p.wait(); f = read(d + "/log")
-        return dict(test="kill", bin=b, rate=rate, after_s=after, round=i, **f, bad=not f["records"] or bool(f["wrong"] or f["unreadable"] or f["torn_closed"]))
+        return dict(test="kill", bin=b, rate=rate, after_s=after, round=i, **f, bad=not f["records"] or bool(f["wrong"] or f["unreadable"] or f["faults"]))
 bins = ("rsbench-e0", "rsbench-s4")
 jobs = [(b, r, m, i) for i in range(2) for r in (100000, 500000) for m in (0, 50, 100, 200, 300, 400, 800) for b in ("rsbench-e0-drop", "rsbench-s4")]
 with cf.ThreadPoolExecutor(4) as x: S = [keep(**r) for r in x.map(stall, jobs)] if "stall" in PARTS else []

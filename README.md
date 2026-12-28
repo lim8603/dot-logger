@@ -294,6 +294,12 @@ loses but does not hold shutdown for them.
 | Files + network output | Files as above; copies are not stored | Files written and synchronized. Copies: sent and acknowledged where possible; what is still queued or unacknowledged at the deadline is counted as lost | Files: the logger. Network: `Health::network` and the subscriber's gaps | `File { .. }` |
 | Network output only | None: records live in memory only | Copies sent and acknowledged where possible; at the deadline the rest is counted as lost | `Health::network`, an optional `NetworkOutput::loss_file`, and the subscriber's gaps | `None` |
 
+- **One file only:** a logger with exactly one file output, no network output,
+  no `remote()`, no raw pool (`WriterQuota::with_raw`) and no event window
+  writes the file straight from the writers' queues, which takes less CPU time
+  and memory per record. Adding any of these moves the logger to the path
+  through a dispatcher; what is stored and guaranteed stays the same.
+  `Plan::write_path` and `Health::write_path` tell which one is used.
 - **Network only:** no record file, directory or IO thread is created;
   the only file written is an explicitly configured
   `NetworkOutput::loss_file`.

@@ -1,0 +1,36 @@
+
+rate 100000: per record: ns | cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  null                           b n=5 43 (42-107) | 38 (37-60) || call 43/38/0 || 0 | outside 0.06
+  null                           a n=5 67 (43-142) | 45 (38-73) || call 67/45/0 || 0 | outside 0.16
+  quill                          b n=5 1167 (1160-1202) | 2292 (2289-2302) || call 105/176/0 QuillBackend 905/1840/1662 syncer 153/280/341 || 11 | outside 0.27
+  quill                          a n=5 1184 (1170-1235) | 2299 (2291-2316) || call 107/175/0 QuillBackend 923/1855/1660 syncer 159/276/325 || 11 | outside 0.09
+  rosbag2-crc                    b n=5 1114 (1095-1117) | 2413 (2400-2429) || call 942/2153/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 163/255/405 || 1031 | outside 0.64
+  rosbag2-crc                    a n=5 1106 (1082-1148) | 2413 (2394-2473) || call 951/2155/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 161/249/393 || 1067 | outside 0.01
+  fmtlog                         b n=5 1251 (1249-1277) | 2492 (2453-2526) || call 82/125/0 fmtlog 1014/2108/1775 syncer 162/259/439 || 6 | outside 0.12
+  fmtlog                         a n=5 1262 (1249-1275) | 2507 (2494-2521) || call 84/126/0 fmtlog 1026/2123/1773 syncer 158/254/391 || 6 | outside 0.11
+  spdlog                         b n=5 1953 (1683-2092) | 2982 (2861-3288) || call 353/722/0 spdlog 1459/2002/1023 syncer 165/260/407 || 75 | outside -0.09
+  dot-logger                     a n=5 1638 (1590-1707) | 3181 (3125-3208) || call 266/519/0 dot-logger-host 0/0/0 dot-logger-del 274/388/969 dot-logger-io 1114/2264/1811 || 37 | outside 0.66
+  dot-logger                     b n=5 1670 (1647-1689) | 3197 (3168-3210) || call 261/520/0 dot-logger-host 0/0/0 dot-logger-del 292/385/943 dot-logger-io 1124/2283/1850 || 37 | outside 0.17
+  spdlog                         a n=5 1747 (1493-2316) | 3252 (2881-3363) || call 459/836/0 spdlog 1182/2004/1041 syncer 151/257/365 || 92 | outside -0.07
+  nanolog                        a n=5 2838 (2806-2866) | 5202 (5128-5234) || call 101/158/0 nanolog 1095/2267/4405 nanolog#2 1643/2778/15603 || 10 | outside 0.12
+  nanolog                        b n=5 2843 (2836-2924) | 5248 (5172-5345) || call 101/160/0 nanolog 1093/2295/4375 nanolog#2 1647/2788/15610 || 13 | outside 0.64
+  tracing                        b n=5 4584 (4200-4676) | 10420 (10353-11449) || call 1825/4310/0 tracing-appende 2659/5854/1016 syncer 143/261/375 || 324 | outside 1.64
+  tracing                        a n=5 4428 (4337-4947) | 11455 (10424-12832) || call 1946/4706/0 tracing-appende 2342/6258/1019 syncer 148/258/384 || 325 | outside -0.18
+
+rate 500000: per record: ns | cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  null                           b n=5 23 (10-31) | 15 (11-18) || call 23/15/0 || 2 | outside 0.07
+  null                           a n=5 30 (10-31) | 18 (11-18) || call 30/18/0 || 2 | outside 0.11
+  quill                          a n=5 834 (810-838) | 2025 (1990-2055) || call 60/119/0 QuillBackend 666/1628/1288 syncer 103/278/453 || 49 | outside 0.76
+  quill                          b n=5 827 (820-835) | 2025 (2017-2045) || call 61/118/0 QuillBackend 660/1632/1326 syncer 107/282/537 || 41 | outside 0.23
+  nanolog                        b n=5 894 (890-904) | 2048 (2040-2055) || call 69/143/0 nanolog 475/1278/7108 nanolog#2 353/627/15376 || 61 | outside 0.26
+  nanolog                        a n=5 898 (885-900) | 2055 (2030-2062) || call 71/147/0 nanolog 474/1284/7117 nanolog#2 352/625/15384 || 60 | outside 0.29
+  fmtlog                         a n=5 861 (844-866) | 2190 (2168-2218) || call 43/78/0 fmtlog 724/1873/1797 syncer 94/238/468 || 30 | outside 0.38
+  fmtlog                         b n=5 851 (785-856) | 2203 (2197-2222) || call 42/78/0 fmtlog 712/1885/1830 syncer 95/241/472 || 27 | outside 0.21
+  rosbag2-crc                    b n=5 903 (880-918) | 2352 (2347-2489) || call 810/2121/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 93/240/443 || 1582 | outside 0.73
+  rosbag2-crc                    a n=5 903 (891-911) | 2356 (2335-2392) || call 811/2108/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 92/240/453 || 1554 | outside 0.14
+  dot-logger                     a n=5 1209 (1184-1237) | 2868 (2843-2898) || call 207/458/0 dot-logger-host 0/0/0 dot-logger-del 251/415/6143 dot-logger-io 757/1996/1485 || 160 | outside 0.33
+  dot-logger                     b n=5 1220 (1194-1233) | 2874 (2808-2890) || call 212/459/0 dot-logger-host 0/0/0 dot-logger-del 252/416/6221 dot-logger-io 756/2009/1459 || 161 | outside 0.34
+  spdlog                         b n=5 1141 (1121-1197) | 3202 (3103-3408) || call 366/939/0 spdlog 693/2037/1285 syncer 88/228/425 || 413 | outside 1.45
+  spdlog                         a n=5 1167 (1091-1203) | 3324 (3167-3437) || call 382/971/0 spdlog 695/2092/1339 syncer 89/230/423 || 382 | outside -0.23
+  tracing                        b n=5 2418 (1956-2455) | 10606 (9517-10725) || call 1110/4277/0 tracing-appende 1243/6065/1164 syncer 62/225/368 || 971 | outside 0.89
+  tracing                        a n=5 2487 (2334-2631) | 10972 (10442-11596) || call 1144/4521/0 tracing-appende 1286/6217/1169 syncer 61/228/378 || 989 | outside 0.92

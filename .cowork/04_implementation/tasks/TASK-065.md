@@ -64,7 +64,7 @@
 - `(settled, failed, synced)`는 잠금 하나로 묶어 한꺼번에 바꾸고 읽는다. 묶음의 수는 잠그기 전에 다 세고, 잠근 동안에는 더하기만 해 중간에 멈출 일이 없다. 묶음마다 한 번만 잠그고, 디스크를 기다리는 동안에는 잡지 않는다. **제어 스레드는 이 잠금을 만지지 않는다.** 읽는 쪽은 관리 스레드와 상태를 묻는 일반 스레드다.
 - 읽는 순서는 잠금 안의 셋이 먼저, `accepted`가 나중이다. `accepted`가 링보다 먼저 오르므로 언제 읽어도 `synced ≤ settled ≤ accepted`다.
 - **종료 보고:** `records = assigned = accepted`, `complete = settled − failed`, `failed`, `pending = accepted − settled`. 합이 늘 맞는다. `ingress`는 `pending`과 같고, `queued` · `pending` · `in_flight` · `feedback` · `raw_*`는 없는 단계라 0이다. `sync_in_flight`는 마지막 동기화 중에만 1, `sync_failed`는 동기화 오류 뒤 참이다.
-- **확인되지 않은 범위**(`FacadeReport::unconfirmed`)는 문서의 뜻대로 `synced + 1`부터 `accepted`까지다. 같으면 싣지 않는다.
+- **확인되지 않은 범위**(`FacadeReport::unconfirmed`)는 문서의 뜻대로 `synced + 1`부터 `accepted`까지다. 같으면 싣지 않는다. 다만 동기화는 끝났는데 마지막 파일을 발행하지 못했으면(이름 바꾸기 실패) 지금 경로처럼 받은 기록 전체를 싣는다.
 - 완료 칸이 없으므로 이 경로에는 `CompletionCapacity` 거절이 없다.
 
 ### 실패했을 때

@@ -715,6 +715,19 @@ impl Books<'_> {
         }
         totals
     }
+    /// Every accepted record of each writer that has any.
+    fn accepted(&self) -> Vec<ProducerRange> {
+        let mut counts = self.counts.borrow_mut();
+        self.numbers.read(&mut counts);
+        let ranges = (0u32..)
+            .zip(counts.iter())
+            .map(|(producer_id, count)| ProducerRange {
+                producer_id,
+                first: 1,
+                last: count.accepted,
+            });
+        ranges.filter(|range| range.last > 0).collect()
+    }
     /// The core's part of a report, `closed` once every record ended, and its
     /// unconfirmed ranges.
     fn report(&self, closed: bool, deadline_elapsed: bool) -> (ShutdownReport, Vec<ProducerRange>) {
@@ -837,7 +850,7 @@ pub(super) fn run(
                 manage(core, mailboxes, held, commands, config, &books, &writer);
             #[cfg(test)]
             flags.core_closed.store(true, Ordering::Release);
-            let (core_report, unconfirmed) = books.report(true, drained_at >= ordered.deadline);
+            let (core_report, unsynced) = books.report(true, drained_at >= ordered.deadline);
             // Only returned writers and a successful, fully drained shutdown
             // prove that nothing can still change a loss counter.
             if core_report.is_success()
@@ -864,7 +877,13 @@ pub(super) fn run(
                 remote,
                 Default::default(),
                 &|state, net| {
-                    let ranges = || unconfirmed.clone();
+                    let failed = state.failed || flags.io_failed.load(Ordering::Acquire);
+                    // Synchronized, but in a file that could not be published:
+                    // like the ledger's path, name every record.
+                    let ranges = || match failed && unsynced.is_empty() {
+                        true => books.accepted(),
+                        false => unsynced.clone(),
+                    };
                     facade_report(core_report, ranges, mailboxes, config, state, net)
                 },
             );

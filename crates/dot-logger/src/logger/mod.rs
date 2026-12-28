@@ -401,7 +401,8 @@ pub struct FacadeReport {
     /// A file write, sync or final publication failed.
     pub io_failed: bool,
     /// Producer ranges frozen at close whose synchronization was not confirmed.
-    /// Empty on success.
+    /// Every accepted record when they were synchronized but their last file
+    /// could not be published. Empty on success.
     pub unconfirmed: Vec<ProducerRange>,
     /// When the last file segment was published: the latest IO thread's
     /// time right after its last `finish`. `None` until every IO thread

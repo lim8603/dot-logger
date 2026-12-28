@@ -55,6 +55,7 @@ on_both_paths! {
     a_failed_sync_counts_records_older_than_the_ledger_remembers
     the_exact_budget_runs_and_one_byte_less_does_not
     both_paths_store_what_each_writer_logged
+    a_last_file_that_cannot_be_published_names_its_records
     a_stalled_disk_admits_twice_the_slots_and_keeps_the_important_reserve
     writers_of_different_sizes_on_a_stalled_disk
 }
@@ -575,6 +576,27 @@ fn fill(writer: &mut Writer, channel: Channel<[u8]>, expected: u32) -> u32 {
         }
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// Every record is synchronized, then the last file cannot be published, as on
+/// Windows when its directory is gone: the report names records all the same.
+fn a_last_file_that_cannot_be_published_names_its_records(direct: bool) {
+    let temp = Temp::new();
+    let quota = WriterQuota::small(64, 64);
+    let (logger, mut writer, blob) = single(direct, &temp, LONG, 64, quota);
+    log(&mut writer, blob, 0, 10, 8);
+    drop(writer);
+    logger.shared.fail_finish.store(1, Ordering::Release);
+    let report = closed(logger.shutdown(LONG).unwrap());
+    assert!(report.io_failed && !report.is_success(), "{report:?}");
+    assert!(!report.core.sync_failed && !report.worker_failed);
+    assert_eq!(counts(&report), (10, 10, 0, 0));
+    let all = ProducerRange {
+        producer_id: 0,
+        first: 1,
+        last: 10,
+    };
+    assert_eq!(report.unconfirmed, [all]);
 }
 
 /// Stalled disk, one writer of `S` slots with `I` reserved: `2S - I` Normal

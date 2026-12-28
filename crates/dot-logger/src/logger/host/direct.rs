@@ -8,7 +8,7 @@
 //! [`Numbers`], [`Handoff`] and the flags of [`Shared`].
 
 use super::*;
-use crate::capture::{CaptureConsumer, ReadError, Taken};
+use crate::capture::{CaptureConsumer, ReadError, Room, Taken};
 use crate::completion::CompletionTotals;
 use crate::control::ShutdownPhase;
 use crate::loss::{Bank, Cause};
@@ -22,6 +22,10 @@ const TARGET: u32 = 1;
 /// How often a host that waits for the writing thread looks whether it ended
 /// without saying so.
 const LOOK: Duration = Duration::from_millis(10);
+
+/// Payload bytes that end a batch. The originals of a batch return together,
+/// after all of it, and a synchronization or an event request waits for it.
+const BATCH_BYTES: usize = 1 << 20;
 
 /// What the two threads tell each other during a shutdown.
 struct Handoff {
@@ -55,6 +59,12 @@ pub(in crate::logger) fn heap_bytes(
     writers
         .checked_mul(each.checked_add(counts)?)?
         .checked_add(largest)
+}
+
+/// What the writing thread keeps beside that for `writers` when one of them has
+/// a raw pool.
+pub(in crate::logger) fn raw_bytes(writers: usize) -> Option<usize> {
+    writers.checked_mul(size_of::<RawSeen>())
 }
 
 /// Files whose records may not be durable: the open one and those handed over.
@@ -153,6 +163,13 @@ struct Rejected {
     settled: bool,
 }
 
+/// Originals of one writer that wait in its ring.
+struct RawSeen {
+    hold: RawHold,
+    /// The records at the head of the ring that `hold` counts.
+    seen: usize,
+}
+
 struct Writing<'a> {
     core: &'a CaptureCore,
     numbers: &'a Numbers,
@@ -165,9 +182,15 @@ struct Writing<'a> {
     origin: Instant,
     log: &'a mut Log,
     rings: Vec<CaptureConsumer<'a>>,
-    /// Records of one ring that make a batch due by themselves: half of it, so
-    /// a small writer does not fill its ring before the batch is written.
+    /// Small records of one ring that make a batch due by themselves: half of
+    /// its slots, so a small writer does not fill it before the batch is written.
     half: Box<[usize]>,
+    /// The originals among the first records of each ring; none without a pool.
+    raw: Box<[RawSeen]>,
+    /// Event windows of an output declared with `Retention::events`.
+    marks: Option<Marks>,
+    /// When their expiry was last looked at.
+    expired: Instant,
     /// The ring the next batch begins with.
     first: usize,
     /// Records the next batches may still take from each ring.
@@ -193,6 +216,7 @@ impl<'a> Writing<'a> {
         core: &'a CaptureCore,
         rings: Vec<CaptureConsumer<'a>>,
         log: &'a mut Log,
+        marks: Option<Marks>,
         handoff: &'a Handoff,
         host: Sender<Command>,
         config: &'a Config<'_>,
@@ -222,6 +246,9 @@ impl<'a> Writing<'a> {
             log,
             rings,
             half: quotas.iter().map(half).collect(),
+            raw: raw_seen(quotas),
+            marks,
+            expired: Instant::now(),
             first: 0,
             left: vec![0; writers].into(),
             batch: Vec::with_capacity(writers),
@@ -264,6 +291,7 @@ impl<'a> Writing<'a> {
                 self.core.wall().check(self.origin);
                 self.wall_checked = now;
             }
+            self.expire_events();
             if self.handoff.all_in.load(Ordering::Acquire) {
                 return self.end();
             }
@@ -284,7 +312,8 @@ impl<'a> Writing<'a> {
             }
             self.published();
             let synced = self.barrier.is_some() && self.poll_sync();
-            if !wrote && !synced {
+            let served = self.serve_events();
+            if !wrote && !synced && !served {
                 std::thread::park_timeout(self.idle(closing));
             }
         }
@@ -311,11 +340,18 @@ impl<'a> Writing<'a> {
         let batch = self.tuning.batch_records;
         let mut all = 0usize;
         let mut full = false;
-        for ((ring, left), half) in self.rings.iter_mut().zip(&mut self.left).zip(&self.half) {
+        for (writer, ring) in self.rings.iter_mut().enumerate() {
             let waiting = ring.pending_len();
             all = all.saturating_add(waiting);
-            full |= waiting >= *half;
-            *left = waiting.min(batch);
+            let mut small = waiting;
+            if let Some(raw) = self.raw.get_mut(writer) {
+                raw.hold.held += ring.raw_waiting(raw.seen, waiting);
+                raw.seen = waiting;
+                full |= raw.hold.held >= raw.hold.limit;
+                small -= raw.hold.held;
+            }
+            full |= small >= self.half[writer];
+            self.left[writer] = waiting.min(batch);
         }
         if all == 0 {
             self.held_since = None;
@@ -328,10 +364,45 @@ impl<'a> Writing<'a> {
             || now.saturating_duration_since(since) >= self.tuning.batch_wait
     }
 
+    /// Release the event windows whose hold is over. Before a batch: it may have
+    /// to delete a file that only they protect.
+    fn expire_events(&mut self) {
+        let Some(marks) = &mut self.marks else {
+            return;
+        };
+        let now = Instant::now();
+        if now.saturating_duration_since(self.expired) < self.tuning.sync_every {
+            return;
+        }
+        self.expired = now;
+        if let Err(error) = marks.expire(self.log, ns(self.origin, now)) {
+            if failure(&error) == FailureReason::IoFailure {
+                self.fail();
+            }
+        }
+    }
+
+    /// Answer the event requests that wait. Returns whether there was one.
+    fn serve_events(&mut self) -> bool {
+        let Some(marks) = &mut self.marks else {
+            return false;
+        };
+        let (origin, mut broken) = (self.origin, false);
+        let clock = || ns(origin, Instant::now());
+        let served = marks.serve(self.log, clock, |error| {
+            broken |= failure(error) == FailureReason::IoFailure;
+        });
+        if broken {
+            self.fail();
+        }
+        served
+    }
+
     /// Write one batch: at most `batch_records` of the `left` records, of all
-    /// rings together. Each batch begins with the next ring, so one that is
-    /// always full does not keep the others waiting. A record leaves its ring
-    /// only after it ended.
+    /// rings together, until they have [`BATCH_BYTES`], and of one writer's
+    /// originals no more than make a batch due. Each batch begins with the next
+    /// ring, so one that is always full does not keep the others waiting. A
+    /// record leaves its ring only after it ended.
     fn write(&mut self) -> Result<(), ReadError> {
         #[cfg(feature = "profiling")]
         let _span = {
@@ -344,23 +415,28 @@ impl<'a> Writing<'a> {
             );
             span(Section::BatchWrite)
         };
+        self.expire_events();
         let now = self.now();
         let start = self.log.begin_batch();
         let (mut appended, mut total) = (0usize, 0usize);
         let mut fault = None;
         self.batch.clear();
         let writers = self.rings.len();
+        let (mut records, mut bytes) = (self.tuning.batch_records, BATCH_BYTES);
         for offset in 0..writers {
             let writer = (self.first + offset) % writers;
-            let room = self.tuning.batch_records.saturating_sub(total);
-            if room == 0 {
+            if records == 0 || bytes == 0 {
                 break;
             }
-            let take = self.left[writer].min(room);
-            if take == 0 {
+            if self.left[writer] == 0 {
                 continue;
             }
-            self.left[writer] -= take;
+            let raw = self.raw.get(writer).map_or(0, |raw| raw.hold.limit);
+            let mut room = Room {
+                records: self.left[writer].min(records),
+                bytes,
+                raw,
+            };
             let Self {
                 core,
                 bank,
@@ -370,7 +446,7 @@ impl<'a> Writing<'a> {
                 ..
             } = self;
             let taken =
-                self.rings[writer].read_batch(take, &mut self.joined, |record, payload| {
+                self.rings[writer].read_batch(&mut room, &mut self.joined, |record, payload| {
                     if fault.is_some() {
                         return;
                     }
@@ -389,6 +465,12 @@ impl<'a> Writing<'a> {
                     }
                 })?;
             total += taken.records;
+            records -= taken.records;
+            bytes = room.bytes;
+            self.left[writer] -= taken.records;
+            if let Some(seen) = self.raw.get_mut(writer) {
+                seen.taken(taken.records, raw - room.raw);
+            }
             self.batch.push((writer, taken));
             if fault.is_some() {
                 break;
@@ -626,6 +708,8 @@ impl<'a> Writing<'a> {
         self.handoff.sync_failed.store(true, Ordering::Release);
         self.core.control().close();
         self.wake_host();
+        // Event requests are answered `Closing` from here on.
+        self.marks = None;
         // Nobody may wait for a file whose deletion was interrupted.
         self.log.store_mut().abandon_deletion();
         // Admission calls never wait: those running end soon, and what they
@@ -670,6 +754,25 @@ impl<'a> Writing<'a> {
         }));
         debug_assert!(decided.is_ok());
     }
+}
+
+impl RawSeen {
+    /// A batch took the first `records` of the ring, `raw` of them originals.
+    fn taken(&mut self, records: usize, raw: usize) {
+        if records < self.seen {
+            self.seen -= records;
+            self.hold.held -= raw;
+        } else {
+            self.seen = 0;
+            self.hold.held = 0;
+        }
+    }
+}
+
+/// One [`RawSeen`] per writer, or none when no writer has a raw pool.
+fn raw_seen(quotas: &[crate::config::ProducerQuota]) -> Box<[RawSeen]> {
+    let holds = raw_holds(quotas, 1).into_vec().into_iter();
+    holds.map(|hold| RawSeen { hold, seen: 0 }).collect()
 }
 
 /// The writing thread's work. Its result is [`io_main`]'s.
@@ -736,7 +839,13 @@ impl Books<'_> {
     }
     /// The core's part of a report, `closed` once every record ended, and its
     /// unconfirmed ranges.
-    fn report(&self, closed: bool, deadline_elapsed: bool) -> (ShutdownReport, Vec<ProducerRange>) {
+    /// `raw_loaned`: the originals the applications hold.
+    fn report(
+        &self,
+        closed: bool,
+        deadline_elapsed: bool,
+        raw_loaned: usize,
+    ) -> (ShutdownReport, Vec<ProducerRange>) {
         let mut ranges = Vec::with_capacity(self.counts.borrow().len());
         let totals = self.read(closed, |range| ranges.push(range));
         let report = ShutdownReport {
@@ -753,7 +862,7 @@ impl Books<'_> {
             pending: 0,
             in_flight: 0,
             feedback: 0,
-            raw_loaned: 0,
+            raw_loaned,
             raw_in_use: 0,
             raw_queued: 0,
             raw_return_pending: 0,
@@ -771,6 +880,7 @@ pub(super) fn run(
     reads: &mut [ReadState],
     mailboxes: &mut [rtrb::Consumer<Owned>],
     config: &Config<'_>,
+    marks: Option<Marks>,
     links: Links<'_>,
     wake: Sender<Command>,
 ) -> Result<(), StartError> {
@@ -816,7 +926,7 @@ pub(super) fn run(
     let cells = [AtomicU64::new(CELL_PENDING)];
     let result = (|| {
         let log = logs.first_mut().ok_or(StartError::InvalidOutputs)?;
-        let mut writing = Writing::new(core, rings, log, &handoff, wake, config)
+        let mut writing = Writing::new(core, rings, log, marks, &handoff, wake, config)
             .ok_or(StartError::InvalidBudget)?;
         let books = Books {
             numbers: writing.numbers,
@@ -844,7 +954,10 @@ pub(super) fn run(
                 .name("dot-logger-io".into())
                 .stack_size(STACK_BYTES)
                 .spawn_scoped(scope, move || {
-                    let failed = |w: &mut Writing<'_>| w.status.is_failed();
+                    let failed = |w: &mut Writing<'_>| {
+                        w.marks = None;
+                        w.status.is_failed()
+                    };
                     file_thread(0, cell, config, pinned, &mut writing, write_main, failed);
                 })
                 .map_err(StartError::Io)?;
@@ -856,7 +969,7 @@ pub(super) fn run(
                 manage(core, mailboxes, held, commands, config, &books, &writer);
             #[cfg(test)]
             flags.core_closed.store(true, Ordering::Release);
-            let (core_report, unsynced) = books.report(true, drained_at >= ordered.deadline);
+            let (core_report, unsynced) = books.report(true, drained_at >= ordered.deadline, 0);
             // Only returned writers and a successful, fully drained shutdown
             // prove that nothing can still change a loss counter.
             if core_report.is_success()
@@ -898,8 +1011,8 @@ pub(super) fn run(
     result
 }
 
-/// Serve the logger until its records ended in a shutdown. Returns the
-/// shutdown's state and when that was.
+/// Serve the logger until its records ended in a shutdown and no original is
+/// lent any more. Returns the shutdown's state and when that was.
 fn manage(
     core: &CaptureCore,
     mailboxes: &mut [rtrb::Consumer<Owned>],
@@ -913,6 +1026,8 @@ fn manage(
     let mut ordered: Option<Ordered> = None;
     let mut configuring: Option<Configure> = None;
     let mut sampled: Option<Instant> = None;
+    // The records ended while the application still held an original.
+    let mut lent = false;
     loop {
         let now = Instant::now();
         #[cfg(test)]
@@ -960,13 +1075,16 @@ fn manage(
             // Whether the thread ended first: it tells before that.
             let gone = writer.is_finished();
             let drained = handoff.drained.load(Ordering::Acquire);
-            if drained != CELL_PENDING {
+            // No call can take one after its admission closed and `all_in`.
+            let loaned = core.raw_loaned();
+            if loaned == 0 && drained != CELL_PENDING && !lent {
                 let at = Duration::from_nanos(drained - CELL_AT);
                 return (state, config.origin + at);
             }
-            if gone {
+            if loaned == 0 && (gone || drained != CELL_PENDING) {
                 return (state, now);
             }
+            lent |= drained != CELL_PENDING;
             if now < state.deadline {
                 within(state.deadline.saturating_duration_since(now));
             } else if !state.incomplete_sent {
@@ -982,7 +1100,7 @@ fn manage(
                         closed_at: None,
                         late: None,
                     };
-                    let (core_report, unsynced) = books.report(false, true);
+                    let (core_report, unsynced) = books.report(false, true, loaned);
                     let ranges = |failed| books.unconfirmed(unsynced, failed);
                     let report = facade_report(core_report, ranges, mailboxes, config, files, None);
                     let _ = reply.send(Progress::Incomplete(report));
@@ -1047,9 +1165,12 @@ mod tests {
     use crate::capture::{CaptureOwner, ChannelConfig, Importance, Level, Producer};
     use crate::capture::{RecordMetadata, RecordOutcome};
     use crate::config::SessionBuilder;
-    use crate::logger::{Budget, Retention, WriterQuota};
+    use crate::logger::{Budget, EventWindow, Retention, WriterQuota};
+    use crate::pool::RawRecordOutcome;
 
     const SLOT: usize = 8192;
+    /// Payloads above `SLOT` are originals.
+    const RAW: usize = 100_000;
 
     /// Payload sizes of the records of each batch; the channel is 1 or 2 in
     /// turn. They wrap around the rings, split chunks and rotate files.
@@ -1062,7 +1183,9 @@ mod tests {
             small(1),
             large(64),
             small(63),
+            vec![RAW, 5, RAW - 1, SLOT, SLOT + 1, 0, RAW],
             large(3),
+            vec![SLOT + 1; 8],
         ]
     }
 
@@ -1077,16 +1200,20 @@ mod tests {
     }
 
     fn derived(direct: bool) -> budget::Derived {
+        derived_for(direct, Retention::ring(256 << 20))
+    }
+
+    fn derived_for(direct: bool, retention: Retention) -> budget::Derived {
         let mut d = budget::derive(
             &Budget::new()
                 .memory_bytes(64 << 20)
                 .sync_every(Duration::from_secs(60))
                 .drop_deadline(Duration::from_secs(3))
-                .writer_quota(WriterQuota::small(64, SLOT)),
+                .writer_quota(WriterQuota::small(64, SLOT).with_raw(16, RAW)),
             &[None],
             &channels(),
             &vec![crate::logger::output::Selection::files(vec![1]); 2],
-            &[Retention::ring(256 << 20)],
+            &[retention],
             budget::Extra {
                 direct,
                 ..Default::default()
@@ -1124,6 +1251,14 @@ mod tests {
                 }),
             };
             let payload: Vec<u8> = (0..size).map(|i| (i as u64 ^ *count) as u8).collect();
+            if size > SLOT {
+                let importance = metadata.importance.unwrap();
+                let mut loan = producer.try_acquire(size, importance).unwrap();
+                loan.payload_mut().copy_from_slice(&payload);
+                let outcome = producer.try_record_raw(metadata, loan).unwrap();
+                assert!(matches!(outcome, RawRecordOutcome::Accepted(_)));
+                continue;
+            }
             let outcome = producer.try_record_small(metadata, &payload).unwrap();
             assert!(matches!(outcome, RecordOutcome::Accepted(_)));
         }
@@ -1219,7 +1354,16 @@ mod tests {
         loss_reports: bool,
         test: impl FnOnce(&mut Writing<'_>, &mut Producer<'_>, &CaptureCore),
     ) {
-        let d = derived(true);
+        with_writing_of(temp, derived(true), deletions, loss_reports, test);
+    }
+
+    fn with_writing_of(
+        temp: &Temp,
+        d: budget::Derived,
+        deletions: Option<&Deletions>,
+        loss_reports: bool,
+        test: impl FnOnce(&mut Writing<'_>, &mut Producer<'_>, &CaptureCore),
+    ) {
         let plan = SessionBuilder::new(d.session.clone())
             .validate(&d.platform)
             .unwrap();
@@ -1268,7 +1412,10 @@ mod tests {
         };
         let rings = vec![core.consumer(0, &mut reads[0])];
         let (host, _commands) = mpsc::channel();
-        let mut writing = Writing::new(&core, rings, &mut log, &handoff, host, &config).unwrap();
+        let (_requests, work) = mpsc::channel();
+        let marks = d.events[0].map(|spec| Marks::new(spec, work));
+        let mut writing =
+            Writing::new(&core, rings, &mut log, marks, &handoff, host, &config).unwrap();
         test(&mut writing, &mut producer, &core);
     }
 
@@ -1305,6 +1452,7 @@ mod tests {
             let writing = w.rings.capacity() * size_of::<CaptureConsumer<'_>>()
                 + size_of_val(&*w.half)
                 + size_of_val(&*w.left)
+                + size_of_val(&*w.raw)
                 + w.batch.capacity() * size_of::<(usize, Taken)>()
                 + size_of_val(&*w.ended)
                 + w.joined.capacity()
@@ -1318,10 +1466,84 @@ mod tests {
                     .into_boxed_slice()
                     .into(),
             };
-            let (_, ranges) = books.report(false, false);
+            let (_, ranges) = books.report(false, false, 0);
             let host = size_of_val(&**books.counts.borrow())
                 + 3 * ranges.capacity() * size_of::<ProducerRange>();
-            assert_eq!(heap_bytes(1, 2, SLOT), Some(writing + host));
+            let raw = raw_bytes(1).unwrap();
+            assert_eq!(heap_bytes(1, 2, SLOT), Some(writing + host - raw));
+        });
+    }
+
+    /// A window whose hold is over does not keep a file from the batch that has
+    /// to delete it: the expiry is looked at first, whoever writes the batch.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn expired_protection_is_released_before_a_batch_rotates() {
+        let temp = Temp::new();
+        let window = EventWindow::new(Duration::from_secs(60), Duration::ZERO)
+            .hold(Duration::from_millis(50))
+            .limits(1, 128 << 20);
+        let mut d = derived_for(true, Retention::ring(256 << 20).events(window));
+        d.writer.max_records = 1;
+        d.retention[0].max_segments = 2;
+        let (deletions, _work) = Deletions::new();
+        with_writing_of(
+            &temp,
+            d,
+            Some(&deletions),
+            true,
+            |writing, producer, core| {
+                let mut count = 0;
+                submit(producer, &[8, 8], &mut count);
+                writing.drain().unwrap();
+                let now = writing.now();
+                let marks = writing.marks.as_mut().unwrap();
+                marks.mark(writing.log, 1, now, now).unwrap();
+                std::thread::sleep(Duration::from_millis(60));
+                writing.tuning.sync_every = Duration::ZERO;
+                submit(producer, &[8], &mut count);
+                writing.drain().unwrap();
+                assert_eq!(read_counts(core).written.failed, 0);
+                let closed = writing.log.segments().iter().map(|s| s.sequence);
+                assert_eq!(closed.collect::<Vec<_>>(), [1]);
+            },
+        );
+    }
+
+    /// One batch takes half of a writer's originals, and no more bytes than
+    /// `BATCH_BYTES` and the record that crosses it. What it leaves is counted.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_batch_ends_with_its_originals_or_its_bytes() {
+        let temp = Temp::new();
+        with_writing(&temp, None, true, |writing, producer, core| {
+            let mut count = 0;
+            let ended = |core| read_counts(core).complete();
+            let sizes = [[RAW; 13].as_slice(), &[8; 5]].concat();
+            submit(producer, &sizes, &mut count);
+            // Half of the 16 slots is 8.
+            for (ends, held, seen) in [(8, 5, 10), (18, 0, 0)] {
+                assert!(writing.due(Instant::now(), true));
+                writing.write().unwrap();
+                assert_eq!(ended(core), ends);
+                assert_eq!(
+                    (writing.raw[0].hold.held, writing.raw[0].seen),
+                    (held, seen)
+                );
+            }
+            assert_eq!(core.raw_loaned(), 0);
+            submit(producer, &[RAW; 16], &mut count);
+            writing.drain().unwrap();
+            // Small records of one ring, limited by their bytes.
+            writing.tuning.batch_records = 1000;
+            writing.raw[0].hold.limit = 16;
+            submit(producer, &[RAW; 16], &mut count);
+            let before = ended(core);
+            assert!(writing.due(Instant::now(), false));
+            writing.write().unwrap();
+            assert_eq!(ended(core) - before, BATCH_BYTES.div_ceil(RAW) as u64);
+            writing.drain().unwrap();
+            assert_eq!(read_counts(core).pending(), 0);
         });
     }
 
@@ -1528,7 +1750,7 @@ mod tests {
             Ended::default(),
         ]);
         numbers.synchronized(&[3, 0]);
-        let (report, unsynced) = books.report(false, true);
+        let (report, unsynced) = books.report(false, true, 0);
         numbers.accept(0, 4);
         numbers.accept(1, 1);
         assert_eq!((report.totals.records, unsynced.len()), (3, 0));
@@ -1571,7 +1793,7 @@ mod tests {
                 }
             });
             while !writing.is_finished() {
-                let (report, ranges) = books.report(false, false);
+                let (report, ranges) = books.report(false, false, 0);
                 let r = report.required;
                 assert_eq!(r.records, r.complete + r.pending);
                 match ranges[..] {

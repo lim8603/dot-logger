@@ -246,8 +246,8 @@ const PLAN_GOLDEN: &[(&str, &str, &str)] = &[
     ),
     (
         "events_telemetry",
-        "total=13659034 input=53024 raw=0 output=9010559 external=0 control=116731 worker=4478720 required=12417303 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
-        "total=13659553 input=53024 raw=0 output=9010742 external=0 control=116875 worker=4478912 required=12417775 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
+        "total=13539073 input=105024 raw=0 output=8877841 external=0 control=98310 worker=4457898 required=12308248 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
+        "total=13539592 input=105024 raw=0 output=8877960 external=0 control=98518 worker=4458090 required=12308720 sync_every=1s drop_deadline=3s batch=62 quota=Some((125, 256, 0, 0, 0)) filled=[Memory, SyncEvery, DropDeadline, WriterQuota] warnings=[NoImportantReserve]",
     ),
     (
         "l1_remote",
@@ -301,7 +301,7 @@ fn golden_plan_of_representative_configurations() {
             None => expected,
         };
         let plan = builder.plan().unwrap();
-        let direct = ["l1_control_1khz", "l1_tracing"].contains(&name);
+        let direct = ["l1_control_1khz", "l1_tracing", "events_telemetry"].contains(&name);
         assert_eq!(plan.write_path == WritePath::Direct, direct, "{name}");
         let actual = flatten(&plan);
         if actual != *expected {

@@ -9,6 +9,9 @@
 //! Readers only expose immutable slices borrowing that guard. Guard Drop publishes
 //! ReturnPending with Release after the final payload reference ends. Reclamation
 //! acquires that state before publishing Free; the next loan acquires Free.
+//! A pool nobody reclaims lends ReturnPending slots itself, which acquires the
+//! same Release. A reader that is to read again puts its guard back to Queued:
+//! no guard is left then, and only a Queued slot is returned without one.
 //! Thus payload writes, reads, and subsequent writes have happens-before edges.
 //!
 //! Generation and state are compared together, so a stale token cannot acquire
@@ -107,10 +110,16 @@ impl Slot {
         &'a self,
         slot_id: usize,
         notice: &'a ReturnNotice,
+        returned: bool,
     ) -> Option<Exclusive<'a>> {
         let current = self.control.load(Ordering::Acquire);
-        if state(current) != SlotState::Free {
-            return None;
+        match state(current) {
+            SlotState::Free => {}
+            SlotState::ReturnPending if returned => {
+                #[cfg(feature = "profiling")]
+                self.leave(crate::profiling::Section::RawReturnPending);
+            }
+            _ => return None,
         }
         let generation = current >> STATE_BITS;
         if generation == MAX_GENERATION {
@@ -169,6 +178,25 @@ impl Slot {
             notice,
             identity,
         })
+    }
+
+    /// Return an accepted original that no guard holds.
+    pub(super) fn give_back(&self, identity: SlotIdentity, notice: &ReturnNotice) -> bool {
+        // Its reader put it back without a stamp: the hold ends here.
+        #[cfg(feature = "profiling")]
+        self.leave(crate::profiling::Section::RawInUse);
+        let returned = identity.generation <= MAX_GENERATION
+            && self
+                .control
+                .compare_exchange(
+                    word(identity.generation, SlotState::Queued),
+                    word(identity.generation, SlotState::ReturnPending),
+                    Ordering::AcqRel,
+                    Ordering::Relaxed,
+                )
+                .is_ok();
+        let _ = notice.post();
+        returned
     }
 
     pub(super) fn reclaim(&self) -> bool {
@@ -261,6 +289,16 @@ impl Shared<'_> {
         let payload = unsafe { &*self.slot.payload.get() };
         payload.as_ref()
     }
+
+    /// End this read, but not the record: it is Queued again.
+    pub(super) fn put_back(self) {
+        self.slot.control.store(
+            word(self.identity.generation, SlotState::Queued),
+            Ordering::Release,
+        );
+        // Its Drop would return the slot; the guard holds references only.
+        std::mem::forget(self);
+    }
 }
 
 impl Drop for Shared<'_> {
@@ -284,7 +322,7 @@ mod tests {
     fn out_of_range_generation_cannot_alias_a_current_queued_slot() {
         let slot = Slot::new(1);
         let notice = ReturnNotice::new();
-        let identity = slot.acquire(0, &notice).unwrap().publish();
+        let identity = slot.acquire(0, &notice, false).unwrap().publish();
         let forged = SlotIdentity {
             slot_id: 0,
             generation: identity.generation + MAX_GENERATION + 1,
@@ -297,17 +335,43 @@ mod tests {
     }
 
     #[test]
+    fn a_record_put_back_is_read_again_and_returned_once() {
+        let slot = Slot::new(1);
+        let notice = ReturnNotice::new();
+        let mut loan = slot.acquire(0, &notice, true).unwrap();
+        loan.payload_mut()[0] = 7;
+        let identity = loan.publish();
+        for _ in 0..2 {
+            let view = slot.read(identity, &notice).unwrap();
+            assert_eq!(view.payload(), &[7]);
+            assert!(!slot.give_back(identity, &notice), "a guard holds it");
+            view.put_back();
+            assert_eq!(slot.state(), SlotState::Queued);
+            assert!(slot.acquire(0, &notice, true).is_none());
+        }
+        assert!(slot.give_back(identity, &notice));
+        assert!(!slot.give_back(identity, &notice));
+        assert_eq!(slot.state(), SlotState::ReturnPending);
+        assert!(slot.acquire(0, &notice, false).is_none());
+        let again = slot.acquire(0, &notice, true).unwrap();
+        assert!(again.identity().generation > identity.generation);
+        drop(again);
+        // A loan that was not submitted is lent again, too.
+        assert!(slot.acquire(0, &notice, true).is_some());
+    }
+
+    #[test]
     fn stale_and_duplicate_identities_cannot_steal_a_recycled_generation() {
         let slot = Slot::new(1);
         let notice = ReturnNotice::new();
-        let old = slot.acquire(0, &notice).unwrap().publish();
+        let old = slot.acquire(0, &notice, false).unwrap().publish();
         let view = slot.read(old, &notice).unwrap();
         assert!(slot.read(old, &notice).is_none());
         assert!(!slot.reclaim());
         drop(view);
         assert!(slot.reclaim());
         assert!(!slot.reclaim());
-        let mut loan = slot.acquire(0, &notice).unwrap();
+        let mut loan = slot.acquire(0, &notice, false).unwrap();
         loan.payload_mut()[0] = 42;
         let new = loan.publish();
         assert!(new.generation > old.generation);
@@ -324,14 +388,14 @@ mod tests {
         let notice = ReturnNotice::new();
         slot.control
             .store(word(MAX_GENERATION - 1, SlotState::Free), Ordering::Release);
-        let identity = slot.acquire(0, &notice).unwrap().publish();
+        let identity = slot.acquire(0, &notice, false).unwrap().publish();
         assert_eq!(identity.generation, MAX_GENERATION);
         let view = slot.read(identity, &notice).unwrap();
         drop(view);
         assert!(slot.reclaim());
-        assert!(slot.acquire(0, &notice).is_none());
+        assert!(slot.acquire(0, &notice, false).is_none());
         assert_eq!(slot.state(), SlotState::Retired);
-        assert!(slot.acquire(0, &notice).is_none());
+        assert!(slot.acquire(0, &notice, false).is_none());
         assert!(!slot.reclaim());
     }
 
@@ -341,7 +405,7 @@ mod tests {
         assert!(notice.post());
         assert!(!notice.post());
         let slot = Slot::new(1);
-        let loan = slot.acquire(0, &notice).unwrap();
+        let loan = slot.acquire(0, &notice, false).unwrap();
         drop(loan);
         assert_eq!(slot.state(), SlotState::ReturnPending);
         assert!(notice.take());
@@ -368,7 +432,7 @@ mod tests {
         let before = STAGES.map(timing);
         let slot = Slot::new(1);
         let notice = ReturnNotice::new();
-        let loan = slot.acquire(0, &notice).unwrap();
+        let loan = slot.acquire(0, &notice, false).unwrap();
         nap();
         let identity = loan.publish();
         nap();
@@ -395,7 +459,7 @@ mod tests {
         let before = timing(Section::RawLoaned).count;
         let slot = Slot::new(1);
         let notice = ReturnNotice::new();
-        drop(slot.acquire(0, &notice).unwrap());
+        drop(slot.acquire(0, &notice, false).unwrap());
         assert!(timing(Section::RawLoaned).count > before);
         assert!(slot.reclaim());
     }

@@ -371,7 +371,12 @@ fn a_batch_read_in_place_gives_its_room_back_only_when_released() {
         };
         let read = |ring: &mut CaptureConsumer<'_>, max| {
             let (mut joined, mut seen) = (Vec::with_capacity(5), Vec::new());
-            let taken = ring.read_batch(max, &mut joined, |record, payload| {
+            let mut room = super::Room {
+                records: max,
+                bytes: usize::MAX,
+                raw: 0,
+            };
+            let taken = ring.read_batch(&mut room, &mut joined, |record, payload| {
                 assert_eq!(
                     payload,
                     vec![record.receipt.accepted_seq as u8; payload.len()]
@@ -404,5 +409,95 @@ fn a_batch_read_in_place_gives_its_room_back_only_when_released() {
         ring.release_batch(taken).unwrap();
         assert_eq!((ring.pending_len(), ring.last_released()), (0, 5));
         assert_eq!(read(&mut ring, 9).1, []);
+    });
+}
+
+/// Originals and small records of one writer, read where they lie by another
+/// thread: each comes once, whole and in order; a slot is lent again without a
+/// reclaim, and only once its record left the queue, which has room for it then.
+#[test]
+fn originals_read_in_place_are_lent_again_after_their_room_is_free() {
+    use crate::config::*;
+    const SLOTS: usize = 32;
+    /// Every slot, and the small one: the queue is full.
+    const FULL: u64 = SLOTS as u64 + 1;
+    const ALL: u64 = FULL * if cfg!(miri) { 4 } else { 5_000 };
+    let pool = |slots, slot_bytes| PoolQuota {
+        slots,
+        slot_bytes,
+        important_slots: 0,
+    };
+    let plan = SessionBuilder::new(SessionConfig {
+        memory: MemoryBudget {
+            total_bytes: 1 << 20,
+            input_bytes: 1 << 16,
+            raw_bytes: 1 << 16,
+            output_bytes: 1 << 16,
+            external_bytes: 1 << 16,
+            control_bytes: 1 << 16,
+            worker_bytes: 1 << 16,
+        },
+        producers: vec![ProducerQuota {
+            small: pool(1, 8),
+            raw: Some(pool(SLOTS, 64)),
+        }],
+        importance: ImportancePolicy::PrioritizeImportant,
+        workers: WorkerThreadingConfig {
+            count: 1,
+            stack_bytes: 4096,
+            cpu_ids: vec![],
+            affinity: crate::platform::Requirement::Optional,
+        },
+        capabilities: vec![],
+    })
+    .validate(&Default::default())
+    .unwrap();
+    let mut owner = CaptureOwner::new(&plan, 3, 1, &[ChannelConfig::new(1, 2, 1)]).unwrap();
+    owner.enable_numbers(1).unwrap();
+    owner.scope(|mut scope| {
+        let (mut producer, mut ring) = scope.next().unwrap();
+        std::thread::scope(|threads| {
+            let writer = threads.spawn(move || {
+                let mut number = 0u64;
+                while number < ALL {
+                    // Every other loan is dropped: it is lent again, too.
+                    drop(producer.try_acquire(1, Importance::Normal));
+                    if number % FULL == FULL - 1 {
+                        let accepted = producer.try_record_small(metadata(), &number.to_le_bytes());
+                        number += u64::from(accepted.is_ok());
+                    } else if let Ok(mut loan) = producer.try_acquire(64, Importance::Normal) {
+                        loan.payload_mut().fill(number as u8);
+                        loan.payload_mut()[..8].copy_from_slice(&number.to_le_bytes());
+                        // A refusal here means a slot came back before its room.
+                        producer.try_record_raw(metadata(), loan).unwrap();
+                        number += 1;
+                    } else {
+                        std::hint::spin_loop();
+                    }
+                }
+            });
+            let (mut joined, mut next) = (Vec::with_capacity(8), 0u64);
+            while next < ALL {
+                if ring.pending_len() < FULL as usize {
+                    // The scope reports its panic.
+                    if writer.is_finished() && ring.pending_len() < FULL as usize {
+                        break;
+                    }
+                    std::thread::yield_now();
+                    continue;
+                }
+                let mut room = super::Room {
+                    records: usize::MAX,
+                    bytes: usize::MAX,
+                    raw: SLOTS,
+                };
+                let taken = ring.read_batch(&mut room, &mut joined, |_, payload| {
+                    assert_eq!(payload[..8], next.to_le_bytes());
+                    assert!(payload[8..].iter().all(|b| *b == next as u8));
+                    next += 1;
+                });
+                ring.release_batch(taken.unwrap()).unwrap();
+            }
+        });
     });
 }

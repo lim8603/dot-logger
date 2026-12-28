@@ -295,11 +295,11 @@ loses but does not hold shutdown for them.
 | Network output only | None: records live in memory only | Copies sent and acknowledged where possible; at the deadline the rest is counted as lost | `Health::network`, an optional `NetworkOutput::loss_file`, and the subscriber's gaps | `None` |
 
 - **One file only:** a logger with exactly one file output, no network output,
-  no `remote()`, no raw pool (`WriterQuota::with_raw`) and no event window
-  writes the file straight from the writers' queues, which takes less CPU time
-  per record and, short of thousands of channels with few slots
-  (`PlanWarning::DirectMemory`), less memory. Adding any of these moves the logger to the path
-  through a dispatcher; what is stored and guaranteed stays the same.
+  and no `remote()` writes the file straight from the writers' queues, which
+  takes less CPU time per record and, short of thousands of channels with few
+  slots (`PlanWarning::DirectMemory`), less memory. A second file, a network
+  output or `remote()` moves the logger to the path through a dispatcher; what
+  is stored and guaranteed stays the same.
   `Plan::write_path` and `Health::write_path` tell which one is used.
 - **Network only:** no record file, directory or IO thread is created;
   the only file written is an explicitly configured

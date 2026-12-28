@@ -6,7 +6,9 @@
 #![cfg(all(feature = "profiling", any(unix, windows)))]
 #![allow(clippy::unwrap_used)]
 
-use dot_logger::logger::{Budget, Logger, Retention, Shutdown, WritePath, WriterQuota};
+use dot_logger::logger::{
+    Budget, ChannelOptions, Logger, LoggerBuilder, Retention, Shutdown, WritePath, WriterQuota,
+};
 use dot_logger::profiling::{Counter, Section, count, timing};
 use std::time::Duration;
 
@@ -18,26 +20,32 @@ fn a_file_output_counts_the_target_queue_and_every_batch() {
     batches_of_two_writers_keep_the_limit();
 }
 
+/// Add channel `x` of the only file, or of the first of two: the second gets no
+/// record, but with it the logger dispatches.
+fn on(path: WritePath, builder: LoggerBuilder, dir: &std::path::Path) -> LoggerBuilder {
+    let first = ChannelOptions::new().outputs(&[0]);
+    let builder = builder.channel_with::<[u8]>("x", first);
+    if path == WritePath::Direct {
+        return builder;
+    }
+    builder.file_output(dir, Retention::ring(64 << 20))
+}
+
 fn file_output(path: WritePath) {
     let dir = std::env::temp_dir().join(format!("dot-logger-prof-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let ring = Retention::ring(64 << 20);
-    let logger = Logger::builder()
+    let builder = Logger::builder()
         .budget(
             Budget::new()
                 .memory_bytes(64 << 20)
                 .sync_every(Duration::from_millis(20))
                 .drop_deadline(Duration::from_secs(3))
-                .writer_quota(match path {
-                    WritePath::Direct => WriterQuota::small(64, 64),
-                    _ => WriterQuota::small(64, 64).with_raw(1, 64),
-                }),
+                .writer_quota(WriterQuota::small(64, 64)),
         )
         .file_output(&dir, ring)
-        .channel::<[u8]>("x")
-        .writer("w")
-        .start()
-        .unwrap();
+        .writer("w");
+    let logger = on(path, builder, &dir).start().unwrap();
     assert_eq!(logger.health().write_path, path);
     let channel = logger.channel::<[u8]>("x").unwrap();
     let mut writer = logger.take_writer("w").unwrap();
@@ -84,31 +92,23 @@ fn file_output(path: WritePath) {
 fn batches_of_two_writers_keep_the_limit() {
     const LIMIT: usize = 2;
     const LONG: Duration = Duration::from_secs(60);
-    for (quota, path) in [
-        (WriterQuota::small(64, 64), WritePath::Direct),
-        (
-            WriterQuota::small(64, 64).with_raw(1, 64),
-            WritePath::Dispatched,
-        ),
-    ] {
+    for path in [WritePath::Direct, WritePath::Dispatched] {
         for sync in [Duration::from_millis(20), LONG] {
             let dir = std::env::temp_dir().join(format!("dot-logger-limit-{}", std::process::id()));
             std::fs::create_dir(&dir).unwrap();
-            let logger = Logger::builder()
+            let builder = Logger::builder()
                 .budget(
                     Budget::new()
                         .memory_bytes(64 << 20)
                         .sync_every(sync)
                         .drop_deadline(Duration::from_secs(3))
-                        .writer_quota(quota)
+                        .writer_quota(WriterQuota::small(64, 64))
                         .batching(LIMIT, LONG),
                 )
                 .file_output(&dir, Retention::ring(64 << 20))
-                .channel::<[u8]>("x")
                 .writer("a")
-                .writer("b")
-                .start()
-                .unwrap();
+                .writer("b");
+            let logger = on(path, builder, &dir).start().unwrap();
             assert_eq!(logger.health().write_path, path);
             let channel = logger.channel::<[u8]>("x").unwrap();
             let before = [Counter::FileBatches, Counter::FileBatchRecords].map(count);

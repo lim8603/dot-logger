@@ -28,7 +28,7 @@ use crate::storage::{
 use super::affinity::pin_current;
 use super::budget::{self, STACK_BYTES, Tuning};
 use super::deleter::{DeletionThread, Deletions, OutputStore};
-use super::event::{EventWork, Marks};
+use super::event::Marks;
 use super::health::{AFFINITY_APPLIED, AFFINITY_FAILED, AFFINITY_NONE, OutputStatus, Shared};
 use super::remote::{Remote, Tap};
 use super::writer::Owned;
@@ -230,7 +230,16 @@ fn host_main(
                 held: &held,
             };
             if let Some(wake) = direct {
-                return direct::run(&core, &mut reads, &mut mailboxes, &config, links, wake);
+                let marks = marks.into_iter().next().flatten();
+                return direct::run(
+                    &core,
+                    &mut reads,
+                    &mut mailboxes,
+                    &config,
+                    marks,
+                    links,
+                    wake,
+                );
             }
             run(
                 &core,
@@ -1302,6 +1311,7 @@ pub(crate) struct RawHold {
 /// One [`RawHold`] per writer, or none when no writer has a raw pool. A held
 /// batch keeps the raw slots of its records, so the batches of all `outputs`
 /// together keep at most half of any writer's pool while they wait.
+/// The direct path counts here what waits in the rings.
 fn raw_holds(producers: &[crate::config::ProducerQuota], outputs: usize) -> Box<[RawHold]> {
     if producers.iter().all(|p| p.raw.is_none()) {
         return Box::default();
@@ -1550,43 +1560,19 @@ fn expire_events(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
     }
 }
 
-/// Answer every queued mark and release request of
-/// one output. Each step reads the clock afresh, after the batch writes of
-/// this turn, so the log's time never goes backwards. Returns whether a
-/// request was served.
+/// Answer every queued mark and release request of one output, after the batch
+/// writes of this turn. Returns whether a request was served.
 fn serve_events(target: &mut IoTarget<'_, '_>, origin: Instant, flags: &Shared) -> bool {
     let Some(marks) = target.marks.as_mut() else {
         return false;
     };
-    let failed = |error: &RetentionError| {
+    let clock = || ns(origin, Instant::now());
+    marks.serve(target.log, clock, |error| {
         if failure(error) == FailureReason::IoFailure {
             flags.io_failed.store(true, Ordering::Release);
             target.status.fail();
         }
-    };
-    let mut served = false;
-    while let Ok(work) = marks.work.try_recv() {
-        served = true;
-        match work {
-            EventWork::Mark { id, at, reply } => {
-                let now = ns(origin, Instant::now());
-                let result = marks
-                    .mark(target.log, id, at, now)
-                    .map_err(|(answer, error)| {
-                        if let Some(error) = error {
-                            failed(&error);
-                        }
-                        answer
-                    });
-                let _ = reply.send(result);
-            }
-            EventWork::Release { id, reply } => {
-                marks.release(target.log, id);
-                let _ = reply.send(Ok(()));
-            }
-        }
-    }
-    served
+    })
 }
 
 /// Report with a bounded Busy retry; a failed report leaves the guard Unknown.
@@ -1768,6 +1754,7 @@ fn drain_failed(
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    use super::super::event::EventWork;
     use super::*;
     use crate::capture::{CaptureOwner, ChannelConfig, Importance, Level, RecordMetadata};
     use crate::config::SessionBuilder;

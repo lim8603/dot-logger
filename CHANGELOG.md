@@ -28,10 +28,10 @@ version.
   suspended, records carry the old wall-clock time until the next comparison.
   Monotonic times and the order of records are not affected. `try_log_at` is
   unchanged.
-- A logger with exactly one file output, no network output, no `remote()`, no
-  raw pool (`WriterQuota::with_raw`) and no `Retention::events` now writes its
-  file straight from the writers' queues (see Performance). It is chosen at the
-  start and needs no setting. What the files hold, the meaning of `sync_every`
+- A logger with exactly one file output, no network output and no `remote()` now
+  writes its file straight from the writers' queues (see Performance), also with
+  a raw pool or `Retention::events`. It is chosen at the start and needs no
+  setting. What the files hold, the meaning of `sync_every`
   and the loss causes are the same. What differs:
   - `Plan::memory` and `Plan::required_bytes` are smaller. For
     `Preset::control(1000)` with one writer, `required_bytes` goes from 14.05
@@ -42,13 +42,17 @@ version.
     just enough before with `StartError::Budget`, which names the bytes needed.
   - While the disk pauses, each writer gets twice its own small slots accepted.
     Before, the second half was shared, so a small writer could use the room of
-    a large one, or lose its own to it.
+    a large one, or lose its own to it. Likewise small records no longer take
+    the room of raw slots that are not in use. Raw slots are not doubled, as
+    before.
   - After a failed synchronization the loss counters hold every record written
     since the last good one. Before, records whose tracking slot had been used
     again were missing from them.
   - In the shutdown report every accepted record that did not end counts as
-    `ingress`; the stages behind it (`queued`, `pending`, `in_flight`, `raw_*`)
-    are 0.
+    `ingress`; the stages behind it (`queued`, `pending`, `in_flight`,
+    `raw_in_use`, `raw_queued`, `raw_return_pending`) are 0. `raw_loaned` still
+    counts the originals the application holds, and the logger closes only once
+    they are back.
 
 ### Added
 

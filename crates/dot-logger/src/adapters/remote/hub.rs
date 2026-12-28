@@ -88,6 +88,14 @@ impl MarkerValues {
         out
     }
 }
+/// Payload bytes one ledger section copies for several subscriptions; a
+/// larger record is copied for one subscription a section.
+pub(crate) const ITEM_SECTION: usize = 64 * 1024;
+/// Subscriptions one ledger section copies for (their handles' places).
+const ITEM_HANDLES: usize = 8;
+/// Acknowledgements settled in one ledger section: the client sends up to
+/// this many in one request, and a longer batch lets the network thread in.
+pub(crate) const ACK_SECTION: usize = 64;
 /// Wire bytes of one producer's boundary in a marker.
 pub(crate) const MARKER_ENTRY_BYTES: usize = 12;
 /// Test-only: a packed boundary back to one value per producer, checking
@@ -605,26 +613,25 @@ impl Subscription {
             w.wake();
         }
     }
-    pub fn ack(&self, ack: Ack, peer: SocketAddr) -> Result<(), RemoteError> {
-        if peer != self.peer {
-            return Err(RemoteError::PermissionDenied);
-        }
+    /// Settle acknowledgements in order in one ledger section, stopping at
+    /// the first failure. The caller checked the peer.
+    fn ack_all(&self, acks: &[Ack]) -> Result<(), RemoteError> {
         let mut ledger = self.shared.ledger()?;
         let mut s = self.state.lock().map_err(|_| RemoteError::Transport)?;
         self.expire(&mut s, &mut ledger, Instant::now());
-        let result = Self::settle_ack(&mut s, ack);
-        let result = match result {
-            Ok((bytes, true)) => {
-                ledger.step(self.slot, Step::Acked, bytes);
-                Ok(())
-            }
-            // Its observer already called it Unknown (lease) while we removed it.
-            Ok((bytes, false)) => {
-                ledger.step(self.slot, Step::Unacked, bytes);
-                Err(RemoteError::Gone)
-            }
-            Err(error) => Err(error),
-        };
+        let result = acks
+            .iter()
+            .try_for_each(|&ack| match Self::settle_ack(&mut s, ack)? {
+                (bytes, true) => {
+                    ledger.step(self.slot, Step::Acked, bytes);
+                    Ok(())
+                }
+                // Its observer already called it Unknown (lease) while we removed it.
+                (bytes, false) => {
+                    ledger.step(self.slot, Step::Unacked, bytes);
+                    Err(RemoteError::Gone)
+                }
+            });
         drop(s);
         ledger.publish(&self.shared.published);
         result
@@ -851,9 +858,10 @@ impl RemoteHub {
         ledger.publish(&self.shared.published);
         Ok(sub)
     }
-    /// Registry lookup only. Call it before taking the ledger, so the handle
-    /// is dropped after the ledger guard. Only the matching handle is
-    /// upgraded, and it is returned: no destructor runs under the registry.
+    /// Registry lookup only. The handle must drop after the ledger guard:
+    /// call it before taking the ledger, or declare the handle's place before.
+    /// Only the matching handle is upgraded, and it is returned: no destructor
+    /// runs under the registry.
     fn find(&self, id: u64) -> Result<Arc<Subscription>, RemoteError> {
         let registry = self
             .shared
@@ -1008,9 +1016,91 @@ impl RemoteHub {
             Offered::TooLarge | Offered::Closed => Err(RemoteError::Gone),
         }
     }
-    /// Item start (MS-013 §5.4 ①): every active subscription is targeted,
-    /// filtered ones settle now, and the ids still owed an offer are written
-    /// to `owed`. `Err(Gone)` once sealed: nothing is counted.
+    /// Carry one ring item to its subscriptions (MS-013 §5.4 ①~③): every
+    /// active one is targeted and filtered ones settle, each owed one gets
+    /// its copy, and copies still owed at the end become `not_offered`.
+    /// `Err(Gone)` once sealed. `owed` is scratch for the owed ids.
+    ///
+    /// A ledger section makes copies of up to `ITEM_SECTION` bytes together,
+    /// or one larger copy, so the remote thread never waits for more. The
+    /// start shares the first section and the end the last: a small record
+    /// takes one section for all its subscriptions.
+    pub(crate) fn record_item(
+        &self,
+        record: crate::capture::CapturedRecord,
+        payload: &[u8],
+        original: bool,
+        owed: &mut [u64],
+    ) -> Result<(), RemoteError> {
+        let (mut next, mut count) = (0, 0);
+        loop {
+            // Declared before the ledger, so the handles drop after its guard:
+            // a stream's last handle takes the ledger in its destructor (RV-304).
+            let mut held = [const { None }; ITEM_HANDLES];
+            let mut ledger = self.shared.ledger()?;
+            if ledger.sealed {
+                return Err(RemoteError::Gone);
+            }
+            if next == 0 {
+                count = ledger.begin(&record, original, record.payload_len, owed);
+            }
+            let copies = (ITEM_SECTION / payload.len().max(1)).clamp(1, ITEM_HANDLES);
+            for (place, &id) in held.iter_mut().zip(&owed[next..count]).take(copies) {
+                // A missing handle is an ended stream: it stays owed.
+                if let Ok(sub) = self.find(id) {
+                    self.offer_owed(place.insert(sub), &mut ledger, record, payload, original);
+                }
+                next += 1;
+            }
+            let last = next == count;
+            if last {
+                ledger.finish();
+            }
+            ledger.publish(&self.shared.published);
+            if last {
+                return Ok(());
+            }
+        }
+    }
+    /// Offer the current item to one owed subscription (§5.4 ②) under the
+    /// held ledger. Whatever the outcome, it is counted and the entry
+    /// settles; a stream that already ended stays owed until the item ends.
+    fn offer_owed(
+        &self,
+        sub: &Subscription,
+        ledger: &mut Ledger,
+        record: crate::capture::CapturedRecord,
+        payload: &[u8],
+        original: bool,
+    ) {
+        let Some((slot, bytes)) = ledger.owed(sub.id) else {
+            return;
+        };
+        let step = if payload.len() > self.shared.limits.record_bytes {
+            Step::TooLarge
+        } else if let Ok(mut s) = sub.state.lock() {
+            let copy = Queued {
+                record,
+                payload,
+                original,
+                generation: 1,
+            };
+            match self.enqueue(sub, &mut s, ledger, copy) {
+                Ok(Offered::Queued(_)) => Step::Enqueued,
+                Ok(Offered::Overflow(_)) => Step::Gap,
+                Ok(Offered::TooLarge) => Step::TooLarge,
+                Ok(Offered::Closed) => return,
+                Err(_) => Step::AdapterFailed,
+            }
+        } else {
+            Step::AdapterFailed
+        };
+        ledger.step(slot, step, bytes);
+        ledger.settle(sub.id);
+    }
+    /// [`record_item`](Self::record_item) in three steps, for tests of what
+    /// can happen between its sections: the start, returning the owed count.
+    #[cfg(test)]
     pub(crate) fn begin_item(
         &self,
         record: &crate::capture::CapturedRecord,
@@ -1025,9 +1115,8 @@ impl RemoteHub {
         ledger.publish(&self.shared.published);
         Ok(count)
     }
-    /// Offer the current item to one owed subscription (§5.4 ②). Whatever
-    /// the outcome, it is counted and the entry settles in one lock section;
-    /// a stream that already ended stays owed until the item ends.
+    /// The copy for one owed subscription.
+    #[cfg(test)]
     pub(crate) fn offer_item(
         &self,
         subscription: u64,
@@ -1035,7 +1124,6 @@ impl RemoteHub {
         payload: &[u8],
         original: bool,
     ) -> Result<(), RemoteError> {
-        // A missing handle is an ended stream: its entry becomes not_offered.
         let Ok(sub) = self.find(subscription) else {
             return Ok(());
         };
@@ -1043,39 +1131,18 @@ impl RemoteHub {
         if ledger.sealed {
             return Err(RemoteError::Gone);
         }
-        let Some((slot, bytes)) = ledger.owed(subscription) else {
-            return Ok(());
-        };
-        let step = if payload.len() > self.shared.limits.record_bytes {
-            Some(Step::TooLarge)
-        } else {
-            match sub.state.lock() {
-                Err(_) => Some(Step::AdapterFailed),
-                Ok(mut s) => {
-                    match self.enqueue(
-                        &sub,
-                        &mut s,
-                        &mut ledger,
-                        Queued {
-                            record,
-                            payload,
-                            original,
-                            generation: 1,
-                        },
-                    ) {
-                        Ok(Offered::Queued(_)) => Some(Step::Enqueued),
-                        Ok(Offered::Overflow(_)) => Some(Step::Gap),
-                        Ok(Offered::TooLarge) => Some(Step::TooLarge),
-                        Ok(Offered::Closed) => None,
-                        Err(_) => Some(Step::AdapterFailed),
-                    }
-                }
-            }
-        };
-        if let Some(step) = step {
-            ledger.step(slot, step, bytes);
-            ledger.settle(subscription);
+        self.offer_owed(&sub, &mut ledger, record, payload, original);
+        ledger.publish(&self.shared.published);
+        Ok(())
+    }
+    /// The item's end.
+    #[cfg(test)]
+    pub(crate) fn end_item(&self) -> Result<(), RemoteError> {
+        let mut ledger = self.shared.ledger()?;
+        if ledger.sealed {
+            return Err(RemoteError::Gone);
         }
+        ledger.finish();
         ledger.publish(&self.shared.published);
         Ok(())
     }
@@ -1130,7 +1197,7 @@ impl RemoteHub {
             count
         };
         for &id in &ids[..count] {
-            // Found before the ledger, dropped after it (as `offer_item`).
+            // Found before the ledger, dropped after it (as `record_item`).
             let Ok(sub) = self.find(id) else {
                 continue;
             };
@@ -1151,16 +1218,6 @@ impl RemoteHub {
             drop(r);
             ledger.publish(&self.shared.published);
         }
-        Ok(())
-    }
-    /// Item end (§5.4 ③): copies still owed become `not_offered`.
-    pub(crate) fn end_item(&self) -> Result<(), RemoteError> {
-        let mut ledger = self.shared.ledger()?;
-        if ledger.sealed {
-            return Err(RemoteError::Gone);
-        }
-        ledger.finish();
-        ledger.publish(&self.shared.published);
         Ok(())
     }
     /// Supervisor's seal (§5.4 감독 정산 ②~④), one ledger section taken with
@@ -1303,7 +1360,7 @@ impl RemoteHub {
     }
     #[cfg(test)]
     pub(crate) fn ack(&self, ack: Ack, peer: SocketAddr) -> Result<(), RemoteError> {
-        self.find(ack.subscription)?.ack(ack, peer)
+        self.ack_batch(vec![ack], peer)
     }
     /// Settle one Ack RPC's items of a single subscription in order, stopping
     /// at the first failure. A batch longer than that subscription's window is
@@ -1319,10 +1376,8 @@ impl RemoteHub {
         if acks.len() > sub.records || acks.iter().any(|a| a.subscription != sub.id) {
             return Err(RemoteError::InvalidInput);
         }
-        for ack in acks {
-            sub.ack(ack, peer)?;
-        }
-        Ok(())
+        acks.chunks(ACK_SECTION)
+            .try_for_each(|part| sub.ack_all(part))
     }
     pub(crate) async fn request(
         &self,

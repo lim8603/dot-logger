@@ -1030,6 +1030,12 @@ impl Published {
         Some((t[2] != 0, at(11), at(14)))
     }
 
+    /// Publications so far: one per ledger section that changed something.
+    #[cfg(test)]
+    pub(crate) fn publications(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire) / 2
+    }
+
     /// Simulate a writer stuck mid-publication of the totals (stale path).
     #[cfg(test)]
     pub(crate) fn hold_odd(&self) {

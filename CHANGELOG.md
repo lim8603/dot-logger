@@ -63,6 +63,12 @@ version.
 
 ### Performance
 
+- The network output takes its accounting lock once for a small record instead
+  of two times plus once per subscriber, and once for up to 64 acknowledgements
+  instead of once each. On the test machine, 256-byte records at 100,000
+  records/s take 16 % fewer CPU cycles each with one subscriber and 7 % fewer
+  with three. When far more is offered than a subscriber can take, it keeps
+  receiving: with 700,000 records/s offered, 384,000 instead of 56,000 a second.
 - A logger that writes one file straight from the writers' queues (see Changed)
   no longer copies each record to an output queue or tracks its completion one
   by one. The 99th percentile of a `try_log` call went from 371 to 200 ns on the

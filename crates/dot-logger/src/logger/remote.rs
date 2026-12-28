@@ -786,16 +786,7 @@ mod imp {
                         panic!("injected network output fault");
                     }
                     let bytes = &payload[..item.len];
-                    let count = match hub.begin_item(&item.record, item.original, owed) {
-                        Ok(count) => count,
-                        Err(e) => return ended(e),
-                    };
-                    for &id in &owed[..count] {
-                        if let Err(e) = hub.offer_item(id, item.record, bytes, item.original) {
-                            return ended(e);
-                        }
-                    }
-                    if let Err(e) = hub.end_item() {
+                    if let Err(e) = hub.record_item(item.record, bytes, item.original, owed) {
                         return ended(e);
                     }
                     drop(span);

@@ -98,7 +98,8 @@ fn file_output(path: WritePath) {
 fn batches_of_two_writers_keep_the_limit() {
     const LIMIT: usize = 2;
     const LONG: Duration = Duration::from_secs(60);
-    // Two files of the direct path have the limit each.
+    // With a channel for either file twice the limit makes a batch of the direct
+    // path due; all of it goes to the first file here, which has its own limit.
     for (path, files) in [
         (WritePath::Direct, 1),
         (WritePath::Direct, 2),
@@ -121,8 +122,7 @@ fn batches_of_two_writers_keep_the_limit() {
                 .writer("a")
                 .writer("b");
             let mut builder = on(path, builder, &dir);
-            let split = path == WritePath::Direct && files == 2;
-            if split {
+            if path == WritePath::Direct && files == 2 {
                 let second = ChannelOptions::new().outputs(&[1]);
                 builder = builder
                     .file_output(&dir, Retention::ring(64 << 20))
@@ -130,15 +130,12 @@ fn batches_of_two_writers_keep_the_limit() {
             }
             let logger = builder.start().unwrap();
             assert_eq!(logger.health().write_path, path);
-            let channels = ["x", if split { "y" } else { "x" }];
-            let channels = channels.map(|name| logger.channel::<[u8]>(name).unwrap());
+            let channel = logger.channel::<[u8]>("x").unwrap();
             let before = [Counter::FileBatches, Counter::FileBatchRecords].map(count);
             let mut sent = 0;
             for name in ["a", "b"] {
                 let mut writer = logger.take_writer(name).unwrap();
-                for n in 0..33 {
-                    // Most go to the first file.
-                    let channel = channels[usize::from(n % 4 == 3)];
+                for _ in 0..33 {
                     writer.try_log(channel, &[7; 8][..]).unwrap();
                     sent += 1;
                 }

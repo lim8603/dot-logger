@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `3e39b540`, Orca 메시지 `msg_cf8ebf78e0a9` |
 | 대상 | `/data/build/wt-065-s5`, `feature/task-065-s5`, `6db8589e..269c3c45` (`f32c1519` 설계, `65568dcf` 구현, `269c3c45` 측정·문서) |
 | 기준 | [TASK-065 S5·메모리·실패·단계별 조건](../../04_implementation/tasks/TASK-065.md), [ADR-020](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md), [계약 §26](../../03_design_artifacts/interface_contract.md#26-파일-하나의-직접-쓰기-경로-task-065-s4) |
-| 종합 판정 | **Conditional** · P1 0건, P2 1건(`RV-602`), P3 1건(`RV-603`) (다음 번호 `RV-604`) |
-| 상태 | **Open** |
+| 종합 판정 | **1차 재확인 Pass** · RV-602~603 해소, 신규 0건 (다음 번호 `RV-604`) |
+| 상태 | **Resolved** |
 
 ## 1. 요약정리
 
@@ -93,3 +93,39 @@
 - **RV-602 — 조치.** 세 항목 모두 원자료와 대조해 맞는 지적임을 확인했다. ① 최댓값을 회마다의 값으로 모두 적었다. 축소된 범위는 중앙값으로 낸 요약에서 옮긴 잘못이다. S5가 높은 회가 더 많아 글만 고치지 않고 다시 쟀다. 섞은 구성에서 1 ms마다 자고 깨는 호출자의 첫 호출 p99가 3.2 → 6.9 µs로 느려지고, 코어가 잠들지 않으면 S5가 같거나 빠르다(notes 「자고 깨는 호출자의 첫 호출」). ② 최대 메모리를 최대 처리량과 정속으로 나눠 적었다. ③ 멈춘 디스크만 넷씩 함께 돌린 것을 notes와 `stall.py`에 적었다.
 - **RV-603 — 조치.** `give_back`은 세대와 `Queued`를 먼저 확인하고, 맞을 때만 시각을 남기고 CAS 성공 뒤에만 알린다. 시각은 CAS 앞에 남긴다(뒤면 다시 빌린 쪽의 시각을 덮을 수 있다. `Queued`를 떠나게 하는 것은 소비자 하나뿐이다). `acquire`의 `ReturnPending`은 CAS에 성공한 뒤에 남긴다. 시험 `a_record_put_back_is_read_again_and_returned_once`가 실패한 반환이 알림과 시각을 바꾸지 않는 것을 본다. 고치기 전에 실패하는 것은 알림 쪽만 확인했다(시각의 확인보다 먼저 멈춘다).
 - 검사: 로컬 전체 검사 통과(기존 13항목 가운데 전체 시험 둘을 `dot-logger`와 나머지로 나눠 15묶음, 15 / 15). Miri로 위 시험 통과(`profiling`).
+
+## 9. 1차 재확인 (2026-12-28, `269c3c45..7e4d8bb4`, 리뷰 세션 `61e5d617`)
+
+**Pass (`Resolved`).** RV-602 · RV-603 해소, 신규 지적 0건이다. 다음 지적 번호는 `RV-604`다.
+
+| 지적 | 상태 | 재확인 결과 |
+|---|---|---|
+| RV-602 | Resolved | ① `notes.md`의 5개 구성 × 6회 최댓값 표가 `raw.jsonl`의 48행 원자료와 반올림 기준 전부 일치함을 검산했다(`mixed` small S5 85·62·35 µs, `events` small S5 71·40·171·50 µs 포함). ② 최대 메모리가 `raw4k` 최대 처리량(`42 ~ 43 → 37 MiB`)과 정속(`40 → 37 MiB`), `events` 최대 처리량(`25 ~ 26 → 16 MiB`)과 정속(`16 ~ 17 MiB`)으로 구분되어 원자료와 일치한다. ③ `notes.md:3`과 `stall.py:2,10` 모두 멈춘 디스크 4개 병렬 실행으로 일치했다. [notes.md](../perf_runs/task065-s5-2026-12-28/notes.md) · [stall.py](../perf_runs/task065-s5-2026-12-28/stall.py#L2) |
+| RV-603 | Resolved | `Slot::give_back`이 `identity.generation > MAX_GENERATION || self.control.load(Ordering::Acquire) != queued`일 때 `stamp`와 `notice`를 건드리지 않고 즉시 `false`를 반환하고, CAS 성공 시에만 `notice.post()`를 호출한다. `Queued`에서 벗어나는 주체는 단일 소비자뿐이므로 CAS 직전 `leave(Section::RawInUse)`로 재대여 스탬프 덮어쓰기도 막았다. `Slot::acquire`의 `ReturnPending` 분기도 CAS 성공 뒤에만 `leave(Section::RawReturnPending)`를 실행한다. 단위 시험 `a_record_put_back_is_read_again_and_returned_once`가 실패 반환 뒤 `!notice.pending()`과 `stamp` 불변을 단언하며 `--features profiling`과 Miri에서 모두 통과했다. [pool/storage.rs](../../../crates/dot-logger/src/pool/storage.rs#L116) · [give_back](../../../crates/dot-logger/src/pool/storage.rs#L184) |
+
+### 추가 결론 검증 (「자고 깨는 호출자의 첫 호출」)
+
+- **원자료 대조 일치:** `lat-sleep.jsonl`(40행, 각 20회), `lat-spin.jsonl`(48행, 각 8회), `lat-noidle.jsonl`(24행, 각 12회), `lat.jsonl`(48행, 각 8회) 전수를 파이썬으로 재집계한 결과 `notes.md`의 표와 본문 수치가 모두 원자료와 일치한다:
+  - `lat-sleep.jsonl` (`mixed`): `small` p50 `0.411 → 0.290`, p99 `0.911 → 5.050`, max `13.886 → 20.948 µs`; `first` p99 `3.186 → 6.857 µs`; `second` p99 `0.792 → 0.712 µs`; S5 20회 중 p99 `< 3 µs` 8회, 나머지 12회 `4.92 ~ 6.80 µs`.
+  - `lat-spin.jsonl` (`mixed`): `small` p99 `0.481 → 0.311`, max `1.718 → 1.312 µs` (`events` max `3.397 → 1.278 µs`).
+  - `lat-noidle.jsonl` (`mixed`, 1 ms `sleep` 유지 + `idle_probe.sh`로 C-state만 억제): `small` p50 `0.291 → 0.175`, p99 `0.701 → 0.601`, max `2.960 → 2.409 µs` (`first` p99 `0.842 → 0.712 µs`).
+  - `lat.jsonl` (`events`): `small` p99 `0.631 → 0.511`, max `15.178 → 21.154 µs`.
+- **코드 및 논리 정합성:** 직접 경로의 실시간 호출(`try_log`, `try_acquire`, `try_record_raw`)은 디스크나 타 스레드 대기가 없으며, 배분 스레드가 사라져 유휴 중 깨어나는 스레드가 하나 적다는 구조 사실과 세 실험 대조(`sleep` vs `spin` vs `noidle`)가 "코어가 잠들지 않으면 S5가 같거나 빠르고, 1 ms마다 자고 깰 때 첫 호출만 느려진다"는 결론을 뒷받침한다. 식은 캐시 가설은 "본다. 캐시까지는 재지 않았다"로 추정임을 명확히 구분했다.
+- **참고(지적 아님):** 본문 57줄의 코어 유휴 진입 횟수 `64,558 → 41,873`번은 별도 관측치이며 이 디렉터리의 JSONL 원자료에는 저장되어 있지 않다(핵심 결론은 위 `lat*.jsonl` 4종으로 독립 입증됨).
+
+### 검증 범위
+
+- **실제로 실행한 확인:**
+  - `git diff --check 269c3c45 7e4d8bb4` 통과.
+  - 측정 잠금 `/tmp/dot-logger-measure.lock` 아래 별도 `CARGO_TARGET_DIR=/tmp/dot-logger-rev137-target`, Linux Rust 1.96.0에서 다음 실행 후 모두 통과:
+    - `cargo fmt --check`
+    - `cargo clippy --offline --locked -p dot-logger --all-features --all-targets -- -D warnings`
+    - `cargo clippy --offline --locked -p dot-logger --no-default-features --all-targets -- -D warnings`
+    - `cargo test --offline --locked -p dot-logger --all-features --lib -- pool::storage::tests` (7 passed)
+    - `cargo test --offline --locked -p dot-logger --no-default-features --lib -- pool::storage::tests` (5 passed)
+    - `cargo test --offline --locked -p dot-logger --features profiling --lib -- pool::storage::tests` (7 passed)
+  - 측정 잠금 아래 `CARGO_TARGET_DIR=/tmp/dot-logger-rev137-miri`, `nightly-2026-10-26` Miri 실행 후 통과:
+    - `cargo +nightly-2026-10-26 miri test --offline --locked -p dot-logger --no-default-features --features profiling --lib -- a_record_put_back_is_read_again_and_returned_once` (1 passed)
+  - 파이썬으로 `raw.jsonl`(최댓값 5행 × 6회), `lat-sleep.jsonl`(40행), `lat-spin.jsonl`(48행), `lat-noidle.jsonl`(24행), `lat.jsonl`(48행) 전 항목을 독립 재집계해 `notes.md`와 대조.
+- **읽기만 한 확인:** `pool/storage.rs`의 `acquire`·`give_back`·단위 시험, `notes.md`, `lat.py`, `idle_probe.sh`, `rawbench.rs`, `stall.py`.
+- **미실행:** Rust 1.85, Windows·macOS 로컬 실행, 전체 테스트 스위트, 세 OS CI(재확인 뒤 실행 예정), `lat.py`/`idle_probe.sh` 재실행 및 코어 C-state 카운터(`64,558 → 41,873`) 단독 재현.

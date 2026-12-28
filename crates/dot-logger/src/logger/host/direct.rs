@@ -715,8 +715,13 @@ impl Books<'_> {
         }
         totals
     }
-    /// Every accepted record of each writer that has any.
-    fn accepted(&self) -> Vec<ProducerRange> {
+    /// What a report that is no success names: the `unsynced` ranges. If there
+    /// are none and an output `failed`, the records are synchronized in a file
+    /// that could not be published: then all, as on the ledger's path.
+    fn unconfirmed(&self, unsynced: Vec<ProducerRange>, failed: bool) -> Vec<ProducerRange> {
+        if !failed || !unsynced.is_empty() {
+            return unsynced;
+        }
         let mut counts = self.counts.borrow_mut();
         self.numbers.read(&mut counts);
         let ranges = (0u32..)
@@ -877,13 +882,7 @@ pub(super) fn run(
                 remote,
                 Default::default(),
                 &|state, net| {
-                    let failed = state.failed || flags.io_failed.load(Ordering::Acquire);
-                    // Synchronized, but in a file that could not be published:
-                    // like the ledger's path, name every record.
-                    let ranges = || match failed && unsynced.is_empty() {
-                        true => books.accepted(),
-                        false => unsynced.clone(),
-                    };
+                    let ranges = |failed| books.unconfirmed(unsynced.clone(), failed);
                     facade_report(core_report, ranges, mailboxes, config, state, net)
                 },
             );
@@ -982,9 +981,9 @@ fn manage(
                         closed_at: None,
                         late: None,
                     };
-                    let (core_report, ranges) = books.report(false, true);
-                    let report =
-                        facade_report(core_report, || ranges, mailboxes, config, files, None);
+                    let (core_report, unsynced) = books.report(false, true);
+                    let ranges = |failed| books.unconfirmed(unsynced, failed);
+                    let report = facade_report(core_report, ranges, mailboxes, config, files, None);
                     let _ = reply.send(Progress::Incomplete(report));
                 }
             }

@@ -802,7 +802,7 @@ fn run(
                                 }
                                 let files = files(&cells, state.deadline, config.origin);
                                 let net = network.report(config.flags, false);
-                                let ranges = || unconfirmed(&control, producers);
+                                let ranges = |_| unconfirmed(&control, producers);
                                 let report =
                                     facade_report(report, ranges, mailboxes, config, files, net);
                                 if let Some(reply) = &state.reply {
@@ -856,7 +856,7 @@ fn run(
                 remote,
                 l1,
                 &|state, net| {
-                    let ranges = || unconfirmed(&control, producers);
+                    let ranges = |_| unconfirmed(&control, producers);
                     facade_report(core_report, ranges, mailboxes, config, state, net)
                 },
             );
@@ -1262,7 +1262,7 @@ fn unconfirmed(control: &ControlOwner<'_>, producers: usize) -> Vec<ProducerRang
 #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
 fn facade_report(
     core: ShutdownReport,
-    unconfirmed: impl FnOnce() -> Vec<ProducerRange>,
+    unconfirmed: impl FnOnce(bool) -> Vec<ProducerRange>,
     mailboxes: &[rtrb::Consumer<Owned>],
     config: &Config<'_>,
     files: Files,
@@ -1285,7 +1285,8 @@ fn facade_report(
         report.tap = config.flags.tap_report(files.published);
     }
     if !report.is_success() {
-        report.unconfirmed = unconfirmed();
+        // By what this report says: a failure can be published at any time.
+        report.unconfirmed = unconfirmed(report.io_failed);
     }
     report
 }

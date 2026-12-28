@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `90a2b31b`, Orca 메시지 `msg_daf9afa34f84` |
 | 대상 | `/data/build/wt-065-s4`, `feature/task-065-s4`, `d790f407..800fcf49` |
 | 기준 | [TASK-065 S4·메모리·단계별 조건](../../04_implementation/tasks/TASK-065.md), [ADR-020](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md) |
-| 종합 판정 | **5차 재확인 Pass** · RV-590~599 해소, 신규 0건 |
-| 상태 | **Resolved** |
+| 종합 판정 | **6차 재확인 Conditional** · 최종 발행 실패 수정 확인, 신규 P3 1건(RV-600) |
+| 상태 | **Open** |
 
 ## 1. 요약정리
 
@@ -210,3 +210,22 @@
 - 최신 `.active`가 첫 청크에 도달하지 않았고 구조 검사에서 오류가 없을 때는 `begun`으로 센다. 앞선 정상 기록이 있는 로그에서 최신 0바이트 파일만 이 예외에 들어가는 사례, 이전 번호 또는 닫힌 0바이트 파일의 거부 사례를 실행했다. 로그 전체가 0건이면 `begun`만 있어도 실패한다. 이전 267회에서 보고된 0바이트 파일 2회는 재측정 원자료와 구분해 서술했다.
 - 본 시험 32회와 추가 반복 268회의 JSONL에서 회차별 `bad`가 원계수와 일치하고 모두 `false`임을 확인했다. `unreadable`, `faults`, `wrong`, `begun`은 모두 0이고 모든 회에 기록이 있다. 잘린 활성 파일은 본 시험 6개(기존 2, S4 4), 추가 반복 23개(기존 13, S4 10)로 측정 기록과 일치한다. [본 시험 원자료](../perf_runs/task065-s4-2026-12-28/s4.jsonl) · [추가 반복 원자료](../perf_runs/task065-s4-2026-12-28/kills.jsonl)
 - 측정 잠금 아래 `selftest.py`를 실행해 실패 사례 32개, 정상·허용 중단 사례 17개, 파일 절단 405곳의 기대 판정을 확인했다. 별도 임시 입력을 `kills.py`의 회차 실행 함수와 실제 판독기에 넣어 판독 불가 1건과 로그 전체 0건이 각각 `bad=true`가 되고 두 파일 모두 보존되는 것을 확인했다. `git diff --check 6e519c20 5bb3be39` 통과. 제품·시험 코드는 `5d7d8369`와 같다. 전체 강제 종료 재측정, 제품 빌드, 세 OS CI는 이번 재확인에서 실행하지 않았다.
+
+## 12. 6차 재확인 (2026-12-28, `c8e056d6`, 확인 HEAD `ef2b5e92`)
+
+**Conditional (`Open`).** Windows에서 발견한 최종 발행 실패의 범위 누락은 해소됐다. 신규 RV-600(P3) 1건이다. 다음 번호는 `RV-601`이다.
+
+- 동기화 뒤 마지막 발행만 실패할 때 두 경로가 받은 기록 전체를 보고하는 주입 시험을 Linux에서 통과했다. 시한만 넘겨 뒤늦게 발행되는 기존 시험도 통과했다. 시한 분기는 실패 표시가 없으면 빈 동기화 범위를 그대로 쓴다. 이전 동기화가 성공한 뒤 마지막 동기화가 실패하는 갈래에서는 직접 경로가 마지막 성공 뒤의 범위를 유지한다. 발행보다 앞서 오류가 드러나는 Linux `f5`와 앞 단계 실패 시험도 통과했다. [두 경로 발행 실패 시험](../../../crates/dot-logger/src/logger/path_tests.rs#L583) · [이후 동기화 실패 시험](../../../crates/dot-logger/src/logger/path_tests.rs#L488)
+
+### RV-600 — 시한 보고가 발행 실패를 참조하는 시점이 두 곳에서 다르다 (P3)
+
+**[리뷰어]** 직접 경로는 미확인 범위를 정할 때 `io_failed`를 먼저 읽고, 공통 `facade_report`는 보고서의 실패 필드를 채울 때 같은 값을 다시 읽는다. 시한이 지나 호스트가 `Incomplete`를 만드는 상황에서 동기화는 이미 끝났고, 첫 읽기에는 파일 스레드가 아직 발행 중일 수 있다. 두 읽기 사이에 파일 스레드가 `Writing::fail()`로 실패를 게시하면, 두 번째 읽기는 참을 얻어 `report.io_failed=true`가 되지만 범위 계산은 첫 읽기의 거짓을 사용해 비어 있게 된다. Linux에서도 실제 마지막 파일 발행 실패가 이 순서로 일어나면 같은 결과다. 최종 `Closed`는 파일 스레드의 결과를 회수한 뒤 만들므로 이 경합의 영향을 받지 않는다. 코드의 실행 순서로 확인했으며 이 순서를 강제하는 시험은 실행하지 않았다. [범위 계산](../../../crates/dot-logger/src/logger/host/direct.rs#L879) · [실패 게시](../../../crates/dot-logger/src/logger/host/direct.rs#L600) · [공통 보고](../../../crates/dot-logger/src/logger/host.rs#L1263)
+
+같은 보고서에서 `io_failed` 필드와 전체 범위 여부를 한 번 읽은 값으로 결정한다. `Incomplete`에서 실제 발행 실패를 보고하면 동기화가 끝난 기록 범위를 함께 싣고, 발행이 대기 중이면 두 필드 모두 대기 상태를 반영하도록 경계 시험을 둔다.
+
+- **[처리담당] RV-600:** 수용. 범위를 정하는 함수가 실패 표시를 따로 읽지 않는다. `facade_report`가 보고서에 적은 `io_failed`를 넘겨주고, 시한 보고와 마지막 보고가 같은 함수(`Books::unconfirmed`)를 쓴다. 한 보고 안에서 두 값이 어긋날 수 없다. 경계 시험 `a_deadline_report_names_records_by_the_failure_it_says`가 두 경로에서 시한 때 발행이 이미 실패한 경우와 아직 기다리는 경우를 본다. 두 읽기 사이의 순서를 강제한 시험은 아니다. 그 순서는 읽기가 하나라 없어졌다.
+
+### 검증 범위
+
+- 측정 잠금 아래 Linux Rust 1.96.0 `--all-features`로 `logger::path_tests` 33개, `a_publication_after_the_deadline_is_late_even_when_closed`, `tc_013_facade`의 `f5_file_failure_is_reported_and_never_success`를 실행해 35개 모두 통과했다. `git diff --check c8e056d6^ c8e056d6` 통과. `c8e056d6`과 `ef2b5e92` 사이에 `crates`·`tests` 차이가 없다.
+- GitHub에서 이전 실행 `52215396702`의 Windows 작업 6개가 실패한 것을 확인했다. 이번 커밋의 세 OS CI `52221778272`는 확인 시점에 대기 중이었다. Windows에서 해당 시험을 별도로 실행하지 않았다. [새 CI 실행](https://github.com/lim8603/dot-logger/actions/runs/52221778272)

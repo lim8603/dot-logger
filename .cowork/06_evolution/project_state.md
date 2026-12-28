@@ -149,7 +149,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | [REV-132](../05_verification/reviews/REV-132_TASK065_S1A_REVIEW.md) | TASK-065 S1, `d8169dd3..87062688` | **Resolved** | 최초 Conditional → 1차 재확인 Pass. RV-571 다중 파일 반환 뒤 설정 변경 정체 해소, RV-572 지연 근거 보강. 호출 p99 증가 Human 수락·전체 검사 대기 |
 | [REV-133](../05_verification/reviews/REV-133_TASK065_S1_CLOCK_REVIEW.md) | TASK-065 S1 기록 시각, `cfeaf81c..db1740e1` | **Resolved** | 최초 Conditional → 1차 재확인 Pass. RV-573~575 조치, 신규 0건. 로컬 전체 검사 27/27(`22b0986a`) |
 | [REV-134](../05_verification/reviews/REV-134_TASK065_S2_REVIEW.md) | TASK-065 S2, `1405dce9..99942328` | **Resolved** | 3차 재확인 Pass. RV-576~580 조치, 신규 0건, 로컬 전체 검사 27/27(`b0868cd0`). 호출 p99 증가 Human 「받아들이고 합치기」 |
-| [REV-136](../05_verification/reviews/REV-136_TASK065_S4_REVIEW.md) | TASK-065 S4 기본 직접 쓰기, 5차 재확인 `6e519c20..5bb3be39` | **Resolved** | 5차 Pass. RV-590~599 해소·신규 0건. 두 강제 종료 시험의 공통 판정과 본 시험 32회·추가 반복 268회의 원자료를 확인했다. |
+| [REV-136](../05_verification/reviews/REV-136_TASK065_S4_REVIEW.md) | TASK-065 S4 기본 직접 쓰기, 6차 재확인 `c8e056d6` | **Open** | 6차 Conditional. 최종 발행 실패의 범위 수정 확인. 신규 RV-600(P3) 1건. 시한의 `Incomplete` 보고에서 발행 실패와 미확인 범위가 서로 다른 표본을 쓸 수 있다. |
 
 이전 회차별 대상·판정·처리 이력은 [리뷰 문서](../05_verification/reviews/)와 [상태 아카이브](state_archive.md)의 #014·#024·#029 이관을 따른다.
 

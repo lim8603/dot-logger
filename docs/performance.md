@@ -5,8 +5,9 @@ loggers. Every figure here comes from one PC and can be measured again with the
 scripts named at the end.
 
 - **dot-logger is neither the fastest logger nor the cheapest.** At the same
-  rate it takes 1.2 to 1.3 times the CPU cycles of rosbag2's storage layer and
-  1.4 times those of Quill. With the file synchronized every 100 ms it writes at
+  rate it takes 1.2 to 1.3 times the CPU cycles of rosbag2's storage layer (1.3
+  to 1.5 times the CPU time), 1.3 times those of fmtlog and 1.4 times those of
+  Quill. With the file synchronized every 100 ms it writes at
   most 2.31 million records of 256 B per second to an SSD: 90 % of Quill, 76 %
   of NanoLog, more than fmtlog, spdlog and `tracing`. For that it stores
   checksums, an index, clocks, sequence numbers and loss counters with the

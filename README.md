@@ -339,7 +339,7 @@ thread, records of 256 B, nothing lost, files on an SSD and synchronized every
 | NanoLog¹ | 2,052 cycles | 30 / 130 ns | 3.02 million | 133 MiB |
 | fmtlog | 2,197 cycles | 20 / 80 ns | 2.24 million | 5 MiB |
 | rosbag2 storage² | 2,354 cycles | 251 / 380 ns | 2.08 million | 11 MiB |
-| **dot-logger** | **2,871 cycles** | **100 / 150 ns** | **2.31 million** | **16 MiB** |
+| **dot-logger**³ | **2,871 cycles** | **100 / 150 ns** | **2.31 million** | **16 MiB** |
 | spdlog | 3,263 cycles | 1,593 / 3,837 ns | 1.74 million | 10 MiB |
 | `tracing` | 10,789 cycles | 2,344 / 3,687 ns | 0.87 million | 45 MiB |
 
@@ -347,6 +347,8 @@ thread, records of 256 B, nothing lost, files on an SSD and synchronized every
 2. With checksums and without a cache, topics or `ros2 bag record`. The longest
    call of a run took 0.7 to 1.2 ms, against 0.8 to 10 µs for dot-logger. Without
    checksums it writes 2.53 million.
+3. At its most records per second it loses nothing because the test calls again
+   after each refusal. A caller that does not loses what does not fit.
 
 They do not do the same work and are not set up alike; read
 [the comparison](docs/performance.md#compared-with-other-loggers) before using
@@ -357,11 +359,11 @@ in a row, over loopback to one subscriber:
 
 | Record | Default window (128 records) | 512 records |
 |---|---|---|
-| 256 B | none tried held³ | 174,363 rec/s (44.6 MB/s) |
+| 256 B | none tried held⁴ | 174,363 rec/s (44.6 MB/s) |
 | 4 KiB | 42,365 rec/s (174 MB/s) | 66,913 rec/s (274 MB/s) |
 | 64 KiB | 14,599 rec/s (957 MB/s) | |
 
-3. From 69,585 rec/s up, 13 to 138 of 4.2 to 5.4 million records were lost in six
+4. From 69,585 rec/s up, 13 to 138 of 4.2 to 5.4 million records were lost in six
    of eight 60 s runs. Use a larger window for small records.
 
 Paging through files on an SSD takes 0.3 µs per record of 256 B that one thread

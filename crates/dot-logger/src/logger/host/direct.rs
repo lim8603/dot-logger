@@ -715,15 +715,16 @@ impl Books<'_> {
         }
         totals
     }
-    /// What a report that is no success names: the `unsynced` ranges. If there
-    /// are none and an output `failed`, the records are synchronized in a file
-    /// that could not be published: then all, as on the ledger's path.
+    /// What the last [`report`](Self::report), which is no success, names: its
+    /// `unsynced` ranges. If there are none and an output `failed`, the records
+    /// are synchronized in a file that could not be published: then all, as on
+    /// the ledger's path.
     fn unconfirmed(&self, unsynced: Vec<ProducerRange>, failed: bool) -> Vec<ProducerRange> {
         if !failed || !unsynced.is_empty() {
             return unsynced;
         }
-        let mut counts = self.counts.borrow_mut();
-        self.numbers.read(&mut counts);
+        // Those `report` read: calls still running may add records since.
+        let counts = self.counts.borrow();
         let ranges = (0u32..)
             .zip(counts.iter())
             .map(|(producer_id, count)| ProducerRange {
@@ -1499,6 +1500,45 @@ mod tests {
         unsynced.clear();
         unsynced.decide(|_| Fate::Lost, &bank);
         assert_eq!(lost(&bank), 6);
+    }
+
+    /// RV-601: a call that was running at the deadline has its record accepted
+    /// while the report is made. The report's failed output names the records
+    /// of its totals, not that one.
+    #[test]
+    fn a_record_accepted_meanwhile_is_in_no_part_of_the_report() {
+        let numbers = Numbers::new(2);
+        let handoff = Handoff {
+            all_in: AtomicBool::new(false),
+            drained: AtomicU64::new(CELL_PENDING),
+            syncing: AtomicBool::new(false),
+            sync_failed: AtomicBool::new(false),
+        };
+        let books = Books {
+            numbers: &numbers,
+            handoff: &handoff,
+            counts: vec![Counts::default(); 2].into_boxed_slice().into(),
+        };
+        numbers.accept(0, 3);
+        numbers.settle(&[
+            Ended {
+                records: 3,
+                failed: 0,
+            },
+            Ended::default(),
+        ]);
+        numbers.synchronized(&[3, 0]);
+        let (report, unsynced) = books.report(false, true);
+        numbers.accept(0, 4);
+        numbers.accept(1, 1);
+        assert_eq!((report.totals.records, unsynced.len()), (3, 0));
+        let named = books.unconfirmed(unsynced, true);
+        let first = ProducerRange {
+            producer_id: 0,
+            first: 1,
+            last: 3,
+        };
+        assert_eq!(named, [first]);
     }
 
     /// The totals and the ranges of one report come from one moment, whatever

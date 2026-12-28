@@ -6,7 +6,7 @@
 | 요청 | 개발 세션 `90a2b31b`, Orca 메시지 `msg_daf9afa34f84` |
 | 대상 | `/data/build/wt-065-s4`, `feature/task-065-s4`, `d790f407..800fcf49` |
 | 기준 | [TASK-065 S4·메모리·단계별 조건](../../04_implementation/tasks/TASK-065.md), [ADR-020](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md) |
-| 종합 판정 | **6차 재확인 Conditional** · 최종 발행 실패 수정 확인, 신규 P3 1건(RV-600) |
+| 종합 판정 | **7차 재확인 Conditional** · RV-600 해소, 신규 P3 1건(RV-601) |
 | 상태 | **Open** |
 
 ## 1. 요약정리
@@ -229,3 +229,34 @@
 
 - 측정 잠금 아래 Linux Rust 1.96.0 `--all-features`로 `logger::path_tests` 33개, `a_publication_after_the_deadline_is_late_even_when_closed`, `tc_013_facade`의 `f5_file_failure_is_reported_and_never_success`를 실행해 35개 모두 통과했다. `git diff --check c8e056d6^ c8e056d6` 통과. `c8e056d6`과 `ef2b5e92` 사이에 `crates`·`tests` 차이가 없다.
 - GitHub에서 이전 실행 `52215396702`의 Windows 작업 6개가 실패한 것을 확인했다. 이번 커밋의 세 OS CI `52221778272`는 확인 시점에 대기 중이었다. Windows에서 해당 시험을 별도로 실행하지 않았다. [새 CI 실행](https://github.com/lim8603/dot-logger/actions/runs/52221778272)
+
+## 13. 7차 재확인 (2026-12-28, `ef2b5e92..ee4d6da0`, 리뷰 세션 `61e5d617`)
+
+**Conditional (`Open`).** RV-600 해소, 신규 RV-601(P3) 1건이다. 다음 지적 번호는 `RV-602`다.
+
+| 지적 | 상태 | 재확인 결과 |
+|---|---|---|
+| RV-600 | Resolved | `facade_report`가 `config.flags.io_failed.load(Ordering::Acquire) || files.failed`를 한 번 읽어 `report.io_failed`에 저장하고, `!report.is_success()`일 때 그 같은 값을 `unconfirmed(report.io_failed)`에 전달한다. 직접 경로의 두 보고 호출처(`run`의 `publish_files` 콜백과 `manage`의 시한 보고) 모두 `io_failed`를 따로 읽지 않으므로, 한 보고서 안에서 `io_failed`와 `unconfirmed`가 두 번의 실패 표시 읽기 때문에 어긋나는 경로가 없어졌다. 배분 경로(`host.rs:805`·`859`)는 기존 `unconfirmed(&control, producers)` 동작을 유지한다. [공통 보고](../../../crates/dot-logger/src/logger/host.rs#L1263) · [직접 경로 호출처](../../../crates/dot-logger/src/logger/host/direct.rs#L885) · [경계 시험](../../../crates/dot-logger/src/logger/tests.rs#L1218) |
+| RV-601 | Open | `manage()` 시한 보고에서 `Books::unconfirmed`가 `self.numbers.read()`를 다시 호출해, 진행 중인 생산자 호출이 있는 동안 한 보고서 안에서 `totals.records`와 `unconfirmed`의 `accepted` 시점이 어긋날 수 있다. [Books::unconfirmed](../../../crates/dot-logger/src/logger/host/direct.rs#L721) · [manage 시한 보고](../../../crates/dot-logger/src/logger/host/direct.rs#L984) |
+
+### RV-601 — `manage()` 시한 보고가 `accepted`를 두 번 읽어 `totals.records`와 `unconfirmed`가 어긋날 수 있다 (P3)
+
+**[리뷰어]** 이번 커밋에서 `manage()`의 시한 보고도 `books.unconfirmed(unsynced, failed)`를 호출하게 바뀌었다. `manage()`는 `core.control().close()` 뒤라도 진행 중인 생산자 호출(`active_calls > 0`)이 끝나기 전에 시한이 지나면 `Incomplete` 보고를 만든다. 이미 `enter()`와 `closing` 검사를 통과한 생산자는 `close()` 뒤에도 `numbers.accept(self.producer_id, sequence)`를 실행할 수 있다. 앞선 파일의 발행 실패나 체크포인트 IO 오류로 `io_failed == true`이고 직전 기록(`1..=N`)까지는 모두 동기화되어 `unsynced`가 비어 있는 상태에서, `books.report(false, true)`가 `self.numbers.read(&mut counts)`로 `totals.records = N`과 `unsynced = []`를 읽은 직후 생산자가 `numbers.accept(0, N + 1)`을 실행하면, 바로 이어지는 `facade_report` 안의 `books.unconfirmed([], true)`가 `self.numbers.read(&mut counts)`를 다시 호출해 `unconfirmed = [1..=N+1]`을 반환한다. 결과적으로 같은 `Incomplete` 보고서 안에서 `core.totals.records`는 `N`(또는 `0`)인데 `unconfirmed`는 `N + 1`(또는 `1`)까지 싣는 불일치가 가능하다. (`publish_files` 호출처는 `manage()` 종료 뒤 `active_calls == 0` 이후라 영향이 없고, 배분 경로는 `active_calls == 0` 뒤에만 `shutdown_ranges`를 얼린다.) 코드 경로로 확인했으며 두 읽기 사이에 `accept()`를 강제하는 시험은 실행하지 않았다. [Books::read](../../../crates/dot-logger/src/logger/host/direct.rs#L701) · [Books::unconfirmed](../../../crates/dot-logger/src/logger/host/direct.rs#L721) · [manage 시한 보고](../../../crates/dot-logger/src/logger/host/direct.rs#L984) · [접수 순서](../../../crates/dot-logger/src/capture/mod.rs#L909) · [accept 호출](../../../crates/dot-logger/src/capture/mod.rs#L1017)
+
+`Books::report`가 읽은 단일 스냅샷(`counts`)에서 `unsynced`와 전체 `accepted` 범위를 함께 만들거나 스냅샷을 넘겨 `Books::unconfirmed`가 `self.numbers.read()`를 다시 부르지 않게 한다.
+
+- **[처리담당] RV-601:** 수용. `Books::unconfirmed`가 번호를 다시 읽지 않고, 바로 앞의 `Books::report`가 읽어 둔 값(`counts`)에서 범위를 만든다. 시험 `a_record_accepted_meanwhile_is_in_no_part_of_the_report`가 두 단계 사이에 기록 둘(그 작성자의 다음 기록과 다른 작성자의 첫 기록)이 접수되는 순서를 그대로 만든다. 고치기 전에는 범위에 그 둘이 들어가 실패했다.
+
+### 검증 범위
+
+- **실제로 실행한 확인:** `git diff --check ef2b5e92 ee4d6da0` 통과. 측정 잠금 `/tmp/dot-logger-measure.lock` 아래 별도 `CARGO_TARGET_DIR=/tmp/dot-logger-rev136-target`, Linux Rust 1.96.0에서 다음을 실행해 모두 통과했다:
+  - `cargo fmt --check`
+  - `cargo clippy --offline --locked -p dot-logger --all-features --all-targets -- -D warnings`
+  - `cargo clippy --offline --locked -p dot-logger --no-default-features --all-targets -- -D warnings`
+  - `cargo test --offline --locked -p dot-logger --all-features --lib -- a_deadline_report_names_records_by_the_failure_it_says` (1 passed)
+  - `cargo test --offline --locked -p dot-logger --no-default-features --lib -- a_deadline_report_names_records_by_the_failure_it_says` (1 passed)
+  - `cargo test --offline --locked -p dot-logger --all-features --lib -- logger::path_tests` (33 passed)
+  - `cargo test --offline --locked -p dot-logger --all-features --lib -- a_publication_after_the_deadline_is_late_even_when_closed` (1 passed)
+  - `cargo test --offline --locked -p dot-logger --all-features --test tc_013_facade -- f5_file_failure_is_reported_and_never_success` (1 passed)
+- **읽기만 한 확인:** `host.rs` (`facade_report`, `publish_files`, `files`, `file_thread`, `io_main`, 배분 경로 시한 보고), `host/direct.rs` (`Books`, `Writing`, `run`, `manage`), `progress.rs`, `capture/mod.rs` (`try_record_small`, `classify`, `accept`), `control/mod.rs` (`drive_shutdown`, `shutdown_ranges`), `logger/mod.rs` (`FacadeReport`), `logger/tests.rs` (`shutdown_held`, `expire_when`, `a_deadline_report_names_records_by_the_failure_it_says`), `TASK-065.md` 「번호와 수」, 계약 §26.
+- **미실행:** Rust 1.85, Windows·macOS 로컬 실행, 전체 테스트 스위트, Miri, 성능 재측정, 두 `numbers.read()` 사이 경합 강제 시험. 현재 HEAD `ee4d6da0`의 세 OS CI run `52228584323`은 확인 시점 진행 중이었다.

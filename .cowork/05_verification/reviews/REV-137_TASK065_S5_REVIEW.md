@@ -6,7 +6,7 @@
 | 요청 | 개발 세션 `3e39b540`, Orca 메시지 `msg_cf8ebf78e0a9` |
 | 대상 | `/data/build/wt-065-s5`, `feature/task-065-s5`, `6db8589e..269c3c45` (`f32c1519` 설계, `65568dcf` 구현, `269c3c45` 측정·문서) |
 | 기준 | [TASK-065 S5·메모리·실패·단계별 조건](../../04_implementation/tasks/TASK-065.md), [ADR-020](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md), [계약 §26](../../03_design_artifacts/interface_contract.md#26-파일-하나의-직접-쓰기-경로-task-065-s4) |
-| 종합 판정 | **1차 재확인 Pass** · RV-602~603 해소, 신규 0건 (다음 번호 `RV-604`) |
+| 종합 판정 | **2차 재확인 Pass** · RV-602~603 해소 · 시험 2건 및 문서 확인, 신규 0건 (다음 번호 `RV-604`) |
 | 상태 | **Resolved** |
 
 ## 1. 요약정리
@@ -129,3 +129,26 @@
   - 파이썬으로 `raw.jsonl`(최댓값 5행 × 6회), `lat-sleep.jsonl`(40행), `lat-spin.jsonl`(48행), `lat-noidle.jsonl`(24행), `lat.jsonl`(48행) 전 항목을 독립 재집계해 `notes.md`와 대조.
 - **읽기만 한 확인:** `pool/storage.rs`의 `acquire`·`give_back`·단위 시험, `notes.md`, `lat.py`, `idle_probe.sh`, `rawbench.rs`, `stall.py`.
 - **미실행:** Rust 1.85, Windows·macOS 로컬 실행, 전체 테스트 스위트, 세 OS CI(재확인 뒤 실행 예정), `lat.py`/`idle_probe.sh` 재실행 및 코어 C-state 카운터(`64,558 → 41,873`) 단독 재현.
+
+## 10. 2차 재확인 (2026-12-28, `c3d334cc..3b1ef5b7`, 리뷰 세션 `61e5d617`)
+
+**Pass (`Resolved`).** 시험 수정 2건과 Human 수락 반영 문서(ADR-020·TASK-065·README) 모두 결함 없음, 신규 지적 0건이다. 다음 지적 번호는 `RV-604`다.
+
+- **제품 코드 무변경 확인:** `git diff --stat c3d334cc 3b1ef5b7`가 `path_tests.rs`, `ADR-020`, `TASK-065.md`, `README.md` 4개 파일뿐임을 확인했다.
+- **Miri 조합 축소(`the_direct_path_needs_no_more_memory_than_the_ledger`, [path_tests.rs:741](../../../crates/dot-logger/src/logger/path_tests.rs#L741)):** 일반 실행(`!cfg!(miri)`)에서는 기존 162개 조합(`3 × 3 × 6 × 3`) 전체가 그대로 돈다. Miri 실행(`cfg!(miri)`)에서는 8개 조합(`bytes = 1`, `writers = 1`, `(slots, raw) ∈ {(1,0),(8,0),(1,1),(8,64)}`, `(channels, events) ∈ {(1,false),(1,true)}`)이 남으며, `direct`/`dispatched`, `raw` 유무, `events` 유무, 최소 칸 경계(`slots = 1`) 분기를 모두 덮는다. 실제 Miri 실행 시간이 2.16초로 줄어들면서 통과했다.
+- **Windows 열린 파일 크기 조회(`half_of_the_raw_slots_make_a_batch_due`, [path_tests.rs:1354](../../../crates/dot-logger/src/logger/path_tests.rs#L1354)):** `DirEntry::metadata()`(Windows 디렉터리 엔트리 캐시) 대신 `std::fs::metadata(e.unwrap().path())`(Windows에서 파일 핸들 기반 실제 크기 조회)로 바뀌었다. `LONG` `batch_wait`·`sync_every` 아래에서 raw 2건 + small 4건 뒤 50 ms 동안 `bytes() == before` 확인, 3번째 raw 추가(`raw_slots / 2`) 뒤 `bytes() > before + 3 * 4096` 확인, 종료 후 7건 전체 보존 검증이 그대로 유지된다. `Retention::continuous(64 MiB)`에서 회전이 일어나지 않아 경로 조회 `NotFound` 경합도 없다.
+- **문서 일치 확인:**
+  - [README.md:302-307](../../../README.md#L302): 1 ms 주기 자고 깨는 혼합 부하의 첫 호출 p99 `6.9 µs` 대 `3.2 µs`, 코어가 잠들지 않을 때 증가 없음이 `notes.md`·`lat-sleep.jsonl`·`lat-noidle.jsonl`과 일치한다. Linux 대응 안내(`/dev/cpu_dma_latency` 유지)도 운영 권고로서 타당하다.
+  - [ADR-020:39-40](../../03_design_artifacts/adrs/ADR-020_direct_file_path.md#L39) · [TASK-065.md:155,207-208](../../04_implementation/tasks/TASK-065.md#L155): 작은 칸 8·큰 칸 6(`22 → 16건`), `Preset::sensor`의 계산상 버티는 시간(`1.25 × 3 = 3.75 s` → `1.25 × 2 = 2.5 s`, `preset.rs:173` 대조 확인), 첫 호출 p99 `3.2 → 6.9 µs` 및 S6 재측정 계획이 코드·원자료와 일치한다.
+
+### 검증 범위
+
+- **실제로 실행한 확인:** `git diff --check c3d334cc 3b1ef5b7` 통과. 측정 잠금 `/tmp/dot-logger-measure.lock` 아래 Linux Rust 1.96.0(`CARGO_TARGET_DIR=/tmp/dot-logger-rev137-target`) 및 `nightly-2026-10-26` Miri(`CARGO_TARGET_DIR=/tmp/dot-logger-rev137-miri`)에서 다음 실행 후 모두 통과:
+  - `cargo fmt --check`
+  - `cargo clippy --offline --locked -p dot-logger --all-features --all-targets -- -D warnings`
+  - `cargo clippy --offline --locked -p dot-logger --no-default-features --all-targets -- -D warnings`
+  - `cargo test --offline --locked -p dot-logger --all-features --lib -- half_of_the_raw_slots_make_a_batch_due the_direct_path_needs_no_more_memory_than_the_ledger` (3 passed)
+  - `cargo test --offline --locked -p dot-logger --no-default-features --lib -- half_of_the_raw_slots_make_a_batch_due the_direct_path_needs_no_more_memory_than_the_ledger` (3 passed)
+  - `cargo +nightly-2026-10-26 miri test --offline --locked -p dot-logger --no-default-features --lib -- the_direct_path_needs_no_more_memory_than_the_ledger` (1 passed, 2.16 s)
+- **읽기만 한 확인:** `c3d334cc..3b1ef5b7` 전체 diff 4개 파일, `preset.rs`의 `Preset::sensor` 산식 대조.
+- **미실행:** Windows · macOS 로컬 실행, Rust 1.85, 전체 테스트 스위트. 세 OS CI run `52274044112`(`33dcca4f`)는 확인 시점 진행 중이었다(Windows `half_of_the_raw_slots_make_a_batch_due` 통과 여부는 해당 CI 결과로 최종 확인).

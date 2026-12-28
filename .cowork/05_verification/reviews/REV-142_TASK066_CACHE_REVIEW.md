@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `c4a58163`, Orca 메시지 `msg_f6ff9ba94909` |
 | 대상 | `/home/lim8603/src/dot-logger`, `feature/task-066-remeasure`, `fc5acc8a..97e72691` (10개 파일, +300 / -18, 제품 코드 변경 없음) |
 | 기준 | [TASK-066](../../04_implementation/tasks/TASK-066.md) 단계 · 「기준 (재기 전에 정함)」, [TASK-064 측정 계획](../perf_runs/task064-2026-12-26/plan.md) 「재는 방법」, [REV-141](REV-141_TASK066_VERDICT_REVIEW.md) |
-| 종합 판정 | **Conditional** (P1 0건, P2 1건: `RV-617`, P3 0건 · 다음 번호 `RV-618`) |
-| 상태 | **Open** |
+| 종합 판정 | **Pass** (1차 재확인 2026-12-29, `97e72691..9c8f825d`) · 기존 `RV-617` 1건 해소, 신규 0건 (다음 번호 `RV-618`) |
+| 상태 | **Resolved** |
 
 ## 1. 요약정리
 
@@ -50,7 +50,7 @@
 
 | ID | 중요도 | 위치 | 요약 | 상태 |
 |---|---|---|---|---|
-| RV-617 | P2 | [verdict.md:68-69, 71, 80, 91](../perf_runs/task066-2026-12-29/verdict.md#L68-L91) | 100만 건 폭주 표에서 `dot-logger`의 유실 `0`은 호출자 재시도 대기(`475만 ~ 533만 회`) 결과인 반면 `rosbag2` 캐시 100 MiB는 `void write()`로 대기 없이 밀어 넣어 버린 것인데 조건 차이를 생략했고, 본문·권고 1번·폐기 조건이 「넘치면 버린다」를 `rosbag2` 캐시만의 단점처럼 대비해 비대기 RT 경로에서는 `dot-logger`도 넘치면 버린다는 사실보다 세게 서술됨 | Open |
+| RV-617 | P2 | [verdict.md:68-69, 71, 80, 91](../perf_runs/task066-2026-12-29/verdict.md#L68-L91) | 100만 건 폭주 표에서 `dot-logger`의 유실 `0`은 호출자 재시도 대기(`475만 ~ 533만 회`) 결과인 반면 `rosbag2` 캐시 100 MiB는 `void write()`로 대기 없이 밀어 넣어 버린 것인데 조건 차이를 생략했고, 본문·권고 1번·폐기 조건이 「넘치면 버린다」를 `rosbag2` 캐시만의 단점처럼 대비해 비대기 RT 경로에서는 `dot-logger`도 넘치면 버린다는 사실보다 세게 서술됨 | Resolved |
 
 ## 5. 상세 내역
 
@@ -86,3 +86,17 @@
 - **읽기만 한 확인:**
   - `verdict.md`, `TASK-066.md`, `project_state.md` diff, `guarantees.md`, `cost-cache.py`, `more-cache.py`, `cache.txt`, `more-cache.txt`, `common.h`, `/data/build/t066/ros/rb.cpp`, `task064-2026-12-26/rs/src/main.rs`.
 - **미실행:** 벤치마크(`cost-cache.py`, `more-cache.py`) 재실행, `rosbag2-crc+cache` 12회 중 1회의 `451 µs` 스파이크 원인 추적.
+
+## 7. 1차 재확인 (2026-12-29, `97e72691..9c8f825d`)
+
+- **리뷰어 / 요청:** Antigravity 독립 리뷰 세션 `61e5d617` / 개발 세션 `c4a58163`(`msg_a35bc42c46b5`, `msg_68a906cfc874`)
+- **대상:** `/home/lim8603/src/dot-logger`, `feature/task-066-remeasure`, `97e72691..9c8f825d` (`verdict.md` · `REV-142_TASK066_CACHE_REVIEW.md` 2개 문서 파일, 제품 코드·원자료 변경 없음; 이후 커밋 `a3eb06f1`은 B3 범위로 제외)
+- **판정:** **Pass** (상태 **Resolved**) — `RV-617` 해소, 잔여·신규 지적 **0건** (다음 번호 `RV-618`)
+
+| ID | 원래 심각도 | 판정 | 확인 근거 |
+|---|---|---|---|
+| RV-617 | P2 | **Resolved** | [verdict.md:68](../perf_runs/task066-2026-12-29/verdict.md#L68) 표에 세 구성의 대기 방식(`부른 쪽이 직접 씀` / `기다리지 못함` / `거절되면 다시 시도하며 기다림`)을 병기하고, [verdict.md:73](../perf_runs/task066-2026-12-29/verdict.md#L73)에 `잃은 수`가 동일 조건 비교가 아님(`dot-logger` 회당 `475만 ~ 533만 번` 재시도, 비재시도 시 `256 B 기록 16,384칸` 큐가 차면 버리며 100 MiB 캐시보다 작음, 실제 차이는 거절 즉시 반환 대 반환값 없는 `write` 및 파일 안 유실 기록)을 명시했다. 또한 [verdict.md:71, 81, 92](../perf_runs/task066-2026-12-29/verdict.md#L71)에서 「넘치면 버린다」의 일방 대비를 제거하고 원자료와 일치하는 수치(`12회 가운데 한 회는 451 µs`, CPU `1.6 ~ 1.9배` · `ns` `1.3 ~ 1.4배`, 10 µs 호출 중앙값 `약 1.5 µs` 대 `0.1 µs`, `넘치면 둘 다 버린다`)로 바로잡았으며, [verdict.md:57](../perf_runs/task066-2026-12-29/verdict.md#L57)의 `독립 리뷰 전` 표기를 정리한 것을 확인 |
+
+- **실제로 실행한 확인:** `git diff --check 97e72691 9c8f825d`(경고 0건), 새로 추가된 수치(`475만 ~ 533만 번`, `256 B 기록 16,384칸`, `1.6 ~ 1.9배`, `ns` `1.3 ~ 1.4배`, `약 1.5 µs` 대 `0.1 µs`)와 `cache.jsonl`·`more-cache.jsonl`·`rs/src/main.rs:94` 대조.
+- **읽기만 한 확인:** 갱신된 `verdict.md` 및 `REV-142_TASK066_CACHE_REVIEW.md` 전문, `2eee9f03..HEAD` 경계 확인(`a3eb06f1`이 `verdict.md`·`REV-142`를 건드리지 않음 확인).
+- **미실행:** 원자료·코드 변경이 없어 벤치마크 재실행 없음.

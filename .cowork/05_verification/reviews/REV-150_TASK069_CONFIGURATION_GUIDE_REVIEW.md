@@ -7,7 +7,7 @@
 | 대상 | `feature/task-069-configuration`, `a76a58f7..ea3467ed`와 `docs/configuration.md` 전문. 조치 `f9b3228c` |
 | 기준 | [TASK-069](../../04_implementation/tasks/TASK-069.md), 코드, 측정 원자료 |
 | 종합 판정 | 최초 **Conditional**(P1 0 · P2 6 · P3 3) → 1차 재확인 **Pass**(9건 해소, 신규 0건) |
-| 상태 | **Resolved**(브랜치 CI 전). 다음 번호 REV-151 · RV-652 |
+| 상태 | **Closed**(브랜치 CI `52506609194`: Linux · Windows 통과). 다음 번호 REV-151 · RV-652 |
 
 리뷰어가 메시지로 보낸 결과를 개발 세션이 옮겨 적었다.
 

@@ -5,9 +5,9 @@
 | Intent / Milestone | INT-001 / MS-011 |
 | 요구사항 | 채택 편의, 유지보수성 |
 | 담당 | AI |
-| 상태 | In Progress(S2, 푸시와 머지 전. Human이 읽기 전) |
+| 상태 | Done(2026-12-29) |
 | 마지막 갱신일 | 2026-12-29 |
-| 다음 액션 | Human이 읽고 푸시와 머지를 정함 |
+| 다음 액션 | 없음. Human이 읽고 고칠 점을 주면 반영한다(읽었는지는 확인하지 않음) |
 | 의존 | S1은 없음. S2는 TASK-068의 S3과 B3(`continuous`의 미리 동기화 옵션) |
 | 시한 | 다음 버전을 내기 전 |
 
@@ -31,7 +31,7 @@
 | 단계 | 할 일 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S1 | 초안 | 위 네 부분. 추천값마다 근거(EV나 `perf_runs`)가 있거나, 없으면 추천 대신 정하는 방법만 있다. 기본값은 코드와 대조했다. **Human이 읽어 봄** | 초안을 썼다(`docs/configuration.md`). 링크와 설정 이름은 코드와 대조했다 |
-| S2 | 마무리 | TASK-068 S3에서 바뀌는 `io_threads`의 배정과 B3 옵션을 넣는다. 예제가 CI에서 컴파일된다. README · 운영서 · 사용 설명서의 겹치는 표를 이 문서로 잇는다. 독립 리뷰 | 썼다. 아래 「S2의 결과」. [REV-150](../../05_verification/reviews/REV-150_TASK069_CONFIGURATION_GUIDE_REVIEW.md) Pass |
+| S2 | 마무리 | TASK-068 S3에서 바뀌는 `io_threads`의 배정과 B3 옵션을 넣는다. 예제가 CI에서 컴파일된다. README · 운영서 · 사용 설명서의 겹치는 표를 이 문서로 잇는다. 독립 리뷰 | 썼다. 아래 「S2의 결과」. [REV-150](../../05_verification/reviews/REV-150_TASK069_CONFIGURATION_GUIDE_REVIEW.md) Pass, CI `52506609194`(Linux · Windows 통과), develop 머지(2026-12-29 Human 「응, 푸시하고 CI 통과하면 develop에 합쳐줘」) |
 
 ## 지킬 것
 

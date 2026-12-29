@@ -1,5 +1,6 @@
 //! TASK-069: CPU of a logger with one file output while nothing is logged, per `idle_wait`.
-//! usage: idle <dir> <seconds> <rounds>
+//! usage: idle <dir> <seconds> <rounds> <count: 0|1> <idle_wait in us>...
+//! With 1 it also counts cycles and instructions, which costs CPU time of its own.
 use dot_logger::logger::{Budget, Logger, Retention, WritePath, WriterQuota};
 use std::time::{Duration, Instant};
 fn switches() -> i64 { let mut u: libc::rusage = unsafe { std::mem::zeroed() }; unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) }; u.ru_nvcsw }
@@ -23,11 +24,13 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (secs, rounds): (f64, u32) = (a[2].parse().unwrap(), a[3].parse().unwrap());
     for round in 0..rounds {
-        for us in [10_000u64, 5000, 2000, 1000, 500] {
+        for us in a[5..].iter().map(|w| w.parse::<u64>().unwrap()) {
             let dir = std::path::Path::new(&a[1]).join(format!("idle-{}", std::process::id()));
             std::fs::create_dir(&dir).unwrap();
             let _clean = Clean(dir.clone());
-            let (cy, ins) = (counter(0), counter(1)); assert!(cy >= 0 && ins >= 0);
+            let count = a[4] == "1";
+            let (cy, ins) = if count { (counter(0), counter(1)) } else { (-1, -1) };
+            assert!(!count || (cy >= 0 && ins >= 0));
             let logger = Logger::builder()
                 .budget(Budget::new().memory_bytes(64 << 20).sync_every(Duration::from_secs(1)).drop_deadline(Duration::from_secs(3))
                     .writer_quota(WriterQuota::small(256, 256)).idle_wait(Duration::from_micros(us)))

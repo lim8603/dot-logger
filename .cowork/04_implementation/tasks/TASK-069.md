@@ -43,7 +43,7 @@
 
 - **예제:** 코드 예제는 rustdoc 시험(`ConfigurationGuide`)이 컴파일하고, 설정 파일 예제는 `the_documented_option_file_plans`가 읽어 계획까지 세운다. 둘 다 CI의 시험에 들어간다.
 - **`Retention::reserve`:** 초안의 「기록이 멈춘다」는 `ring`에 맞지 않았다. `ring`은 오래된 파일을 먼저 지우고 지울 것이 없을 때 멈춘다. `continuous`는 바로 멈춘다(`SegmentLog::room`).
-- **`idle_wait`:** 파일만 쓰는 로거를 쟀다([측정](../../05_verification/perf_runs/task069-2026-12-29/notes.md)). 이 PC에서는 1 ms보다 길게 해도 CPU가 줄지 않는다(깊이 잠든 코어를 깨우는 비용). 초안의 「길게 하면 준다」를 고쳤고 rustdoc에도 적었다.
+- **`idle_wait`:** 파일만 쓰는 로거를 쟀다([측정](../../05_verification/perf_runs/task069-2026-12-29/notes.md)). 이 PC에서는 기본값(500 µs)보다 길게 해도 CPU가 고르게 줄지 않는다(깊이 잠든 코어를 깨우는 비용. 1 ms는 1.1 ~ 3.9%로 흔들리고 10 ms만 확실히 낮다). 초안의 「길게 하면 준다」를 고쳐 먼저 재 보라고 적었고 rustdoc에도 적었다.
 - **넣은 것:** `io_threads`는 파일 수까지만 뜨고 메모리도 그만큼만 잡는다(TASK-068 S3), `sync_ahead`(TASK-070).
 - **겹치는 표:** 운영서의 로거 설정 표를 빼고 이 문서로 이었다. README와 사용 설명서에도 링크를 넣었다.
 - **추천을 적지 않은 것:** `batching`, `worker_cpus`, `copy_bytes_per_turn`은 재 본 값이 없다. 문서에는 뜻과 정하는 방법만 있다.

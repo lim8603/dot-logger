@@ -83,6 +83,7 @@
 |------|------|-------------|
 | 통합 테스트 통과 | 전체 통과 | `05_verification/verification_evidence.md`, `05_verification/test_case.md`, 필요 시 관련 `04_implementation/tasks/TASK-*.md` |
 | NFR 검증 | 목표값 충족 | `05_verification/verification_evidence.md`, `05_verification/test_strategy.md`, `05_verification/test_case.md` |
+| 속도 저하 | `scripts/check-slowdown.py`가 마지막 릴리즈보다 느려진 것이 없다고 하거나, 걸린 것마다 까닭과 받아들인 결정이 있음 | `05_verification/verification_evidence.md` |
 | 문서 최종 업데이트 | 완료 | `05_verification/verification_evidence.md`, `06_evolution/project_state.md`, release 대상 기준 본문 |
 | 산출물 범위 충족 | `deliverable_plan.md` 기준 필수 산출물 생성 가능 | `05_verification/verification_evidence.md`, `02_project_definition/deliverable_plan.md`, `07_delivery/*` |
 

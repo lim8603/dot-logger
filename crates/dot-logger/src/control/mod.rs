@@ -524,6 +524,9 @@ impl<'owner> ControlOwner<'owner> {
         let tick = self.now(now)?;
         self.tighten_emergency_deadline();
         let mut out = ControlProgress::default();
+        // One clock reading for all records of this poll, taken at the first.
+        // `now` may be a caller's clock; retention runs on this one.
+        let mut marked_at = None;
         let window = self.completion.registry.limits.window;
         let total = self.completion.registry.producers.len() * window;
         for slot in &self.slots {
@@ -580,10 +583,12 @@ impl<'owner> ControlOwner<'owner> {
                             last: receipt.accepted_seq,
                         };
                         if slot.includes(range) {
-                            let status = match self.completion.poll(
+                            let at = *marked_at.get_or_insert_with(Instant::now);
+                            let status = match self.completion.poll_at(
                                 receipt,
                                 self.completion.targets()[index].id,
                                 Boundary::Synced,
+                                at,
                             ) {
                                 Ok(status) => status,
                                 Err(CompletionError::Busy) => break,
@@ -597,10 +602,11 @@ impl<'owner> ControlOwner<'owner> {
                                     ACK_FAILED => Update::Failed(FailureReason::SyncFailure),
                                     _ => Update::Unknown,
                                 };
-                                match self.completion.report(
+                                match self.completion.report_at(
                                     receipt,
                                     self.completion.targets()[index].id,
                                     update,
+                                    at,
                                 ) {
                                     Ok(()) => out.applied += 1,
                                     Err(CompletionError::Expired) => {}

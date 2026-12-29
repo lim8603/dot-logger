@@ -67,7 +67,8 @@ pub enum Section {
     /// dispatcher itself accounts for.
     DispatchHold,
     /// File thread: a delivery's wait in the target queue, from the
-    /// dispatcher's submit to the file thread taking it.
+    /// dispatcher's submit to the file thread taking it. A logger that writes
+    /// its file straight from the writers' queues has no target queue.
     TargetQueue,
     /// File thread: one batch's wait, from taking its first record to the
     /// start of its write (bounded by the batching wait).

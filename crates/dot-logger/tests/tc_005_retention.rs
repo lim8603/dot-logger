@@ -1415,6 +1415,85 @@ fn query_owned_pin_waits_for_reader_close_on_error_cancel_and_expiry() {
     }
 }
 
+/// REV-126 RV-536: reading neighbours together stays within what the pin of
+/// their file still permits, even when the query itself may read more.
+#[test]
+fn reading_ahead_stays_within_the_pin_of_its_file() {
+    use dot_logger::query::{Query, QueryBudget, QueryConfig, QueryError, Snapshot, TimeBasis};
+    use std::sync::atomic::AtomicBool;
+    struct Counted(Cursor<Vec<u8>>, Rc<std::cell::Cell<usize>>);
+    impl io::Read for Counted {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(out)?;
+            self.1.set(self.1.get() + n);
+            Ok(n)
+        }
+    }
+    impl Seek for Counted {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+    with_log(
+        retention(RetentionMode::Circular),
+        writer(),
+        |mut log, state| {
+            for seq in 1..=3 {
+                log.append(record(seq, seq), &[seq as u8], 0).unwrap();
+            }
+            log.rotate(1).unwrap();
+            let sequence = log.segments()[0].sequence;
+            let bytes = state.borrow().files[&sequence].clone();
+            let read = Rc::new(std::cell::Cell::new(0));
+            let permitted = bytes.len() as u64 + 1;
+            let reader = Counted(Cursor::new(bytes), read.clone());
+            let source = log
+                .query_source(reader, sequence, permitted, 2, 20)
+                .unwrap();
+            let mut c = support::plan().config().clone();
+            c.memory.external_bytes = 1024 * 1024;
+            c.memory.total_bytes += 1024 * 1024;
+            let plan = dot_logger::config::SessionBuilder::new(c)
+                .validate(&dot_logger::platform::PlatformCapabilities::default())
+                .unwrap();
+            let config = QueryConfig {
+                max_loss_reports: 0,
+                max_segments: 1,
+                max_records: 4,
+                max_record_bytes: 8192,
+                max_source_bytes: 8192,
+                max_payload_bytes: 16,
+                max_metadata_bytes: 128,
+                producers: 2,
+                page_records: 1,
+                page_bytes: 1024,
+                inline_bytes: 16,
+                blob_read_bytes: 16,
+                read_bytes: 1 << 20,
+            };
+            let cancel = AtomicBool::new(false);
+            let budget = QueryBudget::new(&plan);
+            let sources = vec![source];
+            let mut snapshot =
+                Snapshot::new(&budget, 42, channels(), sources, config, 2, 100, &cancel).unwrap();
+            read.set(0);
+            let query = Query {
+                basis: TimeBasis::Mono,
+                from: 0,
+                to: 10,
+                channel: None,
+                minimum_level: dot_logger::capture::Level::Trace,
+            };
+            let first = snapshot.start(query, 3, &cancel).unwrap();
+            let next = snapshot.page(&first, 3, &cancel).unwrap().next.unwrap();
+            assert_eq!(read.get(), 1);
+            let refused = snapshot.page(&next, 3, &cancel);
+            assert!(matches!(refused, Err(QueryError::Limit)));
+            assert_eq!(read.get(), 1);
+        },
+    );
+}
+
 #[test]
 fn active_query_pin_survives_rotation_and_is_reclaimed_after_source_drop() {
     let mut config = retention(RetentionMode::Circular);

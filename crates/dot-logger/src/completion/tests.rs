@@ -764,3 +764,57 @@ fn a_query_page_reports_a_row_under_publication_as_busy() {
         assert!(!report.summary.is_settled());
     });
 }
+
+/// One poll that marks many records Synced reads the clock once: all of them
+/// end at the same time.
+#[test]
+fn records_marked_synced_in_one_poll_end_at_one_time() {
+    use crate::control::{ControlConfig, ControlOwner, SyncResult};
+    let (mut owner, plan, routing) = setup_with(Boundary::Synced);
+    owner.scope(|mut scope| {
+        let completion = scope.completion().unwrap();
+        let now = Instant::now();
+        let config = ControlConfig {
+            sync_slots: 1,
+            work_per_poll: 8,
+        };
+        let control = ControlOwner::new(&plan, scope.control(), config, now).unwrap();
+        let (mut producer, reader) = scope.next().unwrap();
+        let mut router = Router::new(&plan, vec![reader], routing).unwrap();
+        router.scope(|mut dispatcher, mut outputs| {
+            for _ in 0..2 {
+                producer.try_record_small(metadata(), &[1]).unwrap();
+                dispatcher.turn(now, &mut [None; 4]).unwrap();
+                let delivery = outputs[0].try_next(now).unwrap().unwrap();
+                delivery
+                    .report(Update::Confirmed(Boundary::Written))
+                    .unwrap();
+            }
+            dispatcher.turn(now, &mut [None; 4]).unwrap();
+            let mut ranges = [ProducerRange::default(); 1];
+            let frozen = completion.capture_scope(&mut ranges).unwrap();
+            let end = now + Duration::from_secs(1);
+            let token = control.request_sync(frozen, &[10], now, end).unwrap();
+            let mut cutoffs = [ProducerRange::default(); 1];
+            control
+                .next_sync(token, 10, now, &mut dispatcher, &mut cutoffs)
+                .unwrap()
+                .unwrap()
+                .complete(SyncResult::Synced);
+            let before = completion.registry.origin.elapsed().as_nanos() as u64;
+            while !control.sync_snapshot(token, now).unwrap().finished {
+                control.poll(now).unwrap();
+            }
+            let ended: Vec<u64> = completion.registry.producers[0]
+                .slots
+                .iter()
+                .map(|slot| slot.terminal_at.load(Ordering::Acquire))
+                .filter(|at| *at != u64::MAX)
+                .collect();
+            assert_eq!(ended.len(), 2);
+            assert!(ended.iter().all(|at| *at == ended[0]), "{ended:?}");
+            // Not the time the caller passed in: details age on this clock.
+            assert!(ended[0] >= before);
+        });
+    });
+}

@@ -5,6 +5,223 @@ All notable changes to this project are documented here. The project follows
 bumps the minor version (0.1 → 0.2) and every workspace crate shares one
 version.
 
+## [Unreleased]
+
+## [0.3.0] — 2026-12-30 (preview)
+
+Recording costs less, and files that several threads wrote read back faster. A
+logger with only files writes them straight from the writers' queues: a record of
+256 B takes 35 to 41 % fewer CPU cycles, a call almost half as long at the 99th
+percentile, and the process less memory. `recover` tells a recovered file from an
+undamaged one. A logger with only `continuous` outputs can write ahead between
+synchronizations, and there is a
+[configuration guide](docs/configuration.md). Still a GitHub pre-release; the
+crates are not on crates.io yet.
+
+```toml
+[dependencies]
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.3.0" }
+```
+
+Code written for 0.2 compiles unchanged. Scripts that look at the exit code of
+`dot-logger recover` need a change, and a memory budget that was just enough can be
+too small in rare configurations (see the two Changed sections). Files and the
+remote protocol are the same as in 0.2.
+
+### Changed (breaking for scripts that use the CLI)
+
+- `dot-logger recover` reports `recovered` with exit code 5 when a source was
+  interrupted or damaged and everything before that point was recovered.
+  Before, it ended with `complete` (0) when the file stopped between two chunks
+  and with `limit` (3) otherwise. Such a file no longer ends the job: later
+  sources are recovered too. Every source's row has a `result`, and
+  `recovered_files` in the summary is the number of `recovered` sources.
+- A source of which nothing could be recovered, such as an empty file, makes
+  the job `invalid_data` (exit 4) instead of `limit` (exit 3) or
+  `io_or_transport`, after the other sources were recovered. A compressed one
+  still makes it `unsupported` (exit 2). `limit` now only means a limit. The
+  results and exit codes are tabled under
+  [Recovery](crates/dot-logger-cli/README.md#recovery).
+
+### Changed
+
+- The third worker thread of a logger with a `ring` output is named
+  `dot-logger-disk`, not `dot-logger-del`: on Linux it also writes files out ahead
+  of their synchronization and publishes full ones. Scripts that look for the old
+  name need the new one.
+- `Writer::try_log` derives the wall-clock time of a record from the monotonic
+  clock and an offset that the logger compares with the system clock about
+  every 100 ms. Right after the system clock was set, or after the machine was
+  suspended, records carry the old wall-clock time until the next comparison.
+  Monotonic times and the order of records are not affected. `try_log_at` is
+  unchanged.
+- A logger with file outputs, no network output and no `remote()` now writes its
+  files straight from the writers' queues (see Performance), also with a raw
+  pool or `Retention::events`. Several files with `Budget::io_threads` of 2 or
+  more stay on the previous path. It is chosen at the start and needs no
+  setting. What the files hold, the meaning of `sync_every`
+  and the loss causes are the same. What differs:
+  - `Plan::memory` and `Plan::required_bytes` are smaller. For
+    `Preset::control(1000)` with one writer, `required_bytes` goes from 14.05
+    to 13.15 MB. The input partition doubles, the others shrink. With thousands
+    of channels and few slots they are larger instead: 32 writers of 4 slots and
+    5,000 channels need 170.3 MB, not 169.2. `Plan::warnings` then holds
+    `PlanWarning::DirectMemory`, and `start()` refuses a memory budget that was
+    just enough before with `StartError::Budget`, which names the bytes needed.
+    Several files need this sooner: with 100 channels, below 8 slots a writer.
+  - While the disk pauses, each writer gets twice its own small slots accepted.
+    Before, the second half was shared, so a small writer could use the room of
+    a large one, or lose its own to it. Likewise small records no longer take
+    the room of raw slots that are not in use. Raw slots are not doubled, as
+    before, nor is the reserve of `WriterQuota::important`: normal records are
+    refused once twice the small slots less the reserve are taken.
+  - After a failed synchronization the loss counters hold every record written
+    since the last good one. Before, records whose tracking slot had been used
+    again were missing from them.
+  - In the shutdown report every accepted record that did not end counts as
+    `ingress`; the stages behind it (`queued`, `pending`, `in_flight`,
+    `raw_in_use`, `raw_queued`, `raw_return_pending`) are 0. In a report at the
+    deadline a waiting record counts as one copy in `totals.assigned`, however
+    many files it goes to; at the end every copy is counted. `raw_loaned` still
+    counts the originals the application holds, and the logger closes only once
+    they are back.
+
+### Added
+
+- `Budget::sync_ahead(true)`, or `sync_ahead = true` under `[budget]` in a file:
+  on Linux a logger with only `continuous` outputs then writes its files out
+  between the synchronizations, as one with a `ring` output always does. Large
+  records are no longer refused because a long `sync_every` makes each
+  synchronization long: with 64 KiB records at 100 MB/s, a period of 1 s and 64
+  raw slots, 2 % before and none now, for 0.24 of a core instead of 0.18 and
+  256 KiB. Refusals while the disk itself is slow remain. Off by default. Where
+  it can do nothing (other systems, no file output) `PlanWarning::NoSyncAhead`
+  and `Health::sync_ahead == Some(false)` say so. `PlanSources` has a new last
+  budget key, `budget.sync_ahead`; code that compares the whole list needs it.
+- `Plan::write_path` and `Health::write_path` tell which way records take to the
+  files: `WritePath::Direct` or `WritePath::Dispatched`.
+- `PlanWarning::DirectMemory`: the direct path needs more memory for this plan
+  than the other one would.
+
+### Performance
+
+- A logger with several files and one file thread takes 35 to 42 % fewer CPU
+  cycles for a 256-byte record that goes to one of two or four files, and 30 %
+  fewer for one that goes to both of two, on an SSD at 100,000 and 500,000
+  records/s. With more records offered than fit, two files take 2.23 million a
+  second instead of 1.40 million.
+- The network output takes its accounting lock once for a small record instead
+  of two times plus once per subscriber, and once for up to 64 acknowledgements
+  instead of once each. On the test machine, 256-byte records at 100,000
+  records/s take 16 % fewer CPU cycles each with one subscriber and 7 % fewer
+  with three. When far more is offered than a subscriber can take, it keeps
+  receiving: with 700,000 records/s offered, 384,000 instead of 56,000 a second.
+- A logger that writes its files straight from the writers' queues (see Changed)
+  no longer copies each record to an output queue or tracks its completion one
+  by one. With one file, the 99th percentile of a `try_log` call went from 371 to 200 ns on the
+  test machine, with the file in memory. With more 256-byte records offered than fit, 2.40 million a
+  second reached the SSD instead of 1.83 million, and the process peaked at 16
+  MiB instead of 26. Together with the next item, 256-byte records to a file on
+  an SSD take 41 % fewer CPU cycles each at 100,000 records/s and 35 % fewer at
+  500,000 records/s. Compared with the dispatcher, raw records take 7 % (64 KiB)
+  to 27 % (4 KiB) fewer cycles each, and 256-byte records with an event window
+  36 % fewer.
+- Recording takes less CPU time. The memory of finished records now waits for
+  the next ones instead of being freed whenever none arrived for a moment,
+  marking records as synchronized reads the clock once per pass, and `try_log`
+  reads one clock instead of two. On the test machine, 256-byte records to a
+  file on an SSD take 14 % fewer CPU cycles each at 100,000 records/s and 9 %
+  fewer at 500,000 records/s, and the 99th percentile of a `try_log` call went
+  from 371 to 351 ns.
+- Query pages and replay read the payloads that follow each other in a file
+  together instead of one by one, and the file from front to back as far as the
+  buffer holds what is due. On the test machine, paging through 256-byte records
+  of 8 threads in one file takes 0.48 µs a record from an SSD with a cold page
+  cache and 0.27 µs from memory; of one thread, 0.28 and 0.09 µs. Opening a
+  snapshot and querying a narrow time range take about as long as before. A
+  replay poll that reads for several records takes longer than one that read a
+  single record: the slowest 0.1 % take about 10 µs from memory, with 4-KiB
+  records of 4 threads 66 µs. One read covers at most 64 KiB; one record may wait
+  for several, together never more than `QueryConfig::read_bytes` or the file's
+  pin still permit. The buffer is the one the
+  initial scan already reserved, now up to 1 MiB of it, so
+  `QueryConfig::reservation` does not change.
+- The network output sends a backlog in whole HTTP/2 frames. Records of about
+  1 to 16 KiB no longer cost a second socket write for a few hundred bytes: on
+  loopback, with more records offered than fit, one subscriber received about
+  40% more 4 KiB records per second with a 512-record window and 10 to 17%
+  more with the default one. Nothing waits for a frame to fill.
+
+### Documentation
+
+- [docs/configuration.md](docs/configuration.md): every setting with its default,
+  values to start from, how to work out your own, and what to change for which
+  symptom.
+- [docs/performance.md](docs/performance.md): a comparison with other loggers at
+  the same rate and the same synchronization, the lossless network rates and the
+  speed of reading files back. It replaces the README's section on network
+  throughput. The two tables are not comparable line by line: the old one used
+  one 60 s run per rate with the `profiling` counters on, the new one uses three
+  runs for the main sizes and builds without them.
+
+### Fixed
+
+- `Budget::io_threads` starts as many file threads as asked for, up to one a
+  file, and gives them the files in turn. Three threads for four files were two.
+  `Plan::required_bytes` no longer holds the stacks (2 MiB each) of threads
+  beyond one a file, which never start.
+- When a file thread panics, the records that did not end count as `Unknown`
+  (cause `Unconfirmed`) with several file threads, a network output or
+  `remote()` too, as they do otherwise. Those still waiting counted as refused by the output, in
+  `failed` and `Health::outputs[].failed_records`.
+- After a panic of the file thread, a shutdown report at the deadline counts the
+  records that did not end as `unknown` at once, not as `pending` until every raw
+  loan is back.
+
+### Verified
+
+- About 1,290 tests pass with Rust 1.96.0 and the 1.85 MSRV on Ubuntu
+  24.04, Windows Server 2025 and macOS 15, and logs written on each of the
+  three systems are read back on all three.
+- 0.2.0 and this release work together: each reads the files the other wrote, and
+  the CLI of each reads the status and the live records of a logger built with the
+  other (Linux). The remote protocol major is still 1 and the file format is still
+  `dot-logger/standard/2`.
+- All integration tests, examples and test programs of 0.2.0 compile unchanged
+  against this release.
+- Compared with 0.2.0 on one Linux PC (`scripts/check-slowdown.py`), recording,
+  calls, queries and replays as a whole are as fast or faster. One figure is
+  worse: with 4-KiB records, the 99th percentile of a replay poll went from
+  1.7 to 2.0 µs to 8.5 µs from memory and from 53 µs to 73 to 77 µs from an SSD with
+  a cold page cache,
+  because one poll in about 15 reads for the others. The whole replay takes 47 %
+  and 8 % less time. With 256-byte records that percentile fell by about 90 %.
+- Writers killed with `SIGKILL` under load (Linux, one PC), with one and with
+  several files, left files without a gap in the records.
+- The 24-hour soak, the 4-hour mixed run and the fault injection listed under
+  0.1.1 were not repeated since, nor was the 4-hour run of the network output
+  alone listed under 0.2.0.
+
+### Known issues
+
+- No production integration yet.
+- With the default receive window of 128 records the network output loses copies
+  of small records at high rates: a pause of a few milliseconds fills it. Of
+  256 B, no rate tried held for three 60 s runs in a row; use a larger window
+  ([docs/performance.md](docs/performance.md#network-output-without-a-loss)).
+- A long `Budget::sync_every` refuses large records in real time in a logger with
+  only `continuous` outputs, unless `Budget::sync_ahead` is on, and on systems
+  other than Linux. Shorten the period or add raw slots there.
+- Database outputs cannot be combined with the default `Logger`'s file and
+  network outputs; use the advanced path for InfluxDB.
+- No subscription detects a connection that stops silently (no keepalive); a call
+  ends at its timeout. The idle heartbeat a marker subscription receives is not
+  used to detect a dead link.
+- After a real `ENOSPC` the file output stays failed for the rest of the
+  session (`IoPoisoned`); InfluxDB 3 Core has no `query_numeric`; power
+  loss, old Lichtblick files, write-error reopening, compression, remote
+  pause or split, and the `paste` warning: unchanged from 0.1.1.
+
 ## [0.2.0] — 2026-12-25 (preview)
 
 A logger can now pick its outputs: files, one network output, or both,
@@ -452,12 +669,13 @@ design review.
 - Network-output throughput of records up to 4 KiB is bounded by the
   subscriber's receive window, which a pause of a few milliseconds fills, not
   by CPU (see "Network output throughput" in the README).
-- A long `Budget::sync_every` refuses large records in real time: each
+- A long `Budget::sync_every` refuses large records in real time in a logger
+  with only `continuous` outputs, and on systems other than Linux: each
   synchronization then has more data to write out and holds the file thread
   longer than the slots last. With 64 raw slots, 64 KiB records at 100 MB/s
-  were refused at 1 s (2 %) and not at 100 ms or 20 ms (9 s runs on Linux,
-  no file deleted). Shorten the period or
-  add raw slots.
+  were refused at 1 s (2 %) and not at 100 ms or 20 ms (Linux). Shorten the
+  period or add raw slots. A `ring` output on Linux writes ahead and refused
+  none.
 - `dot-logger recover` ends with `limit` (exit 3) when the file that was open
   at a crash stops inside a chunk, although everything before it is
   recovered. List that file last (see "Recovery" in the CLI README).
@@ -647,6 +865,7 @@ file profile and version 1 manifests.
   warning, no vulnerability). `cargo audit` does not check the vendored MCAP
   crate (`vendor/mcap-0.26.0`); check MCAP advisories by hand.
 
+[0.3.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.3.0
 [0.2.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.2.0
 [0.1.1]: https://github.com/lim8603/dot-logger/releases/tag/v0.1.1
 [0.1.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.1.0

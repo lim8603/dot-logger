@@ -1,0 +1,60 @@
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 240, "p99": 380, "p999": 501, "max": 3506, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 0}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 201, "p999": 270, "max": 6031, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 0}
+{"p50": 150, "p99": 161, "p999": 161, "max": 23945, "records": 0, "retries": 0, "bin": "idle", "round": 0}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 210, "p999": 351, "max": 21871, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 1}
+{"p50": 150, "p99": 161, "p999": 161, "max": 14878, "records": 0, "retries": 0, "bin": "idle", "round": 1}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 240, "p99": 371, "p999": 501, "max": 8175, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 1}
+{"p50": 150, "p99": 161, "p999": 161, "max": 21249, "records": 0, "retries": 0, "bin": "idle", "round": 2}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 240, "p99": 381, "p999": 561, "max": 9136, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 2}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 200, "p999": 281, "max": 8586, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 2}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 220, "p99": 361, "p999": 541, "max": 22511, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 3}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 201, "p999": 300, "max": 13896, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 3}
+{"p50": 150, "p99": 161, "p999": 371, "max": 22882, "records": 0, "retries": 0, "bin": "idle", "round": 3}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 191, "p999": 261, "max": 1463, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 4}
+{"p50": 150, "p99": 161, "p999": 161, "max": 40124, "records": 0, "retries": 0, "bin": "idle", "round": 4}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 371, "p999": 581, "max": 8055, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 4}
+{"p50": 150, "p99": 161, "p999": 161, "max": 9597, "records": 0, "retries": 0, "bin": "idle", "round": 5}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 371, "p999": 501, "max": 18254, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 5}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 111, "p99": 230, "p999": 380, "max": 1543, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 5}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 371, "p999": 521, "max": 25357, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 6}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 111, "p99": 211, "p999": 361, "max": 12213, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 6}
+{"p50": 150, "p99": 161, "p999": 161, "max": 992, "records": 0, "retries": 0, "bin": "idle", "round": 6}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 201, "p999": 271, "max": 5750, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 7}
+{"p50": 150, "p99": 161, "p999": 161, "max": 3036, "records": 0, "retries": 0, "bin": "idle", "round": 7}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 240, "p99": 371, "p999": 441, "max": 6833, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 7}
+{"p50": 150, "p99": 161, "p999": 161, "max": 7264, "records": 0, "retries": 0, "bin": "idle", "round": 8}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 371, "p999": 461, "max": 1793, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 8}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 200, "p999": 270, "max": 3436, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 8}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 370, "p999": 481, "max": 3527, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 9}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 210, "p999": 290, "max": 7955, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 9}
+{"p50": 150, "p99": 161, "p999": 380, "max": 6482, "records": 0, "retries": 0, "bin": "idle", "round": 9}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 111, "p99": 190, "p999": 261, "max": 5771, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 10}
+{"p50": 150, "p99": 161, "p999": 161, "max": 10780, "records": 0, "retries": 0, "bin": "idle", "round": 10}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 240, "p99": 371, "p999": 490, "max": 5941, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 10}
+{"p50": 150, "p99": 161, "p999": 161, "max": 7674, "records": 0, "retries": 0, "bin": "idle", "round": 11}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 371, "p999": 531, "max": 8135, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 11}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 191, "p999": 271, "max": 21239, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 11}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 380, "p999": 561, "max": 13635, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 12}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 111, "p99": 291, "p999": 521, "max": 19927, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 12}
+{"p50": 150, "p99": 161, "p999": 161, "max": 6933, "records": 0, "retries": 0, "bin": "idle", "round": 12}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 191, "p999": 270, "max": 7204, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 13}
+{"p50": 150, "p99": 161, "p999": 161, "max": 962, "records": 0, "retries": 0, "bin": "idle", "round": 13}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 380, "p999": 561, "max": 8445, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 13}
+{"p50": 150, "p99": 161, "p999": 161, "max": 3216, "records": 0, "retries": 0, "bin": "idle", "round": 14}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 371, "p999": 491, "max": 4017, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 14}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 200, "p999": 280, "max": 6372, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 14}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 250, "p99": 390, "p999": 501, "max": 20518, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 15}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 220, "p999": 341, "max": 8034, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 15}
+{"p50": 150, "p99": 161, "p999": 161, "max": 30245, "records": 0, "retries": 0, "bin": "idle", "round": 15}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 111, "p99": 230, "p999": 350, "max": 7935, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 16}
+{"p50": 150, "p99": 161, "p999": 161, "max": 21099, "records": 0, "retries": 0, "bin": "idle", "round": 16}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 240, "p99": 380, "p999": 531, "max": 9658, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 16}
+{"p50": 150, "p99": 161, "p999": 161, "max": 8686, "records": 0, "retries": 0, "bin": "idle", "round": 17}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 371, "p999": 521, "max": 13044, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 17}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 210, "p999": 291, "max": 8476, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 17}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 240, "p99": 361, "p999": 450, "max": 10940, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 18}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 200, "p999": 321, "max": 12513, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 18}
+{"p50": 150, "p99": 161, "p999": 371, "max": 2956, "records": 0, "retries": 0, "bin": "idle", "round": 18}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 110, "p99": 210, "p999": 271, "max": 1342, "records": 202000, "retries": 0, "bin": "rsbench-s4", "round": 19}
+{"p50": 150, "p99": 161, "p999": 161, "max": 832, "records": 0, "retries": 0, "bin": "idle", "round": 19}
+{"logger": "dot-logger", "mode": "lat", "period_us": 11, "n": 200000, "p50": 231, "p99": 370, "p999": 531, "max": 14506, "records": 202000, "retries": 0, "bin": "rsbench-e0", "round": 19}

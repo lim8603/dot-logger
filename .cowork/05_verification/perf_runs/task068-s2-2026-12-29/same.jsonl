@@ -1,0 +1,475 @@
+{"base": "749a490d", "head": "749a490d with uncommitted changes", "kernel": "7.0.0-44-realtime", "at": "2026-12-29T13:37:14+0900"}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "one writer", "", "instructions"], "value": 4848.9}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "one writer", "", "cycles"], "value": 2368.1}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "one writer", "", "caller_cycles"], "value": 434.4}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "one writer", "", "caller_instructions"], "value": 1138.8}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "warm", "open_ns"], "value": 204.7}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "warm", "query_ns"], "value": 86.8}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "warm", "reads"], "value": 0.00574}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "warm", "bytes"], "value": 373.1}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "warm", "replay_ns"], "value": 157.0}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "warm", "poll_p99"], "value": 91}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "warm", "read_cost"], "value": 420.12208000000004}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "cold", "open_ns"], "value": 359.6}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "cold", "query_ns"], "value": 296.4}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "cold", "reads"], "value": 0.00574}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "cold", "bytes"], "value": 373.1}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "cold", "replay_ns"], "value": 333.0}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "cold", "poll_p99"], "value": 201}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "one writer", "cold", "read_cost"], "value": 420.12208000000004}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "8 writers", "", "instructions"], "value": 5348.2}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "8 writers", "", "cycles"], "value": 3343.2}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "8 writers", "", "caller_cycles"], "value": 844.1}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "8 writers", "", "caller_instructions"], "value": 1247.0}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "warm", "open_ns"], "value": 244.9}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "warm", "query_ns"], "value": 144.8}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "warm", "reads"], "value": 0.0062}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "warm", "bytes"], "value": 383.7}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "warm", "replay_ns"], "value": 215.8}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "warm", "poll_p99"], "value": 151}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "warm", "read_cost"], "value": 434.49039999999997}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "cold", "open_ns"], "value": 382.6}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "cold", "query_ns"], "value": 368.8}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "cold", "reads"], "value": 0.0062}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "cold", "bytes"], "value": 383.7}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "cold", "replay_ns"], "value": 422.1}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "cold", "poll_p99"], "value": 191}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "8 writers", "cold", "read_cost"], "value": 434.49039999999997}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "4 KiB", "", "instructions"], "value": 13520.9}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "4 KiB", "", "cycles"], "value": 12321.2}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "4 KiB", "", "caller_cycles"], "value": 1272.4}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "4 KiB", "", "caller_instructions"], "value": 2320.9}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "warm", "open_ns"], "value": 785.7}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "warm", "query_ns"], "value": 706.7}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "warm", "reads"], "value": 0.06672}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "warm", "bytes"], "value": 4208.2}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "warm", "replay_ns"], "value": 722.1}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "warm", "poll_p99"], "value": 8476}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "warm", "read_cost"], "value": 4754.77024}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "cold", "open_ns"], "value": 2987.3}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "cold", "query_ns"], "value": 2867.9}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "cold", "reads"], "value": 0.06672}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "cold", "bytes"], "value": 4208.2}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "cold", "replay_ns"], "value": 3008.0}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "cold", "poll_p99"], "value": 82141}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 KiB", "cold", "read_cost"], "value": 4754.77024}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "4 files", "", "instructions"], "value": 5596.9}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "4 files", "", "cycles"], "value": 3390.3}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "4 files", "", "caller_cycles"], "value": 760.7}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "4 files", "", "caller_instructions"], "value": 1270.6}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 files", "warm", "open_ns"], "value": 238.3}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 files", "warm", "query_ns"], "value": 136.1}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 files", "warm", "reads"], "value": 0.0058}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 files", "warm", "bytes"], "value": 374.3}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 files", "warm", "replay_ns"], "value": 205.9}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 files", "warm", "poll_p99"], "value": 141}
+{"set": "1", "round": 0, "side": "base", "figure": ["read", "4 files", "warm", "read_cost"], "value": 421.8136}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "dispatched", "", "instructions"], "value": 14751.5}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "dispatched", "", "cycles"], "value": 7389.2}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "dispatched", "", "caller_cycles"], "value": 1124.7}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "dispatched", "", "caller_instructions"], "value": 1838.9}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "1,000 a second", "", "instructions"], "value": 45149.8}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "1,000 a second", "", "cycles"], "value": 59711.8}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "1,000 a second", "", "caller_cycles"], "value": 7379.3}
+{"set": "1", "round": 0, "side": "base", "figure": ["write", "1,000 a second", "", "caller_instructions"], "value": 4674.7}
+{"set": "1", "round": 0, "side": "base", "figure": ["calls", "one writer", "", "p50"], "value": 80}
+{"set": "1", "round": 0, "side": "base", "figure": ["calls", "one writer", "", "p99"], "value": 160}
+{"set": "1", "round": 0, "side": "base", "figure": ["calls", "one writer", "", "p999"], "value": 231}
+{"set": "1", "round": 0, "side": "base", "figure": ["calls", "dispatched", "", "p50"], "value": 170}
+{"set": "1", "round": 0, "side": "base", "figure": ["calls", "dispatched", "", "p99"], "value": 331}
+{"set": "1", "round": 0, "side": "base", "figure": ["calls", "dispatched", "", "p999"], "value": 511}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "one writer", "", "instructions"], "value": 4848.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "one writer", "", "cycles"], "value": 2377.9}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "one writer", "", "caller_cycles"], "value": 435.9}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "one writer", "", "caller_instructions"], "value": 1138.8}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "warm", "open_ns"], "value": 209.2}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "warm", "query_ns"], "value": 86.2}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "warm", "reads"], "value": 0.00574}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "warm", "bytes"], "value": 373.0}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "warm", "replay_ns"], "value": 158.1}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "warm", "poll_p99"], "value": 91}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "warm", "read_cost"], "value": 420.02208}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "cold", "open_ns"], "value": 354.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "cold", "query_ns"], "value": 320.1}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "cold", "reads"], "value": 0.00574}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "cold", "bytes"], "value": 373.0}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "cold", "replay_ns"], "value": 327.7}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "cold", "poll_p99"], "value": 100}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "one writer", "cold", "read_cost"], "value": 420.02208}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "8 writers", "", "instructions"], "value": 5328.5}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "8 writers", "", "cycles"], "value": 3292.9}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "8 writers", "", "caller_cycles"], "value": 839.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "8 writers", "", "caller_instructions"], "value": 1246.6}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "warm", "open_ns"], "value": 250.4}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "warm", "query_ns"], "value": 146.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "warm", "reads"], "value": 0.00584}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "warm", "bytes"], "value": 378.8}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "warm", "replay_ns"], "value": 215.2}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "warm", "poll_p99"], "value": 160}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "warm", "read_cost"], "value": 426.64128}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "cold", "open_ns"], "value": 389.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "cold", "query_ns"], "value": 371.9}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "cold", "reads"], "value": 0.00584}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "cold", "bytes"], "value": 378.8}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "cold", "replay_ns"], "value": 431.6}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "cold", "poll_p99"], "value": 211}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "8 writers", "cold", "read_cost"], "value": 426.64128}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "4 KiB", "", "instructions"], "value": 13463.4}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "4 KiB", "", "cycles"], "value": 12042.7}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "4 KiB", "", "caller_cycles"], "value": 1256.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "4 KiB", "", "caller_instructions"], "value": 2320.9}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "warm", "open_ns"], "value": 788.2}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "warm", "query_ns"], "value": 710.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "warm", "reads"], "value": 0.06672}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "warm", "bytes"], "value": 4208.4}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "warm", "replay_ns"], "value": 732.2}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "warm", "poll_p99"], "value": 8576}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "warm", "read_cost"], "value": 4754.97024}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "cold", "open_ns"], "value": 3089.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "cold", "query_ns"], "value": 2982.6}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "cold", "reads"], "value": 0.06672}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "cold", "bytes"], "value": 4208.4}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "cold", "replay_ns"], "value": 2873.8}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "cold", "poll_p99"], "value": 79516}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 KiB", "cold", "read_cost"], "value": 4754.97024}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "4 files", "", "instructions"], "value": 5573.0}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "4 files", "", "cycles"], "value": 3330.1}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "4 files", "", "caller_cycles"], "value": 729.9}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "4 files", "", "caller_instructions"], "value": 1270.4}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 files", "warm", "open_ns"], "value": 237.8}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 files", "warm", "query_ns"], "value": 134.7}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 files", "warm", "reads"], "value": 0.0058}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 files", "warm", "bytes"], "value": 374.6}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 files", "warm", "replay_ns"], "value": 207.6}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 files", "warm", "poll_p99"], "value": 120}
+{"set": "1", "round": 0, "side": "head", "figure": ["read", "4 files", "warm", "read_cost"], "value": 422.1136}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "dispatched", "", "instructions"], "value": 14586.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "dispatched", "", "cycles"], "value": 7540.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "dispatched", "", "caller_cycles"], "value": 1162.3}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "dispatched", "", "caller_instructions"], "value": 1838.8}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "1,000 a second", "", "instructions"], "value": 40828.7}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "1,000 a second", "", "cycles"], "value": 111066.1}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "1,000 a second", "", "caller_cycles"], "value": 13518.8}
+{"set": "1", "round": 0, "side": "head", "figure": ["write", "1,000 a second", "", "caller_instructions"], "value": 4675.9}
+{"set": "1", "round": 0, "side": "head", "figure": ["calls", "one writer", "", "p50"], "value": 80}
+{"set": "1", "round": 0, "side": "head", "figure": ["calls", "one writer", "", "p99"], "value": 160}
+{"set": "1", "round": 0, "side": "head", "figure": ["calls", "one writer", "", "p999"], "value": 231}
+{"set": "1", "round": 0, "side": "head", "figure": ["calls", "dispatched", "", "p50"], "value": 180}
+{"set": "1", "round": 0, "side": "head", "figure": ["calls", "dispatched", "", "p99"], "value": 331}
+{"set": "1", "round": 0, "side": "head", "figure": ["calls", "dispatched", "", "p999"], "value": 431}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "one writer", "", "instructions"], "value": 4826.2}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "one writer", "", "cycles"], "value": 3140.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "one writer", "", "caller_cycles"], "value": 481.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "one writer", "", "caller_instructions"], "value": 1139.1}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "warm", "open_ns"], "value": 207.4}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "warm", "query_ns"], "value": 86.5}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "warm", "reads"], "value": 0.00574}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "warm", "bytes"], "value": 372.8}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "warm", "replay_ns"], "value": 157.0}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "warm", "poll_p99"], "value": 91}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "warm", "read_cost"], "value": 419.82208}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "cold", "open_ns"], "value": 363.2}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "cold", "query_ns"], "value": 290.9}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "cold", "reads"], "value": 0.00574}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "cold", "bytes"], "value": 372.8}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "cold", "replay_ns"], "value": 318.6}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "cold", "poll_p99"], "value": 100}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "one writer", "cold", "read_cost"], "value": 419.82208}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "8 writers", "", "instructions"], "value": 5351.1}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "8 writers", "", "cycles"], "value": 3371.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "8 writers", "", "caller_cycles"], "value": 851.1}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "8 writers", "", "caller_instructions"], "value": 1247.2}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "warm", "open_ns"], "value": 249.1}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "warm", "query_ns"], "value": 145.1}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "warm", "reads"], "value": 0.00586}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "warm", "bytes"], "value": 379.5}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "warm", "replay_ns"], "value": 217.0}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "warm", "poll_p99"], "value": 170}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "warm", "read_cost"], "value": 427.50512}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "cold", "open_ns"], "value": 398.8}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "cold", "query_ns"], "value": 361.8}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "cold", "reads"], "value": 0.00586}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "cold", "bytes"], "value": 379.5}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "cold", "replay_ns"], "value": 419.3}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "cold", "poll_p99"], "value": 211}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "8 writers", "cold", "read_cost"], "value": 427.50512}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "4 KiB", "", "instructions"], "value": 13556.5}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "4 KiB", "", "cycles"], "value": 12160.1}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "4 KiB", "", "caller_cycles"], "value": 1261.0}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "4 KiB", "", "caller_instructions"], "value": 2321.3}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "warm", "open_ns"], "value": 818.4}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "warm", "query_ns"], "value": 713.1}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "warm", "reads"], "value": 0.06672}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "warm", "bytes"], "value": 4208.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "warm", "replay_ns"], "value": 725.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "warm", "poll_p99"], "value": 8576}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "warm", "read_cost"], "value": 4755.27024}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "cold", "open_ns"], "value": 3042.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "cold", "query_ns"], "value": 2891.2}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "cold", "reads"], "value": 0.06672}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "cold", "bytes"], "value": 4208.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "cold", "replay_ns"], "value": 2995.8}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "cold", "poll_p99"], "value": 80679}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 KiB", "cold", "read_cost"], "value": 4755.27024}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "4 files", "", "instructions"], "value": 5558.2}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "4 files", "", "cycles"], "value": 3338.5}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "4 files", "", "caller_cycles"], "value": 739.2}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "4 files", "", "caller_instructions"], "value": 1270.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 files", "warm", "open_ns"], "value": 265.8}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 files", "warm", "query_ns"], "value": 134.6}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 files", "warm", "reads"], "value": 0.0058}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 files", "warm", "bytes"], "value": 374.6}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 files", "warm", "replay_ns"], "value": 204.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 files", "warm", "poll_p99"], "value": 110}
+{"set": "1", "round": 1, "side": "head", "figure": ["read", "4 files", "warm", "read_cost"], "value": 422.1136}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "dispatched", "", "instructions"], "value": 14700.7}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "dispatched", "", "cycles"], "value": 7525.1}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "dispatched", "", "caller_cycles"], "value": 1128.2}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "dispatched", "", "caller_instructions"], "value": 1838.6}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "1,000 a second", "", "instructions"], "value": 44488.1}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "1,000 a second", "", "cycles"], "value": 57915.0}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "1,000 a second", "", "caller_cycles"], "value": 7519.2}
+{"set": "1", "round": 1, "side": "head", "figure": ["write", "1,000 a second", "", "caller_instructions"], "value": 4677.9}
+{"set": "1", "round": 1, "side": "head", "figure": ["calls", "one writer", "", "p50"], "value": 80}
+{"set": "1", "round": 1, "side": "head", "figure": ["calls", "one writer", "", "p99"], "value": 150}
+{"set": "1", "round": 1, "side": "head", "figure": ["calls", "one writer", "", "p999"], "value": 211}
+{"set": "1", "round": 1, "side": "head", "figure": ["calls", "dispatched", "", "p50"], "value": 170}
+{"set": "1", "round": 1, "side": "head", "figure": ["calls", "dispatched", "", "p99"], "value": 331}
+{"set": "1", "round": 1, "side": "head", "figure": ["calls", "dispatched", "", "p999"], "value": 421}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "one writer", "", "instructions"], "value": 4822.1}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "one writer", "", "cycles"], "value": 3342.4}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "one writer", "", "caller_cycles"], "value": 494.7}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "one writer", "", "caller_instructions"], "value": 1138.8}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "warm", "open_ns"], "value": 204.6}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "warm", "query_ns"], "value": 85.9}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "warm", "reads"], "value": 0.00574}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "warm", "bytes"], "value": 373.0}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "warm", "replay_ns"], "value": 156.1}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "warm", "poll_p99"], "value": 91}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "warm", "read_cost"], "value": 420.02208}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "cold", "open_ns"], "value": 358.0}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "cold", "query_ns"], "value": 303.7}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "cold", "reads"], "value": 0.00574}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "cold", "bytes"], "value": 373.0}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "cold", "replay_ns"], "value": 319.2}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "cold", "poll_p99"], "value": 91}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "one writer", "cold", "read_cost"], "value": 420.02208}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "8 writers", "", "instructions"], "value": 5371.8}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "8 writers", "", "cycles"], "value": 3456.7}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "8 writers", "", "caller_cycles"], "value": 903.7}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "8 writers", "", "caller_instructions"], "value": 1271.1}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "warm", "open_ns"], "value": 245.8}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "warm", "query_ns"], "value": 146.8}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "warm", "reads"], "value": 0.00588}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "warm", "bytes"], "value": 379.9}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "warm", "replay_ns"], "value": 218.3}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "warm", "poll_p99"], "value": 170}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "warm", "read_cost"], "value": 428.06895999999995}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "cold", "open_ns"], "value": 395.5}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "cold", "query_ns"], "value": 380.7}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "cold", "reads"], "value": 0.00588}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "cold", "bytes"], "value": 379.9}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "cold", "replay_ns"], "value": 424.3}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "cold", "poll_p99"], "value": 171}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "8 writers", "cold", "read_cost"], "value": 428.06895999999995}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "4 KiB", "", "instructions"], "value": 13705.7}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "4 KiB", "", "cycles"], "value": 12598.7}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "4 KiB", "", "caller_cycles"], "value": 1278.8}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "4 KiB", "", "caller_instructions"], "value": 2321.5}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "warm", "open_ns"], "value": 839.4}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "warm", "query_ns"], "value": 742.0}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "warm", "reads"], "value": 0.06672}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "warm", "bytes"], "value": 4208.2}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "warm", "replay_ns"], "value": 722.6}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "warm", "poll_p99"], "value": 8576}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "warm", "read_cost"], "value": 4754.77024}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "cold", "open_ns"], "value": 3023.5}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "cold", "query_ns"], "value": 3079.7}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "cold", "reads"], "value": 0.06672}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "cold", "bytes"], "value": 4208.2}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "cold", "replay_ns"], "value": 2850.3}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "cold", "poll_p99"], "value": 70510}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 KiB", "cold", "read_cost"], "value": 4754.77024}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "4 files", "", "instructions"], "value": 5554.0}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "4 files", "", "cycles"], "value": 3313.3}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "4 files", "", "caller_cycles"], "value": 747.6}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "4 files", "", "caller_instructions"], "value": 1270.6}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 files", "warm", "open_ns"], "value": 246.0}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 files", "warm", "query_ns"], "value": 134.0}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 files", "warm", "reads"], "value": 0.0058}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 files", "warm", "bytes"], "value": 374.4}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 files", "warm", "replay_ns"], "value": 205.0}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 files", "warm", "poll_p99"], "value": 110}
+{"set": "1", "round": 1, "side": "base", "figure": ["read", "4 files", "warm", "read_cost"], "value": 421.9136}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "dispatched", "", "instructions"], "value": 14559.2}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "dispatched", "", "cycles"], "value": 7374.1}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "dispatched", "", "caller_cycles"], "value": 1165.8}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "dispatched", "", "caller_instructions"], "value": 1839.3}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "1,000 a second", "", "instructions"], "value": 42707.3}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "1,000 a second", "", "cycles"], "value": 74202.5}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "1,000 a second", "", "caller_cycles"], "value": 9347.2}
+{"set": "1", "round": 1, "side": "base", "figure": ["write", "1,000 a second", "", "caller_instructions"], "value": 4682.4}
+{"set": "1", "round": 1, "side": "base", "figure": ["calls", "one writer", "", "p50"], "value": 80}
+{"set": "1", "round": 1, "side": "base", "figure": ["calls", "one writer", "", "p99"], "value": 170}
+{"set": "1", "round": 1, "side": "base", "figure": ["calls", "one writer", "", "p999"], "value": 290}
+{"set": "1", "round": 1, "side": "base", "figure": ["calls", "dispatched", "", "p50"], "value": 180}
+{"set": "1", "round": 1, "side": "base", "figure": ["calls", "dispatched", "", "p99"], "value": 340}
+{"set": "1", "round": 1, "side": "base", "figure": ["calls", "dispatched", "", "p999"], "value": 411}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "one writer", "", "instructions"], "value": 4831.9}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "one writer", "", "cycles"], "value": 2906.8}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "one writer", "", "caller_cycles"], "value": 467.0}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "one writer", "", "caller_instructions"], "value": 1140.1}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "warm", "open_ns"], "value": 202.0}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "warm", "query_ns"], "value": 87.1}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "warm", "reads"], "value": 0.00574}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "warm", "bytes"], "value": 373.1}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "warm", "replay_ns"], "value": 156.8}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "warm", "poll_p99"], "value": 91}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "warm", "read_cost"], "value": 420.12208000000004}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "cold", "open_ns"], "value": 349.3}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "cold", "query_ns"], "value": 315.2}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "cold", "reads"], "value": 0.00574}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "cold", "bytes"], "value": 373.1}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "cold", "replay_ns"], "value": 315.5}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "cold", "poll_p99"], "value": 91}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "one writer", "cold", "read_cost"], "value": 420.12208000000004}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "8 writers", "", "instructions"], "value": 5320.2}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "8 writers", "", "cycles"], "value": 3259.3}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "8 writers", "", "caller_cycles"], "value": 826.5}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "8 writers", "", "caller_instructions"], "value": 1247.0}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "warm", "open_ns"], "value": 244.2}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "warm", "query_ns"], "value": 145.7}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "warm", "reads"], "value": 0.00587}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "warm", "bytes"], "value": 379.6}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "warm", "replay_ns"], "value": 217.6}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "warm", "poll_p99"], "value": 161}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "warm", "read_cost"], "value": 427.68704}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "cold", "open_ns"], "value": 393.1}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "cold", "query_ns"], "value": 373.6}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "cold", "reads"], "value": 0.00587}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "cold", "bytes"], "value": 379.6}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "cold", "replay_ns"], "value": 435.0}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "cold", "poll_p99"], "value": 211}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "8 writers", "cold", "read_cost"], "value": 427.68704}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "4 KiB", "", "instructions"], "value": 13362.2}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "4 KiB", "", "cycles"], "value": 16431.4}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "4 KiB", "", "caller_cycles"], "value": 1731.5}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "4 KiB", "", "caller_instructions"], "value": 2320.8}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "warm", "open_ns"], "value": 778.9}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "warm", "query_ns"], "value": 713.6}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "warm", "reads"], "value": 0.06672}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "warm", "bytes"], "value": 4208.1}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "warm", "replay_ns"], "value": 738.0}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "warm", "poll_p99"], "value": 8586}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "warm", "read_cost"], "value": 4754.67024}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "cold", "open_ns"], "value": 3013.8}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "cold", "query_ns"], "value": 2906.5}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "cold", "reads"], "value": 0.06672}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "cold", "bytes"], "value": 4208.1}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "cold", "replay_ns"], "value": 2852.7}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "cold", "poll_p99"], "value": 72805}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 KiB", "cold", "read_cost"], "value": 4754.67024}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "4 files", "", "instructions"], "value": 5578.5}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "4 files", "", "cycles"], "value": 3292.0}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "4 files", "", "caller_cycles"], "value": 715.6}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "4 files", "", "caller_instructions"], "value": 1270.9}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 files", "warm", "open_ns"], "value": 240.2}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 files", "warm", "query_ns"], "value": 135.6}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 files", "warm", "reads"], "value": 0.0058}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 files", "warm", "bytes"], "value": 374.2}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 files", "warm", "replay_ns"], "value": 206.0}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 files", "warm", "poll_p99"], "value": 110}
+{"set": "1", "round": 2, "side": "base", "figure": ["read", "4 files", "warm", "read_cost"], "value": 421.7136}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "dispatched", "", "instructions"], "value": 14623.8}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "dispatched", "", "cycles"], "value": 7365.3}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "dispatched", "", "caller_cycles"], "value": 1145.3}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "dispatched", "", "caller_instructions"], "value": 1840.8}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "1,000 a second", "", "instructions"], "value": 43144.1}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "1,000 a second", "", "cycles"], "value": 77407.9}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "1,000 a second", "", "caller_cycles"], "value": 10027.7}
+{"set": "1", "round": 2, "side": "base", "figure": ["write", "1,000 a second", "", "caller_instructions"], "value": 4679.0}
+{"set": "1", "round": 2, "side": "base", "figure": ["calls", "one writer", "", "p50"], "value": 80}
+{"set": "1", "round": 2, "side": "base", "figure": ["calls", "one writer", "", "p99"], "value": 150}
+{"set": "1", "round": 2, "side": "base", "figure": ["calls", "one writer", "", "p999"], "value": 211}
+{"set": "1", "round": 2, "side": "base", "figure": ["calls", "dispatched", "", "p50"], "value": 181}
+{"set": "1", "round": 2, "side": "base", "figure": ["calls", "dispatched", "", "p99"], "value": 341}
+{"set": "1", "round": 2, "side": "base", "figure": ["calls", "dispatched", "", "p999"], "value": 421}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "one writer", "", "instructions"], "value": 4836.1}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "one writer", "", "cycles"], "value": 2365.6}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "one writer", "", "caller_cycles"], "value": 434.7}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "one writer", "", "caller_instructions"], "value": 1139.1}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "warm", "open_ns"], "value": 202.8}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "warm", "query_ns"], "value": 86.3}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "warm", "reads"], "value": 0.00574}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "warm", "bytes"], "value": 373.2}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "warm", "replay_ns"], "value": 156.5}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "warm", "poll_p99"], "value": 91}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "warm", "read_cost"], "value": 420.22208}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "cold", "open_ns"], "value": 376.9}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "cold", "query_ns"], "value": 303.7}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "cold", "reads"], "value": 0.00574}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "cold", "bytes"], "value": 373.2}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "cold", "replay_ns"], "value": 319.3}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "cold", "poll_p99"], "value": 100}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "one writer", "cold", "read_cost"], "value": 420.22208}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "8 writers", "", "instructions"], "value": 5310.5}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "8 writers", "", "cycles"], "value": 3304.2}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "8 writers", "", "caller_cycles"], "value": 847.5}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "8 writers", "", "caller_instructions"], "value": 1247.1}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "warm", "open_ns"], "value": 249.6}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "warm", "query_ns"], "value": 143.8}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "warm", "reads"], "value": 0.00587}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "warm", "bytes"], "value": 380.2}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "warm", "replay_ns"], "value": 215.7}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "warm", "poll_p99"], "value": 111}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "warm", "read_cost"], "value": 428.28704}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "cold", "open_ns"], "value": 388.9}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "cold", "query_ns"], "value": 374.8}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "cold", "reads"], "value": 0.00587}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "cold", "bytes"], "value": 380.2}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "cold", "replay_ns"], "value": 449.5}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "cold", "poll_p99"], "value": 241}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "8 writers", "cold", "read_cost"], "value": 428.28704}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "4 KiB", "", "instructions"], "value": 13355.5}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "4 KiB", "", "cycles"], "value": 16659.2}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "4 KiB", "", "caller_cycles"], "value": 1836.9}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "4 KiB", "", "caller_instructions"], "value": 2348.4}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "warm", "open_ns"], "value": 793.6}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "warm", "query_ns"], "value": 718.9}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "warm", "reads"], "value": 0.06672}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "warm", "bytes"], "value": 4208.3}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "warm", "replay_ns"], "value": 730.9}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "warm", "poll_p99"], "value": 8656}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "warm", "read_cost"], "value": 4754.87024}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "cold", "open_ns"], "value": 3087.1}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "cold", "query_ns"], "value": 2821.1}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "cold", "reads"], "value": 0.06672}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "cold", "bytes"], "value": 4208.3}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "cold", "replay_ns"], "value": 2948.5}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "cold", "poll_p99"], "value": 78054}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 KiB", "cold", "read_cost"], "value": 4754.87024}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "4 files", "", "instructions"], "value": 5568.7}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "4 files", "", "cycles"], "value": 3389.3}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "4 files", "", "caller_cycles"], "value": 757.6}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "4 files", "", "caller_instructions"], "value": 1270.4}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 files", "warm", "open_ns"], "value": 236.7}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 files", "warm", "query_ns"], "value": 134.6}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 files", "warm", "reads"], "value": 0.00578}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 files", "warm", "bytes"], "value": 374.3}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 files", "warm", "replay_ns"], "value": 204.5}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 files", "warm", "poll_p99"], "value": 101}
+{"set": "1", "round": 2, "side": "head", "figure": ["read", "4 files", "warm", "read_cost"], "value": 421.64976}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "dispatched", "", "instructions"], "value": 14541.1}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "dispatched", "", "cycles"], "value": 7404.3}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "dispatched", "", "caller_cycles"], "value": 1164.6}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "dispatched", "", "caller_instructions"], "value": 1839.3}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "1,000 a second", "", "instructions"], "value": 43723.8}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "1,000 a second", "", "cycles"], "value": 56399.9}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "1,000 a second", "", "caller_cycles"], "value": 7371.1}
+{"set": "1", "round": 2, "side": "head", "figure": ["write", "1,000 a second", "", "caller_instructions"], "value": 4674.7}
+{"set": "1", "round": 2, "side": "head", "figure": ["calls", "one writer", "", "p50"], "value": 80}
+{"set": "1", "round": 2, "side": "head", "figure": ["calls", "one writer", "", "p99"], "value": 161}
+{"set": "1", "round": 2, "side": "head", "figure": ["calls", "one writer", "", "p999"], "value": 240}
+{"set": "1", "round": 2, "side": "head", "figure": ["calls", "dispatched", "", "p50"], "value": 171}
+{"set": "1", "round": 2, "side": "head", "figure": ["calls", "dispatched", "", "p99"], "value": 331}
+{"set": "1", "round": 2, "side": "head", "figure": ["calls", "dispatched", "", "p999"], "value": 471}

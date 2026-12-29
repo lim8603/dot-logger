@@ -9,9 +9,9 @@
 | 항목 | 내용 |
 | --- | --- |
 | 프로젝트 | dot-logger |
-| 버전 | 0.2.0 (준비 중 — 태그 전). 이전 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
-| 릴리즈 일자 | 0.2.0: 2026-12-25([TASK-059](../04_implementation/tasks/TASK-059.md), TASK-060 · 061 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
-| 상태 | **초안.** 2026-11-22 TASK-036·T3 결과로 배포 대상·알려진 이슈를 갱신했다. 외부 공개본은 저장소의 `CHANGELOG.md`(영어, FR 번호 없음) |
+| 버전 | 0.3.0 (준비 중 — 태그 전). 이전 0.2.0 (미리보기), 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
+| 릴리즈 일자 | 0.3.0: 태그 전([TASK-071](../04_implementation/tasks/TASK-071.md)). 0.2.0: 2026-12-25([TASK-059](../04_implementation/tasks/TASK-059.md), TASK-060 · 061 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
+| 상태 | 0.3.0은 태그 전. 외부 공개본은 저장소의 `CHANGELOG.md`(영어, FR 번호 없음) |
 
 ---
 
@@ -30,16 +30,65 @@
 - **버전 규칙:** SemVer. 1.0 전까지 워크스페이스의 공개 crate(`dot-logger`·`-client`·`-cli`·`-viewer`, 그리고 vendor 별칭 crate)는 같은 버전(`workspace.package.version`)을 쓴다. 0.x에서 호환이 깨지는 변경은 minor(0.1 → 0.2), 그 밖은 patch.
 - **형식·프로토콜 버전은 crate 버전과 따로 둔다:** 파일 `dot-logger/standard/2`·manifest v2·손실 보고 v2, 원격 gRPC `PROTOCOL_MAJOR`, viewer WebSocket v1·대시보드 v1. 형식이 바뀌면 형식 버전과 crate minor를 함께 올리고, 각 릴리즈에 호환표를 적는다.
 - **MSRV:** 현재 1.85. 올리면 minor로 취급한다.
-- **배포 형태:** 1.0 전 릴리즈는 GitHub의 미리보기(pre-release)와 주석 태그(`v0.1.0`·`v0.1.1`·`v0.2.0`)로 내고, 사용자는 git `tag = "v0.2.0"`처럼 의존한다. 버전 문자열은 위 규칙(MAJOR.MINOR.PATCH)대로 붙이고 사전 릴리즈 꼬리표(`-alpha.N` 등)는 쓰지 않는다. 버전 이름은 Human이 정한다(2026-12-21). crates.io 게시는 TASK-026 뒤. 1.0은 Gate 5 Pass 뒤.
+- **배포 형태:** 1.0 전 릴리즈는 GitHub의 미리보기(pre-release)와 주석 태그(`v0.1.0`·`v0.1.1`·`v0.2.0`·`v0.3.0`)로 내고, 사용자는 git `tag = "v0.3.0"`처럼 의존한다. 버전 문자열은 위 규칙(MAJOR.MINOR.PATCH)대로 붙이고 사전 릴리즈 꼬리표(`-alpha.N` 등)는 쓰지 않는다. 버전 이름은 Human이 정한다(2026-12-21). crates.io 게시는 TASK-026 뒤. 1.0은 Gate 5 Pass 뒤.
 - **저장소 안 변경 기록:** 공개용 `CHANGELOG.md`(영어)를 두고, 이 문서는 한국어 작업 문서로 유지한다.
 
 ---
 
 ## 릴리즈 이력
 
+### v0.3.0 — 2026-12-30 (미리보기)
+
+#### 핵심 요약
+
+- 기록에 드는 CPU를 줄이고, 여러 스레드가 쓴 파일을 빠르게 읽는다. 파일만 쓰는 로거는 작성자의 큐에서 바로 파일로 쓴다.
+- CLI `recover`가 복구한 파일을 온전한 파일과 구분해 알린다(종료 코드 5). 이 때문에 minor를 올린다.
+- `continuous` 출력만 있는 로거도 미리 동기화할 수 있다(`sync_ahead`). 설정 안내 문서를 더했다.
+- 형식과 프로토콜은 0.2와 같다(`dot-logger/standard/2`, `PROTOCOL_MAJOR` 1).
+
+#### 릴리즈 범위
+
+| 항목 | 내용 |
+| --- | --- |
+| 관련 Milestone / Intent | INT-001 / MS-010(TASK-071). 포함 작업: TASK-062(성능 공개), 063(`recover`), 065(기록 비용), 067(읽기), 068(정리와 속도 검사), 069(설정 안내), 070(`sync_ahead`) |
+| 배포 대상 | GitHub pre-release와 주석 태그 `v0.3.0`, git 의존성 `tag = "v0.3.0"`. crates.io 미게시 |
+| 버전 | 워크스페이스 공개 crate와 vendor 별칭 crate `dot-logger-mcap` 모두 0.3.0. MCAP 헤더 `library`는 `dot-logger/0.3.0` |
+| 호환 | 파일 `dot-logger/standard/2` · manifest v2 · 손실 보고 v2, 원격 `PROTOCOL_MAJOR` 1, viewer WebSocket v1 · 대시보드 v1 모두 0.2.0과 같다. 0.2.0과 파일 · 원격을 양방향으로 확인([측정](../05_verification/perf_runs/task071-2026-12-29/notes.md)) |
+| 외부 공개본 | `CHANGELOG.md` `[0.3.0]` 절(영어) |
+
+#### 변경
+
+| ID | 내용 | 사용자/운영 영향 | 근거 |
+| --- | --- | --- | --- |
+| R24 | 파일만 쓰는 로거의 직접 쓰기 경로, `Plan::write_path` · `Health::write_path` | Linux. SSD에서 256 B 한 건의 CPU 41%(10만 건/s) · 35%(50만) 감소, 최대 메모리 26 → 16 MiB. 메모리 디스크에서 호출 p99 371 → 200 ns | TASK-065 |
+| R25 | 조회와 재생이 이어진 기록을 한 번에 읽는다 | 스레드 8개가 쓴 파일을 넘겨 읽기 0.48 µs/건(SSD) · 0.27 µs(메모리) | TASK-067 |
+| R26 | `Budget::sync_ahead`(기본 꺼짐, Linux) | `continuous`에서 긴 `sync_every` 때문에 큰 기록이 거절되던 약 2% → 0. CPU는 코어의 0.18 → 0.24, 메모리 +256 KiB | TASK-070 |
+| R27 | CLI `recover`의 결과 `recovered` | 종료 코드 5. 앞 파일이 끊겨도 뒤 파일을 이어서 복구한다. K16 해소 | TASK-063 |
+| R28 | `docs/configuration.md` · `docs/performance.md` | 상황별 시작 값, 다른 로거와의 비교 | TASK-069 · 062 |
+| F11 | `io_threads`의 배정과 메모리, 파일 스레드가 panic한 뒤의 손실 계수 | 여러 파일을 쓰는 로거 | TASK-068 S3 |
+
+#### Breaking Changes
+
+- CLI `recover`: 끊기거나 손상된 원본을 복구하면 종료 코드 5(전에는 0이나 3). 복구할 것이 하나도 없으면 4.
+- 라이브러리의 `logger` API에서 없어진 것은 없다. 스레드 이름 `dot-logger-del` → `dot-logger-disk`. 채널이 수천 개이고 칸이 적은 드문 구성은 메모리가 더 들어, 딱 맞춘 예산이 `StartError::Budget`이 될 수 있다.
+
+#### 알려진 이슈 (Known Issues)
+
+| ID | 내용 | 심각도 | 우회 방법 |
+| --- | --- | --- | --- |
+| K17 | 4 KiB 기록을 재생할 때 호출 하나의 p99가 0.2.0보다 길다(메모리에서 1.7 ~ 2.0 → 8.5 µs, SSD에서 53 → 73 ~ 77 µs, 두 묶음). 여러 기록을 한 번에 읽는 일을 약 15번에 한 번의 호출이 맡는다. 전체 재생은 빨라졌다 | 낮음 | — |
+| K15 | `continuous` 출력에서 `sync_ahead`를 켜지 않았거나 Linux가 아닌 곳에서 `sync_every`가 길면 큰 기록이 거절된다 | 중간 | Linux에서는 `sync_ahead`, 그 밖에는 `sync_every`를 줄이거나 raw 슬롯을 늘린다 |
+| K12 | 작은 기록의 네트워크 출력은 기본 수신 창(128칸)에서 유실될 수 있다 | 중간 | 양쪽 창을 키운다([성능 문서](../../docs/performance.md)) |
+| K14 | 24시간 · 4시간 혼합 · 장애 주입은 0.1.1의, 네트워크 출력만 켠 4시간 시험은 0.2.0의 결과다 | 중간 | 운영 전 자체 확인. 1.0.0 직전 재검증(T8) |
+| K13 · K9' · K3 ~ K7 · K10 · K11 | 0.2.0과 같음 | — | 0.2.0 표 |
+
+#### 업그레이드 / 배포 메모
+
+- `tag = "v0.2.0"` → `tag = "v0.3.0"`. 0.2 코드는 고치지 않아도 된다. `recover`의 종료 코드를 보는 스크립트는 고친다.
+
 ### v0.2.0 — 2026-12-25 (미리보기)
 
-- **공개:** 태그 전([TASK-059](../04_implementation/tasks/TASK-059.md)).
+- **공개:** 2026-12-25 주석 태그 `v0.2.0`(main `22cb299c`)과 [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.2.0). 근거 [EV-194](../05_verification/verification_evidence.md#ev-194).
 
 #### 핵심 요약
 
@@ -69,7 +118,7 @@
 | R20 | feature `profiling`(네트워크 경로 비용 계측, SemVer 대상 아님) | 측정 재현 | TASK-050 K14 / EV-148 |
 | R21 | 기본 수신 창 128칸(구독 바이트 최대 8 MiB)·`NetworkOutput::window`·옵션 키 `window` | 작은 기록 처리량 약 2배, 구독당 예약 증가(64 KiB 기록 최대 약 40 MiB) | TASK-058 / EV-174 |
 | R22 | `FacadeReport::tap`·`Health::tap`(`TapReport`: gap·cut·unacked) | `remote()` tap 손실을 세고 드러낸다 | TASK-057 / EV-171 |
-| R23 | 오래된 파일을 닫고(`ring`) 다 쓴 파일을 동기화하는 일(Linux, `ring` 출력이 있는 로거의 모든 파일 출력)을 별도 스레드가 한다 | 오래된 파일을 지울 때 나던 RT 거절이 없어진다(Linux ext4, 64 KiB 100 MB/s, `sync_every` 100 ms, 38 s × 2회에서 280·268건 → 0건). 긴 `sync_every`의 거절은 남는다(K15). SSD에서 256 B 포화가 106만 → 163만 건/s가 된다(2 s × 3회). 포화 때는 동기화 확인이 전보다 늦어질 수 있다. 강제 종료 뒤 `.active`가 출력마다 최대 5개 남는다. `ring` 로거의 필요 메모리 +256 KiB | TASK-060 S4, TASK-061 S2 / EV-187, EV-193 |
+| R23 | 오래된 파일을 닫고(`ring`) 다 쓴 파일을 동기화하는 일(Linux, `ring` 출력이 있는 로거의 모든 파일 출력)을 별도 스레드가 한다 | 오래된 파일을 지울 때 나던 RT 거절이 없어진다(Linux ext4, 64 KiB 100 MB/s, `sync_every` 100 ms, 38 s × 2회에서 280·268건 → 0건). `continuous` 출력만 있는 로거에서는 긴 `sync_every`의 거절이 남는다(K15). SSD에서 256 B 포화가 106만 → 163만 건/s가 된다(2 s × 3회). 포화 때는 동기화 확인이 전보다 늦어질 수 있다. 강제 종료 뒤 `.active`가 출력마다 최대 5개 남는다. `ring` 로거의 필요 메모리 +256 KiB | TASK-060 S4, TASK-061 S2 / EV-187, EV-193 |
 
 #### 개선 사항 (Improvements)
 
@@ -109,7 +158,7 @@
 | ID | 내용 | 심각도 | 우회 방법 |
 | --- | --- | --- | --- |
 | K12 | 4 KiB 이하 기록의 네트워크 출력 처리량은 CPU가 아니라 수신 창에 묶인다 — 무손실 최고 속도에서 128칸은 1.9~3.6 ms 분량이라 그보다 긴 멈춤에 Gap이 난다. 4 KiB는 기본 창에서 147 MB/s로 내부 목표 300 MB/s에 못 미치고, 512칸이면 332 MB/s다(60 s 한 번, 루프백, 구독자 1, 쉬던 PC, `profiling` 켬) | 중간 | README 표로 크기 산정, 양쪽 창을 키운다(client README 「Choosing the receive window」) |
-| K15 | `sync_every`가 길면 큰 기록이 RT 수집에서 `Capacity`로 거절된다. 한 번의 동기화가 내보낼 양이 많아져 파일 작업 스레드가 raw 슬롯 분량보다 오래 멈춘다(Linux, 64 KiB 100 MB/s, 슬롯 64개, 삭제 없는 9 s: 1 s에서 2.0%, 100 ms·20 ms에서 0건, EV-186). 파일 삭제 때문에 나던 거절은 고쳤다(EV-187) | 중간 | `sync_every`를 줄이거나 raw 슬롯을 늘린다. 거절은 계수로 보인다 |
+| K15 | `continuous` 출력만 있는 로거와 Linux가 아닌 곳에서 `sync_every`가 길면 큰 기록이 RT 수집에서 `Capacity`로 거절된다. 한 번의 동기화가 내보낼 양이 많아져 파일 작업 스레드가 raw 슬롯 분량보다 오래 멈춘다(Linux, 64 KiB 100 MB/s, 슬롯 64개, 삭제 없는 9 s: 1 s에서 2.0%, 100 ms·20 ms에서 0건, EV-186). Linux에서 `ring` 출력이 있으면 미리 동기화해서 1 s에서도 0건이다([측정](../05_verification/perf_runs/b3-2026-12-29/notes.md)). 파일 삭제 때문에 나던 거절은 고쳤다(EV-187) | 중간 | `sync_every`를 줄이거나 raw 슬롯을 늘린다. 거절은 계수로 보인다 |
 | K16 | 강제 종료 순간에 쓰던 파일이 chunk 중간에서 끊기면 CLI `recover`가 앞부분을 모두 복구하고도 `limit`(종료 코드 3)으로 끝난다(EV-193) | 낮음 | 쓰던 파일을 manifest 맨 뒤에 둔다 |
 | K13 | DB 출력은 기본 `Logger` 출력과 조합 불가(FR-019b, TASK-054) | 낮음 | 고급 경로 `adapters::influxdb` |
 | K14 | 24h·4시간 혼합·장애 주입은 0.1.1 근거(파일 경로)이고 네트워크 출력으로는 다시 하지 않음. 네트워크 출력만 켠 4시간 시험 1회는 유실 0(h6 섞음 20,040건/s·7.7 MB/s, 창 128칸, 루프백·TLS 없음·구독자 1, Linux, EV-184) | 중간 | 운영 전 자체 확인. 1.0.0 직전 재검증(T8) |

@@ -1,0 +1,4 @@
+2026-12-29 18:59:13
+quiet raw off sync=100 slots=64 kept=7625 refused=0 (0.00%) ok=true rate=1521/s cpu=0.943s cores=0.189 ns_per_rec=123691 close=0.02s | disk: writes=4059 MiB=479 ms_per_write=2 discards=0 discMiB=0 disc_ms=0
+quiet raw off sync=100 slots=64 kept=7625 refused=0 (0.00%) ok=true rate=1521/s cpu=0.957s cores=0.191 ns_per_rec=125519 close=0.01s | disk: writes=4053 MiB=479 ms_per_write=2 discards=0 discMiB=0 disc_ms=0
+quiet raw off sync=100 slots=64 kept=7625 refused=0 (0.00%) ok=true rate=1521/s cpu=0.937s cores=0.187 ns_per_rec=122892 close=0.01s | disk: writes=4068 MiB=479 ms_per_write=2 discards=0 discMiB=0 disc_ms=0

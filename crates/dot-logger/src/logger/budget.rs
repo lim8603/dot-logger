@@ -24,7 +24,7 @@ use crate::query::QueryBudget;
 use crate::routing::observer_reservation_bytes as observer_reservation;
 use crate::routing::{Delivery, DispatchEvent, Router};
 use crate::routing::{ObserverConfig, Route, RoutingConfig, Schedule, TargetConfig};
-use crate::storage::{RetentionConfig, RetentionMode, StorageChannel, WriterConfig};
+use crate::storage::{RetentionConfig, RetentionMode, StorageChannel, WriterBudget, WriterConfig};
 use crate::storage::{log_required, smallest_rotated_segment};
 use crate::telemetry::Bank;
 
@@ -39,10 +39,9 @@ pub(crate) const NETWORK_OBSERVER: u32 = 0;
 
 /// Stack reserved for every facade thread, counted in the worker partition.
 pub(crate) const STACK_BYTES: usize = 2 * 1024 * 1024;
-/// Stack of the thread that closes deleted files, and syncs and renames full
-/// ones. It only makes a few file calls, and is charged beside the
+/// Stack of the disk thread. It only makes a few file calls, and is charged beside the
 /// `STACK_BYTES` threads.
-pub(crate) const DELETION_STACK_BYTES: usize = 256 * 1024;
+pub(crate) const DISK_STACK_BYTES: usize = 256 * 1024;
 /// Queued deliveries older than this are dropped; only reachable on an IO stall.
 const MAX_QUEUE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const SEGMENT_CEILING: u64 = 256 * 1024 * 1024;
@@ -51,9 +50,19 @@ const SEGMENT_FLOOR: u64 = 8 * 1024 * 1024;
 /// Fixed ingress slots of one writer. Slot counts bound how much a burst can
 /// queue before RT admission is rejected, so they are loss values.
 ///
+/// The slot counts are a minimum. While the file output pauses, more small
+/// records are accepted. On [`WritePath::Direct`] every writer has twice its
+/// small slots. On [`WritePath::Dispatched`] the writers share as many copies
+/// as they have slots together, so what one of them gets depends on the others.
+/// Raw slots are not doubled on either path: an original keeps its slot until
+/// its record is in the file.
+///
 /// They must last through the longest pause of the file output. A file
 /// synchronization is one, and it grows with the data written since the last
 /// one: a longer [`Budget::sync_every`] needs more slots.
+///
+/// [`WritePath::Direct`]: crate::logger::WritePath::Direct
+/// [`WritePath::Dispatched`]: crate::logger::WritePath::Dispatched
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WriterQuota {
     /// Small-record slots copied by `try_log`.
@@ -91,7 +100,8 @@ impl WriterQuota {
 
     /// Reserve `slots` of the small slots for Important records (API §22.4,
     /// core `PoolQuota::important_slots`). Normal records are then rejected
-    /// with `Capacity` once `small_slots - slots` of them are queued, so the
+    /// with `Capacity` while `slots` of the queue are still free (never before
+    /// `small_slots - slots` of them are queued), so the
     /// reserved slots stay free for records marked with
     /// [`Channel::important`] or classified by
     /// [`ChannelOptions::important_from`]. Important records may also use the
@@ -124,7 +134,7 @@ impl WriterQuota {
             .checked_add(self.raw_slots.checked_mul(self.raw_slot_bytes)?)
     }
 
-    fn producer(&self) -> ProducerQuota {
+    pub(crate) fn producer(&self) -> ProducerQuota {
         ProducerQuota {
             small: PoolQuota {
                 slots: self.small_slots,
@@ -152,16 +162,17 @@ pub struct Budget {
     batch_wait: Duration,
     idle_wait: Duration,
     worker_cpus: Option<(Vec<usize>, Requirement)>,
+    sync_ahead: bool,
     /// Memory left to the preset: exact requirement plus 10 %.
     memory_auto: bool,
     /// Fields a setter gave, as `1 << field` (API §25.3 decision 2): a later
     /// `budget()`/`config()` call overrides only these. A value equal to the
     /// default, and `worker_cpus(&[], ..)`, still count as given.
-    given: u8,
+    given: u16,
 }
 
 /// Budget fields in the order `PlanSources` reports them (API §25.3).
-pub(crate) const FIELDS: [&str; 8] = [
+pub(crate) const FIELDS: [&str; 9] = [
     "memory",
     "sync_every",
     "drop_deadline",
@@ -170,6 +181,7 @@ pub(crate) const FIELDS: [&str; 8] = [
     "batching",
     "idle_wait",
     "worker_cpus",
+    "sync_ahead",
 ];
 pub(crate) const MEMORY: usize = 0;
 pub(crate) const SYNC_EVERY: usize = 1;
@@ -179,6 +191,7 @@ const IO_THREADS: usize = 4;
 const BATCHING: usize = 5;
 const IDLE_WAIT: usize = 6;
 const WORKER_CPUS: usize = 7;
+const SYNC_AHEAD: usize = 8;
 
 impl Budget {
     /// Empty budget: loss values unset, performance values at facade defaults
@@ -206,8 +219,10 @@ impl Budget {
     /// waits for it, and meanwhile the output returns no slots. Writers whose
     /// slots last less than that are refused with `Capacity`. One SSD took 64
     /// to 85 ms for 1 s of 64 KiB records at 100 MB/s; with 64 raw slots
-    /// (42 ms) 2 % of them were refused, and none at 100 ms (9 s runs). Shorten the
-    /// period or add slots ([`WriterQuota`]).
+    /// (42 ms) 2 % of them were refused, and none at 100 ms (9 s runs). On Linux
+    /// a logger with a [`Retention::ring`] output does not have this problem, and
+    /// [`sync_ahead`](Self::sync_ahead) solves it for the others. Elsewhere shorten
+    /// the period or add slots ([`WriterQuota`]).
     /// Required with a file output; a network-only logger has no periodic
     /// sync and reports a given value as `PlanWarning::Unused`.
     pub fn sync_every(mut self, period: Duration) -> Self {
@@ -228,17 +243,24 @@ impl Budget {
         self
     }
     /// File IO threads; targets are assigned round-robin. Default 1. A
-    /// network-only logger starts none.
+    /// network-only logger starts none. One thread waits for the slowest disk;
+    /// more keep files on different disks apart, and records then go through a
+    /// dispatcher ([`WritePath::Dispatched`]), which takes more CPU time.
+    ///
+    /// [`WritePath::Dispatched`]: crate::logger::WritePath::Dispatched
     pub fn io_threads(mut self, threads: usize) -> Self {
         self.io_threads = threads;
         self.given |= 1 << IO_THREADS;
         self
     }
-    /// Largest write batch and longest hold before flushing it. The batch is
+    /// Largest write batch of a file and longest hold before flushing it. It is
     /// capped at half of a target's record budget (all writers' slots); see
     /// `Plan::batch_records`. It is also flushed early once it holds a
-    /// writer's share of raw originals: half of that writer's raw slots,
-    /// divided by the number of file outputs (at least one).
+    /// writer's share of raw originals: half of that writer's raw slots, on
+    /// [`WritePath::Dispatched`] divided by the number of file outputs (at
+    /// least one).
+    ///
+    /// [`WritePath::Dispatched`]: crate::logger::WritePath::Dispatched
     pub fn batching(mut self, records: usize, wait: Duration) -> Self {
         self.batch_records = records;
         self.batch_wait = wait;
@@ -249,21 +271,49 @@ impl Budget {
     /// thread). Default 500 µs. RT writers never wake workers, so a record can
     /// wait this long in its slot before the worker sees it, and as long again
     /// before a raw slot is free: a shorter wait needs fewer slots for the same
-    /// rate, a longer one costs less CPU while idle. A thread sleep can last
-    /// longer than asked; how much depends on the system's timer resolution.
+    /// rate, a longer one wakes up less often while idle. Whether that saves CPU
+    /// time depends on how deeply the cores sleep in between: on one PC 2 ms
+    /// cost more than 500 µs. A thread sleep can last longer than asked; how much depends on the system's timer resolution.
     pub fn idle_wait(mut self, wait: Duration) -> Self {
         self.idle_wait = wait;
         self.given |= 1 << IDLE_WAIT;
         self
     }
-    /// Restrict every worker thread (host, IO and the one that closes deleted
-    /// files) to these CPUs to reduce interference with RT threads; this is
+    /// Restrict every worker thread (host, file and disk threads) to these CPUs to reduce interference with RT threads; this is
     /// not isolation. Default: no restriction. An unknown or duplicate CPU always rejects `start()`. An
     /// `Optional` placement that the platform cannot apply is reported by
     /// `Health::affinity`; a `Required` one rejects `start()`.
     pub fn worker_cpus(mut self, cpus: &[usize], requirement: Requirement) -> Self {
         self.worker_cpus = (!cpus.is_empty()).then(|| (cpus.to_vec(), requirement));
         self.given |= 1 << WORKER_CPUS;
+        self
+    }
+    /// Synchronize the open files ahead of [`sync_every`](Self::sync_every), so
+    /// that each barrier finds little left to write and large records are not
+    /// refused meanwhile. Default `false`, Linux only.
+    ///
+    /// One more thread (`dot-logger-disk`, 256 KiB) serves every file output of
+    /// the logger. It synchronizes an open file after each MiB written, and
+    /// finishes full files. On Linux a logger with a [`Retention::ring`] output
+    /// always does this and needs no setting; `false` does not turn it off.
+    /// What `sync_every` promises stays the same.
+    ///
+    /// It costs CPU time for the additional synchronizations: 0.24 of a core
+    /// instead of 0.18 for 64 KiB records at 100 MB/s. A disk that is itself slow
+    /// for longer than the slots last still refuses records. A process that is
+    /// killed can leave up to five unfinished files (`.active`) in each output
+    /// instead of one, and on a disk that cannot keep up, a barrier can be
+    /// reported later.
+    ///
+    /// On other systems and without a file output nothing is synchronized ahead
+    /// and the setting adds no thread: `start()` succeeds,
+    /// [`PlanWarning::NoSyncAhead`] and [`Health::sync_ahead`] say so.
+    ///
+    /// [`PlanWarning::NoSyncAhead`]: crate::logger::PlanWarning::NoSyncAhead
+    /// [`Health::sync_ahead`]: crate::logger::Health::sync_ahead
+    pub fn sync_ahead(mut self, on: bool) -> Self {
+        self.sync_ahead = on;
+        self.given |= 1 << SYNC_AHEAD;
         self
     }
 }
@@ -299,6 +349,9 @@ impl Budget {
         }
         if later.gave(WORKER_CPUS) {
             self.worker_cpus = later.worker_cpus.clone();
+        }
+        if later.gave(SYNC_AHEAD) {
+            self.sync_ahead = later.sync_ahead;
         }
         self.given |= later.given;
     }
@@ -537,16 +590,33 @@ pub(crate) fn facade_bytes(
     outputs: usize,
     batch_records: usize,
     events: usize,
+    direct_channels: Option<usize>,
 ) -> Option<usize> {
     use std::mem::size_of;
     let mailbox = size_of::<rtrb::RingBuffer<Owned>>() + size_of::<Owned>();
     let writers = quotas.iter().try_fold(0usize, |sum, q| {
         sum.checked_add(q.small_slot_bytes.checked_add(mailbox)?)
     })?;
+    let locks = FACADE_LOCKS.checked_mul(crate::sync::MUTEX_BYTES)?;
+    let any_raw = quotas.iter().any(|q| q.raw_slots > 0);
+    let marks = super::event::held_bytes(events)?;
+    if let Some(channels) = direct_channels {
+        let largest = quotas.iter().map(|q| q.small_slot_bytes).max()?;
+        let raw = if any_raw {
+            super::host::direct::raw_bytes(quotas.len())?
+        } else {
+            0
+        };
+        return super::host::direct::heap_bytes(quotas.len(), channels, largest, outputs)?
+            .checked_add(writers)?
+            .checked_add(raw)?
+            .checked_add(marks)?
+            .checked_add(locks);
+    }
     let batches = outputs
         .checked_mul(batch_records)?
         .checked_mul(size_of::<Delivery<'static>>())?;
-    let raw_holds = if quotas.iter().any(|q| q.raw_slots > 0) {
+    let raw_holds = if any_raw {
         outputs
             .checked_mul(quotas.len())?
             .checked_mul(size_of::<RawHold>())?
@@ -565,8 +635,8 @@ pub(crate) fn facade_bytes(
         .checked_add(batches)?
         .checked_add(raw_holds)?
         .checked_add(host)?
-        .checked_add(super::event::held_bytes(events)?)?
-        .checked_add(FACADE_LOCKS.checked_mul(crate::sync::MUTEX_BYTES)?)
+        .checked_add(marks)?
+        .checked_add(locks)
 }
 
 /// Locks the facade warms beside the core: `Held::writers`,
@@ -599,10 +669,17 @@ pub(crate) struct Tuning {
     pub(crate) batch_records: usize,
     pub(crate) batch_wait: Duration,
     pub(crate) idle_wait: Duration,
+    /// Start the disk thread ([`super::disk`]).
+    pub(crate) disk_thread: bool,
 }
 
 /// Every core configuration the default worker needs.
 pub(crate) struct Derived {
+    /// The files are written straight from the rings ([`host::direct`]), whose
+    /// slots are twice the quota: no copy waits behind them.
+    ///
+    /// [`host::direct`]: super::host::direct
+    pub(crate) direct: bool,
     pub(crate) session: SessionConfig,
     pub(crate) routing: RoutingConfig,
     pub(crate) completion: CompletionConfig,
@@ -612,6 +689,8 @@ pub(crate) struct Derived {
     /// Event window of each output, in declaration order.
     pub(crate) events: Vec<Option<EventSpec>>,
     pub(crate) tuning: Tuning,
+    /// `Health::sync_ahead`.
+    pub(crate) sync_ahead: Option<bool>,
     /// Memory the plan needs before any margin.
     pub(crate) required: usize,
     /// Worker CPU list and the platform observation it was validated against.
@@ -669,6 +748,8 @@ fn budget_error(resource: Resource, required: usize, available: usize) -> StartE
 /// Memory and threads an optional adapter (remote) adds to the plan.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Extra {
+    /// Write the files straight from the rings where that is possible.
+    pub(crate) direct: bool,
     /// Adapter buffers charged to the external partition.
     pub(crate) external_bytes: usize,
     /// Additional worker threads (each with `STACK_BYTES`).
@@ -742,7 +823,21 @@ pub(crate) fn derive(
         return Err(StartError::InvalidBudget);
     }
     let overflow = || StartError::InvalidBudget;
-    let producers: Vec<ProducerQuota> = quotas.iter().map(WriterQuota::producer).collect();
+    // See "Which write path" in `host.rs`.
+    let direct = extra.direct
+        && extra.threads == 0
+        // Threads asked for keep disks apart; the direct path has one.
+        && files
+        && (retention.len() == 1 || budget.io_threads == 1)
+        && routes.iter().all(|r| !r.targets.is_empty() && !r.observe);
+    let mut producers: Vec<ProducerQuota> = quotas.iter().map(WriterQuota::producer).collect();
+    if direct {
+        // The reserve for Important records stays: it is not doubled today. Nor
+        // are raw slots: on either path a record holds its own until it ended.
+        for p in &mut producers {
+            p.small.slots = p.small.slots.checked_mul(2).ok_or_else(overflow)?;
+        }
+    }
 
     // Memory: exact raw and input, worker stacks and adapter buffers; control
     // and output are sized below from the constructors' own formulas.
@@ -759,7 +854,7 @@ pub(crate) fn derive(
         }
     }
     // IO threads serve file outputs only; a network-only logger has none.
-    let io_threads = if files { budget.io_threads } else { 0 };
+    let io_threads = budget.io_threads.min(retention.len());
     let threads = io_threads
         .checked_add(1 + extra.threads)
         .ok_or_else(overflow)?;
@@ -778,23 +873,26 @@ pub(crate) fn derive(
         .filter_map(|r| r.events.and_then(|w| w.limits))
         .try_fold(0usize, |sum, (n, _)| sum.checked_add(n))
         .ok_or_else(overflow)?;
-    let deletion = if retention
-        .iter()
-        .any(|r| r.mode != RetentionMode::Continuous)
-    {
-        DELETION_STACK_BYTES
-    } else {
-        0
-    };
+    // Only Linux syncs ahead (`disk.rs`).
+    let sync_ahead = budget
+        .sync_ahead
+        .then_some(files && cfg!(target_os = "linux"));
+    // The one decision for both write paths. A ring closes its deleted files there.
+    let disk_thread = sync_ahead == Some(true)
+        || retention
+            .iter()
+            .any(|r| r.mode != RetentionMode::Continuous);
+    let disk_stack = if disk_thread { DISK_STACK_BYTES } else { 0 };
     let worker = threads
         .checked_mul(STACK_BYTES)
-        .and_then(|n| n.checked_add(deletion))
+        .and_then(|n| n.checked_add(disk_stack))
         .and_then(|n| {
             n.checked_add(facade_bytes(
                 &quotas,
                 retention.len(),
                 batch_records,
                 event_slots,
+                direct.then_some(channels.len()),
             )?)
         })
         .ok_or_else(overflow)?;
@@ -1054,10 +1152,17 @@ pub(crate) fn derive(
     let parts = [
         crate::loss::Bank::required(producer_count, channels.len(), target_count)
             .ok_or_else(overflow)?,
-        Registry::required(producer_count, window, target_count, &routing)
-            .map_err(|_| overflow())?,
-        ControlOwner::own_bytes(control.sync_slots, producer_count, target_count)
-            .ok_or_else(overflow)?,
+        if direct {
+            crate::progress::Numbers::required(producer_count).ok_or_else(overflow)?
+        } else {
+            Registry::required(producer_count, window, target_count, &routing)
+                .map_err(|_| overflow())?
+                .checked_add(
+                    ControlOwner::own_bytes(control.sync_slots, producer_count, target_count)
+                        .ok_or_else(overflow)?,
+                )
+                .ok_or_else(overflow)?
+        },
         if extra.telemetry {
             Bank::required(producer_count).ok_or_else(overflow)?
         } else {
@@ -1071,8 +1176,11 @@ pub(crate) fn derive(
     for part in parts {
         control_need = control_need.checked_add(part).ok_or_else(overflow)?;
     }
-    let mut output_need =
-        Router::required(producer_count, &routing, Some(feedback)).map_err(|_| overflow())?;
+    let mut output_need = if direct {
+        WriterBudget::unrouted_bytes(producer_count, retention.len()).ok_or_else(overflow)?
+    } else {
+        Router::required(producer_count, &routing, Some(feedback)).map_err(|_| overflow())?
+    };
     for r in &retention {
         output_need = output_need
             .checked_add(log_required(writer, channels, producer_count, r)?)
@@ -1120,6 +1228,7 @@ pub(crate) fn derive(
     };
 
     Ok(Derived {
+        direct,
         session,
         routing,
         completion,
@@ -1134,7 +1243,9 @@ pub(crate) fn derive(
             batch_records,
             batch_wait: budget.batch_wait,
             idle_wait: budget.idle_wait,
+            disk_thread,
         },
+        sync_ahead,
         required: need,
         cpus: budget.worker_cpus.clone(),
         platform: platform(budget.worker_cpus.as_ref()),

@@ -1,6 +1,6 @@
 use crate::{
     model::{self, Manifest},
-    output::{self, Failure, Output},
+    output::{self, Failure, Output, RECOVERED},
 };
 use clap::ArgMatches;
 use dot_logger::{
@@ -547,7 +547,8 @@ fn recover(ctx: &Context, out: &mut Output, m: &Manifest, path: &Path) -> Result
     let mut remaining = m.limits().max_records;
     let mut remaining_bytes = m.limits().read_bytes;
     let mut remaining_loss = m.limits().max_loss_reports;
-    let mut recovered_files = 0;
+    let (mut files, mut recovered_files) = (0, 0);
+    let mut unusable = None;
     for source in sources {
         if ctx.cancel.is_cancelled() {
             return Err(Failure::Cancelled);
@@ -588,9 +589,49 @@ fn recover(ctx: &Context, out: &mut Output, m: &Manifest, path: &Path) -> Result
         remaining = remaining
             .checked_sub(report.records)
             .ok_or(Failure::Limit)?;
-        recovered_files += 1;
+        files += 1;
+        match recovered(&report) {
+            Recovered::Complete => {}
+            Recovered::Prefix => recovered_files += 1,
+            // The first reason stands for the job.
+            Recovered::Nothing => unusable = unusable.or(Some(unusable_source(&report))),
+        }
     }
-    Ok(json!({"files":recovered_files,"file_synced":true,"namespace_synced":false}))
+    if let Some(failure) = unusable {
+        return Err(failure);
+    }
+    let outcome = if recovered_files > 0 {
+        RECOVERED
+    } else {
+        "complete"
+    };
+    Ok(
+        json!({"files":files,"recovered_files":recovered_files,"outcome":outcome,"file_synced":true,"namespace_synced":false}),
+    )
+}
+/// What one source gave. A file its writer closed is copied to its end; one a
+/// crash or damage interrupted is recovered up to there, which is a result of
+/// its own and neither a plain success nor a failure.
+#[derive(Clone, Copy)]
+enum Recovered {
+    Complete,
+    Prefix,
+    Nothing,
+}
+fn recovered(report: &RecoveryReport) -> Recovered {
+    match report.stop {
+        RecoveryStop::DataEnd => Recovered::Complete,
+        // It ends between two records: nothing in it was unreadable.
+        RecoveryStop::EndOfInput => Recovered::Prefix,
+        _ if report.chunks > 0 => Recovered::Prefix,
+        _ => Recovered::Nothing,
+    }
+}
+fn unusable_source(report: &RecoveryReport) -> Failure {
+    match report.stop {
+        RecoveryStop::UnsupportedCompression => Failure::Unsupported,
+        _ => Failure::Corrupt,
+    }
 }
 fn recover_one(
     ctx: &Context,
@@ -642,6 +683,8 @@ fn recover_one(
         &channels.iter().map(|c| c.channel).collect::<Vec<_>>(),
     )
     .map_err(|_| Failure::Input)?;
+    // Whether the output is a finished recording.
+    let mut published = true;
     let report = owner.scope(|scope| -> Result<RecoveryReport, Failure> {
         let router = Router::new(&plan, scope.map(|(_, reader)| reader).collect(), RoutingConfig { observer: None,
             targets: vec![TargetConfig {
@@ -675,26 +718,55 @@ fn recover_one(
         match recover_segment(&mut file, router.writer_budget(1).map_err(|_| Failure::Input)?,
             channels, options, output, ctx.cancel.as_atomic()) {
             Ok(segment) => Ok(segment.report),
+            Err(error) if unreadable(&error) => {
+                published = false;
+                Ok(error.report)
+            }
             Err(error) => {
                 let report = error.report;
                 out.emit("recovery", json!({
                     "sequence": source.sequence.to_string(), "revision": source.revision.to_string(), "target":source.target.map(|id|id.to_string()),
                     "records": report.records, "loss_reports":report.loss_reports,"chunks": report.chunks,
                     "verified_end": report.verified_end, "excluded_from": report.excluded.0,
-                    "excluded_to": report.excluded.1, "stop": format!("{:?}", report.stop), "published": false,
+                    "excluded_to": report.excluded.1, "stop": format!("{:?}", report.stop), "published": false, "result": "failed",
                 }))?;
                 Err(match report.stop { RecoveryStop::Cancelled=>Failure::Cancelled, RecoveryStop::Limit=>Failure::Limit, _=>Failure::Io })
             }
         }
     })?;
-    out.emit("recovery",json!({"sequence":source.sequence.to_string(),"revision":source.revision.to_string(),"target":source.target.map(|id|id.to_string()),"records":report.records,"loss_reports":report.loss_reports,"chunks":report.chunks,"verified_end":report.verified_end,"excluded_from":report.excluded.0,"excluded_to":report.excluded.1,"stop":format!("{:?}",report.stop),"file_synced":true,"namespace_synced":false}))?;
-    if !matches!(
-        report.stop,
-        RecoveryStop::DataEnd | RecoveryStop::EndOfInput
-    ) {
-        return Err(Failure::Limit);
+    // A bound of the job is no property of the source: it stops the job.
+    let stopped = match report.stop {
+        RecoveryStop::Limit => Some(Failure::Limit),
+        RecoveryStop::Cancelled => Some(Failure::Cancelled),
+        RecoveryStop::Failed if published => Some(Failure::Io),
+        _ => None,
+    };
+    let result = match recovered(&report) {
+        _ if stopped.is_some() => "stopped",
+        Recovered::Complete => "complete",
+        Recovered::Prefix => RECOVERED,
+        Recovered::Nothing => "nothing_recovered",
+    };
+    let mut row = json!({"sequence":source.sequence.to_string(),"revision":source.revision.to_string(),"target":source.target.map(|id|id.to_string()),"result":result,"records":report.records,"loss_reports":report.loss_reports,"chunks":report.chunks,"verified_end":report.verified_end,"excluded_from":report.excluded.0,"excluded_to":report.excluded.1,"stop":format!("{:?}",report.stop),"file_synced":published,"namespace_synced":false});
+    if !published {
+        row["published"] = json!(false);
+    }
+    out.emit("recovery", row)?;
+    if let Some(failure) = stopped {
+        return Err(failure);
     }
     Ok(report)
+}
+/// Whether a source does not even begin as a recording: it is empty, as a file
+/// created just before a crash can be, or its header is damaged. Another error
+/// may concern the output or the job.
+fn unreadable(error: &RecoveryError) -> bool {
+    error.report.chunks == 0
+        && match &error.error {
+            Some(StorageError::CorruptData) => true,
+            Some(StorageError::Io(e)) => e.kind() == std::io::ErrorKind::UnexpectedEof,
+            _ => false,
+        }
 }
 async fn remote_config(ctx: &Context) -> Result<RemoteConfig, Failure> {
     let mut config = RemoteConfig::new(ctx.text("endpoint")?);

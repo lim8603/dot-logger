@@ -1143,7 +1143,9 @@ fn saturated_control_budget_keeps_the_active_file_and_coalesces_its_final_sample
 
 #[test]
 fn facade_encode_failures_are_persisted_and_only_returned_writers_confirm_the_tail() {
-    use dot_logger::logger::{Budget, EncodeError, Logger, Record, Retention, Schema, WriterQuota};
+    use dot_logger::logger::{
+        Budget, EncodeError, Logger, Record, Retention, Schema, WritePath, WriterQuota,
+    };
     use dot_logger::loss::Coverage;
     use std::time::Duration;
     struct Bad;
@@ -1159,25 +1161,36 @@ fn facade_encode_failures_are_persisted_and_only_returned_writers_confirm_the_ta
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
-    for outstanding in [false, true] {
+    let (direct, dispatched) = (WritePath::Direct, WritePath::Dispatched);
+    for (outstanding, path) in [
+        (false, direct),
+        (true, direct),
+        (false, dispatched),
+        (true, dispatched),
+    ] {
         let temp = Temp(std::env::temp_dir().join(format!(
-            "dot-loss-tail-{}-{outstanding}",
+            "dot-loss-tail-{}-{outstanding}-{path:?}",
             std::process::id()
         )));
         std::fs::create_dir(&temp.0).unwrap();
-        let logger = Logger::builder()
+        let mut builder = Logger::builder()
             .budget(
                 Budget::new()
                     .memory_bytes(32 << 20)
                     .sync_every(Duration::from_millis(20))
                     .drop_deadline(Duration::from_secs(3))
+                    // Two for two files keep the dispatcher.
+                    .io_threads(1 + usize::from(path == dispatched))
                     .writer_quota(WriterQuota::small(8, 16)),
             )
             .file_output(&temp.0, Retention::continuous(64 << 20))
             .channel::<Bad>("bad")
-            .writer("p")
-            .start()
-            .unwrap();
+            .writer("p");
+        if path == dispatched {
+            builder = builder.file_output(&temp.0, Retention::continuous(64 << 20));
+        }
+        let logger = builder.start().unwrap();
+        assert_eq!(logger.health().write_path, path);
         let channel = logger.channel::<Bad>("bad").unwrap();
         let mut writer = Some(logger.take_writer("p").unwrap());
         assert!(writer.as_mut().unwrap().try_log(channel, &Bad).is_err());

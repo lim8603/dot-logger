@@ -56,6 +56,7 @@ pub mod config;
 pub mod loss;
 pub mod platform;
 pub mod pool;
+mod progress;
 mod sync;
 #[cfg(test)]
 #[allow(unsafe_code)]
@@ -110,3 +111,8 @@ pub mod prelude {
         Shutdown, Sizing, Writer, WriterQuota,
     };
 }
+
+/// Compiles the example in the configuration guide.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/configuration.md")]
+struct ConfigurationGuide;

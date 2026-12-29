@@ -67,14 +67,22 @@
 | TASK-050 | MS-013 단계 2: 네트워크 출력·파일 없는 시작·손실 회계·종료 | MS-013 | INT-001 | US-001·003·004 | AI | Done | 2026-12-03 | 완료(2026-12-03): S0~S6, REV-086 Closed(16건), CI `18f989f` 19/19([EV-147](../05_verification/verification_evidence.md#ev-147)~[153](../05_verification/verification_evidence.md#ev-153)). FR-019a·021·022·NFR-010 | TASK-049 | [상세](tasks/TASK-050.md) | 6~7 |
 | TASK-051 | MS-013 단계 3: 설정 타입과 옵션 파일 | MS-013 | INT-001 | US-001·004 | AI | Done | 2026-12-04 | 완료(2026-12-04): S0~S4, REV-087~091 Closed, CI run `47316333532`(`ab617f6`) 19/19([EV-154](../05_verification/verification_evidence.md#ev-154)~[158](../05_verification/verification_evidence.md#ev-158)). FR-020 |
 | TASK-052 | MS-013 단계 4: 전송 스위치·표시·heartbeat·End frame | MS-013 | INT-001 | US-003·004 | AI | Done | 2026-12-18 | 완료(2026-12-18): S1~S5·S2-T, REV-092~097 Closed, main CI `50286103763`(`75ebea7`) 19/19(2026-12-18 21:45 KST)([EV-159](../05_verification/verification_evidence.md#ev-159)~[165](../05_verification/verification_evidence.md#ev-165)). FR-023. 다음: 0.2.0-alpha 여부 Human 결정 | TASK-050·TASK-051 | [상세](tasks/TASK-052.md) | 4.5~5.5 |
-| TASK-053 | MS-013 단계 5: 무손실 최대 처리량 측정·공개, H6 확정 | MS-013 | INT-001 | US-001·004 | AI | Planned | 2026-11-28 | S1 — TASK-052 뒤. NFR-009, 실행 1~2 h 사전 알림 | TASK-052 | [상세](tasks/TASK-053.md) | 3~4+실행 |
+| TASK-053 | MS-013 단계 5: 무손실 최대 처리량 측정·공개, H6 확정 | MS-013 | INT-001 | US-001·004 | AI | Done | 2026-12-29 | 완료: REV-103 · 104 · 108 Closed, NFR-009 2026-12-25 Human 수락 | TASK-052 | [상세](tasks/TASK-053.md) | 3~4+실행 |
 | TASK-054 | MS-013 단계 6: DB 출력 설계 게이트 | MS-013 | INT-001 | US-002·003 | AI | Planned | 2026-11-28 | S1 — TASK-050 뒤(기본 TASK-053 뒤). FR-019b 범위 Human 결정, 구현 Task는 게이트 뒤 | TASK-050·TASK-044 결정 | [상세](tasks/TASK-054.md) | 1~2(설계) |
 | TASK-055 | v0.2.0-alpha.1 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | Done | 2026-12-19 | 태그는 TASK-059 `v0.2.0`으로 대체 | TASK-052 | [상세](tasks/TASK-055.md) | 0.5 |
 | TASK-056 | 시험의 실제 시간 가정 정리 | MS-013 | INT-001 | — | AI | Done | 2026-12-19 | S0~S3 Done(REV-099~101 Closed, EV-167·169·170) | TASK-052 | [상세](tasks/TASK-056.md) | 2~3 |
 | TASK-057 | legacy tap 손실을 세고 드러내기 | MS-013 | INT-001 | US-001·003 | AI | Done | 2026-12-19 | `TapReport`(FacadeReport·Health), REV-102 Closed, EV-171 | TASK-052 | [상세](tasks/TASK-057.md) | 0.5~1 |
 | TASK-058 | 기본 수신 창 128칸(구독 바이트 창 8 MiB)·`NetworkOutput::window` | MS-013 | INT-001 | US-001·004 | AI | Done | 2026-12-20 | 완료: REV-105~107 Closed, 브랜치 CI 19/19, EV-174 | TASK-053 | [상세](tasks/TASK-058.md) | 0.5~1 |
-| TASK-059 | v0.2.0 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | In Progress | 2026-12-21 | S1·S2 Done(REV-109 Pass, develop 머지) — TASK-060 뒤 release 브랜치를 다시 따서 S3·S4 | TASK-053·055·057·058 | [상세](tasks/TASK-059.md) | 0.5 |
-| TASK-060 | 네트워크 출력 처리량 개선: 로거 RT 거절·client ACK 순환 | MS-013 | INT-001 | US-001·004 | AI | In Progress | 2026-12-21 | S0 원인 확정 | TASK-053·058 | [상세](tasks/TASK-060.md) | 2~4 |
+| TASK-059 | v0.2.0 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | Done | 2026-12-25 | 태그 `v0.2.0`, GitHub pre-release(EV-194) | TASK-053·055·057·058 | [상세](tasks/TASK-059.md) | 0.5 |
+| TASK-060 | 네트워크 출력 처리량 개선: 로거 RT 거절·client ACK 순환 | MS-013 | INT-001 | US-001·004 | AI | Done | 2026-12-29 | 완료: REV-110 ~ 112 · 114 ~ 119 Closed, NFR-009 2026-12-25 Human 수락 | TASK-053·058 | [상세](tasks/TASK-060.md) | 2~4 |
+| TASK-064 | 기록당 CPU가 다른 로거의 두 배인 원인 | MS-011 | INT-001 | US-001 | AI | Done | 2026-12-26 | Done(REV-129 · 130 Pass, Human 존속 결정) | TASK-062 S0 | [상세](tasks/TASK-064.md) | — |
+| TASK-065 | 기록당 CPU 줄이기(목표 rosbag2 저장부 수준) | MS-011 | INT-001 | US-001 | AI | Done | 2026-12-29 | 완료: develop `16a7bba9`, CI 19/19 | TASK-064 | [상세](tasks/TASK-065.md) | — |
+| TASK-066 | 다시 재고 존속을 판정하기 | MS-011 | INT-001 | US-001 | AI | Done | 2026-12-29 | 완료: 존속(Human) | TASK-065 | [상세](tasks/TASK-066.md) | — |
+| TASK-067 | 여러 스레드가 쓴 파일의 조회 · 재생을 다시 빠르게 | MS-011 | INT-001 | US-001 | AI | Done | 2026-12-29 | 완료: REV-145 Pass, CI 19/19 | TASK-065 | [상세](tasks/TASK-067.md) | — |
+| TASK-068 | 성능 작업 뒤의 구조 정리와 속도 저하 검사 | MS-011 | INT-001 | US-001 | AI | Done | 2026-12-29 | 없음 | TASK-065 · TASK-067 | [상세](tasks/TASK-068.md) | — |
+| TASK-069 | 설정 안내 문서: 어떤 상황에 어떤 값 | MS-011 | INT-001 | US-001 | AI | Done | 2026-12-29 | 없음 | S2는 TASK-068 S3 · B3 | [상세](tasks/TASK-069.md) | — |
+| TASK-070 | `continuous` 출력에도 미리 동기화를 켜는 옵션 | MS-011 | INT-001 | US-001 | AI | Done | 2026-12-29 | 없음 | TASK-068 | [상세](tasks/TASK-070.md) | — |
+| TASK-071 | v0.3.0 릴리즈 | MS-010 | INT-001 | US-001·003·004 | AI | In Progress | 2026-12-29 | S3(CI와 main 머지) | TASK-063 · 065 · 067 ~ 070 | [상세](tasks/TASK-071.md) | — |
 
 2026-10-30 Human 「승인, TASK-008 진행하자.」: TASK-007 최신 구현 승인·REV-008 Closed, native 이월 상태로 TASK-008 착수.
 

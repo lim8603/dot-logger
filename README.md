@@ -8,7 +8,7 @@ Lichtblick and the `mcap` tools read directly. Every queue, pool, file and
 reservation has a declared limit, and every record that does not make it is
 counted rather than silently lost.
 
-> **Status:** pre-release (0.2). The API may still change. Linux is the
+> **Status:** pre-release (0.3). The API may still change. Linux is the
 > measured platform, and CI passes on Linux, Windows and macOS; see
 > [Verification](#verification). Licensed under MIT or
 > Apache-2.0; see [License](#license).
@@ -58,7 +58,7 @@ use it as a git dependency pinned to a release tag (see
 
 ```toml
 [dependencies]
-dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0" }
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.3.0" }
 ```
 
 dot-logger's dependencies are version ranges, so Cargo picks their newest
@@ -121,7 +121,9 @@ cargo run --locked -p dot-logger --example recipe_l1_file
 ```
 
 - `Preset::control(1000)` fills in memory, sync interval, shutdown deadline
-  and writer quotas for a 1 kHz loop. Use `Budget` to set them yourself.
+  and writer quotas for a 1 kHz loop. Use `Budget` to set them yourself:
+  [docs/configuration.md](docs/configuration.md) has every setting with its
+  default, values to start from and what to change for which symptom.
 - `try_log` never waits. When the queue is full the record is rejected and
   counted.
 - `shutdown(..).is_success()` is true only when every record was written,
@@ -294,6 +296,19 @@ loses but does not hold shutdown for them.
 | Files + network output | Files as above; copies are not stored | Files written and synchronized. Copies: sent and acknowledged where possible; what is still queued or unacknowledged at the deadline is counted as lost | Files: the logger. Network: `Health::network` and the subscriber's gaps | `File { .. }` |
 | Network output only | None: records live in memory only | Copies sent and acknowledged where possible; at the deadline the rest is counted as lost | `Health::network`, an optional `NetworkOutput::loss_file`, and the subscriber's gaps | `None` |
 
+- **Files only:** a logger with file outputs, no network output and no
+  `remote()` writes its files straight from the writers' queues, which takes
+  less CPU time per record and, short of very many channels with few slots
+  (`PlanWarning::DirectMemory`), less memory. A network output, `remote()`, or
+  several files with `Budget::io_threads` of 2 or more move the logger to the
+  path through a dispatcher; what is stored and guaranteed stays the same. The
+  direct path also wakes fewer threads, so cores
+  sleep longer: with small and raw records from a thread that sleeps between its
+  1 ms cycles, the 99th percentile of the first call after waking was 6.9 µs
+  instead of 3.2 on the test machine, and no higher than before when the cores
+  could not sleep. Where that matters, keep cores out of deep idle states, on
+  Linux by holding `/dev/cpu_dma_latency` open with a low value.
+  `Plan::write_path` and `Health::write_path` tell which one is used.
 - **Network only:** no record file, directory or IO thread is created;
   the only file written is an explicitly configured
   `NetworkOutput::loss_file`.
@@ -313,65 +328,53 @@ loses but does not hold shutdown for them.
   `NetworkOutput::loss_file` keeps a local JSON Lines summary of losses (time
   interval, cause, subscription, records, bytes).
 
-## Network output throughput
+## Performance
 
-The highest lossless rate per record size, measured 2026-12-25 unless noted.
-Lossless means no real-time refusal, no Gap, nothing missing or duplicated,
-and a queue that does not grow over the 60 s window (slope within 3σ of 0).
-Every rate in the table held for one 60 s run started on an idle CPU, and is
-rounded down.
+dot-logger is neither the fastest logger nor the cheapest: it spends CPU on
+checksums, an index, loss counters and knowing when a record is on the disk. One
+thread, records of 256 B, nothing lost, files on an SSD and synchronized every
+100 ms:
 
-| Record | Network only, default window (128 records) | Network only, 512 records | File and network, default window |
-|---|---|---|---|
-| 64 B | 68,281 rec/s (4.4 MB/s)¹ | — | — |
-| 256 B | 68,750 rec/s (17.6 MB/s) | 168,750 rec/s (43.2 MB/s) | 47,500 rec/s (12.2 MB/s)² |
-| 4 KiB | 35,943 rec/s (147 MB/s)¹ | 81,163 rec/s (332 MB/s) | 35,943 rec/s (147 MB/s)² |
-| 64 KiB | 14,640 rec/s (959 MB/s)³ | — | 1,935 rec/s (127 MB/s)⁴ |
-| 1 MiB | 641 rec/s (672 MB/s)¹ ⁵ | — | — |
-| mixed: 256 B + 64 KiB frames (h6) | 43,837 rec/s (16.9 MB/s)⁶ | — | — |
+| Logger | CPU per record at 500,000 rec/s | Call, median / 99th percentile | Most records per second | Peak memory |
+|---|---|---|---|---|
+| Quill | 2,025 cycles | 40 / 120 ns | 2.57 million | 446 MiB |
+| NanoLog¹ | 2,052 cycles | 30 / 130 ns | 3.02 million | 133 MiB |
+| fmtlog | 2,197 cycles | 20 / 80 ns | 2.24 million | 5 MiB |
+| rosbag2 storage² | 2,354 cycles | 251 / 380 ns | 2.08 million | 11 MiB |
+| **dot-logger**³ | **2,871 cycles** | **100 / 150 ns** | **2.31 million** | **16 MiB** |
+| spdlog | 3,263 cycles | 1,593 / 3,837 ns | 1.74 million | 10 MiB |
+| `tracing` | 10,789 cycles | 2,344 / 3,687 ns | 0.87 million | 45 MiB |
 
-1. The step next to the limit is noise: one pause can turn it. The table of
-   2026-12-23 had 100,000 rec/s of 64 B, 39,056 of 4 KiB and 750 of 1 MiB.
-   Compared in turns near these limits, five 20 s runs of each version
-   (`profiling` off), no loss from the change shows: 64 B was lossless in 2 of
-   5 both before and after, 4 KiB in 5 and 4, 1 MiB in 2 and 4.
-2. Measured 2026-12-23.
-3. The first loss is at 15,250 rec/s: 191 records in 20 s.
-4. Measured 2026-12-24 on ext4, `profiling` off. The first losses are real-time refusals:
-   0.2 % at 2,104 rec/s and 0.007 % at 2,287 rec/s, one 60 s run each. The
-   files were synchronized every 100 ms; a longer `sync_every` needs more than
-   the 64 raw slots used here.
-5. 8 records in flight: the 8 MiB window holds 8 records of 1 MiB.
-6. Measured 2026-12-23: k = 8.75 of 5,000 × 256 B + 10 × 64 KiB per second. On
-   2026-12-25 the lowest rate tried for 60 s, 72,995 rec/s, lost 1 record of
-   4.4 million.
+1. Synchronizes every write.
+2. With checksums and without a cache, topics or `ros2 bag record`. The longest
+   call of a run took 0.7 to 1.2 ms, against 0.8 to 10 µs for dot-logger. Without
+   checksums it writes 2.53 million.
+3. At its most records per second it loses nothing because the test calls again
+   after each refusal. A caller that does not loses what does not fit.
 
-Up to 4 KiB, and in the mix, the first loss is a Gap, and CPU is not the limit
-(the busiest thread of the logger, its server's, used at most 0.33 cores at
-the 2026-12-25 rates in the first column up to 4 KiB). There 128 records last
-1.9 to 3.6 ms, and a longer pause of either side fills the window. A larger
-window rides out more: at 73,500 rec/s of 4 KiB (301 MB/s), three 60 s runs each lost
-0.004 to 0.007 % with 128 records and 0 to 0.003 % with 256, and with 512 the
-table's 332 MB/s held. That rate needs a quiet PC: with every CPU busy 15 to
-25 % was lost (2026-12-24, before the record cost work). The most that
-arrived, with far more offered, was 784 MB/s of 4 KiB and 418,000 rec/s of
-256 B (mean of three 2 s runs, 512 records, `profiling` off).
+They do not do the same work and are not set up alike; read
+[the comparison](docs/performance.md#compared-with-other-loggers) before using
+these numbers.
 
-The network output does not slow the file side: at 200,400 rec/s (77 MB/s)
-with the network output on, no record was refused and every one reached the
-file, while the network output, far over its own limit, lost 51 % and counted
-it (2026-12-23). A file alone, one writer of 256 B, took 1.63 million rec/s on
-the SSD with more offered (2026-12-25, mean of three 2 s runs, `profiling`
-off).
+The highest rate the network output delivered without a loss in three 60 s runs
+in a row, over loopback to one subscriber:
 
-Conditions: loopback, no TLS, one subscriber, one writer per record class (no
-CPU affinity), AMD Ryzen 7 H 255 (16 threads), Linux 7.0.0-44-realtime, files
-on a separate NVMe SSD (ext4), feature `profiling` on unless noted. Measured
-with `tests/throughput` and `scripts/throughput-sweep.py`; raw data and the
-method are in `.cowork/05_verification/perf_runs/` (`record-cost-*`;
-`task060-s3` for the rates of 2026-12-23, `task061-ssd-2026-12-25` for the file
-alone, `task060-s4-max-2026-12-24` for note 4 and `task060-goal-2026-12-24` for
-the busy PC).
+| Record | Default window (128 records) | 512 records |
+|---|---|---|
+| 256 B | none tried held⁴ | 174,363 rec/s (44.6 MB/s) |
+| 4 KiB | 42,365 rec/s (174 MB/s) | 66,913 rec/s (274 MB/s) |
+| 64 KiB | 14,599 rec/s (957 MB/s) | |
+
+4. From 69,585 rec/s up, 13 to 138 of 4.2 to 5.4 million records were lost in six
+   of eight 60 s runs. Use a larger window for small records.
+
+Paging through files on an SSD takes 0.3 µs per record of 256 B that one thread
+wrote and 0.5 µs when several did, after opening them, which checks every record
+and takes 0.4 µs each.
+
+Measured on 2026-12-29 on one PC with a development version shortly before
+0.3.0; 0.2.0 is slower in most of these. All sizes, reading files back, conditions,
+limits and how to measure again: [docs/performance.md](docs/performance.md).
 
 ## Live view and dashboard
 
@@ -460,14 +463,15 @@ No feature is enabled by default.
 
 ## Verification
 
-- **Tests.** The workspace has about 1,150 unit and integration tests, run with
+- **Tests.** The workspace has about 1,290 unit and integration tests, run with
   Rust 1.96.0 and the 1.85 MSRV. The library's unit tests and its pool,
   routing, completion, control, retention, storage-fault, query and replay
   tests also run under Miri.
 - **Platform.** Measured on one Linux x86_64 PC, with both a generic and a
   PREEMPT_RT kernel. CI runs the tests, including the real-time allocation
   tests, on Ubuntu 24.04, Windows Server 2025 and macOS 15 with both Rust
-  versions, and they pass. A CI job also writes a log on each of the three
+  versions, and they pass; macOS runs apart from the other two and at the latest
+  before a release. A CI job also writes a log on each of the three
   systems and reads all three logs back on each of them. Performance was not
   measured on Windows or macOS.
 - **Power loss** was verified with simulated UPS signals and real file IO,
@@ -490,14 +494,16 @@ No feature is enabled by default.
   files, and after each `SIGKILL` the closed files were intact and the
   recovered records had no gaps. A connection that stops silently is not
   detected by a subscriber (no keepalive yet).
-- **Killed writers** (on 0.2, Linux): after `SIGKILL` under load, with normal
+- **Killed writers** (Linux). On 0.2, after `SIGKILL` under load, with normal
   and with slowed synchronization, `recover` restored every unfinished file up
   to its last complete chunk, and the records of a logger continued without a
-  gap across its files. `recover` ends with `limit` (exit 3) when the crash cut
-  a chunk short; see [Recovery](crates/dot-logger-cli/README.md#recovery).
-- **Not yet done:** a production integration, and on 0.2 the 24-hour soak, the
+  gap across its files. `recover` reports such files as `recovered`
+  (exit 5); see [Recovery](crates/dot-logger-cli/README.md#recovery). The write
+  path of 0.3 was killed under load too, with one and with several files on a
+  memory disk: the records in the complete chunks had no gap.
+- **Not yet done:** a production integration, and since 0.1.1 the 24-hour soak, the
   mixed run and the other fault injections. The network output alone ran for
-  4 hours without a loss.
+  4 hours without a loss (on 0.2).
 - **Dependencies** are audited with RustSec. One indirect dependency, `paste`,
   is reported as unmaintained.
 
@@ -562,11 +568,18 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 python3 scripts/check-feature-matrix.py --toolchain 1.85.0
 python3 scripts/check-integration-surface.py   # needs nightly-2026-10-26
 cargo run --locked -p dot-logger-api-consumer
+python3 scripts/check-slowdown.py              # Linux, on a quiet machine
 ```
 
 `check-integration-surface.py` guards the `logger` API surface and the recipe
 limits. When it reports a surface change, review it, update the snapshot with
 `--bless`, and commit the snapshot with the change.
+
+`check-slowdown.py` compares the CPU of a record, the time of a call and the
+time to query and replay with those of the last release, or of the commit it is
+given. CI has no steady clock for that, so run it before a release and after a
+change to a write path or to the reader. CI counts how often
+and where a query reads instead (`tc_006_written_files`).
 
 ## License
 

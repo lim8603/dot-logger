@@ -6,7 +6,7 @@
 use dot_logger::config::Resource;
 use dot_logger::logger::{
     Budget, EncodeError, Logger, LoggerBuilder, Missing, Preset, Record, Retention, Schema,
-    Shutdown, Sizing, StartError, WriterQuota,
+    Shutdown, Sizing, StartError, WritePath, WriterQuota,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -237,32 +237,46 @@ fn f15_overflowing_sizes_are_rejected_not_panicking() {
 #[test]
 fn f15_facade_buffers_are_charged_to_the_worker_partition() {
     let temp = Temp::new();
-    let plan = |slot_bytes: usize, batch: usize| {
-        declared(&temp)
+    let plan = |path: WritePath, slot_bytes: usize, batch: usize| {
+        let quota = WriterQuota::small(64, slot_bytes);
+        let mut builder = declared(&temp);
+        if path == WritePath::Dispatched {
+            builder = builder.file_output(&temp.0, Retention::ring(256 * MIB as u64));
+        }
+        let plan = builder
             .budget(
                 Budget::new()
                     .memory_bytes(64 * MIB)
                     .sync_every(Duration::from_secs(1))
                     .drop_deadline(Duration::from_secs(3))
-                    .writer_quota(WriterQuota::small(64, slot_bytes))
-                    .batching(batch, Duration::from_millis(10)),
+                    .writer_quota(quota)
+                    .batching(batch, Duration::from_millis(10))
+                    // A second file with a thread of its own goes the other way.
+                    .io_threads(1 + usize::from(path == WritePath::Dispatched)),
             )
             .plan()
-            .unwrap()
+            .unwrap();
+        assert_eq!(plan.write_path, path);
+        plan
     };
-    // Batches stay within the cap of half the 64-record budget (finding ③).
-    let base = plan(64, 4);
-    let wide = plan(64 * 1024, 4);
-    let batched = plan(64, 32);
-    assert_eq!((base.batch_records, batched.batch_records), (4, 32));
-    // One writer: its scratch grows by exactly the slot growth.
-    assert_eq!(
-        wide.memory.worker_bytes - base.memory.worker_bytes,
-        64 * 1024 - 64
-    );
-    // One output: a larger batch reserves more worker memory.
-    assert!(batched.memory.worker_bytes > base.memory.worker_bytes);
-    assert!(batched.required_bytes > base.required_bytes);
+    // One writer: its scratch grows by exactly the slot growth. The file thread
+    // of the direct path has one more, for records that wrap in the queue.
+    for (path, scratches) in [(WritePath::Dispatched, 1), (WritePath::Direct, 2)] {
+        // Batches stay within the cap of half the record budget (finding ③).
+        let base = plan(path, 64, 4);
+        let wide = plan(path, 64 * 1024, 4);
+        let batched = plan(path, 64, 32);
+        assert_eq!((base.batch_records, batched.batch_records), (4, 32));
+        assert_eq!(
+            wide.memory.worker_bytes - base.memory.worker_bytes,
+            scratches * (64 * 1024 - 64)
+        );
+        // A larger batch holds more copies, if there are any.
+        let copies = path == WritePath::Dispatched;
+        let more = batched.memory.worker_bytes - base.memory.worker_bytes;
+        assert_eq!(more > 0, copies);
+        assert_eq!(batched.required_bytes - base.required_bytes, more);
+    }
 }
 
 /// REV-051 RV-126: the prelude covers the preset path and `EncodeError` is a

@@ -24,6 +24,7 @@ struct logger::Budget
   fn batching(self, records: usize, wait: Duration) -> Self
   fn idle_wait(self, wait: Duration) -> Self
   fn worker_cpus(self, cpus: &[usize], requirement: Requirement) -> Self
+  fn sync_ahead(self, on: bool) -> Self
   impl Clone for Budget
   impl Debug for Budget
   impl Default for Budget
@@ -189,6 +190,8 @@ struct logger::EventMark
   field telemetry: Option<crate::telemetry::Observation<crate::telemetry::Sample>>
   field tracing_dropped: Option<u64>
   field durability: Durability
+  field write_path: WritePath
+  field sync_ahead: Option<bool>
   field network: Option<super::NetworkHealth>
   field tap: Option<super::TapReport>
   impl Clone for Health
@@ -216,6 +219,15 @@ struct logger::EventMark
   impl Eq for OutputHealth
   impl StructuralPartialEq for OutputHealth
   impl PartialEq for OutputHealth
+#[non_exhaustive] enum logger::WritePath
+  variant Direct
+  variant Dispatched
+  impl Clone for WritePath
+  impl Copy for WritePath
+  impl Debug for WritePath
+  impl Eq for WritePath
+  impl StructuralPartialEq for WritePath
+  impl PartialEq for WritePath
 #[non_exhaustive] struct logger::NetworkHealth
   field failed: bool
   field stale: bool
@@ -590,6 +602,7 @@ struct logger::ChannelOptions
   field preset_filled: Vec<Missing>
   field batch_records: usize
   field warnings: Vec<PlanWarning>
+  field write_path: WritePath
   impl Clone for Plan
   impl Debug for Plan
   impl Eq for Plan
@@ -600,6 +613,8 @@ struct logger::ChannelOptions
   variant Load { offered_bytes_per_second: u64, limit_bytes_per_second: u64 }
   variant NoImportantReserve
   variant Unused(Missing)
+  variant DirectMemory { required_bytes: usize, dispatched_bytes: usize }
+  variant NoSyncAhead
   impl Clone for PlanWarning
   impl Copy for PlanWarning
   impl Debug for PlanWarning

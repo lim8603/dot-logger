@@ -1,0 +1,126 @@
+== p1 memory
+all        400000 rec   0.0376 s     94 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0031 s   7665 ns/rec  reads/rec 0.007 bytes/rec 385
+replay     400000 rec   0.0681 s    170 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 9.4 max 5522
+open       400000 rec   0.0896 s    224 ns/rec  25 files 151 MB
+== p1 ssd-cold
+all        400000 rec   0.1117 s    279 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0037 s   9203 ns/rec  reads/rec 0.007 bytes/rec 385
+replay     400000 rec   0.1236 s    309 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 44.1 max 6257
+open       400000 rec   0.1395 s    349 ns/rec  25 files 151 MB
+== p8 memory
+all        400000 rec   0.1422 s    355 ns/rec  reads/rec 0.069 bytes/rec 1014
+1ms           400 rec   0.0030 s   7518 ns/rec  reads/rec 0.018 bytes/rec 1108
+replay     400000 rec   0.1721 s    430 ns/rec  reads/rec 0.073  poll us p50 0.08 p99 4.58 p99.9 8.7 max 73553
+open       400000 rec   0.1083 s    271 ns/rec  25 files 151 MB
+== p8 ssd-cold
+all        400000 rec   0.2123 s    531 ns/rec  reads/rec 0.069 bytes/rec 1014
+1ms           400 rec   0.0038 s   9514 ns/rec  reads/rec 0.018 bytes/rec 1108
+replay     400000 rec   0.2339 s    585 ns/rec  reads/rec 0.073  poll us p50 0.08 p99 4.14 p99.9 47.2 max 74841
+open       400000 rec   0.1594 s    399 ns/rec  25 files 151 MB
+== p32 memory
+all        384000 rec   0.2073 s    540 ns/rec  reads/rec 0.276 bytes/rec 893
+1ms           162 rec   0.0028 s  17524 ns/rec  reads/rec 0.191 bytes/rec 1444
+channel     24000 rec   0.0087 s    363 ns/rec  reads/rec 0.007 bytes/rec 432
+replay     384000 rec   0.2360 s    615 ns/rec  reads/rec 0.277  poll us p50 0.09 p99 2.83 p99.9 4.8 max 74505
+open       384000 rec   0.1072 s    279 ns/rec  32 files 145 MB
+== p32 ssd-cold
+all        384000 rec   0.2625 s    684 ns/rec  reads/rec 0.276 bytes/rec 893
+1ms           162 rec   0.0043 s  26506 ns/rec  reads/rec 0.191 bytes/rec 1444
+channel     24000 rec   0.0140 s    583 ns/rec  reads/rec 0.007 bytes/rec 432
+replay     384000 rec   0.2921 s    761 ns/rec  reads/rec 0.277  poll us p50 0.09 p99 2.98 p99.9 41.2 max 75779
+open       384000 rec   0.1599 s    416 ns/rec  32 files 145 MB
+== k4 memory
+all         40000 rec   0.0283 s    708 ns/rec  reads/rec 0.067 bytes/rec 4209
+1ms            40 rec   0.0003 s   7533 ns/rec  reads/rec 0.075 bytes/rec 4229
+replay      40000 rec   0.0295 s    738 ns/rec  reads/rec 0.067  poll us p50 0.14 p99 8.57 p99.9 13.1 max 512
+open        40000 rec   0.0316 s    790 ns/rec  3 files 169 MB
+== k4 ssd-cold
+all         40000 rec   0.1073 s   2683 ns/rec  reads/rec 0.067 bytes/rec 4209
+1ms            40 rec   0.0012 s  29846 ns/rec  reads/rec 0.075 bytes/rec 4229
+replay      40000 rec   0.1082 s   2706 ns/rec  reads/rec 0.067  poll us p50 0.14 p99 73.03 p99.9 106.9 max 1553
+open        40000 rec   0.1128 s   2821 ns/rec  3 files 169 MB
+== p1 memory
+all        400000 rec   0.0378 s     95 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0030 s   7475 ns/rec  reads/rec 0.007 bytes/rec 385
+replay     400000 rec   0.0686 s    172 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 9.2 max 5442
+open       400000 rec   0.0870 s    217 ns/rec  25 files 151 MB
+== p1 ssd-cold
+all        400000 rec   0.1135 s    284 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0037 s   9330 ns/rec  reads/rec 0.007 bytes/rec 385
+replay     400000 rec   0.1264 s    316 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.21 p99.9 43.7 max 6597
+open       400000 rec   0.1399 s    350 ns/rec  25 files 151 MB
+== p8 memory
+all        400000 rec   0.1415 s    354 ns/rec  reads/rec 0.069 bytes/rec 1014
+1ms           400 rec   0.0031 s   7775 ns/rec  reads/rec 0.018 bytes/rec 1108
+replay     400000 rec   0.1719 s    430 ns/rec  reads/rec 0.073  poll us p50 0.08 p99 4.59 p99.9 8.8 max 73450
+open       400000 rec   0.1080 s    270 ns/rec  25 files 151 MB
+== p8 ssd-cold
+all        400000 rec   0.2108 s    527 ns/rec  reads/rec 0.069 bytes/rec 1014
+1ms           400 rec   0.0038 s   9540 ns/rec  reads/rec 0.018 bytes/rec 1108
+replay     400000 rec   0.2362 s    590 ns/rec  reads/rec 0.073  poll us p50 0.08 p99 4.24 p99.9 49.2 max 74890
+open       400000 rec   0.1644 s    411 ns/rec  25 files 151 MB
+== p32 memory
+all        384000 rec   0.2075 s    540 ns/rec  reads/rec 0.276 bytes/rec 893
+1ms           162 rec   0.0028 s  17294 ns/rec  reads/rec 0.191 bytes/rec 1444
+channel     24000 rec   0.0087 s    363 ns/rec  reads/rec 0.007 bytes/rec 432
+replay     384000 rec   0.2371 s    617 ns/rec  reads/rec 0.277  poll us p50 0.09 p99 2.85 p99.9 4.9 max 74627
+open       384000 rec   0.1073 s    279 ns/rec  32 files 145 MB
+== p32 ssd-cold
+all        384000 rec   0.2576 s    671 ns/rec  reads/rec 0.276 bytes/rec 893
+1ms           162 rec   0.0049 s  30481 ns/rec  reads/rec 0.191 bytes/rec 1444
+channel     24000 rec   0.0139 s    579 ns/rec  reads/rec 0.007 bytes/rec 432
+replay     384000 rec   0.2923 s    761 ns/rec  reads/rec 0.277  poll us p50 0.09 p99 3.08 p99.9 41.6 max 76011
+open       384000 rec   0.1652 s    430 ns/rec  32 files 145 MB
+== k4 memory
+all         40000 rec   0.0284 s    711 ns/rec  reads/rec 0.067 bytes/rec 4209
+1ms            40 rec   0.0003 s   8151 ns/rec  reads/rec 0.075 bytes/rec 4229
+replay      40000 rec   0.0292 s    730 ns/rec  reads/rec 0.067  poll us p50 0.14 p99 8.49 p99.9 9.5 max 523
+open        40000 rec   0.0324 s    810 ns/rec  3 files 169 MB
+== k4 ssd-cold
+all         40000 rec   0.1079 s   2698 ns/rec  reads/rec 0.067 bytes/rec 4209
+1ms            40 rec   0.0012 s  28850 ns/rec  reads/rec 0.075 bytes/rec 4229
+replay      40000 rec   0.1068 s   2670 ns/rec  reads/rec 0.067  poll us p50 0.14 p99 74.78 p99.9 103.6 max 1318
+open        40000 rec   0.1135 s   2838 ns/rec  3 files 169 MB
+== p1 memory
+all        400000 rec   0.0381 s     95 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0030 s   7510 ns/rec  reads/rec 0.007 bytes/rec 385
+replay     400000 rec   0.0681 s    170 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 9.3 max 5494
+open       400000 rec   0.0880 s    220 ns/rec  25 files 151 MB
+== p1 ssd-cold
+all        400000 rec   0.1137 s    284 ns/rec  reads/rec 0.006 bytes/rec 373
+1ms           400 rec   0.0036 s   8973 ns/rec  reads/rec 0.007 bytes/rec 385
+replay     400000 rec   0.1244 s    311 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.19 p99.9 44.0 max 6273
+open       400000 rec   0.1395 s    349 ns/rec  25 files 151 MB
+== p8 memory
+all        400000 rec   0.1410 s    352 ns/rec  reads/rec 0.069 bytes/rec 1014
+1ms           400 rec   0.0030 s   7507 ns/rec  reads/rec 0.018 bytes/rec 1108
+replay     400000 rec   0.1711 s    428 ns/rec  reads/rec 0.073  poll us p50 0.08 p99 4.42 p99.9 8.7 max 73591
+open       400000 rec   0.1091 s    273 ns/rec  25 files 151 MB
+== p8 ssd-cold
+all        400000 rec   0.2132 s    533 ns/rec  reads/rec 0.069 bytes/rec 1014
+1ms           400 rec   0.0039 s   9761 ns/rec  reads/rec 0.018 bytes/rec 1108
+replay     400000 rec   0.2398 s    599 ns/rec  reads/rec 0.073  poll us p50 0.10 p99 4.20 p99.9 45.3 max 75093
+open       400000 rec   0.1643 s    411 ns/rec  25 files 151 MB
+== p32 memory
+all        384000 rec   0.2074 s    540 ns/rec  reads/rec 0.276 bytes/rec 893
+1ms           162 rec   0.0028 s  17361 ns/rec  reads/rec 0.191 bytes/rec 1444
+channel     24000 rec   0.0087 s    362 ns/rec  reads/rec 0.007 bytes/rec 432
+replay     384000 rec   0.2391 s    623 ns/rec  reads/rec 0.277  poll us p50 0.09 p99 2.88 p99.9 4.9 max 74495
+open       384000 rec   0.1073 s    279 ns/rec  32 files 145 MB
+== p32 ssd-cold
+all        384000 rec   0.2624 s    683 ns/rec  reads/rec 0.276 bytes/rec 893
+1ms           162 rec   0.0043 s  26647 ns/rec  reads/rec 0.191 bytes/rec 1444
+channel     24000 rec   0.0143 s    596 ns/rec  reads/rec 0.007 bytes/rec 432
+replay     384000 rec   0.2917 s    760 ns/rec  reads/rec 0.277  poll us p50 0.09 p99 2.96 p99.9 40.1 max 75854
+open       384000 rec   0.1608 s    419 ns/rec  32 files 145 MB
+== k4 memory
+all         40000 rec   0.0280 s    700 ns/rec  reads/rec 0.067 bytes/rec 4209
+1ms            40 rec   0.0005 s  13215 ns/rec  reads/rec 0.075 bytes/rec 4229
+replay      40000 rec   0.0294 s    735 ns/rec  reads/rec 0.067  poll us p50 0.14 p99 8.50 p99.9 14.0 max 593
+open        40000 rec   0.0317 s    794 ns/rec  3 files 169 MB
+== k4 ssd-cold
+all         40000 rec   0.1082 s   2706 ns/rec  reads/rec 0.067 bytes/rec 4209
+1ms            40 rec   0.0012 s  28997 ns/rec  reads/rec 0.075 bytes/rec 4229
+replay      40000 rec   0.1052 s   2631 ns/rec  reads/rec 0.067  poll us p50 0.16 p99 69.63 p99.9 101.3 max 1242
+open        40000 rec   0.1160 s   2901 ns/rec  3 files 169 MB

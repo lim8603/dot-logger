@@ -1,0 +1,12 @@
+one call every 10 us, ns: p50 | p99 | p99.9 | max (sets a b)
+  rosbag2-crc  260 251 | 381 361 | 3467 632 | 693487 685151
+  rosbag2-crc+cache 1453 1463 | 2104 2084 | 4318 4518 | 23854 23022
+  dot-logger   100 100 | 150 150 | 230 230 | 952 1563
+one call every 1000 us, ns: p50 | p99 | p99.9 | max (sets a b)
+  rosbag2-crc  471 631 | 2205 2384 | 6832 6993 | 651039 681024
+  rosbag2-crc+cache 1733 1893 | 2285 2445 | 3687 3155 | 4829 8035
+  dot-logger   251 250 | 521 490 | 642 13765 | 1413 16560
+1 million records: s until the calls returned | the file has them | the disk has them | peak MiB
+  rosbag2-crc  0.43 0.43 | 0.43 0.43 | 0.63 0.62 | 11.00 11.00
+  rosbag2-crc+cache 0.48 0.49 | 0.67 0.69 | 0.86 0.87 | 326.00 308.00
+  dot-logger   0.42 0.41 | 0.44 0.43 | 0.44 0.43 | 16.00 16.00

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::completion::{Completion, CompletionConfig, CompletionError, Registry};
+use crate::progress::{Follow, Numbers};
 use crate::routing::RoutingConfig;
 
 use crate::config::{ConfigError, ImportancePolicy, MemoryBudget, Resource, ValidatedConfig};
@@ -21,6 +22,7 @@ use crate::pool::{
     SlotIdentity,
 };
 
+pub(crate) mod clock;
 mod types;
 
 #[cfg(test)]
@@ -73,6 +75,25 @@ struct Entry {
     raw: Option<RawPool>,
 }
 
+/// Records read from a ring where they lie. They stay there, and keep their
+/// room and their originals, until [`CaptureConsumer::release_batch`].
+#[derive(Clone, Copy)]
+pub(crate) struct Taken {
+    pub(crate) records: usize,
+    bytes: usize,
+    normal: usize,
+    last: u64,
+}
+
+/// What one batch may still take; [`CaptureConsumer::read_batch`] counts it down.
+pub(crate) struct Room {
+    pub(crate) records: usize,
+    /// Payload bytes. The record that uses up the last one is taken whole.
+    pub(crate) bytes: usize,
+    /// Originals of the ring that is read.
+    pub(crate) raw: usize,
+}
+
 /// Unique per-producer queue endpoints. Kept apart from [`CaptureCore`] so an
 /// owning facade can move one writer endpoint to an application thread while
 /// the shared registration stays behind one management-held `Arc`.
@@ -92,12 +113,13 @@ pub(crate) struct CaptureCore {
     input_reserved_bytes: usize,
     raw_reserved_bytes: usize,
     control_reserved_bytes: usize,
-    completion: Option<Box<Registry>>,
+    follow: Option<Box<Follow>>,
     memory: MemoryBudget,
     telemetry: Option<Box<crate::telemetry::Bank>>,
     telemetry_epoch: u64,
     loss: Option<std::sync::Arc<crate::loss::Bank>>,
     updates: Option<Box<crate::control::config_update::State>>,
+    wall: clock::WallClock,
 }
 
 /// Owns preallocated small/raw ingress and its fixed registration metadata.
@@ -258,12 +280,13 @@ impl CaptureOwner {
                 input_reserved_bytes,
                 raw_reserved_bytes,
                 control_reserved_bytes: control_bytes,
-                completion: None,
+                follow: None,
                 memory: config.memory.clone(),
                 telemetry: None,
                 telemetry_epoch: 0,
                 loss: None,
                 updates: None,
+                wall: clock::WallClock::new(),
             },
         })
     }
@@ -325,7 +348,7 @@ impl CaptureOwner {
             _ => CaptureBuildError::InvalidCompletion,
         })?;
         owner.core.control_reserved_bytes += registry.reserved();
-        owner.core.completion = Some(Box::new(registry));
+        owner.core.follow = Some(Box::new(Follow::Ledger(registry)));
         Ok(owner)
     }
 
@@ -337,11 +360,13 @@ impl CaptureOwner {
     ) -> Result<(), crate::control::config_update::ConfigUpdateError> {
         use crate::control::config_update::{ConfigUpdateError, State};
         let core = &mut self.core;
-        let registry = core
-            .completion
-            .as_deref()
-            .ok_or(ConfigUpdateError::Untracked)?;
-        if !registry.matches(routing) {
+        // By number, the writing thread takes `routing` from the same plan.
+        let tracked = match core.follow.as_deref() {
+            Some(Follow::Ledger(registry)) => registry.matches(routing),
+            Some(Follow::Numbers(_)) => true,
+            None => false,
+        };
+        if !tracked {
             return Err(ConfigUpdateError::Untracked);
         }
         if core.updates.is_some() {
@@ -367,20 +392,52 @@ impl CaptureOwner {
     /// Requires tracked target registration for exact assignment accounting.
     /// Repeated enable is idempotent; telemetry reset never resets these counters.
     pub fn enable_loss_tracking(&mut self) -> Result<(), CaptureBuildError> {
+        let Some(Follow::Ledger(registry)) = self.core.follow.as_deref() else {
+            return Err(CaptureBuildError::InvalidCompletion);
+        };
+        let targets = registry.targets.iter().map(|t| t.id).collect();
+        self.count_losses(targets)
+    }
+    /// Follow records by number instead of the ledger, for `targets` that end
+    /// them in the order they were accepted, and count their losses. The thread
+    /// that writes them keeps the numbers.
+    pub(crate) fn enable_numbers(&mut self, targets: Vec<u32>) -> Result<(), CaptureBuildError> {
+        let core = &mut self.core;
+        if core.follow.is_some() || core.loss.is_some() {
+            return Err(CaptureBuildError::InvalidCompletion);
+        }
+        // Both reservations fit before either is made: a failure changes nothing.
+        let producers = core.entries.len();
+        let numbers = Numbers::required(producers)
+            .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))?;
+        let losses = Self::loss_bytes(core, targets.len())?;
+        let required = numbers
+            .checked_add(losses)
+            .and_then(|bytes| bytes.checked_add(core.control_reserved_bytes))
+            .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))?;
+        if required > core.memory.control_bytes {
+            return Err(CaptureBuildError::Config(ConfigError::BudgetExceeded {
+                resource: Resource::Control,
+                required,
+                available: core.memory.control_bytes,
+            }));
+        }
+        core.follow = Some(Box::new(Follow::Numbers(Numbers::new(producers))));
+        let pools = core.entries.iter_mut().filter_map(|e| e.raw.as_mut());
+        pools.for_each(RawPool::lend_returned);
+        core.control_reserved_bytes += numbers;
+        self.count_losses(targets)
+    }
+    fn loss_bytes(core: &CaptureCore, targets: usize) -> Result<usize, CaptureBuildError> {
+        crate::loss::Bank::required(core.entries.len(), core.channels.len(), targets)
+            .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))
+    }
+    fn count_losses(&mut self, targets: Vec<u32>) -> Result<(), CaptureBuildError> {
         let core = &mut self.core;
         if core.loss.is_some() {
             return Ok(());
         }
-        let registry = core
-            .completion
-            .as_mut()
-            .ok_or(CaptureBuildError::InvalidCompletion)?;
-        let bytes = crate::loss::Bank::required(
-            core.entries.len(),
-            core.channels.len(),
-            registry.targets.len(),
-        )
-        .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))?;
+        let bytes = Self::loss_bytes(core, targets.len())?;
         let required = core
             .control_reserved_bytes
             .checked_add(bytes)
@@ -396,9 +453,11 @@ impl CaptureOwner {
             core.session_id,
             core.entries.len(),
             core.channels.iter().map(|c| c.channel_id).collect(),
-            registry.targets.iter().map(|t| t.id).collect(),
+            targets,
         ));
-        registry.loss = Some(bank.clone());
+        if let Some(Follow::Ledger(registry)) = core.follow.as_deref_mut() {
+            registry.loss = Some(bank.clone());
+        }
         core.loss = Some(bank);
         core.control_reserved_bytes = required;
         Ok(())
@@ -546,13 +605,21 @@ impl CaptureOwner {
 }
 
 impl CaptureCore {
+    /// Offset of the wall clock to the facade's session time.
+    pub(crate) fn wall(&self) -> &clock::WallClock {
+        &self.wall
+    }
     pub(crate) fn loss_before_submit(
         &self,
         producer: usize,
         channel: Option<u32>,
         cause: crate::loss::Cause,
     ) -> Result<(), CaptureError> {
-        let _active = self.completion().map(|c| c.enter(producer as u32));
+        let _active = match self.follow.as_deref() {
+            Some(Follow::Ledger(registry)) => Some(Completion { registry }.enter(producer as u32)),
+            Some(Follow::Numbers(numbers)) => Some(numbers.enter(producer as u32)),
+            None => None,
+        };
         if self.is_closing() {
             return Err(CaptureError::Closing);
         }
@@ -563,8 +630,33 @@ impl CaptureCore {
         }
         Ok(())
     }
+    /// Originals the applications hold, of all producers.
+    pub(crate) fn raw_loaned(&self) -> usize {
+        let pools = self.entries.iter().filter_map(|e| e.raw.as_ref());
+        pools.map(RawPool::loaned).sum()
+    }
     pub(crate) fn is_closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
+    }
+    /// Test-only: the loss counters of a facade session.
+    #[cfg(test)]
+    pub(crate) fn loss_tracking(&self) -> Option<crate::loss::Counters<'_>> {
+        let bank = self.loss.as_deref()?;
+        Some(crate::loss::Counters { bank })
+    }
+    pub(crate) fn loss_bank(&self) -> Option<&std::sync::Arc<crate::loss::Bank>> {
+        self.loss.as_ref()
+    }
+    /// Index of a registered channel.
+    pub(crate) fn channel_index(&self, channel: u32) -> Option<usize> {
+        self.channels.iter().position(|c| c.channel_id == channel)
+    }
+    pub(crate) fn output_bytes(&self) -> usize {
+        self.memory.output_bytes
+    }
+    /// The revision the session began with.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
     pub(crate) fn prove_loss_quiescent(&self) {
         if let Some(bank) = self.loss.as_deref() {
@@ -602,6 +694,7 @@ impl CaptureCore {
                 .map_or(self.revision, |u| u.applied(id)),
             raw: entry.raw.as_ref(),
             completion: self.completion(),
+            numbers: self.numbers(),
             telemetry: self.telemetry.as_deref().map(|bank| &bank.cells[id]),
             loss: self.loss.as_deref(),
             updates: self.updates.as_deref(),
@@ -631,9 +724,18 @@ impl CaptureCore {
     }
 
     pub(crate) fn completion(&self) -> Option<Completion<'_>> {
-        self.completion
-            .as_ref()
-            .map(|registry| Completion { registry })
+        match self.follow.as_deref() {
+            Some(Follow::Ledger(registry)) => Some(Completion { registry }),
+            _ => None,
+        }
+    }
+
+    /// The numbers records are followed by, without a ledger.
+    pub(crate) fn numbers(&self) -> Option<&Numbers> {
+        match self.follow.as_deref() {
+            Some(Follow::Numbers(numbers)) => Some(numbers),
+            _ => None,
+        }
     }
 
     pub(crate) fn control(&self) -> CaptureControl<'_> {
@@ -661,7 +763,7 @@ impl CaptureCore {
     ) -> Option<crate::control::config_update::ConfigUpdates<'_>> {
         Some(crate::control::config_update::ConfigUpdates {
             state: self.updates.as_deref()?,
-            registry: self.completion.as_deref()?,
+            registry: self.completion().map(|c| c.registry),
             closing: &self.closing,
         })
     }
@@ -769,13 +871,22 @@ pub struct Producer<'owner> {
     producer_id: u32,
     revision: u64,
     raw: Option<&'owner RawPool>,
+    /// The ledger, or else the numbers, that follow accepted records.
     completion: Option<Completion<'owner>>,
+    numbers: Option<&'owner Numbers>,
     telemetry: Option<&'owner crate::telemetry::CounterCell>,
     loss: Option<&'owner crate::loss::Bank>,
     updates: Option<&'owner crate::control::config_update::State>,
 }
 
 impl<'owner> Producer<'owner> {
+    /// Mark this call as running, for a shutdown that waits for it.
+    fn enter(&self) -> Option<crate::completion::ActiveCall<'owner>> {
+        match self.completion {
+            Some(completion) => Some(completion.enter(self.producer_id)),
+            None => self.numbers.map(|numbers| numbers.enter(self.producer_id)),
+        }
+    }
     /// Adopt a posted policy at this producer boundary. Fixed scans/stores only;
     /// the host must arrange calls on the owning worker even while it is idle.
     /// Without capture or this call, its acknowledgement stays old and later
@@ -820,9 +931,7 @@ impl<'owner> Producer<'owner> {
         metadata: RecordMetadata,
         payload: &[u8],
     ) -> Result<RecordOutcome, CaptureError> {
-        let _active = self
-            .completion
-            .map(|completion| completion.enter(self.producer_id));
+        let _active = self.enter();
         self.apply_pending_config();
         let index = self
             .channels
@@ -920,6 +1029,8 @@ impl<'owner> Producer<'owner> {
         bytes.fill_from_iter(payload.iter().copied());
         if let Some(tracking) = tracking {
             tracking.commit();
+        } else if let Some(numbers) = self.numbers {
+            numbers.accept(self.producer_id, sequence);
         }
         self.write.sequence = sequence;
         self.write.small_accepted = self.write.small_accepted.wrapping_add(1);
@@ -978,9 +1089,7 @@ impl<'owner> Producer<'owner> {
         length: usize,
         importance: Importance,
     ) -> Result<Loan<'owner>, CaptureError> {
-        let _active = self
-            .completion
-            .map(|completion| completion.enter(self.producer_id));
+        let _active = self.enter();
         let result = self.acquire_inner(length, importance);
         if let (Some(bank), Err(error)) = (self.loss, &result) {
             bank.acquire(self.producer_id, *error);
@@ -1019,9 +1128,7 @@ impl<'owner> Producer<'owner> {
         metadata: RecordMetadata,
         loan: Loan<'owner>,
     ) -> Result<RawRecordOutcome<'owner>, RawRecordError<'owner>> {
-        let _active = self
-            .completion
-            .map(|completion| completion.enter(self.producer_id));
+        let _active = self.enter();
         self.apply_pending_config();
         let length = loan.len();
         let index = self
@@ -1127,6 +1234,8 @@ impl<'owner> Producer<'owner> {
         let identity = loan.publish();
         if let Some(tracking) = tracking {
             tracking.commit();
+        } else if let Some(numbers) = self.numbers {
+            numbers.accept(self.producer_id, sequence);
         }
         self.write.sequence = sequence;
         records.fill_from_iter(std::iter::once(QueuedRecord {
@@ -1185,10 +1294,7 @@ impl GeneralProducer<'_> {
                 return Err(CaptureError::Closing);
             }
             if Instant::now() >= deadline {
-                let _active = self
-                    .producer
-                    .completion
-                    .map(|c| c.enter(self.producer.producer_id));
+                let _active = self.producer.enter();
                 if self.producer.closing.load(Ordering::SeqCst) {
                     return Err(CaptureError::Closing);
                 }
@@ -1338,6 +1444,149 @@ impl<'owner> CaptureConsumer<'owner> {
             u.consumed(self.producer_id, queued.record.receipt.accepted_seq);
         }
         Ok(Some(raw))
+    }
+
+    /// Show `each` the next records, as many as `room` allows and until it
+    /// returns `false`, without moving them; `joined` holds a small payload that wraps around the ring's end.
+    pub(crate) fn read_batch(
+        &mut self,
+        room: &mut Room,
+        joined: &mut Vec<u8>,
+        mut each: impl FnMut(CapturedRecord, &[u8]) -> bool,
+    ) -> Result<Taken, ReadError> {
+        let broken = |_| ReadError::InconsistentQueue;
+        let count = self.read.records.slots().min(room.records);
+        let records = self.read.records.read_chunk(count).map_err(broken)?;
+        // Published before the envelopes: at least their payloads are here.
+        let available = self.read.bytes.slots();
+        let bytes = self.read.bytes.read_chunk(available).map_err(broken)?;
+        let (head, tail) = bytes.as_slices();
+        let mut taken = Taken {
+            records: 0,
+            bytes: 0,
+            normal: 0,
+            last: self.read.last_sequence,
+        };
+        let (first, second) = records.as_slices();
+        for queued in first.iter().chain(second) {
+            let record = queued.record;
+            if room.bytes == 0 || (queued.raw.is_some() && room.raw == 0) {
+                break;
+            }
+            // The numbers that follow records count on it.
+            if Some(record.receipt.accepted_seq) != taken.last.checked_add(1) {
+                return Err(ReadError::InconsistentQueue);
+            }
+            taken.records += 1;
+            taken.last = record.receipt.accepted_seq;
+            room.records -= 1;
+            room.bytes = room.bytes.saturating_sub(record.payload_len);
+            if let Some(identity) = queued.raw {
+                let original = self
+                    .raw
+                    .and_then(|pool| pool.take(identity, record))
+                    .ok_or(ReadError::InconsistentQueue)?;
+                room.raw -= 1;
+                let more = each(record, original.payload());
+                original.put_back();
+                if !more {
+                    break;
+                }
+                continue;
+            }
+            let (from, to) = (taken.bytes, taken.bytes + record.payload_len);
+            if to > available {
+                return Err(ReadError::InconsistentQueue);
+            }
+            let payload = if to <= head.len() {
+                &head[from..to]
+            } else if from >= head.len() {
+                &tail[from - head.len()..to - head.len()]
+            } else {
+                joined.clear();
+                joined.extend_from_slice(&head[from..]);
+                joined.extend_from_slice(&tail[..to - head.len()]);
+                &joined[..]
+            };
+            let more = each(record, payload);
+            taken.bytes = to;
+            taken.normal += usize::from(record.metadata.importance == Some(Importance::Normal));
+            if !more {
+                break;
+            }
+        }
+        Ok(taken)
+    }
+    /// Give the room of a read batch back. Call it after its records ended: a
+    /// configuration change takes a released record for ended.
+    pub(crate) fn release_batch(&mut self, taken: Taken) -> Result<(), ReadError> {
+        let broken = |_| ReadError::InconsistentQueue;
+        // Bytes before the envelopes, then the ingress quota.
+        let bytes = self.read.bytes.read_chunk(taken.bytes).map_err(broken)?;
+        bytes.commit_all();
+        let mut small = taken.records;
+        if let Some(pool) = self.raw {
+            // The queue has room for every slot only if a record's room is free
+            // before its original can be taken again.
+            let mut originals = [None; 32];
+            let mut left = taken.records;
+            while left > 0 {
+                let count = left.min(originals.len());
+                let records = self.read.records.read_chunk(count).map_err(broken)?;
+                let (first, second) = records.as_slices();
+                for (original, queued) in originals.iter_mut().zip(first.iter().chain(second)) {
+                    *original = queued.raw;
+                }
+                records.commit_all();
+                for identity in originals[..count].iter().flatten() {
+                    if !pool.give_back(*identity) {
+                        return Err(ReadError::InconsistentQueue);
+                    }
+                    small -= 1;
+                }
+                left -= count;
+            }
+        } else {
+            let records = self.read.records.read_chunk(taken.records);
+            records.map_err(broken)?.commit_all();
+        }
+        let read = &mut *self.read;
+        read.last_sequence = taken.last;
+        read.normal_consumed = read.normal_consumed.wrapping_add(taken.normal);
+        read.small_consumed = read.small_consumed.wrapping_add(small);
+        let Consumed { normal, small } = self.consumed;
+        normal.store(read.normal_consumed, Ordering::Release);
+        small.store(read.small_consumed, Ordering::Release);
+        if let Some(u) = self.updates {
+            u.consumed(self.producer_id, taken.last);
+        }
+        Ok(())
+    }
+    /// The first `count` records in the ring, or as many as wait, without their
+    /// payloads.
+    pub(crate) fn each_waiting(&mut self, count: usize, mut each: impl FnMut(&CapturedRecord)) {
+        let count = self.read.records.slots().min(count);
+        if let Ok(records) = self.read.records.read_chunk(count) {
+            let (first, second) = records.as_slices();
+            for queued in first.iter().chain(second) {
+                each(&queued.record);
+            }
+        }
+    }
+    /// How many of the records from place `seen` up to `waiting` are originals.
+    pub(crate) fn raw_waiting(&mut self, seen: usize, waiting: usize) -> usize {
+        let Ok(records) = self.read.records.read_chunk(waiting) else {
+            return 0;
+        };
+        let (first, second) = records.as_slices();
+        let tail = second.get(seen.saturating_sub(first.len())..);
+        let news = first.get(seen..).unwrap_or_default().iter();
+        let news = news.chain(tail.unwrap_or_default());
+        news.filter(|queued| queued.raw.is_some()).count()
+    }
+    /// The last record whose room was given back.
+    pub(crate) fn last_released(&self) -> u64 {
+        self.read.last_sequence
     }
 
     pub(crate) fn pending_len(&mut self) -> usize {

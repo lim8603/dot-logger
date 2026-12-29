@@ -1,0 +1,19 @@
+# The bench of scripts/check-slowdown.py. A workspace of its own: the script
+# copies it into the source tree of each version it compares and builds it there.
+[package]
+name = "dot-logger-slowdown"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+dot-logger = { path = "../../crates/dot-logger" }
+libc = "0.2"
+
+# One unit and full LTO: otherwise code that moved between units differs by up
+# to 10% without any change of its own.
+[profile.release]
+codegen-units = 1
+lto = "fat"
+
+[workspace]

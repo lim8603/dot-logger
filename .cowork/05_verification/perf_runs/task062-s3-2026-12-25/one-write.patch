@@ -1,0 +1,102 @@
+diff --git a/crates/dot-logger/src/logger/budget.rs b/crates/dot-logger/src/logger/budget.rs
+index 2040f16a..5d576685 100644
+--- a/crates/dot-logger/src/logger/budget.rs
++++ b/crates/dot-logger/src/logger/budget.rs
+@@ -950,7 +950,7 @@ pub(crate) fn derive(
+     let writer = WriterConfig {
+         max_loss_reports: 16384usize.max(loss_parts),
+         max_payload_bytes: max_payload,
+-        write_buffer_bytes: 64 * 1024,
++        write_buffer_bytes: std::env::var("WB").map_or(64, |v| v.parse().unwrap()) * 1024,
+         chunk_target_bytes: CHUNK_TARGET_BYTES,
+         max_records: 16384,
+         max_chunks: 4096usize.checked_add(loss_chunks).ok_or_else(overflow)?,
+diff --git a/crates/dot-logger/src/storage/writer.rs b/crates/dot-logger/src/storage/writer.rs
+index 4f185438..0772a6a2 100644
+--- a/crates/dot-logger/src/storage/writer.rs
++++ b/crates/dot-logger/src/storage/writer.rs
+@@ -25,8 +25,16 @@ struct Sink<W> {
+     inner: W,
+     buffer: Vec<u8>,
+     sent: usize,
++    // Where the next byte goes in `buffer`: before its end while a chunk header
++    // that is still buffered is patched.
++    cursor: usize,
++    // File offset of the first buffered byte, and whether it is the file's end.
++    base: u64,
++    at_end: bool,
+     signals: Arc<Signals>,
+ }
++/// Larger writes skip the buffer: copying them costs more than a system call.
++const DIRECT_BYTES: usize = 64 * 1024;
+ impl<W: SyncSink> Sink<W> {
+     fn drain_buffer(&mut self) -> std::io::Result<()> {
+         // Preserve partial progress on an IO error. Drop only releases memory;
+@@ -39,21 +47,31 @@ impl<W: SyncSink> Sink<W> {
+                 Err(e) => return Err(e),
+             }
+         }
++        self.base += self.sent as u64;
+         self.buffer.clear();
+         self.sent = 0;
++        self.cursor = 0;
+         Ok(())
+     }
+ }
+ impl<W: SyncSink> Write for Sink<W> {
+     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+-        let count = if bytes.len() >= self.buffer.capacity() {
++        let count = if self.cursor < self.buffer.len() {
++            let count = bytes.len().min(self.buffer.len() - self.cursor);
++            self.buffer[self.cursor..self.cursor + count].copy_from_slice(&bytes[..count]);
++            self.cursor += count;
++            count
++        } else if bytes.len() >= self.buffer.capacity().min(DIRECT_BYTES) {
+             self.drain_buffer()?;
+-            self.inner.write(bytes)?
++            let count = self.inner.write(bytes)?;
++            self.base += count as u64;
++            count
+         } else {
+             if self.buffer.len() + bytes.len() > self.buffer.capacity() {
+                 self.drain_buffer()?;
+             }
+             self.buffer.extend_from_slice(bytes);
++            self.cursor = self.buffer.len();
+             bytes.len()
+         };
+         let pos = self
+@@ -77,8 +95,21 @@ impl<W: SyncSink> Write for Sink<W> {
+ }
+ impl<W: SyncSink> Seek for Sink<W> {
+     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+-        self.drain_buffer()?;
+-        let pos = self.inner.seek(pos)?;
++        let end = self.buffer.len() as u64;
++        let buffered = match pos {
++            SeekFrom::End(0) if self.at_end => Some(end),
++            SeekFrom::Start(to) if self.at_end => to.checked_sub(self.base).filter(|n| *n <= end),
++            _ => None,
++        };
++        let pos = if let (0, Some(cursor)) = (self.sent, buffered) {
++            self.cursor = cursor as usize;
++            self.base + cursor
++        } else {
++            self.drain_buffer()?;
++            self.at_end = matches!(pos, SeekFrom::End(0));
++            self.base = self.inner.seek(pos)?;
++            self.base
++        };
+         self.signals.position.store(pos, Ordering::Release);
+         Ok(pos)
+     }
+@@ -466,6 +497,9 @@ impl<W: SyncSink> SegmentWriter<W> {
+                 inner: sink,
+                 buffer: Vec::with_capacity(config.write_buffer_bytes),
+                 sent: 0,
++                cursor: 0,
++                base: 0,
++                at_end: true,
+                 signals: Arc::clone(&signals),
+             })?;
+         writer.write_metadata(

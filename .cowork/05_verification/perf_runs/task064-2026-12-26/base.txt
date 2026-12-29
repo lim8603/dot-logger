@@ -1,0 +1,56 @@
+
+rate 0: per second: us | k cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  null                           a n=3 0 (0-0) | 0 (0-0) || call 0/0/0 || 0 | outside 0.06
+  null                           b n=3 0 (0-0) | 0 (0-0) || call 0/0/0 || 0 | outside 0.15
+  rosbag2-crc                    b n=3 990 (628-1058) | 564 (542-615) || call 0/0/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 990/564/20 || 0 | outside 0.07
+  rosbag2-crc                    a n=3 844 (642-1045) | 606 (529-626) || call 0/0/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 844/606/20 || 0 | outside 0.12
+  fmtlog                         b n=3 23848 (22645-23944) | 24144 (24078-24398) || call 0/0/0 fmtlog 23140/23546/1759 syncer 804/598/20 || 0 | outside 0.05
+  fmtlog                         a n=3 23761 (22941-24386) | 24644 (24527-24744) || call 0/0/0 fmtlog 22938/24078/1761 syncer 823/566/20 || 0 | outside 0.14
+  quill                          b n=3 27095 (25075-27180) | 30652 (30557-30695) || call 0/0/0 QuillBackend 26325/30058/1756 syncer 787/618/20 || 0 | outside 0.06
+  quill                          a n=3 26766 (25066-27368) | 31650 (30347-31805) || call 0/0/0 QuillBackend 26005/31075/1757 syncer 761/575/20 || 0 | outside 0.05
+  dot-logger                     a n=3 49082 (48527-49771) | 58152 (57611-59059) || call 0/0/0 dot-logger-host 25791/32199/1755 dot-logger-del 0/0/0 dot-logger-io 23385/25954/1771 || 0 | outside 0.17
+  dot-logger                     b n=3 49747 (49484-51535) | 58397 (57831-58624) || call 0/0/0 dot-logger-host 26398/31921/1753 dot-logger-del 0/0/0 dot-logger-io 24150/26476/1768 || 0 | outside 0.03
+  nanolog                        a n=3 161138 (159456-162772) | 240005 (238136-241905) || call 0/0/0 nanolog 161138/240005/15474 || 0 | outside 0.05
+  nanolog                        b n=3 162127 (160629-162234) | 240601 (238913-241723) || call 0/0/0 nanolog 162127/240601/15449 || 0 | outside 0.05
+
+rate 1000: per record: ns | cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  null                           b n=3 4182 (4062-6364) | 3372 (3295-4107) || call 4182/3372/0 || 0 | outside 0.05
+  null                           a n=3 4188 (4154-7124) | 3394 (3326-4311) || call 4188/3394/0 || 0 | outside 0.06
+  rosbag2-crc                    b n=3 7503 (7477-8092) | 9123 (8838-9394) || call 6156/8098/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 1348/1041/25 || 33 | outside 0.07
+  rosbag2-crc                    a n=3 8163 (7962-37585) | 9574 (9158-48638) || call 6803/8398/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 1400/1176/37 || 42 | outside 0.09
+  fmtlog                         b n=3 31085 (30843-31305) | 33526 (33420-33599) || call 4502/4052/0 fmtlog 24445/27451/1760 syncer 2176/1956/38 || 0 | outside 0.05
+  fmtlog                         a n=3 31710 (30330-32818) | 33612 (33521-34256) || call 4322/4063/0 fmtlog 25714/27798/1757 syncer 1661/1837/41 || 0 | outside 0.05
+  quill                          b n=3 35324 (32165-35646) | 40744 (39893-41201) || call 4781/4363/0 QuillBackend 28129/34393/1769 syncer 2004/1962/43 || 7 | outside 0.07
+  quill                          a n=3 35339 (32803-35715) | 40905 (40377-40953) || call 4640/4397/0 QuillBackend 28797/34628/1766 syncer 1455/1747/41 || 4 | outside 0.04
+  dot-logger                     a n=3 63497 (58032-65369) | 76694 (76163-77398) || call 5393/5600/0 dot-logger-host 26347/35178/1756 dot-logger-del 0/0/0 dot-logger-io 31536/36154/1790 || 3 | outside 0.13
+  dot-logger                     b n=3 62658 (62573-64199) | 77489 (77220-78393) || call 5140/5439/0 dot-logger-host 29282/36138/1747 dot-logger-del 0/0/0 dot-logger-io 29257/36102/1794 || 6 | outside 0.10
+  nanolog                        a n=3 222839 (221488-225922) | 368772 (361986-369056) || call 5307/4209/0 nanolog 55142/98767/3063 nanolog#2 161841/264989/15515 || 1 | outside 0.02
+  nanolog                        b n=3 228807 (224787-229761) | 375735 (367068-376457) || call 5129/4048/0 nanolog 61779/106770/3056 nanolog#2 161179/264090/15518 || 1 | outside 0.57
+
+rate 100000: per record: ns | cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  null                           a n=3 44 (43-114) | 38 (37-59) || call 44/38/0 || 0 | outside 0.12
+  null                           b n=3 59 (45-71) | 43 (38-47) || call 59/43/0 || 0 | outside 0.14
+  quill                          a n=3 1183 (1148-1185) | 2292 (2290-2316) || call 104/172/0 QuillBackend 914/1838/1647 syncer 154/283/316 || 10 | outside 0.04
+  quill                          b n=3 1206 (1173-1232) | 2325 (2313-2328) || call 108/175/0 QuillBackend 928/1865/1644 syncer 170/283/329 || 11 | outside 0.10
+  rosbag2-crc                    a n=3 1125 (1105-1133) | 2419 (2415-2419) || call 959/2155/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 166/263/391 || 1089 | outside 0.03
+  rosbag2-crc                    b n=3 1130 (1126-1133) | 2452 (2451-2542) || call 970/2189/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 157/263/415 || 1050 | outside 0.92
+  fmtlog                         b n=3 1274 (1241-1284) | 2514 (2512-2518) || call 82/126/0 fmtlog 1030/2132/1758 syncer 154/258/312 || 6 | outside 0.15
+  fmtlog                         a n=3 1263 (1233-1292) | 2532 (2477-2540) || call 82/126/0 fmtlog 1024/2144/1761 syncer 141/258/354 || 6 | outside 0.14
+  nanolog                        b n=3 2813 (2777-2813) | 5203 (5194-5226) || call 100/154/0 nanolog 1061/2253/4393 nanolog#2 1636/2799/15522 || 10 | outside 0.13
+  nanolog                        a n=3 2801 (2789-2911) | 5218 (5170-5312) || call 99/159/0 nanolog 1068/2255/4316 nanolog#2 1646/2804/15489 || 10 | outside 0.24
+  dot-logger                     a n=3 2767 (2703-2856) | 5624 (5620-5653) || call 405/840/0 dot-logger-host 913/1846/1635 dot-logger-del 222/361/829 dot-logger-io 1211/2577/1745 || 60 | outside 0.18
+  dot-logger                     b n=3 2762 (2756-2791) | 5631 (5615-5672) || call 402/833/0 dot-logger-host 918/1877/1634 dot-logger-del 250/373/847 dot-logger-io 1199/2556/1769 || 60 | outside 0.10
+
+rate 500000: per record: ns | cycles || call ns/cycles, then each thread ns/cycles/sleeps per s || burst p99 us
+  null                           b n=3 15 (10-31) | 12 (11-18) || call 15/12/0 || 2 | outside 0.06
+  null                           a n=3 21 (10-30) | 14 (11-18) || call 21/14/0 || 2 | outside 0.04
+  quill                          a n=3 832 (819-862) | 2026 (2026-2046) || call 62/120/0 QuillBackend 662/1624/1334 syncer 109/286/552 || 40 | outside 0.21
+  quill                          b n=3 819 (816-844) | 2031 (2027-2050) || call 59/118/0 QuillBackend 659/1626/1279 syncer 101/287/498 || 47 | outside 0.17
+  nanolog                        a n=3 887 (887-895) | 2054 (2053-2057) || call 67/142/0 nanolog 470/1279/7318 nanolog#2 350/634/15277 || 60 | outside 0.31
+  nanolog                        b n=3 891 (839-897) | 2055 (2045-2057) || call 72/149/0 nanolog 467/1279/7319 nanolog#2 352/628/15266 || 61 | outside 0.31
+  fmtlog                         b n=3 834 (811-856) | 2203 (2187-2220) || call 40/75/0 fmtlog 698/1875/1812 syncer 98/256/565 || 30 | outside 0.24
+  fmtlog                         a n=3 849 (835-854) | 2204 (2183-2215) || call 40/77/0 fmtlog 711/1885/1804 syncer 96/244/413 || 28 | outside 0.31
+  rosbag2-crc                    a n=3 915 (908-932) | 2368 (2343-2418) || call 822/2140/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 95/247/460 || 1560 | outside 0.66
+  rosbag2-crc                    b n=3 906 (902-929) | 2370 (2357-2381) || call 815/2127/0 rb-ust 0/0/0 rb-ust#2 0/0/0 syncer 92/243/413 || 1566 | outside -0.04
+  dot-logger                     b n=3 1829 (1807-1845) | 4614 (4603-4657) || call 317/774/0 dot-logger-host 466/1152/1380 dot-logger-del 229/415/5836 dot-logger-io 825/2298/1297 || 262 | outside 0.15
+  dot-logger                     a n=3 1819 (1807-1847) | 4663 (4613-4671) || call 316/783/0 dot-logger-host 458/1139/1383 dot-logger-del 225/416/5590 dot-logger-io 823/2312/1293 || 276 | outside 0.03

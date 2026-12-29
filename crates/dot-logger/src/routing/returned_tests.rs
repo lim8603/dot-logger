@@ -5,6 +5,7 @@ use super::observer_tests::{meta, plan};
 use super::*;
 use crate::capture::{CaptureOwner, ChannelConfig, Importance, Level, Producer};
 use crate::completion::{Boundaries, CompletionConfig, TargetContract};
+use crate::control::config_update::{ChannelPatch, ConfigPatch, ConfigUpdateError, ConfigUpdates};
 use std::time::Duration;
 
 /// Routing of channel 7 to `targets` outputs.
@@ -101,20 +102,46 @@ fn a_returned_record_keeps_its_permit_until_its_memory_is_used_again_or_freed() 
         again.sort_unstable();
         assert_eq!(again, memory);
 
-        // Another size frees the one it looked at; a turn without records
-        // frees the rest.
+        // Another size frees the one it looked at and leaves the rest.
         outputs[0].release(&mut batch);
         assert_eq!(send(producer, d, &[&[5; 6]]), 2);
-        assert_eq!(send(producer, d, &[]), 1);
         let mut batch = take(&mut outputs[0]);
         assert_eq!(contents(&batch), [(5, vec![5; 6])]);
         outputs[0].release(&mut batch);
+        assert_eq!(send(producer, d, &[&[6; 4]]), 2);
+        drop(take(&mut outputs[0]));
         // A shorter record does not fit a longer one's memory either: that one
         // is freed, not kept beside it.
         assert_eq!(send(producer, d, &[&[6; 3]]), 1);
         let mut batch = take(&mut outputs[0]);
-        assert_eq!(contents(&batch), [(6, vec![6; 3])]);
+        assert_eq!(contents(&batch), [(7, vec![6; 3])]);
         outputs[0].release(&mut batch);
+        assert_eq!(d.drain_state().live, 0);
+    });
+}
+
+/// Records often come in groups with turns between them that find none. Their
+/// memory must wait for the next group instead of being freed and allocated
+/// again each time.
+#[test]
+fn turns_without_records_keep_the_returned_memory() {
+    with_outputs(1, 8, |producer, d, outputs| {
+        send(producer, d, &[&[1; 4], &[2; 4]]);
+        let mut batch = take(&mut outputs[0]);
+        let mut memory: Vec<_> = batch.iter().map(|d| d.payload().as_ptr()).collect();
+        memory.sort_unstable();
+        for group in 0..3 {
+            outputs[0].release(&mut batch);
+            for _ in 0..3 {
+                assert_eq!(send(producer, d, &[]), 2, "group {group}");
+            }
+            assert_eq!(send(producer, d, &[&[3; 4], &[4; 4]]), 2);
+            batch = take(&mut outputs[0]);
+            let mut again: Vec<_> = batch.iter().map(|d| d.payload().as_ptr()).collect();
+            again.sort_unstable();
+            assert_eq!(again, memory, "group {group}");
+        }
+        drop(batch);
         assert_eq!(d.drain_state().live, 0);
     });
 }
@@ -224,85 +251,199 @@ fn a_record_another_output_still_holds_is_never_written_over() {
     });
 }
 
-/// A handed-back record holds the guard of its configuration revision. It must
-/// give it up for the new record's revision when it is used again, and must
-/// not keep it while only raw records come in: a further change waits for it.
-#[test]
-fn a_returned_record_never_keeps_an_old_configuration_alive() {
-    use crate::control::config_update::{ChannelPatch, ConfigPatch, ConfigUpdateError};
+/// Like `with_outputs`, with configuration updates enabled.
+fn with_updates(
+    targets: u32,
+    test: impl for<'s, 't, 'o> FnOnce(
+        ConfigUpdates<'o>,
+        &mut Producer<'o>,
+        &mut Dispatcher<'s, 'o>,
+        &mut [TargetConsumer<'t, 'o>],
+    ),
+) {
     let plan = plan();
-    let patch = |minimum_level| ConfigPatch {
+    let config = routing(targets, 8);
+    let tracking = CompletionConfig {
+        history_retention: Duration::from_secs(60),
+        window_records: 32,
+        max_queries: 1,
+        page_items: 1,
+        feedback_events: 32,
+        updates_per_turn: 32,
+        reconcile_per_turn: 4,
+        targets: (10..10 + targets)
+            .map(|id| TargetContract {
+                id,
+                required: true,
+                supported: Boundaries::FILE,
+                completion: Boundary::Enqueued,
+            })
+            .collect(),
+    };
+    let channels = [ChannelConfig::new(7, 99, 1)];
+    let mut owner = CaptureOwner::new_tracked(&plan, 42, 1, &channels, &config, tracking).unwrap();
+    owner.enable_config_updates(&config).unwrap();
+    owner.scope(|mut scope| {
+        let updates = scope.config_updates().unwrap();
+        let (mut producer, input) = scope.next().unwrap();
+        let mut router = Router::new(&plan, vec![input], config).unwrap();
+        router.scope(|mut d, mut outputs| {
+            test(updates, &mut producer, &mut d, &mut outputs);
+        });
+    });
+}
+fn level(minimum_level: Level) -> ConfigPatch {
+    ConfigPatch {
         channels: vec![ChannelPatch {
             channel_id: 7,
             minimum_level,
             sample_every: 1,
         }],
         ..ConfigPatch::default()
-    };
+    }
+}
+
+/// A handed-back record holds the guard of its configuration revision. It must
+/// give it up for the new record's revision when it is used again, and must
+/// not keep it while only raw records come in: a further change waits for it.
+#[test]
+fn a_returned_record_never_keeps_an_old_configuration_alive() {
     for raw in [false, true] {
-        let config = routing(1, 8);
-        let tracking = CompletionConfig {
-            history_retention: Duration::from_secs(60),
-            window_records: 32,
-            max_queries: 1,
-            page_items: 1,
-            feedback_events: 32,
-            updates_per_turn: 32,
-            reconcile_per_turn: 4,
-            targets: vec![TargetContract {
-                id: 10,
-                required: true,
-                supported: Boundaries::FILE,
-                completion: Boundary::Enqueued,
-            }],
-        };
-        let channels = [ChannelConfig::new(7, 99, 1)];
-        let mut owner =
-            CaptureOwner::new_tracked(&plan, 42, 1, &channels, &config, tracking).unwrap();
-        owner.enable_config_updates(&config).unwrap();
-        owner.scope(|mut scope| {
-            let updates = scope.config_updates().unwrap();
-            let (mut producer, input) = scope.next().unwrap();
-            let mut router = Router::new(&plan, vec![input], config).unwrap();
-            router.scope(|mut d, mut outputs| {
-                send(&mut producer, &mut d, &[&[1; 4], &[1; 4]]);
-                let mut batch = take(&mut outputs[0]);
-                outputs[0].release(&mut batch);
-                assert_eq!(updates.apply_config(1, &patch(Level::Debug)), Ok(2));
-                producer.apply_pending_config();
-                // Both spares go to, or are passed by, records of revision 2,
-                // which the output keeps.
-                let mut held = Vec::new();
-                for _ in 0..2 {
-                    if raw {
-                        let loan = producer.try_acquire(64, Importance::Normal).unwrap();
-                        producer.try_record_raw(meta(7), loan).unwrap();
-                        d.turn(Instant::now(), &mut [None; 32]).unwrap();
-                    } else {
-                        send(&mut producer, &mut d, &[&[2; 4]]);
-                    }
-                    held.extend(take(&mut outputs[0]));
+        with_updates(1, |updates, producer, d, outputs| {
+            let output = &mut outputs[0];
+            send(producer, d, &[&[1; 4], &[1; 4]]);
+            let mut batch = take(output);
+            output.release(&mut batch);
+            assert_eq!(updates.apply_config(1, &level(Level::Debug)), Ok(2));
+            producer.apply_pending_config();
+            // Both spares go to, or are passed by, records of revision 2,
+            // which the output keeps.
+            let mut held = Vec::new();
+            for _ in 0..2 {
+                if raw {
+                    let loan = producer.try_acquire(64, Importance::Normal).unwrap();
+                    producer.try_record_raw(meta(7), loan).unwrap();
+                    d.turn(Instant::now(), &mut [None; 32]).unwrap();
+                } else {
+                    send(producer, d, &[&[2; 4]]);
                 }
-                assert_eq!(
-                    updates.apply_config(2, &patch(Level::Trace)),
-                    Ok(3),
-                    "raw {raw}"
-                );
-                // The held records do guard their own revision.
-                producer.apply_pending_config();
-                assert_eq!(
-                    updates.apply_config(3, &patch(Level::Debug)),
-                    Err(ConfigUpdateError::RevisionBusy)
-                );
-                held.clear();
-                assert_eq!(
-                    updates.apply_config(3, &patch(Level::Debug)),
-                    Ok(4),
-                    "raw {raw}"
-                );
-            });
+                held.extend(take(output));
+            }
+            assert_eq!(
+                updates.apply_config(2, &level(Level::Trace)),
+                Ok(3),
+                "raw {raw}"
+            );
+            // The held records do guard their own revision.
+            producer.apply_pending_config();
+            assert_eq!(
+                updates.apply_config(3, &level(Level::Debug)),
+                Err(ConfigUpdateError::RevisionBusy)
+            );
+            held.clear();
+            assert_eq!(
+                updates.apply_config(3, &level(Level::Debug)),
+                Ok(4),
+                "raw {raw}"
+            );
         });
     }
+}
+
+/// Kept memory of the old revision, in the dispatcher's list and in the one
+/// still to be taken, lets go of that revision in a turn without records.
+#[test]
+fn a_turn_without_records_releases_the_old_configuration_and_keeps_the_memory() {
+    with_updates(1, |updates, producer, d, outputs| {
+        let output = &mut outputs[0];
+        send(producer, d, &[&[1; 4], &[1; 4], &[1; 4]]);
+        let mut batch = take(output);
+        let mut late = batch.split_off(2);
+        output.release(&mut batch);
+        send(producer, d, &[]);
+        output.release(&mut late);
+        assert_eq!(
+            (d.spares.len(), d.returned.try_lock().unwrap().len()),
+            (2, 1)
+        );
+        assert_eq!(updates.apply_config(1, &level(Level::Debug)), Ok(2));
+        producer.apply_pending_config();
+        assert_eq!(
+            updates.apply_config(2, &level(Level::Trace)),
+            Err(ConfigUpdateError::RevisionBusy)
+        );
+        assert_eq!(send(producer, d, &[]), 3);
+        assert_eq!(updates.apply_config(2, &level(Level::Trace)), Ok(3));
+    });
+}
+
+/// Every output hands back the same record. The handles must not keep each
+/// other, and with them the old revision, alive; an output that still reads
+/// the record does.
+#[test]
+fn a_record_two_outputs_returned_releases_the_old_configuration() {
+    for turn_between in [false, true] {
+        with_updates(2, |updates, producer, d, outputs| {
+            send(producer, d, &[&[1; 4]]);
+            let mut first = take(&mut outputs[0]);
+            let mut second = take(&mut outputs[1]);
+            assert_eq!(updates.apply_config(1, &level(Level::Debug)), Ok(2));
+            producer.apply_pending_config();
+            outputs[0].release(&mut first);
+            if turn_between {
+                send(producer, d, &[]);
+                assert_eq!(second[0].payload(), [1; 4]);
+                assert_eq!(
+                    updates.apply_config(2, &level(Level::Trace)),
+                    Err(ConfigUpdateError::RevisionBusy)
+                );
+            }
+            outputs[1].release(&mut second);
+            send(producer, d, &[]);
+            assert_eq!(
+                updates.apply_config(2, &level(Level::Trace)),
+                Ok(3),
+                "turn between {turn_between}"
+            );
+        });
+    }
+    // The change comes when one handle is already in the dispatcher's list.
+    with_updates(2, |updates, producer, d, outputs| {
+        send(producer, d, &[&[1; 4]]);
+        let mut first = take(&mut outputs[0]);
+        let mut second = take(&mut outputs[1]);
+        outputs[0].release(&mut first);
+        send(producer, d, &[]);
+        outputs[1].release(&mut second);
+        assert_eq!(updates.apply_config(1, &level(Level::Debug)), Ok(2));
+        producer.apply_pending_config();
+        send(producer, d, &[]);
+        assert_eq!(updates.apply_config(2, &level(Level::Trace)), Ok(3));
+    });
+}
+
+/// A record can still arrive with the revision whose guard its new memory
+/// gave up: then it needs that guard again.
+#[test]
+fn memory_without_a_guard_takes_one_for_a_record_of_the_same_revision() {
+    with_updates(1, |updates, producer, d, outputs| {
+        let output = &mut outputs[0];
+        send(producer, d, &[&[1; 4]]);
+        let mut batch = take(output);
+        output.release(&mut batch);
+        send(producer, d, &[]);
+        Arc::get_mut(&mut d.spares[0]).unwrap()._plan = None;
+        send(producer, d, &[&[2; 4]]);
+        let held = take(output);
+        assert_eq!(updates.apply_config(1, &level(Level::Debug)), Ok(2));
+        producer.apply_pending_config();
+        assert_eq!(
+            updates.apply_config(2, &level(Level::Trace)),
+            Err(ConfigUpdateError::RevisionBusy)
+        );
+        drop(held);
+        assert_eq!(updates.apply_config(2, &level(Level::Trace)), Ok(3));
+    });
 }
 
 /// An output that finds the list taken frees its records itself, and a list

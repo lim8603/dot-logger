@@ -1,0 +1,106 @@
+2026-12-26 05:23:50 stage A others start
+2026-12-26 05:33:52 stage A others done: 10.0 min, 28.0 GB
+2026-12-26 05:33:52 stage C most start
+2026-12-26 05:34:40 stage C most done: 0.8 min, 4.0 GB
+2026-12-26 05:34:40 stage D read back start
+2026-12-26 05:35:00 stage D read back done: 0.3 min, 0.6 GB
+2026-12-26 05:35:00 stage B lossless start
+2026-12-26 05:35:20   net size:256 128 68000 20s search LOSS gap 33 refused 0 ['missing: subscriber 0 got 1359967 unique of 1360000 accepted']
+2026-12-26 05:35:41   net size:256 128 59130 20s search ok
+2026-12-26 05:36:41   net size:256 128 59130 60s confirm 1/3 ok
+2026-12-26 05:37:41   net size:256 128 59130 60s confirm 2/3 LOSS gap 29 refused 0 ['missing: subscriber 0 got 3547771 unique of 3547800 accepted']
+2026-12-26 05:38:42   net size:256 128 56173 60s confirm 1/3 LOSS gap 45 refused 0 ['missing: subscriber 0 got 3370335 unique of 3370380 accepted']
+2026-12-26 05:39:42   net size:256 128 53365 60s confirm 1/3 ok
+2026-12-26 05:40:42   net size:256 128 53365 60s confirm 2/3 ok
+2026-12-26 05:41:43   net size:256 128 53365 60s confirm 3/3 LOSS gap 63 refused 0 ['missing: subscriber 0 got 3201837 unique of 3201900 accepted']
+2026-12-26 05:42:43   net size:256 128 50696 60s confirm 1/3 LOSS gap 43 refused 0 ['missing: subscriber 0 got 3041717 unique of 3041760 accepted']
+2026-12-26 05:43:43   net size:256 128 48162 60s confirm 1/3 LOSS gap 25 refused 0 ['missing: subscriber 0 got 2889695 unique of 2889720 accepted']
+2026-12-26 05:44:44   net size:256 128 45754 60s confirm 1/3 ok
+2026-12-26 05:45:44   net size:256 128 45754 60s confirm 2/3 LOSS gap 41 refused 0 ['missing: subscriber 0 got 2745199 unique of 2745240 accepted']
+2026-12-26 05:45:44 == net size:256 window 128: None none
+2026-12-26 05:46:04   net size:4096 128 36000 20s search ok
+2026-12-26 05:46:25   net size:4096 128 41400 20s search ok
+2026-12-26 05:46:45   net size:4096 128 47609 20s search LOSS gap 38 refused 0 ['missing: subscriber 0 got 952142 unique of 952180 accepted']
+2026-12-26 05:47:45   net size:4096 128 41400 60s confirm 1/3 ok
+2026-12-26 05:48:46   net size:4096 128 41400 60s confirm 2/3 ok
+2026-12-26 05:49:46   net size:4096 128 41400 60s confirm 3/3 ok
+2026-12-26 05:49:46 == net size:4096 window 128: 41400.0 ok
+2026-12-26 05:50:06   net size:65536 128 14600 20s search LOSS gap 38 refused 0 ['missing: subscriber 0 got 291962 unique of 292000 accepted']
+2026-12-26 05:50:27   net size:65536 128 12695 20s search ok
+2026-12-26 05:51:27   net size:65536 128 12695 60s confirm 1/3 ok
+2026-12-26 05:52:27   net size:65536 128 12695 60s confirm 2/3 ok
+2026-12-26 05:53:28   net size:65536 128 12695 60s confirm 3/3 ok
+2026-12-26 05:53:28 == net size:65536 window 128: 12695.65 ok
+2026-12-26 05:53:48   net h6 128 8.75 20s search ok
+2026-12-26 05:54:08   net h6 128 10.06 20s search ok
+2026-12-26 05:54:29   net h6 128 11.57 20s search ok
+2026-12-26 05:54:49   net h6 128 13.31 20s search ok
+2026-12-26 05:55:09   net h6 128 15.3 20s search ok
+2026-12-26 05:55:30   net h6 128 17.6 20s search LOSS gap 28 refused 0 ['missing: subscriber 0 got 1763492 unique of 1763520 accepted']
+2026-12-26 05:56:30   net h6 128 15.3 60s confirm 1/3 ok
+2026-12-26 05:57:30   net h6 128 15.3 60s confirm 2/3 LOSS gap 21 refused 0 ['missing: subscriber 0 got 4599159 unique of 4599180 accepted']
+2026-12-26 05:58:31   net h6 128 14.54 60s confirm 1/3 ok
+2026-12-26 05:59:31   net h6 128 14.54 60s confirm 2/3 ok
+2026-12-26 06:00:31   net h6 128 14.54 60s confirm 3/3 LOSS gap 93 refused 0 ['missing: subscriber 0 got 4370631 unique of 4370724 accepted']
+2026-12-26 06:01:32   net h6 128 13.81 60s confirm 1/3 LOSS gap 121 refused 0 ['missing: subscriber 0 got 4151166 unique of 4151287 accepted']
+2026-12-26 06:02:32   net h6 128 13.12 60s confirm 1/3 LOSS gap 103 refused 0 ['missing: subscriber 0 got 3943769 unique of 3943872 accepted']
+2026-12-26 06:03:32   net h6 128 12.47 60s confirm 1/3 ok
+2026-12-26 06:04:33   net h6 128 12.47 60s confirm 2/3 ok
+2026-12-26 06:05:33   net h6 128 12.47 60s confirm 3/3 ok
+2026-12-26 06:05:33 == net h6 window 128: 12.47 ok
+2026-12-26 06:05:53   net size:256 512 168000 20s search ok
+2026-12-26 06:06:14   net size:256 512 193199 20s search LOSS gap 105 refused 0 ['missing: subscriber 0 got 3863875 unique of 3863980 accepted']
+2026-12-26 06:07:14   net size:256 512 168000 60s confirm 1/3 LOSS gap 129 refused 0 ['missing: subscriber 0 got 10079871 unique of 10080000 accepted']
+2026-12-26 06:08:14   net size:256 512 159600 60s confirm 1/3 ok
+2026-12-26 06:09:15   net size:256 512 159600 60s confirm 2/3 ok
+2026-12-26 06:10:15   net size:256 512 159600 60s confirm 3/3 ok
+2026-12-26 06:10:15 == net size:256 window 512: 159600.0 ok
+2026-12-26 06:10:35   net size:4096 512 81000 20s search ok
+2026-12-26 06:10:56   net size:4096 512 93150 20s search LOSS gap 301 refused 0 ['missing: subscriber 0 got 1862699 unique of 1863000 accepted']
+2026-12-26 06:11:56   net size:4096 512 81000 60s confirm 1/3 ok
+2026-12-26 06:12:56   net size:4096 512 81000 60s confirm 2/3 ok
+2026-12-26 06:13:57   net size:4096 512 81000 60s confirm 3/3 LOSS gap 211 refused 0 ['missing: subscriber 0 got 4859789 unique of 4860000 accepted']
+2026-12-26 06:14:57   net size:4096 512 76950 60s confirm 1/3 ok
+2026-12-26 06:15:57   net size:4096 512 76950 60s confirm 2/3 ok
+2026-12-26 06:16:58   net size:4096 512 76950 60s confirm 3/3 ok
+2026-12-26 06:16:58 == net size:4096 window 512: 76950.0 ok
+2026-12-26 06:17:18   net size:64 128 68000 20s search ok
+2026-12-26 06:17:38   net size:64 128 78200 20s search ok
+2026-12-26 06:17:59   net size:64 128 89930 20s search LOSS gap 36 refused 0 ['missing: subscriber 0 got 1798564 unique of 1798600 accepted']
+2026-12-26 06:18:59   net size:64 128 78200 60s confirm 1/1 ok
+2026-12-26 06:18:59 == net size:64 window 128: 78200.0 ok
+2026-12-26 06:19:19   net size:1024 128 50000 20s search ok
+2026-12-26 06:19:40   net size:1024 128 57499 20s search ok
+2026-12-26 06:20:00   net size:1024 128 66124 20s search LOSS gap 32 refused 0 ['missing: subscriber 0 got 1322448 unique of 1322480 accepted']
+2026-12-26 06:21:00   net size:1024 128 57499 60s confirm 1/1 ok
+2026-12-26 06:21:00 == net size:1024 window 128: 57500.0 ok
+2026-12-26 06:21:21   net size:1048576 8 640 20s search ok
+2026-12-26 06:21:41   net size:1048576 8 736 20s search LOSS gap 4 refused 0 ['missing: subscriber 0 got 14716 unique of 14720 accepted']
+2026-12-26 06:22:41   net size:1048576 8 640 60s confirm 1/1 ok
+2026-12-26 06:22:41 == net size:1048576 window 8: 640 ok
+2026-12-26 06:23:02   net size:1024 512 120000 20s search ok
+2026-12-26 06:23:22   net size:1024 512 138000 20s search ok
+2026-12-26 06:23:42   net size:1024 512 158700 20s search ok
+2026-12-26 06:24:03   net size:1024 512 182505 20s search LOSS gap 89 refused 0 ['missing: subscriber 0 got 3650011 unique of 3650100 accepted']
+2026-12-26 06:25:03   net size:1024 512 158700 60s confirm 1/1 ok
+2026-12-26 06:25:03 == net size:1024 window 512: 158700.0 ok
+2026-12-26 06:25:27   file-net size:256 128 47500 20s search ok
+2026-12-26 06:25:52   file-net size:256 128 54624 20s search LOSS gap 9 refused 0 ['missing: subscriber 0 got 1092471 unique of 1092480 accepted']
+2026-12-26 06:26:56   file-net size:256 128 47500 60s confirm 1/1 ok
+2026-12-26 06:26:56 == file-net size:256 window 128: 47500 ok
+2026-12-26 06:27:21   file-net size:4096 128 36000 20s search ok
+2026-12-26 06:27:46   file-net size:4096 128 41400 20s search ok
+2026-12-26 06:28:10   file-net size:4096 128 47609 20s search LOSS gap 4 refused 0 ['missing: subscriber 0 got 952176 unique of 952180 accepted']
+2026-12-26 06:29:15   file-net size:4096 128 41400 60s confirm 1/1 ok
+2026-12-26 06:29:15 == file-net size:4096 window 128: 41400.0 ok
+2026-12-26 06:29:40   file-net size:65536 128 1935 20s search ok
+2026-12-26 06:30:04   file-net size:65536 128 2225 20s search ok
+2026-12-26 06:30:29   file-net size:65536 128 2559 20s search ok
+2026-12-26 06:30:54   file-net size:65536 128 2942 20s search LOSS gap 0 refused 72 ['refused: generated 58840 but RT accepted 58768']
+2026-12-26 06:31:59   file-net size:65536 128 2559 60s confirm 1/1 LOSS gap 0 refused 83 ['refused: generated 153540 but RT accepted 153457']
+2026-12-26 06:32:03 == file-net size:65536 window 128: None not measured, SSD budget: 23.2 of 32 GB used
+2026-12-26 06:32:03 stage B lossless done: 57.0 min, 46.6 GB
+2026-12-26 06:32:03 DONE: 68.2 min, 79.2 GB
+2026-12-26 06:33:18 stage B resumed: file-net size:65536, Human: do not stop for a little more SSD
+2026-12-26 06:34:22   file-net size:65536 128 2431 60s confirm 1/1 resumed ok
+2026-12-26 06:34:22 == file-net size:65536 window 128: 2431 ok; 9.8 GB more

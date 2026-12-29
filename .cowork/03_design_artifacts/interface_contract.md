@@ -480,7 +480,7 @@ RV-021~023 조치: 동일 질의(시간축·범위·채널·최소 level)가 연
 
 `query::{QueryBudget, QueryConfig, QuerySource, Snapshot, Query, Cursor, Page, QueryRecord, Payload, BlobHandle, TimeBasis, QueryError}`는 일반 경로의 동기식 primitive다. 현재 고정 session/revision·동일 순서의 등록·한 target의 유한 segment 목록을 사용한다. 호스트가 각 파일의 독립 read-only descriptor를 열고 snapshot 생존 중 공개된 원본 prefix의 불변성을 보장한다. query가 파일 경로 문자열을 입력받거나 worker를 시작하지 않는다.
 
-`QueryBudget::new(plan)`는 session당 한 번 생성해 external 예약을 공유한다. 현재 query가 이 partition을 사용하며 다른 DB/remote/replay adapter 도입 시 합계 예약을 연결해야 한다. `QueryConfig::reservation(channels)`는 frame/decode scratch·유한 record/order index·페이지 metadata/inline bytes·blob read buffer·등록 검증 임시 메모리의 보수적 requested-byte 상한이다. source adapter 자체 메모리·OS cache/allocator 내부는 별도다. 동시 snapshot 합계·source bytes/segment/record/metadata/producer·누적 read bytes와 개별 blob read 길이를 제한한다. QueryConfig::read_bytes는 모든 source의 safe_offset 합계(초기 scan의 보수적 차감)와 이후 page inline/blob 재읽기 전체를 포함해야 한다. prefix 합계만 예약하면 scan 직후 payload 재읽기 여유가 없고 반복 page/blob 호출도 다시 차감된다.
+`QueryBudget::new(plan)`는 session당 한 번 생성해 external 예약을 공유한다. 현재 query가 이 partition을 사용하며 다른 DB/remote/replay adapter 도입 시 합계 예약을 연결해야 한다. `QueryConfig::reservation(channels)`는 frame/decode scratch·유한 record/order index·페이지 metadata/inline bytes·blob read buffer·등록 검증 임시 메모리의 보수적 requested-byte 상한이다. source adapter 자체 메모리·OS cache/allocator 내부는 별도다. 동시 snapshot 합계·source bytes/segment/record/metadata/producer·누적 read bytes와 개별 blob read 길이를 제한한다. QueryConfig::read_bytes는 모든 source의 safe_offset 합계(초기 scan의 보수적 차감)와 이후 page inline/blob 재읽기 전체를 포함해야 한다. prefix 합계만 예약하면 scan 직후 payload 재읽기 여유가 없고 반복 page/blob 호출도 다시 차감된다. page와 replay는 곧 돌려줄 가까운 inline payload를 한 번에 읽는다(최대 64 KiB, 남은 read_bytes와 source pin의 남은 한도 안에서만). 차감은 record를 돌려줄 때 그 payload만큼 하고, 사이의 바이트와 돌려주지 않은 선읽기는 차감하지 않는다.
 
 `Snapshot::new`는 `Read+Seek` source별 frozen safe offset 안에서만 `dot-logger/1`의 무압축·nonzero chunk CRC·schema/channel/봉투/sequence/시각을 검증한다. source size/overflow·잘못된 framing/참조는 실패하며 부분 snapshot을 반환하지 않는다. offset0은 아직 공개 chunk가 없는 빈 active 범위다. 완전 검증 chunk만 index하며 뒤의 미완성/후속 기록을 노출하지 않는다. 현재 closed 파일도 data section을 bounded scan하여 조회 index를 재구성한다. 옛 summary/보조 index를 정답으로 신뢰하지 않으며 표준 summary를 이용한 scan 생략 최적화는 구현하지 않았다. 이 동작의 IO/지연은 장비 성능 달성 근거가 아니다.
 
@@ -830,7 +830,7 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 |---|---|
 | `Logger::channel::<T>(topic) -> Result<Channel<T>, LookupError>` | 등록 topic과 `T::SCHEMA` 대조(일반 경로). `Channel<T>`는 `Copy`이며 메모리를 소유하지 않는다. |
 | `Logger::take_writer(name) -> Result<Writer, LookupError>` | 각 writer를 한 번만 꺼낸다. 두 번째 호출은 `AlreadyTaken`. |
-| `Writer::try_log(&mut self, Channel<T>, &T) -> Result<Logged, LogError>` | 무대기·무할당·Arc clone 0. 단조·실시간 시계를 읽는다. 사전 할당 scratch에 encode한 뒤 기존 `try_record_small`을 호출한다. slot 직접 encode는 2026-11-07 Human 결정으로 S3에서 제외했고, TASK-023 S2 P1 측정 결과에 따라 별도 설계한다(이월 T4). `Logged::{Accepted(receipt), Skipped}`. |
+| `Writer::try_log(&mut self, Channel<T>, &T) -> Result<Logged, LogError>` | 무대기·무할당·Arc clone 0. 단조 시계를 한 번 읽고 실시간은 「단조 + 기준점」으로 만든다(TASK-065 S1). 기준점은 host가 약 100 ms마다 확인하므로, 시스템 시각을 바꾸거나 절전에서 깨어난 직후에는 다음 확인까지 옛 실시간이 붙는다. 단조 시각과 순서는 영향이 없고, `try_log_at`은 받은 시각을 그대로 쓴다. 사전 할당 scratch에 encode한 뒤 기존 `try_record_small`을 호출한다. slot 직접 encode는 2026-11-07 Human 결정으로 S3에서 제외했고, TASK-023 S2 P1 측정 결과에 따라 별도 설계한다(이월 T4). `Logged::{Accepted(receipt), Skipped}`. |
 | `Writer::try_log_at(.., Stamp)` / `try_log_with(.., Meta)` | 시각·level·importance·source time을 호출자가 지정한다. 시계를 읽지 않는다. |
 | `Writer::producer(&mut self) -> Producer<'_>` | 고급 경로. 기존 `try_acquire`/`Loan`/`try_record_raw`/`apply_pending_config`를 그대로 쓰는 빌림 뷰(ADR-012 §2). |
 | `Channel<T>::metadata(&self, mono_ns, real_ns) -> RecordMetadata` | 고급 경로용 메타데이터: 채널 id·level·`T::SCHEMA` id/version, source time·importance 없음. 시계를 읽지 않고 할당하지 않는다. `try_record_raw`에 그대로 쓴다(2026-11-08 Human 「메타데이터 헬퍼」, TASK-023 S2c). |
@@ -842,9 +842,9 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 ### 18.4 기본 worker
 
 - host thread(이름 `dot-logger-host`, management): dispatcher turn, raw reclaim, `Budget.sync_every` 주기의 `request_sync`/`next_sync`, completion feedback 적용, telemetry 표본(S3).
-- IO thread `Budget.io_threads`개(기본 1): file target을 round-robin으로 배정한다. `write_batch` 크기와 최대 보유 지연은 `Budget`에서 온다. 회전·보존·`SyncWork`는 기존 `SegmentLog` 계약을 따른다.
-- **삭제 스레드의 추가 일(Linux, 이 스레드가 있는 로거의 모든 파일 출력, 2026-12-25, [EV-193](../05_verification/verification_evidence.md#ev-193)):** ① 쓰는 중인 파일을 1 MiB마다 미리 동기화한다(결과는 쓰지 않는다). ② 다 쓴 파일을 동기화하고 이름을 바꾸고 디렉터리를 동기화한다. 넘긴 파일은 출력마다 4개 · 64 MiB까지이고(하나는 크기와 상관없이), `Synced`는 해당 파일이 모두 끝난 뒤에만 알린다(포화 때는 그만큼 늦어진다). 파일 스레드가 기다려야 할 때 시작하지 않은 파일은 도로 가져와 한다. 강제 종료 뒤 `.active`가 출력마다 다섯 개까지 남을 수 있다.
-- 삭제 스레드(이름 `dot-logger-del`, 스택 256 KiB): `ring` 출력이 있을 때만 로거마다 하나. 지운 파일의 이름은 IO thread가 지우고 결과를 바로 받으며, 삭제에서 이 스레드가 하는 일은 **마지막 핸들을 닫는 것뿐**이다(256 MiB 파일에 약 40 ms). 출력마다 닫기를 기다리는 파일은 최대 1개이고, 앞의 것이 안 끝났으면 IO thread가 그 자리에서 끝까지 지운다. 그동안 실제 디스크 사용량은 보관 한도를 넘을 수 있다(상한은 출력마다 파일 하나). 여유 공간이 `reserve` + 파일 상한보다 적으면 지울 파일을 고르기 전에 로거의 밀린 닫기와 이 출력의 미리 하는 동기화를 모두 기다린다(`continuous` 출력도 같다. 어느 출력이 같은 디스크인지는 가리지 않으며, 이 기다림에는 기한이 없다). 만들지 못하면 `start()` 오류다(TASK-060 S4).
+- IO thread `Budget.io_threads`개(기본 1): file target을 round-robin으로 배정한다. 파일 수보다 많이 달라고 하면 파일 수만큼 뜨고, 메모리도 그만큼만 잡는다. `write_batch` 크기와 최대 보유 지연은 `Budget`에서 온다. 회전·보존·`SyncWork`는 기존 `SegmentLog` 계약을 따른다.
+- **디스크 스레드의 추가 일(Linux, 이 스레드가 있는 로거의 모든 파일 출력, 2026-12-25, [EV-193](../05_verification/verification_evidence.md#ev-193)):** ① 쓰는 중인 파일을 1 MiB마다 미리 동기화한다(결과는 쓰지 않는다). ② 다 쓴 파일을 동기화하고 이름을 바꾸고 디렉터리를 동기화한다. 넘긴 파일은 출력마다 4개 · 64 MiB까지이고(하나는 크기와 상관없이), `Synced`는 해당 파일이 모두 끝난 뒤에만 알린다(포화 때는 그만큼 늦어진다). 파일 스레드가 기다려야 할 때 시작하지 않은 파일은 도로 가져와 한다. 강제 종료 뒤 `.active`가 출력마다 다섯 개까지 남을 수 있다.
+- 디스크 스레드(이름 `dot-logger-disk`, 스택 256 KiB. 지운 파일 닫기 말고도 미리 동기화와 다 쓴 파일의 발행을 한다): `ring` 출력이 있거나, Linux에서 `Budget::sync_ahead(true)`이고 파일 출력이 있을 때 로거마다 하나([§27](#27-continuous-출력의-미리-동기화-task-070)). 지운 파일의 이름은 IO thread가 지우고 결과를 바로 받으며, 삭제에서 이 스레드가 하는 일은 **마지막 핸들을 닫는 것뿐**이다(256 MiB 파일에 약 40 ms). 출력마다 닫기를 기다리는 파일은 최대 1개이고, 앞의 것이 안 끝났으면 IO thread가 그 자리에서 끝까지 지운다. 그동안 실제 디스크 사용량은 보관 한도를 넘을 수 있다(상한은 출력마다 파일 하나). 여유 공간이 `reserve` + 파일 상한보다 적으면 지울 파일을 고르기 전에 로거의 밀린 닫기와 이 출력의 미리 하는 동기화를 모두 기다린다(`continuous` 출력도 같다. 어느 출력이 같은 디스크인지는 가리지 않으며, 이 기다림에는 기한이 없다). 만들지 못하면 `start()` 오류다(TASK-060 S4).
 - CPU affinity는 `Budget.cpu_ids`에 지정한 경우에만 적용한다. 적용 실패는 기존 `Requirement` 규칙(Optional은 결과에 보존, Required는 `start()` 거절)을 따른다.
 - 대기: idle backoff로 재운다(상한 `Budget.idle_wait`, 기본 500 µs — 2026-12-22 Human, TASK-060 원인 2). RT writer는 worker를 깨우지 않는다(무대기).
 
@@ -852,7 +852,7 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 
 | API | 계약 |
 |---|---|
-| `Logger::shutdown(self, deadline) -> Result<Shutdown, ShutdownError>` | close → drain → (Synced 계약이면) 최종 file·directory sync → worker join(삭제 스레드 포함 — 지운 파일이 모두 닫혀야 `Closed`). `Shutdown::Closed(FacadeReport)` 또는 `Incomplete { report, pending }`. |
+| `Logger::shutdown(self, deadline) -> Result<Shutdown, ShutdownError>` | close → drain → (Synced 계약이면) 최종 file·directory sync → worker join(디스크 스레드 포함 — 지운 파일이 모두 닫히고, Linux에서는 넘긴 파일의 발행도 끝나야 `Closed`). `Shutdown::Closed(FacadeReport)` 또는 `Incomplete { report, pending }`. |
 | `PendingShutdown::wait(self, deadline)` / Drop | 같은 정리를 계속 기다린다. Drop하면 detach한다. host가 정리를 끝낸 뒤 management thread에서 해제한다. IO·guard를 강제 해제하지 않는다. |
 | `FacadeReport` | core `ShutdownReport` + 미확인 producer 범위(유한 배열, 상한 = writer 수) + `writers_outstanding` + `worker_failed` + 파일 목록 요약(유한). `is_success()`는 core 판정에 `!worker_failed`를 더한다. `writers_outstanding`은 성공 판정을 바꾸지 않고 자원 잔여로만 보고한다. |
 | `Logger::drop` | `Budget.drop_deadline` 동안 `shutdown`과 같은 기한 있는 종료를 수행하고 보고서는 버린다. 기한을 넘기면 detach한다(ADR-012 §5). |
@@ -1669,7 +1669,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 | 키 | 순서 | 비고 |
 |---|---|---|
-| `budget.memory`·`budget.sync_every`·`budget.drop_deadline`·`budget.writer_quota`·`budget.io_threads`·`budget.batching`·`budget.idle_wait`·`budget.worker_cpus` | 이 순서 | `budget.memory`를 preset이 정하면 `Preset`. 파일 출력이 없을 때 `budget.sync_every`는 준 값이 있어도 `Derived`(`Plan.sync_every = ZERO`, 준 값은 `PlanWarning::Unused`) |
+| `budget.memory`·`budget.sync_every`·`budget.drop_deadline`·`budget.writer_quota`·`budget.io_threads`·`budget.batching`·`budget.idle_wait`·`budget.worker_cpus`·`budget.sync_ahead` | 이 순서 | `budget.memory`를 preset이 정하면 `Preset`. 파일 출력이 없을 때 `budget.sync_every`는 준 값이 있어도 `Derived`(`Plan.sync_every = ZERO`, 준 값은 `PlanWarning::Unused`) |
 | `output.<name>` | 최종 출력 목록 순서 | 이름 없는 파일 출력은 `output.file#<N>`(보고·조회만, 선택에는 참조 불가). **`N`은 최종 목록의 파일 출력 순번(0부터, 이름 있는 파일 출력도 세고 네트워크 출력은 세지 않음)** — `ChannelOptions::outputs`의 숫자 index와 같다(RV-320). 예: 선언 순서 `file_output(a)`·`network_output("net")`·`file_output_named("disk")`·`file_output(b)` → `output.file#0`·`output.net`·`output.disk`·`output.file#2` |
 | `channel.<topic>.outputs`·`.minimum`·`.important_from` | 채널 등록 순서, 필드는 이 순서 | 토픽에 `.`이 있어도 마지막 `.` 뒤가 필드다 |
 | `writer.<name>.quota` | writer 등록 순서 | 대입이 없으면 `Default`(budget 기본 quota 상속) |
@@ -1686,6 +1686,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | | `io_threads` | 정수 ≥ 0 | 선택 | `io_threads` |
 | | `batching` | `{ records = 정수, wait = 시간 }` 둘 다 필수 | 선택 | `batching(records, wait)` |
 | | `worker_cpus` | `{ cpus = [정수…], requirement = "required"\|"optional" }` 둘 다 필수. `cpus = []`는 제한 해제 | 선택 | `worker_cpus(cpus, requirement)` |
+| | `sync_ahead` | 참·거짓 | 선택 | `sync_ahead` |
 | | `writer_quota` | quota 표(아래) | 선택 | `writer_quota` |
 | quota 표 | `small_slots`·`small_slot_bytes` | 정수·크기 | 둘 다 필수 | `WriterQuota::small` |
 | | `raw_slots`·`raw_slot_bytes` | 정수·크기 | 둘 다 주거나 둘 다 생략(기본 0). 하나만이면 `MissingKey` | `with_raw` |
@@ -1851,3 +1852,47 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 **S4에서 정한 것(승인 결정 범위 안):** 표시 요청 API 모양(client 설정 메서드 + 구독의 답 조회), `Epoch` 경계를 `Vec<u64>`(생산자 ID 색인)로 돌려줌, heartbeat 비공개, 잘못된 경계·모르는 이유 코드 `Corrupt`, End 때 응답 대기 RPC 중단, End 뒤 EOF 자리의 frame은 `Corrupt` 한 번·오류 상태는 End 앞과 같은 분류 한 번(REV-096 RV-387, 오류 상태 분류는 S5에서 후속 의견 반영 — 규약을 지키는 서버에서는 승인 표의 `Ended` 행 그대로 `Ok(None)`).
 
 **S4 시험:** 단위(시험 빌드에서만 frame 원천·ACK RPC 응답을 시험이 정하고 tokio 정지 시계로 기한을 진행 — 실제 시간 단정 없음, `transport_marker_tests.rs` 25개 — REV-096 조치 5개 포함: 대기 중 RPC 뒤의 끝난 실패, 대기 도중 ACK 실패와 End가 함께 도착, ACK 창 가득 중 End, `next()`가 시작 순간 첫 Gone을 관측한 같은 기한, End 없는 EOF·End 뒤 오류·frame·늦은 EOF): ACK 응답 대기 중 End(늦은 응답·다른 worker의 늦은 성공도 `acknowledged()` 불변, End 뒤 `next`·`handoff`·`flush`·불변식), 대기 ACK와 handoff 전 기록의 End 계수, 모두 확인 뒤 End, Gone과 End가 함께 준비(heartbeat 사이, End), Gone 아닌 실패와 End(End 없음, sticky), 묶음 ACK 부분 반영 뒤 Gone(`flush` 즉시·스트림 유지·묶음 전체 미확인), `AckGone` 중 `handoff`(데이터 전달·ACK 없음), Gone 뒤 EOF, `flush`가 Gone 아닌 실패를 먼저 받음, `AckGone` 기한 고정(이벤트·두 번째 Gone이 늘리지 않음, 기한 직전 End·기한 뒤 `Failed`, 기한 뒤 `handoff`·`flush`는 consumer 미호출 `Failed`), `next()`가 첫 Gone을 관측한 뒤 호출 기한 먼저(`TimedOut`) → 두 기한 사이 End 또는 `AckGone` 기한에 `Failed`, 두 기한이 같으면 `Failed`, 표시·멀티 chunk 기록의 순서와 End, 일반 구독의 kind 3·4·5 `Corrupt`·Gone `Failed`, 잘못된 표시·End frame, 이유 코드, 핸드셰이크 답 표. 돌연변이 7종 중 6종 검출(호출 기한·`AckGone` 기한 같을 때 우선, reap 선행, 기한 재설정, 기한 무시, 고정값 대신 실시간 값, Gone을 실패로) — 남은 1종(`AckGone`에서 ACK 송신 허용)은 진입 때 대기 ACK를 비우므로 결과가 같다. 실제 gRPC(`tc_015_network.rs` 3개): Preferred 구독의 초기 표시·토글 표시 2개(경계 = 영수증 경계, 기록 사이 제자리)·꺼진 동안 기록 미도착·종료 `End(Shutdown, 0, 0, 0)` → `Ok(None)`·무손실 보고, Required + `Disconnect` 창 넘침 → handoff ACK `Gone`(`AcknowledgementUnknown`, 스트림 유지) → `Gap` → `End(Limit, 0, 1, 1)`, legacy tap의 Required `Unsupported`·Preferred 표시 없음.
+
+## 26. 파일 출력의 직접 쓰기 경로 (TASK-065)
+
+설계 원본은 [TASK-065](../04_implementation/tasks/TASK-065.md) 「구조」, 결정은 [ADR-020](adrs/ADR-020_direct_file_path.md)이다. 이 절은 공개 계약만 적는다.
+
+**공개 추가(facade):**
+
+| 항목 | 계약 |
+|---|---|
+| `WritePath` | `#[non_exhaustive]` enum, `Copy`. `Direct`(파일 스레드가 작성자의 링에서 바로 씀) · `Dispatched`(배분기가 출력마다 복사해 넘김) |
+| `PlanWarning::DirectMemory` | 이 계획에서 `Direct`가 `Dispatched`보다 메모리를 더 쓴다. 두 값을 함께 준다. 시작을 막지 않는다 |
+| `Plan::write_path` · `Health::write_path` | 이 로거가 쓰는 경로. 시작할 때 정해지고 도는 중에 바뀌지 않는다. 고르는 설정은 없다 |
+
+**`Direct`의 조건:** 파일 출력만 있고(하나 이상) 네트워크 출력과 `remote()`가 없다. 파일이 둘 이상이면 `Budget::io_threads`가 1(기본)이어야 한다. 아니면 `Dispatched`다. raw 풀(`WriterQuota::with_raw`)과 `Retention::events`는 경로를 바꾸지 않는다. 한 파일의 쓰기 · 거절 · 동기화 실패는 두 경로 모두 그 출력의 사본만 잃는다. 파일 스레드가 하나면 디스크 하나가 멈춘 동안 다른 파일도 기다린다(두 경로 같음).
+
+**두 경로에서 같은 것:** 작성자마다의 기록 순서와 내용, 파일 형식과 메타데이터, `sync_every`의 뜻, 손실 원인, 종료 시한의 뜻, 실시간 호출이 기다리지 않는 것. 파일 스레드가 panic하면 끝나지 않은 기록은 두 경로 모두 `Unconfirmed`(`totals.unknown`)이고, 출력이 거절한 것으로 세지 않는다. 시한의 `Incomplete`에서도 `pending`은 0이다.
+
+**`Direct`에서 다른 것:**
+
+| 항목 | 계약 |
+|---|---|
+| 접수 한도(디스크가 멈춘 동안) | 작은 기록은 작성자마다 `2 × small_slots`까지, 그 가운데 Normal은 `2 × small_slots − important_slots`까지. `Dispatched`는 두 번째 몫(모든 작성자의 칸 수 합, raw 칸 포함)을 작성자들이 나눠 쓴다. raw 기록은 두 경로 모두 `raw_slots`까지다. 칸은 기록이 끝날 때까지 잡혀 있다 |
+| `Plan::memory` · `required_bytes` | 복사본 · 출력 큐 · 완료 칸이 없고 입력 링이 두 배다. 요구량은 보통 `Dispatched`보다 적다. 작성자 × 채널 × 파일마다 세는 표가 있어 **채널이 수천 개이거나(파일이 여럿이면 수백 개) 칸이 아주 적으면 더 클 수 있다**(작성자 32, 칸 4, 채널 5,000에서 169.2 → 170.3 MB. 작성자 32, 칸 1, 채널 100, 파일 2에서 38.190 → 38.193 MB). 그때도 경로는 바꾸지 않는다. 예산이 충분하면 `Plan::warnings`에 `PlanWarning::DirectMemory { required_bytes, dispatched_bytes }`를 넣고 시작하며, 모자라면 `StartError::Budget`로 거절한다(2026-12-28 Human). `Plan::writer_quota`는 사용자가 정한 값 그대로다. `Plan::batch_records`는 두 경로에서 같은 식(정한 묶음 크기, 모든 작성자 칸 수 합의 절반까지)이고, 묶음 하나에 든 모든 작성자의 기록을 합친 상한이며 파일마다 따로다 |
+| 종료 보고의 단계 | 끝나지 않은 기록은 모두 `ShutdownReport::ingress`에 있고(= `totals.pending`) `queued` · `pending` · `in_flight` · `feedback` · `raw_in_use` · `raw_queued` · `raw_return_pending`은 0이다. `raw_loaned`는 앱이 들고 있는 raw 칸의 수다. 0이 되어야 `Closed`가 온다(두 경로 같음). `totals`에서 `assigned = complete + failed + pending + unknown`은 늘 맞는다. 파일이 여럿이면 한 기록이 가는 파일마다 사본 하나로 센다. 끝나지 않은 기록이 있는 `Incomplete`에서는 그 기록을 사본 하나로 세고, `Closed`에서는 모든 사본을 센다 |
+| `FacadeReport::unconfirmed` | 마지막으로 성공한 동기화 뒤의 기록만 싣는다(`Dispatched`는 받은 기록 전체). 동기화는 끝났고 시한 안에 발행만 못 했으면 비어 있다. 마지막 파일의 발행이 실패했으면 받은 기록 전체를 싣는다 |
+| 시한이 지난 뒤 저장된 기록 | 디스크가 멈춰 종료 시한이 지난 뒤 돌아와 파일이 동기화되고 발행까지 끝나면 유실이 아니다. `Dispatched`는 시한에 마지막 동기화 명령이 끝나므로 그 기록들이 유실 계수에 `Unconfirmed`로 남고 `sync_failed`가 참이다. 파일에는 모두 있다. 유실을 더 세는 쪽이며, 줄이려면 저수준 API의 시한 처리를 바꿔야 해서 그대로 둔다(2026-12-29 Human, TASK-068의 결함 D) |
+| 동기화 실패의 수 | 마지막으로 성공한 동기화 뒤에 쓴 기록을 모두 `Sync`로 센다 |
+| 쓰기 스레드의 panic | 접수를 바로 닫고 `Health`에 바로 실패가 보인다. 끝나지 않은 기록은 `Unconfirmed`로 한 번 세고 종료 보고에서는 `totals.unknown`에 있다(`pending`은 0). `shutdown(시한)`은 남은 파일의 발행이 끝나면 `Closed`를, 발행이 멈춰 있으면 시한에 `Incomplete`를 돌려주고 최종 `Closed`는 발행이 끝난 뒤 온다. 응답이 없다고 보고 더 기다리는 5 s의 여유는 쓰지 않는다 |
+| `profiling` | 배분기를 재는 구간(`TargetQueue` 등)과 계수는 0이다 |
+
+## 27. `continuous` 출력의 미리 동기화 (TASK-070)
+
+`Budget::sync_ahead(bool)`(설정 파일 `[budget] sync_ahead`). 기본은 `false`이고 그때는 메모리 · 스레드 · 동작이 전과 같다. 이름과 기본값은 2026-12-29 Human.
+
+| 구성 | `true`일 때 |
+|---|---|
+| Linux, 파일 출력이 모두 `continuous` | 디스크 스레드 하나(§18.4)와 스택 256 KiB. 모든 파일 출력을 1 MiB마다 미리 동기화하고 다 쓴 파일을 발행한다 |
+| Linux, `ring` 출력이 있음 | 달라지는 것이 없다. 이 스레드가 이미 있다. `false`를 주어도 없애지 않는다 |
+| Linux가 아님, 또는 파일 출력이 없음 | 더하는 것이 없다. `start()`는 되고 `PlanWarning::NoSyncAhead`와 `Health::sync_ahead = Some(false)`로 알린다 |
+
+- `Health::sync_ahead`: 요청하지 않으면 `None`(`ring` 로거도 같다), 요청했고 되면 `Some(true)`, 요청했지만 여기서 안 되면 `Some(false)`.
+- `sync_every`의 뜻은 그대로다. 내구성은 파일 스레드의 동기화가 정하고 미리 한 동기화의 결과는 쓰지 않는다.
+- 디스크 스레드에 딸린 성질도 함께 온다(§18.4): 강제 종료 뒤 `.active`가 출력마다 다섯 개까지 남을 수 있고, 디스크가 밀리면 `Synced`가 늦어질 수 있다. 스레드를 만들지 못하면 `start()` 오류다.
+- 스레드의 있고 없음은 `budget::derive` 한 곳에서 정하고 두 쓰기 경로가 그 결과를 쓴다.

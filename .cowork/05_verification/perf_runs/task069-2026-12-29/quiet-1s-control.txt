@@ -1,0 +1,2 @@
+2026-12-29 18:59:29
+quiet raw off sync=1000 slots=64 kept=7432 refused=193 (2.53%) ok=true rate=1463/s cpu=0.869s cores=0.174 ns_per_rec=116910 close=0.08s | disk: writes=3793 MiB=466 ms_per_write=6 discards=0 discMiB=0 disc_ms=0

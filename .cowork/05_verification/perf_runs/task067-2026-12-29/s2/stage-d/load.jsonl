@@ -1,0 +1,3 @@
+{"at": "2026-12-29T10:23:12+0900", "stage": "D read back", "outside_cores": 0.03, "own_cores": 8.56, "load1": 3.30908203125, "ssd_written": 745654693888, "cpu_c": 64.0}
+{"at": "2026-12-29T10:23:17+0900", "stage": "D read back", "outside_cores": 0.09, "own_cores": 0.88, "load1": 3.60498046875, "ssd_written": 746272251904, "cpu_c": 58.625}
+{"at": "2026-12-29T10:23:22+0900", "stage": "D read back", "outside_cores": 0.05, "own_cores": 0.93, "load1": 3.39599609375, "ssd_written": 746272251904, "cpu_c": 56.5}

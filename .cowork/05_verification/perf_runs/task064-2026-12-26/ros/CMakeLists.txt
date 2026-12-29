@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(rb CXX)
+set(CMAKE_CXX_STANDARD 20)
+find_package(ament_cmake REQUIRED)
+find_package(rosbag2_cpp REQUIRED)
+find_package(rosbag2_storage REQUIRED)
+add_executable(rb rb.cpp)
+target_link_libraries(rb rosbag2_cpp::rosbag2_cpp rosbag2_storage::rosbag2_storage)

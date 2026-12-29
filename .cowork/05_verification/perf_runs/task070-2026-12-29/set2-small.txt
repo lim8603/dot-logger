@@ -1,0 +1,13 @@
+2026-12-29 18:16:02
+pace on sync=1000 slots=100000 kept=300100 refused=0 (0.00%) ok=true rate=99886/s cpu=0.513s cores=0.171 ns_per_rec=1708 close=0.00s
+pace off sync=1000 slots=100000 kept=300100 refused=0 (0.00%) ok=true rate=99870/s cpu=0.475s cores=0.158 ns_per_rec=1584 close=0.00s
+pace off sync=1000 slots=100000 kept=300100 refused=0 (0.00%) ok=true rate=99877/s cpu=0.461s cores=0.154 ns_per_rec=1535 close=0.00s
+pace on sync=1000 slots=100000 kept=300100 refused=0 (0.00%) ok=true rate=99880/s cpu=0.525s cores=0.175 ns_per_rec=1751 close=0.00s
+pace on sync=1000 slots=100000 kept=300100 refused=0 (0.00%) ok=true rate=99874/s cpu=0.501s cores=0.167 ns_per_rec=1668 close=0.00s
+pace off sync=1000 slots=100000 kept=300100 refused=0 (0.00%) ok=true rate=99877/s cpu=0.462s cores=0.154 ns_per_rec=1540 close=0.00s
+full on sync=100 slots=65536 kept=4721414 refused=25685486 (84.47%) ok=true rate=2290133/s cpu=4.470s cores=2.235 ns_per_rec=947 close=0.06s
+full off sync=100 slots=65536 kept=2737679 refused=29391421 (91.48%) ok=true rate=1290119/s cpu=3.356s cores=1.678 ns_per_rec=1226 close=0.12s
+full off sync=100 slots=65536 kept=1336068 refused=33260832 (96.14%) ok=true rate=451797/s cpu=2.705s cores=1.353 ns_per_rec=2025 close=0.96s
+full on sync=100 slots=65536 kept=1703937 refused=32215663 (94.98%) ok=true rate=773470/s cpu=2.958s cores=1.479 ns_per_rec=1736 close=0.20s
+full on sync=100 slots=65536 kept=3758363 refused=27274537 (87.89%) ok=true rate=1808910/s cpu=4.050s cores=2.025 ns_per_rec=1078 close=0.08s
+full off sync=100 slots=65536 kept=2696463 refused=28253937 (91.29%) ok=true rate=1282591/s cpu=3.374s cores=1.687 ns_per_rec=1251 close=0.10s

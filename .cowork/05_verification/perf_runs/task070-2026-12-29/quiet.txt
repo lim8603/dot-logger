@@ -1,0 +1,7 @@
+2026-12-29 18:13:50
+quiet raw off sync=1000 slots=64 kept=7465 refused=160 (2.10%) ok=true rate=1473/s cpu=0.882s cores=0.176 ns_per_rec=118120 close=0.07s | disk: writes=3810 MiB=468 ms_per_write=1 discards=0 discMiB=0 disc_ms=0
+quiet raw on sync=1000 slots=64 kept=7625 refused=0 (0.00%) ok=true rate=1523/s cpu=1.213s cores=0.243 ns_per_rec=159059 close=0.01s | disk: writes=5509 MiB=489 ms_per_write=0 discards=0 discMiB=0 disc_ms=0
+quiet raw on sync=1000 slots=64 kept=7625 refused=0 (0.00%) ok=true rate=1523/s cpu=1.214s cores=0.243 ns_per_rec=159189 close=0.01s | disk: writes=5543 MiB=489 ms_per_write=0 discards=0 discMiB=0 disc_ms=0
+quiet raw off sync=1000 slots=64 kept=7472 refused=153 (2.01%) ok=true rate=1475/s cpu=0.881s cores=0.176 ns_per_rec=117874 close=0.06s | disk: writes=3806 MiB=468 ms_per_write=13 discards=0 discMiB=0 disc_ms=0
+quiet raw off sync=1000 slots=64 kept=7470 refused=155 (2.03%) ok=true rate=1475/s cpu=0.873s cores=0.175 ns_per_rec=116863 close=0.06s | disk: writes=3818 MiB=468 ms_per_write=14 discards=0 discMiB=0 disc_ms=0
+quiet raw on sync=1000 slots=64 kept=7625 refused=0 (0.00%) ok=true rate=1523/s cpu=1.219s cores=0.244 ns_per_rec=159842 close=0.01s | disk: writes=5521 MiB=489 ms_per_write=0 discards=0 discMiB=0 disc_ms=0

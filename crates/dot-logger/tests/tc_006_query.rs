@@ -651,3 +651,74 @@ fn schema_names_count_toward_the_query_metadata_limit() {
     assert!(c.reservation(&named(1)).is_ok());
     assert!(matches!(c.reservation(&named(200)), Err(QueryError::Limit)));
 }
+
+/// Counts the bytes really read from the file.
+struct Counted(File, std::rc::Rc<std::cell::Cell<u64>>);
+impl io::Read for Counted {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let n = io::Read::read(&mut self.0, out)?;
+        self.1.set(self.1.get() + n as u64);
+        Ok(n)
+    }
+}
+impl io::Seek for Counted {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        io::Seek::seek(&mut self.0, to)
+    }
+}
+
+/// REV-126 RV-536 and RV-537: reading several payloads at once never reads
+/// more than the allowance still permits, and never reads for a record that a
+/// page hands out as a blob.
+#[test]
+fn reading_ahead_stays_within_the_allowance_and_skips_blobs() {
+    with_writer(|mut w, f| {
+        // Inline payloads of 8 bytes, except every other one from the tenth on.
+        for seq in 1..=30u64 {
+            let len = if seq >= 10 && seq % 2 == 0 { 400 } else { 8 };
+            let mut r = record(seq, seq, 100);
+            r.payload_len = len;
+            w.append(r, &vec![seq as u8; len]).unwrap();
+        }
+        w.flush_chunk().unwrap();
+        let safe = w.safe_offset();
+        let cancel = AtomicBool::new(false);
+        let open = |extra: u64| {
+            let read = std::rc::Rc::new(std::cell::Cell::new(0));
+            let mut c = cfg();
+            c.page_records = 1;
+            c.read_bytes = safe + extra;
+            let source = QuerySource::active(Counted(f.clone(), read.clone()), 0, 1, safe);
+            let s = Snapshot::new(&budget(), 42, channels(), vec![source], c, 0, 100, &cancel);
+            read.set(0);
+            (s.unwrap(), read)
+        };
+        // One payload allowed: exactly that one is read, then the limit holds.
+        let (mut s, read) = open(8);
+        let first = s.start(query(), 1, &cancel).unwrap();
+        let next = s.page(&first, 1, &cancel).unwrap().next.unwrap();
+        assert_eq!(read.get(), 8);
+        assert!(matches!(s.page(&next, 1, &cancel), Err(QueryError::Limit)));
+        assert_eq!(read.get(), 8);
+        // A larger allowance bounds each read too.
+        for extra in [9, 100, 200, 1000] {
+            let (mut s, read) = open(extra);
+            let first = s.start(query(), 1, &cancel).unwrap();
+            s.page(&first, 1, &cancel).unwrap();
+            assert!(read.get() <= extra, "{extra}: {}", read.get());
+        }
+        // Between blobs the inline payloads are far apart only because of
+        // them: no read goes over a blob's end for the blob's sake.
+        let (mut s, read) = open(1 << 20);
+        let last = Query {
+            from: 28,
+            ..query()
+        };
+        let first = s.start(last, 1, &cancel).unwrap();
+        // 28 is a blob, 29 is inline, 30 is a blob.
+        let next = s.page(&first, 1, &cancel).unwrap().next.unwrap();
+        assert_eq!(read.get(), 0);
+        s.page(&next, 1, &cancel).unwrap();
+        assert_eq!(read.get(), 8);
+    });
+}

@@ -1,0 +1,8 @@
+quiet mean=0.09ms p99=0.20ms max=12.9ms furthest_behind=13ms
+quiet mean=0.09ms p99=0.20ms max=13.2ms furthest_behind=13ms
+after mean=0.08ms p99=0.17ms max=12.5ms furthest_behind=13ms
+after mean=0.08ms p99=0.16ms max=2.3ms furthest_behind=2ms
+after mean=0.49ms p99=10.07ms max=13.3ms furthest_behind=756ms
+after mean=0.08ms p99=0.17ms max=12.7ms furthest_behind=13ms
+after mean=0.25ms p99=8.86ms max=11.3ms furthest_behind=293ms
+after mean=0.09ms p99=0.18ms max=9.9ms furthest_behind=10ms

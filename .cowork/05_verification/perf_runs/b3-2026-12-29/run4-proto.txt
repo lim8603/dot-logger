@@ -1,0 +1,5 @@
+proto sync=1000ms slots=64 sent=12200 refused=0 (0.00%) closed=true bursts=[]
+now sync=1000ms slots=64 sent=12200 refused=291 (2.39%) closed=true bursts=["1.04s", "2.04s", "2.67s", "4.04s", "5.04s", "6.04s", "7.04s", "7.95s"]
+now sync=1000ms slots=64 sent=12200 refused=288 (2.36%) closed=true bursts=["1.04s", "2.04s", "2.67s", "4.04s", "5.04s", "6.04s", "7.04s", "7.95s"]
+proto sync=1000ms slots=64 sent=12200 refused=0 (0.00%) closed=true bursts=[]
+proto sync=1000ms slots=64 sent=12200 refused=0 (0.00%) closed=true bursts=[]

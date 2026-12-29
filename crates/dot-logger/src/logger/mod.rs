@@ -75,7 +75,7 @@ mod budget;
 mod config;
 #[cfg(feature = "config-file")]
 mod config_file;
-mod deleter;
+mod disk;
 mod event;
 mod health;
 mod host;
@@ -84,6 +84,8 @@ mod loss_file;
 #[cfg(feature = "remote")]
 mod network;
 mod output;
+#[cfg(all(test, any(unix, windows)))]
+mod path_tests;
 mod preset;
 mod remote;
 #[cfg(feature = "tracing-adapter")]
@@ -110,7 +112,7 @@ pub use config::{LoggerConfig, PlanSources, ValueSource};
 #[cfg(feature = "config-file")]
 pub use config_file::{ConfigFileError, ConfigFileErrorKind};
 pub use event::{EventError, EventMark};
-pub use health::{Degradation, Durability, Failure, Health, HealthState, OutputHealth};
+pub use health::{Degradation, Durability, Failure, Health, HealthState, OutputHealth, WritePath};
 #[cfg(feature = "remote")]
 pub use network::{NetworkHealth, RingCounts, SubscriptionCounts, SubscriptionReport};
 #[cfg(feature = "remote")]
@@ -135,7 +137,7 @@ use crate::routing::RoutingError;
 use crate::storage::{RetentionError, StorageChannel, StorageError};
 
 use health::Shared;
-use host::{Command, HostPlan, Progress};
+use host::{Command, HostPlan, ShutdownProgress};
 use writer::Owned;
 
 /// A loss value or declaration that `start()` requires but did not receive.
@@ -399,7 +401,8 @@ pub struct FacadeReport {
     /// A file write, sync or final publication failed.
     pub io_failed: bool,
     /// Producer ranges frozen at close whose synchronization was not confirmed.
-    /// Empty on success.
+    /// Every accepted record when they were synchronized but their last file
+    /// could not be published. Empty on success.
     pub unconfirmed: Vec<ProducerRange>,
     /// When the last file segment was published: the latest IO thread's
     /// time right after its last `finish`. `None` until every IO thread
@@ -638,7 +641,7 @@ pub struct PendingShutdown {
 /// receive call in [`PendingShutdown::wait`] is the same code in both builds
 /// (REV-094 RV-374).
 #[cfg(not(test))]
-type ProgressReceiver = Receiver<Progress>;
+type ProgressReceiver = Receiver<ShutdownProgress>;
 #[cfg(test)]
 type ProgressReceiver = ObservedReceiver;
 
@@ -655,13 +658,13 @@ pub(crate) struct ReceiveProbe {
 #[cfg(test)]
 #[derive(Debug)]
 struct ObservedReceiver {
-    channel: Receiver<Progress>,
+    channel: Receiver<ShutdownProgress>,
     probe: Arc<ReceiveProbe>,
 }
 
 #[cfg(test)]
 impl ObservedReceiver {
-    fn recv_timeout(&self, timeout: Duration) -> Result<Progress, RecvTimeoutError> {
+    fn recv_timeout(&self, timeout: Duration) -> Result<ShutdownProgress, RecvTimeoutError> {
         if let Ok(mut bound) = self.probe.bound.lock() {
             *bound = Some(timeout);
         }
@@ -672,9 +675,9 @@ impl ObservedReceiver {
     }
 }
 
-impl fmt::Debug for Progress {
+impl fmt::Debug for ShutdownProgress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Progress")
+        f.write_str("ShutdownProgress")
     }
 }
 
@@ -692,8 +695,8 @@ impl PendingShutdown {
     /// [`ShutdownError::WorkerFailed`] when the worker ended without closing.
     pub fn wait(self, timeout: Duration) -> Result<Shutdown, ShutdownError> {
         match self.progress.recv_timeout(timeout) {
-            Ok(Progress::Closed(report)) => Ok(Shutdown::Closed(report)),
-            Ok(Progress::Incomplete(report)) => Ok(Shutdown::Incomplete {
+            Ok(ShutdownProgress::Closed(report)) => Ok(Shutdown::Closed(report)),
+            Ok(ShutdownProgress::Incomplete(report)) => Ok(Shutdown::Incomplete {
                 report,
                 pending: self,
             }),
@@ -854,12 +857,14 @@ pub struct Plan {
     /// What a calibration profile on the preset flags, and an Important
     /// classification without reserve; never blocks start.
     pub warnings: Vec<PlanWarning>,
+    /// How records get from the writers to the files.
+    pub write_path: WritePath,
 }
 
-/// A plan exceeds what a calibration profile observed (API §19.8), or
-/// classifies records Important without reserving room for them (API §22.4).
-/// These are warnings, not start errors: the profile is a snapshot, and a
-/// reserve of 0 is the default (D3).
+/// Something about a plan to look at: it exceeds what a calibration profile
+/// observed (API §19.8), or classifies records Important without reserving room
+/// for them (API §22.4), or as each variant says. These are warnings, not start
+/// errors: the profile is a snapshot, and a reserve of 0 is the default (D3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum PlanWarning {
@@ -889,6 +894,20 @@ pub enum PlanWarning {
     /// output (a network-only logger has no periodic sync; its
     /// [`Plan::sync_every`] is `Duration::ZERO`).
     Unused(Missing),
+    /// [`WritePath::Direct`] needs more memory here than
+    /// [`WritePath::Dispatched`] would. It counts records per writer, channel
+    /// and file, which outweighs what it saves when there are thousands of
+    /// channels, or hundreds and several files, and few slots. The path is taken all the same: raise a memory
+    /// budget that `start()` refuses for it.
+    DirectMemory {
+        /// What the plan needs, [`Plan::required_bytes`].
+        required_bytes: usize,
+        /// What the other path would need.
+        dispatched_bytes: usize,
+    },
+    /// [`Budget::sync_ahead`] was asked for, but this logger has no file output
+    /// or this system does not support it: nothing is synchronized ahead.
+    NoSyncAhead,
 }
 
 /// Collects declarations; allocates nothing until [`start`](Self::start).
@@ -896,7 +915,7 @@ pub enum PlanWarning {
 pub struct LoggerBuilder {
     budget: Option<Budget>,
     /// Who last gave each budget field, in `budget::FIELDS` order.
-    budget_sources: [Option<ValueSource>; 8],
+    budget_sources: [Option<ValueSource>; budget::FIELDS.len()],
     outputs: output::Outputs,
     /// A `config()` replaced the outputs (H7): final selections by index
     /// are refused from then on, even after an output-less `config()`.
@@ -912,6 +931,9 @@ pub struct LoggerBuilder {
     /// Writer quota assignments in call order.
     quotas: Vec<(String, WriterQuota, ValueSource)>,
     telemetry: bool,
+    /// Test-only: which write path to take where both can.
+    #[cfg(test)]
+    direct: Option<bool>,
     preset: Option<Sizing>,
     #[cfg(feature = "tracing-adapter")]
     tracing: Option<(String, ::tracing::Level, WriterQuota)>,
@@ -927,6 +949,19 @@ pub struct LoggerBuilder {
 const TRACING_WRITER: &str = "dot-logger/tracing";
 
 impl LoggerBuilder {
+    /// Write the files straight from the rings where that is possible.
+    fn direct(&self) -> bool {
+        #[cfg(test)]
+        if let Some(direct) = self.direct {
+            return direct;
+        }
+        true
+    }
+    #[cfg(test)]
+    pub(crate) fn write_directly(mut self, direct: bool) -> Self {
+        self.direct = Some(direct);
+        self
+    }
     /// Explicit budget; required (here, in a [`LoggerConfig`] or through a
     /// preset). A later call overrides only the fields its budget sets
     /// (API §25.3): `budget(b1).budget(b2)` keeps what `b2` leaves unset.
@@ -1354,9 +1389,9 @@ impl LoggerBuilder {
                 Some((limits, reserve))
             }
         };
-        #[allow(unused_mut)]
         let mut extra = budget::Extra {
             telemetry: self.telemetry,
+            direct: self.direct(),
             ..budget::Extra::default()
         };
         #[cfg(feature = "remote")]
@@ -1397,6 +1432,24 @@ impl LoggerBuilder {
         }
         if !files && sync_given {
             warnings.push(PlanWarning::Unused(Missing::SyncEvery));
+        }
+        if derived.sync_ahead == Some(false) {
+            warnings.push(PlanWarning::NoSyncAhead);
+        }
+        if derived.direct {
+            // The same plan on the other path, whatever memory it is given.
+            let budget = budget.clone().memory_bytes(usize::MAX / 4);
+            extra.direct = false;
+            // A path that is not taken refuses nothing: its error is no warning.
+            let other = budget::derive(&budget, &quotas, &storage, &routes, &retention, extra);
+            if let Some(dispatched_bytes) = other.ok().map(|other| other.required) {
+                if derived.required > dispatched_bytes {
+                    warnings.push(PlanWarning::DirectMemory {
+                        required_bytes: derived.required,
+                        dispatched_bytes,
+                    });
+                }
+            }
         }
         Ok(Resolved {
             sources,
@@ -1482,6 +1535,7 @@ impl LoggerBuilder {
             preset_filled: resolved.filled,
             batch_records: resolved.derived.tuning.batch_records,
             warnings: resolved.warnings,
+            write_path: WritePath::of(resolved.derived.direct),
         })
     }
 
@@ -1563,15 +1617,22 @@ impl LoggerBuilder {
             }
         };
         let configs: Vec<ChannelConfig> = storage.iter().map(|c| c.channel).collect();
-        let mut owner = CaptureOwner::new_tracked(
-            &plan,
-            session,
-            1,
-            &configs,
-            &derived.routing,
-            derived.completion,
-        )?;
-        owner.enable_loss_tracking()?;
+        let mut owner = if derived.direct {
+            let mut owner = CaptureOwner::new(&plan, session, 1, &configs)?;
+            owner.enable_numbers((1..=derived.retention.len() as u32).collect())?;
+            owner
+        } else {
+            let mut owner = CaptureOwner::new_tracked(
+                &plan,
+                session,
+                1,
+                &configs,
+                &derived.routing,
+                derived.completion,
+            )?;
+            owner.enable_loss_tracking()?;
+            owner
+        };
         if self.telemetry {
             owner.enable_telemetry()?;
         }
@@ -1594,6 +1655,7 @@ impl LoggerBuilder {
         let (core, writes, reads) = owner.into_parts();
         let core = Arc::new(core);
         let origin = Instant::now();
+        core.wall().check(origin);
         let mut mailboxes = Vec::with_capacity(writes.len());
         let mut writers = Vec::with_capacity(writes.len());
         for (id, ((write, name), bytes)) in
@@ -1632,6 +1694,8 @@ impl LoggerBuilder {
             self.outputs.file_count(),
             self.telemetry,
             derived.tuning.sync_every,
+            WritePath::of(derived.direct),
+            derived.sync_ahead,
         ));
         #[cfg(feature = "remote")]
         shared.placed(remote_placed);
@@ -1676,6 +1740,7 @@ impl LoggerBuilder {
             cpus: derived.cpus,
             remote: running,
             held: held.clone(),
+            direct: derived.direct.then(|| commands.clone()),
         };
         let (directories, _detached) = match host::spawn(host, receive) {
             Ok(started) => started,

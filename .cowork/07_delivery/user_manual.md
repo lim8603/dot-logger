@@ -104,7 +104,7 @@ cargo run --locked -p dot-logger --example recipe_l1_file
 #### 사용 절차
 
 1. §2의 L1 순서를 따른다.
-2. 크기는 `Preset::control(hz)`로 시작하고, 직접 정해야 하면 `Budget`을 쓴다. `builder.plan()`을 먼저 호출하면 시작하지 않고 계산 결과와 경고(`PlanWarning`)를 볼 수 있다.
+2. 크기는 `Preset::control(hz)`로 시작하고, 직접 정해야 하면 `Budget`을 쓴다. 상황별로 시작할 값과 고르는 방법은 [설정 안내](../../docs/configuration.md)에 있다. `builder.plan()`을 먼저 호출하면 시작하지 않고 계산 결과와 경고(`PlanWarning`)를 볼 수 있다.
 3. 보존은 `Retention::ring(bytes)`로 디스크 상한을 정한다.
 4. 상태는 `logger.health()`로 확인한다. `Running`, `Degraded(..)`(기록은 계속되지만 일부 손실 또는 동기화 지연), `Failed(..)`(필수 기록이 더 이상 성공할 수 없음, 종료 후 점검)로 나뉜다.
 
@@ -204,7 +204,7 @@ cargo run -p dot-logger-cli -- loss    --manifest .logger/session.json --json
 
 #### 주의사항
 
-- `--json` 출력은 NDJSON이고, 마지막 줄이 `summary` 또는 `error`다. 종료 코드는 0(완료), 2(입력·설정·권한·미지원), 3(부분 결과·취소·기한·한도·알 수 없는 ACK), 4(IO·전송·잘못된 응답)다.
+- `--json` 출력은 NDJSON이고, 마지막 줄이 `summary` 또는 `error`다. 종료 코드는 0(완료), 2(입력·설정·권한·미지원), 3(부분 결과·취소·기한·한도·알 수 없는 ACK), 4(IO·전송·잘못된 응답이나 데이터), 5(`recover`가 끊긴 파일을 복구함)다.
 - `tail --record-bytes` 기본값은 8 MiB다. 호스트 한도보다 크면 `invalid_input`이 된다(데모 호스트는 64 KiB).
 - loopback이 아닌 주소는 HTTPS, CA(`--ca`), 토큰(`DOT_LOGGER_TOKEN`)이 필요하다. 토큰은 인자로 받지 않고 출력하지도 않는다.
 - 실패 뒤 CLI는 다시 연결하거나 재전송하지 않는다.
@@ -270,14 +270,14 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
 
 - 원본 하나면 `--output NEW_FILE`, 여러 개면 `--output NEW_DIRECTORY` 아래 `<sequence>.mcap`로 쓴다.
 - 결과 행마다 sequence, revision, 복구 구간과 제외 구간이 나온다.
-- 출력 디렉터리에 남은 `.active` 파일을 모두, sequence 순서대로 manifest의 `sources`에 적는다. Linux에서 `ring` 출력이 있는 로거는 파일 출력마다(`continuous` 포함) 최대 5개까지 남을 수 있다(쓰던 파일과, 다 썼지만 아직 이름이 확정되지 않은 파일).
+- 출력 디렉터리에 남은 `.active` 파일을 모두, sequence 순서대로 manifest의 `sources`에 적는다. Linux에서 `ring` 출력이 있거나 `Budget::sync_ahead`를 켠 로거는 파일 출력마다(`continuous` 포함) 최대 5개까지 남을 수 있다(쓰던 파일과, 다 썼지만 아직 이름이 확정되지 않은 파일).
 
 #### 주의사항
 
 - 기존 경로는 덮어쓰지 않는다. 원본은 읽기 전용으로만 연다.
 - 제외 꼬리에는 교체된 index·summary가 포함되므로 그 길이를 손실 메시지 수로 읽으면 안 된다.
 - 복구는 원래 프로세스가 그 기록을 썼거나 동기화했다는 증명이 아니다.
-- 손상된 파일을 만나면 그 파일의 결과 행을 내고 멈추며, 뒤의 파일은 읽지 않는다. 뒤의 파일은 그 파일을 뺀 manifest로 따로 복구한다. 종료 순간에 쓰던 파일도 마지막 chunk가 덜 쓰였으면 이렇게 끝난다(종료 코드 3). 그 앞까지는 모두 결과 파일에 있다. 그래서 manifest는 출력마다 따로 만들고 쓰던 파일을 맨 뒤에 둔다. 정전 뒤에는 `.active` 파일 사이에 빠진 기록이 있을 수 있다(동기화 확인을 받은 적이 없는 기록이다).
+- 결과 행의 `result`: `complete`(온전한 파일을 모두 옮김), `recovered`(끊기거나 손상된 파일에서 그 앞까지 모두 복구), `nothing_recovered`(살린 것이 없음), `stopped`(manifest 한도에 걸림). 전체 종료 코드는 모두 `complete`면 0, `recovered`가 있으면 5, 살린 것이 없는 파일이 있으면 4(`invalid_data`, 압축 파일이면 2), 한도면 3이다. 끊긴 파일이 있어도 뒤의 파일을 계속 복구한다. 정전 뒤에는 `.active` 파일 사이에 빠진 기록이 있을 수 있다(동기화 확인을 받은 적이 없는 기록이다).
 - 손실 기록이 있는 파일(facade 출력)은 `limits.max_loss_reports`가 0이면(생략 시 기본값) `limit`으로 끝난다. 양수로 준다.
 
 ### 3.8 고급 경로 (advanced path)

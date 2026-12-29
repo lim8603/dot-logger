@@ -71,8 +71,8 @@ mod read;
 pub(crate) mod recovery;
 mod retention;
 pub(crate) use retention::{
-    log_required, loss_checkpoint_bounds, native_file_minimum, publish_file,
-    smallest_rotated_segment,
+    Barrier, Fate, MAX_PENDING_FILES, log_required, loss_checkpoint_bounds, native_file_minimum,
+    publish_file, smallest_rotated_segment,
 };
 mod writer;
 use crate::capture::ChannelConfig;
@@ -108,6 +108,53 @@ pub struct WriterBudget {
     pub(crate) target_state: Arc<TargetLedger>,
 }
 impl WriterBudget {
+    /// The budget of the first of `outputs` files written without a router; the
+    /// others' come from [`also_for`](Self::also_for).
+    pub(crate) fn unrouted(
+        session: u128,
+        revision: u64,
+        producers: usize,
+        outputs: usize,
+        output_bytes: usize,
+        loss: Option<Arc<crate::loss::Bank>>,
+    ) -> Option<Self> {
+        let mut ledger = SharedLedger::default();
+        ledger.storage_limit =
+            output_bytes.checked_sub(Self::unrouted_bytes(producers, outputs)?)?;
+        let mut target_state = TargetLedger::default();
+        target_state.files = FileLedger::new(producers);
+        Some(Self {
+            ledger: Arc::new(ledger),
+            session,
+            revision,
+            loss,
+            recovered_file: None,
+            target: 1,
+            producers,
+            target_state: Arc::new(target_state),
+        })
+    }
+    /// The budget of another file of the same session: it shares the output
+    /// partition and has books of its own.
+    pub(crate) fn also_for(&self, target: u32) -> Self {
+        let mut target_state = TargetLedger::default();
+        target_state.files = FileLedger::new(self.producers);
+        Self {
+            target,
+            target_state: Arc::new(target_state),
+            ..self.clone()
+        }
+    }
+    /// Output bytes `unrouted` and `also_for` keep for `outputs` files.
+    pub(crate) fn unrouted_bytes(producers: usize, outputs: usize) -> Option<usize> {
+        // Each `Arc` allocation also holds its two counts.
+        let arc = 2 * size_of::<usize>();
+        producers
+            .checked_mul(FileLedger::PRODUCER_BYTES)?
+            .checked_add(size_of::<TargetLedger>() + arc + FileLedger::LEDGER_BYTES)?
+            .checked_mul(outputs)?
+            .checked_add(size_of::<SharedLedger>() + arc)
+    }
     pub(crate) fn loss_rows(&self) -> usize {
         self.loss.as_ref().map_or_else(
             || self.recovered_file.map_or(0, |f| f.loss_rows),

@@ -41,6 +41,10 @@ impl Drop for Temp {
 }
 
 fn start(temp: &Temp) -> Logger {
+    builder(temp).start().unwrap()
+}
+
+fn builder(temp: &Temp) -> super::LoggerBuilder {
     Logger::builder()
         .budget(
             Budget::new()
@@ -52,8 +56,6 @@ fn start(temp: &Temp) -> Logger {
         .file_output(&temp.0, Retention::ring(256 * MIB as u64))
         .channel::<[u8]>("blob")
         .writer("control")
-        .start()
-        .unwrap()
 }
 
 /// Retry `try_log` until the logger rejects with `Closing`, within `limit`.
@@ -202,7 +204,7 @@ fn settle_promotes_a_failed_prefix_flush_to_io_failure() {
 fn busy_reports_are_retried_for_the_patience_not_a_yield_count() {
     use crate::completion::CompletionError;
     let mut calls = 0_u32;
-    let result = super::host::retry_busy(
+    let result = super::host::dispatched::retry_busy(
         || {
             calls += 1;
             if calls < 5000 {
@@ -218,12 +220,15 @@ fn busy_reports_are_retried_for_the_patience_not_a_yield_count() {
     assert_eq!(calls, 5000);
     // A slot that never frees ends as Busy once the patience is spent.
     let started = Instant::now();
-    let stuck = super::host::retry_busy(|| Err(CompletionError::Busy), Duration::from_millis(20));
+    let stuck = super::host::dispatched::retry_busy(
+        || Err(CompletionError::Busy),
+        Duration::from_millis(20),
+    );
     assert_eq!(stuck, Err(CompletionError::Busy));
     assert!(started.elapsed() >= Duration::from_millis(20));
     // Other outcomes return at once.
     let mut once = 0;
-    let other = super::host::retry_busy(
+    let other = super::host::dispatched::retry_busy(
         || {
             once += 1;
             Err(CompletionError::Expired)
@@ -278,7 +283,13 @@ fn health_reports_overdue_sync_telemetry_age_and_remote_placement() {
     use crate::telemetry::{Observation, Sample, Unavailable};
     const S: u64 = 1_000_000_000;
     let overdue = Duration::from_secs(1);
-    let shared = Shared::new(1, true, Duration::from_secs(1));
+    let shared = Shared::new(
+        1,
+        true,
+        Duration::from_secs(1),
+        crate::logger::WritePath::Dispatched,
+        None,
+    );
     let health = shared.health(S / 2, overdue);
     assert_eq!(health.state, HealthState::Running);
     assert_eq!(
@@ -524,14 +535,42 @@ fn configuration_does_not_wait_for_the_held_writer_mutex() {
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_waiting_configuration_is_retained_and_additional_requests_are_busy() {
-    use super::{Command, ConfigError, Level};
-    use crate::control::config_update::ChannelPatch;
-    let temp = Temp::new();
-    let logger = start(&temp);
-    let blob = logger.channel::<[u8]>("blob").unwrap();
-    let mut writer = logger.take_writer("control").unwrap();
-    assert_eq!(logger.set_channel(blob, Level::Warn, 1), Ok(2));
-    let request = |minimum_level| {
+    for direct in [true, false] {
+        use super::{Command, ConfigError, Level};
+        use crate::control::config_update::ChannelPatch;
+        let temp = Temp::new();
+        let logger = builder(&temp).write_directly(direct).start().unwrap();
+        let blob = logger.channel::<[u8]>("blob").unwrap();
+        let mut writer = logger.take_writer("control").unwrap();
+        assert_eq!(logger.set_channel(blob, Level::Warn, 1), Ok(2));
+        let request = |minimum_level| {
+            let (reply, answer) = std::sync::mpsc::channel();
+            logger
+                .commands
+                .as_ref()
+                .unwrap()
+                .send(Command::Configure {
+                    channel: ChannelPatch {
+                        channel_id: 1,
+                        minimum_level,
+                        sample_every: 1,
+                    },
+                    deadline: Instant::now() + Duration::from_secs(5),
+                    reply,
+                })
+                .unwrap();
+            answer
+        };
+        let first = request(Level::Error);
+        let second = request(Level::Info);
+        assert_eq!(
+            second.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Err(ConfigError::Busy)
+        );
+        assert_eq!(writer.refresh(), 2);
+        assert_eq!(first.recv_timeout(Duration::from_secs(1)).unwrap(), Ok(3));
+        assert_eq!(writer.refresh(), 3);
+        // An already expired queued request must never be posted later.
         let (reply, answer) = std::sync::mpsc::channel();
         logger
             .commands
@@ -540,47 +579,21 @@ fn a_waiting_configuration_is_retained_and_additional_requests_are_busy() {
             .send(Command::Configure {
                 channel: ChannelPatch {
                     channel_id: 1,
-                    minimum_level,
+                    minimum_level: Level::Trace,
                     sample_every: 1,
                 },
-                deadline: Instant::now() + Duration::from_secs(5),
+                deadline: Instant::now() - Duration::from_secs(1),
                 reply,
             })
             .unwrap();
-        answer
-    };
-    let first = request(Level::Error);
-    let second = request(Level::Info);
-    assert_eq!(
-        second.recv_timeout(Duration::from_secs(1)).unwrap(),
-        Err(ConfigError::Busy)
-    );
-    assert_eq!(writer.refresh(), 2);
-    assert_eq!(first.recv_timeout(Duration::from_secs(1)).unwrap(), Ok(3));
-    assert_eq!(writer.refresh(), 3);
-    // An already expired queued request must never be posted later.
-    let (reply, answer) = std::sync::mpsc::channel();
-    logger
-        .commands
-        .as_ref()
-        .unwrap()
-        .send(Command::Configure {
-            channel: ChannelPatch {
-                channel_id: 1,
-                minimum_level: Level::Trace,
-                sample_every: 1,
-            },
-            deadline: Instant::now() - Duration::from_secs(1),
-            reply,
-        })
-        .unwrap();
-    assert_eq!(
-        answer.recv_timeout(Duration::from_secs(1)).unwrap(),
-        Err(ConfigError::Busy)
-    );
-    assert_eq!(logger.set_channel(blob, Level::Error, 1), Ok(3));
-    drop(writer);
-    logger.shutdown(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            answer.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Err(ConfigError::Busy)
+        );
+        assert_eq!(logger.set_channel(blob, Level::Error, 1), Ok(3));
+        drop(writer);
+        logger.shutdown(Duration::from_secs(5)).unwrap();
+    }
 }
 
 /// H5 default path and the routes `resolve` derives (API §25.2, TASK-050
@@ -1201,6 +1214,53 @@ fn a_failed_publication_of_one_output_fails_the_files_side() {
     assert_eq!(report.files_late, None);
     assert!(report.files_closed_at.is_none());
     assert!(!report.is_success() && !report.is_lossless());
+}
+
+/// RV-600: at the deadline every record is synchronized and the last file is
+/// not published. A report that says the file side failed names the records;
+/// one that only waits for the publication names none on the direct path.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_deadline_report_names_records_by_the_failure_it_says() {
+    for (direct, fails) in [(false, false), (false, true), (true, false), (true, true)] {
+        let temp = Temp::new();
+        let logger = builder(&temp).write_directly(direct).start().unwrap();
+        logger
+            .shared
+            .fail_finish
+            .store(u64::from(fails), Ordering::Release);
+        let (report, last) = shutdown_held(
+            logger,
+            |s, on| {
+                if fails {
+                    s.hold_io_cell.store(u64::from(on), Ordering::Release);
+                } else {
+                    s.hold_io_finish.store(on, Ordering::Release);
+                }
+            },
+            move |s| match fails {
+                true => bits(&s.io_reached, 1),
+                false => s.core_closed.load(Ordering::Acquire),
+            },
+        );
+        let all = [crate::completion::ProducerRange {
+            producer_id: 0,
+            first: 1,
+            last: 8,
+        }];
+        assert_eq!((report.io_failed, last.io_failed), (fails, fails));
+        assert!(!report.core.sync_failed, "{report:?}");
+        assert_eq!(report.files_settled(), fails, "{report:?}");
+        let named = if direct && !fails {
+            &all[..0]
+        } else {
+            &all[..]
+        };
+        assert_eq!(report.unconfirmed, named, "direct {direct}, fails {fails}");
+        // Published after the deadline is no success either.
+        assert!(!last.is_success() && last.files_settled(), "{last:?}");
+        assert_eq!(last.unconfirmed, named, "direct {direct}, fails {fails}");
+    }
 }
 
 /// RV-301: of two IO threads, one ends without writing its cell (the host's
@@ -2362,8 +2422,47 @@ fn ring_synced_every(temp: &Temp, outputs: usize, sync: Duration) -> Logger {
     builder.start().unwrap()
 }
 
-/// Log 1 MiB raw records until `enough`; every record must get a slot within
-/// `BOUND`.
+/// A `ring` syncs ahead on Linux whether asked or not; `health()` answers only
+/// who asked.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_ring_reports_sync_ahead_only_when_asked() {
+    let linux = cfg!(target_os = "linux");
+    for (asked, reported) in [(None, None), (Some(false), None), (Some(true), Some(linux))] {
+        let temp = Temp::new();
+        let mut budget = Budget::new()
+            .memory_bytes(64 * MIB)
+            .sync_every(LONG)
+            .drop_deadline(Duration::from_secs(3))
+            .writer_quota(WriterQuota::small(8, 64).with_raw(4, MIB));
+        if let Some(on) = asked {
+            budget = budget.sync_ahead(on);
+        }
+        let logger = Logger::builder()
+            .budget(budget)
+            .channel::<[u8]>("blob")
+            .writer("control")
+            .file_output(&temp.0, Retention::ring(16 * MIB as u64))
+            .start()
+            .unwrap();
+        assert_eq!(logger.health().sync_ahead, reported);
+        let mut writer = logger.take_writer("control").unwrap();
+        log_frames(&logger, &mut writer, |n| n == 4);
+        let begun = Instant::now();
+        while linux && logger.shared.disk_thread.ahead.load(Ordering::Acquire) == 0 {
+            assert!(begun.elapsed() < BOUND, "nothing was synced ahead");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(writer);
+        let ended = logger.shutdown(BOUND).unwrap();
+        assert!(matches!(ended, Shutdown::Closed(report) if report.is_success()));
+    }
+}
+
+/// Log 1 MiB raw records until `enough`; every record must get a slot and be
+/// accepted within `BOUND`. A free slot can come with a `CompletionCapacity`
+/// refusal while the host thread is paused marking an earlier record
+/// synchronized (EV-190), which a small window and a busy machine make likely.
 fn log_frames(logger: &Logger, writer: &mut super::Writer, mut enough: impl FnMut(u64) -> bool) {
     use crate::capture::{CaptureError, Importance};
     let blob = logger.channel::<[u8]>("blob").unwrap();
@@ -2384,18 +2483,26 @@ fn log_frames(logger: &Logger, writer: &mut super::Writer, mut enough: impl FnMu
             std::thread::sleep(Duration::from_millis(1));
         };
         loan.payload_mut().fill(logged as u8);
-        producer.try_record_raw(metadata, loan).unwrap();
+        while let Err(e) = producer.try_record_raw(metadata, loan) {
+            assert_eq!(e.reason, CaptureError::CompletionCapacity);
+            assert!(
+                begun.elapsed() < BOUND,
+                "record {logged} was never accepted"
+            );
+            loan = e.loan;
+            std::thread::sleep(Duration::from_millis(1));
+        }
         logged += 1;
     }
 }
 
-/// Log past the ring's first deletion, then wait for the deletion thread to
+/// Log past the ring's first deletion, then wait for the disk thread to
 /// reach its hold, which the caller has set. On Linux it stops there at the
 /// first full file it publishes, with the deleted files behind that one.
 fn log_until_a_deletion_is_held(logger: &Logger, writer: &mut super::Writer) {
     log_frames(logger, writer, |n| n == 24);
     let begun = Instant::now();
-    while !logger.shared.deletion.held.load(Ordering::Acquire) {
+    while !logger.shared.disk_thread.held.load(Ordering::Acquire) {
         assert!(begun.elapsed() < BOUND, "the ring never deleted a file");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -2409,15 +2516,15 @@ fn log_until_a_deletion_is_held(logger: &Logger, writer: &mut super::Writer) {
 fn a_failed_publication_shows_in_a_quiet_logger() {
     let temp = Temp::new();
     let logger = ring_synced_every(&temp, 1, LONG);
-    let deletion = std::sync::Arc::clone(&logger.shared.deletion);
+    let disk_thread = std::sync::Arc::clone(&logger.shared.disk_thread);
     let mut writer = logger.take_writer("control").unwrap();
     // The final name of the first file is taken.
     std::fs::write(logger.directories()[0].join("0.mcap"), []).unwrap();
-    deletion.hold.store(true, Ordering::Release);
+    disk_thread.hold.store(true, Ordering::Release);
     // Enough for one full file, not for two: the ring deletes at the second.
     log_frames(&logger, &mut writer, |n| n == 9);
     let begun = Instant::now();
-    while !deletion.held.load(Ordering::Acquire) {
+    while !disk_thread.held.load(Ordering::Acquire) {
         assert!(begun.elapsed() < BOUND, "no file became full");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -2432,7 +2539,7 @@ fn a_failed_publication_shows_in_a_quiet_logger() {
     }
     drop(slots);
     assert!(!logger.health().outputs[0].failed, "still being published");
-    deletion.hold.store(false, Ordering::Release);
+    disk_thread.hold.store(false, Ordering::Release);
     let begun = Instant::now();
     while !logger.health().outputs[0].failed {
         assert!(begun.elapsed() < BOUND, "the failure never showed");
@@ -2467,12 +2574,12 @@ fn a_held_deletion_does_not_stop_the_file_thread() {
     let shared = std::sync::Arc::clone(&logger.shared);
     let directories = logger.directories().to_vec();
     let mut writer = logger.take_writer("control").unwrap();
-    shared.deletion.hold.store(true, Ordering::Release);
+    shared.disk_thread.hold.store(true, Ordering::Release);
     log_until_a_deletion_is_held(&logger, &mut writer);
     // Three more segments, so further files are deleted meanwhile.
     log_frames(&logger, &mut writer, |n| n == 24);
     drop(writer);
-    shared.deletion.hold.store(false, Ordering::Release);
+    shared.disk_thread.hold.store(false, Ordering::Release);
     let Shutdown::Closed(report) = logger.shutdown(BOUND).unwrap() else {
         panic!("closes");
     };
@@ -2494,14 +2601,14 @@ fn a_held_deletion_delays_closed_but_not_the_file_verdict() {
     let logger = ring(&temp, 1);
     let shared = std::sync::Arc::clone(&logger.shared);
     let mut writer = logger.take_writer("control").unwrap();
-    shared.deletion.hold.store(true, Ordering::Release);
+    shared.disk_thread.hold.store(true, Ordering::Release);
     log_until_a_deletion_is_held(&logger, &mut writer);
     drop(writer);
     let expirer = expire_when(&shared, |s| bits(&s.io_published, 1));
     let first = logger.shutdown(LONG);
     let arrived = Instant::now();
     let at = expirer.join().unwrap();
-    shared.deletion.hold.store(false, Ordering::Release);
+    shared.disk_thread.hold.store(false, Ordering::Release);
     let Ok(Shutdown::Incomplete { report, pending }) = first else {
         panic!("an unfinished deletion is not Closed: {first:?}");
     };
@@ -2514,37 +2621,40 @@ fn a_held_deletion_delays_closed_but_not_the_file_verdict() {
     assert!(last.is_success(), "{last:?}");
 }
 
-/// A start that fails after the deletion thread was spawned returns its
+/// A start that fails after the disk thread was spawned returns its
 /// error: nothing else would end that thread, because the outputs keep their
 /// end of its queue.
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_failed_io_start_returns_its_error_and_leaves_no_files() {
-    let temp = Temp::new();
-    let base = temp.0.clone();
-    let (done, started) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        super::host::FAIL_IO_START.set(true);
-        let result = Logger::builder()
-            .budget(
-                Budget::new()
-                    .memory_bytes(64 * MIB)
-                    .sync_every(Duration::from_millis(20))
-                    .drop_deadline(Duration::from_secs(3))
-                    .writer_quota(WriterQuota::small(64, 64)),
-            )
-            .file_output(&base, Retention::ring(256 * MIB as u64))
-            .channel::<[u8]>("blob")
-            .writer("control")
-            .start();
-        done.send(result.map(|_| ())).unwrap();
-    });
-    let result = started.recv_timeout(BOUND).expect("start() never returned");
-    assert!(
-        matches!(result, Err(super::StartError::WorkerFailed)),
-        "{result:?}"
-    );
-    assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 0);
+    for direct in [true, false] {
+        let temp = Temp::new();
+        let base = temp.0.clone();
+        let (done, started) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            super::host::FAIL_IO_START.set(true);
+            let result = Logger::builder()
+                .write_directly(direct)
+                .budget(
+                    Budget::new()
+                        .memory_bytes(64 * MIB)
+                        .sync_every(Duration::from_millis(20))
+                        .drop_deadline(Duration::from_secs(3))
+                        .writer_quota(WriterQuota::small(64, 64)),
+                )
+                .file_output(&base, Retention::ring(256 * MIB as u64))
+                .channel::<[u8]>("blob")
+                .writer("control")
+                .start();
+            done.send(result.map(|_| ())).unwrap();
+        });
+        let result = started.recv_timeout(BOUND).expect("start() never returned");
+        assert!(
+            matches!(result, Err(super::StartError::WorkerFailed)),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 0);
+    }
 }
 
 /// A process killed between the two parts of a deletion: the deleted name
@@ -2568,7 +2678,7 @@ fn a_process_killed_during_a_deletion_leaves_nothing_open() {
         let logger = ring(&temp, 1);
         let shared = std::sync::Arc::clone(&logger.shared);
         let mut writer = logger.take_writer("control").unwrap();
-        shared.deletion.hold.store(true, Ordering::Release);
+        shared.disk_thread.hold.store(true, Ordering::Release);
         log_until_a_deletion_is_held(&logger, &mut writer);
         std::fs::write(temp.0.join("held"), []).unwrap();
         // Killed here; the bound only ends an orphan.
@@ -2608,4 +2718,124 @@ fn a_process_killed_during_a_deletion_leaves_nothing_open() {
         "the deleted name came back"
     );
     std::fs::remove_dir_all(&session).unwrap();
+}
+
+/// Every record under `dir` on the topic `blob`: its payload and Unix time.
+pub(super) fn stored(dir: &std::path::Path, all: &mut Vec<(Vec<u8>, u64)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            stored(&path, all);
+        } else if path.extension().is_some_and(|e| e == "mcap") {
+            let bytes = std::fs::read(path).unwrap();
+            for message in mcap::MessageStream::new(&bytes).unwrap() {
+                let message = message.unwrap();
+                if message.channel.topic == "blob" {
+                    all.push((message.data.to_vec(), message.log_time));
+                }
+            }
+        }
+    }
+}
+
+/// An idle host sleeps `idle_wait`, but not past the next check of the wall
+/// clock: records accepted meanwhile would keep a wrong time for that long.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_long_idle_wait_does_not_delay_the_wall_clock_check() {
+    for direct in [true, false] {
+        const HOUR: i64 = 3_600_000_000_000;
+        let temp = Temp::new();
+        let logger = Logger::builder()
+            .write_directly(direct)
+            .budget(
+                Budget::new()
+                    .memory_bytes(64 * MIB)
+                    .sync_every(Duration::from_secs(60))
+                    .drop_deadline(Duration::from_secs(3))
+                    .idle_wait(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(64, 64)),
+            )
+            .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+            .channel::<[u8]>("blob")
+            .writer("control")
+            .start()
+            .unwrap();
+        let writer = logger.take_writer("control").unwrap();
+        let core = writer.core();
+        let right = core.wall().real_ns(0);
+        // The host is idle by the second round at the latest.
+        for _ in 0..2 {
+            core.wall().shift(-HOUR);
+            let waited = Instant::now();
+            while right - core.wall().real_ns(0) > HOUR / 2 {
+                assert!(
+                    waited.elapsed() < Duration::from_millis(2500),
+                    "slept past it"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        drop((writer, core));
+        drop(logger);
+    }
+}
+
+/// TASK-065 S1: `try_log` reads one clock. A record carries the wall-clock
+/// offset the host keeps, and the host corrects a wrong one.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn records_carry_the_wall_clock_the_host_keeps_right() {
+    for direct in [true, false] {
+        const HOUR: i64 = 3_600_000_000_000;
+        let unix = || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            i64::try_from(now.as_nanos()).unwrap()
+        };
+        let temp = Temp::new();
+        let logger = builder(&temp).write_directly(direct).start().unwrap();
+        let blob = logger.channel::<[u8]>("blob").unwrap();
+        let mut writer = logger.take_writer("control").unwrap();
+        let core = writer.core();
+        let begun = unix();
+        writer.try_log(blob, &[0][..]).unwrap();
+        // As if the wall clock had been set an hour ahead since the last check. A
+        // check between the two lines undoes it early: then try again.
+        let mut tries = 0..100u8;
+        let shifted = loop {
+            let round = tries.next().expect("the host checks far too often");
+            core.wall().shift(-HOUR);
+            writer.try_log(blob, &[1, round][..]).unwrap();
+            if unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
+                break round;
+            }
+        };
+        let waited = Instant::now();
+        while unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
+            assert!(waited.elapsed() < Duration::from_secs(10), "never checked");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        writer.try_log(blob, &[2][..]).unwrap();
+        let ended = unix();
+        drop((writer, core));
+        assert!(matches!(
+            logger.shutdown(Duration::from_secs(10)),
+            Ok(Shutdown::Closed(_))
+        ));
+        let mut records = Vec::new();
+        stored(&temp.0, &mut records);
+        let at = |payload: &[u8]| {
+            let found = records.iter().find(|(data, _)| data == payload);
+            i64::try_from(found.expect("stored").1).unwrap()
+        };
+        // The host may measure the offset a little off when it loses its CPU; half
+        // the shift tells the right time from the wrong one.
+        let near = begun - HOUR / 2..=ended + HOUR / 2;
+        assert!(near.contains(&at(&[0])));
+        assert!(
+            near.contains(&(at(&[1, shifted]) + HOUR)),
+            "one clock per record"
+        );
+        assert!(near.contains(&at(&[2])));
+    }
 }

@@ -1,0 +1,1 @@
+{"event":"reader_end","failed_passes":0,"min_free_bytes":475278761984,"passes":59,"total":{"bytes":95988093623,"control":187647162,"corrupt":0,"deleted_while_open":1,"file_holes":0,"files":11476,"foreign":0,"frames":375622,"loss_errors":0,"nonzero_loss_rows":0,"torn":0,"unreadable":0,"vanished":19}}

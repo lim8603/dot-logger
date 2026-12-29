@@ -1,0 +1,14 @@
+round=0 idle_wait=10000us cpu=1.04% wakes/s=102 Mcycles/s=8.6 Minstr/s=1.4 ghz=0.82 us/wake=102.2
+round=0 idle_wait=5000us cpu=1.92% wakes/s=192 Mcycles/s=15.3 Minstr/s=2.5 ghz=0.80 us/wake=100.0
+round=0 idle_wait=2000us cpu=3.72% wakes/s=418 Mcycles/s=27.3 Minstr/s=5.4 ghz=0.73 us/wake=88.9
+round=0 idle_wait=1000us cpu=1.27% wakes/s=940 Mcycles/s=13.4 Minstr/s=10.8 ghz=1.06 us/wake=13.5
+round=0 idle_wait=500us cpu=2.24% wakes/s=1770 Mcycles/s=25.3 Minstr/s=20.5 ghz=1.13 us/wake=12.7
+round=0 idle_wait=200us cpu=4.72% wakes/s=3758 Mcycles/s=53.8 Minstr/s=44.5 ghz=1.14 us/wake=12.6
+round=0 idle_wait=100us cpu=8.38% wakes/s=5909 Mcycles/s=86.7 Minstr/s=69.4 ghz=1.03 us/wake=14.2
+round=1 idle_wait=10000us cpu=1.06% wakes/s=102 Mcycles/s=8.1 Minstr/s=1.3 ghz=0.77 us/wake=103.8
+round=1 idle_wait=5000us cpu=1.54% wakes/s=192 Mcycles/s=15.5 Minstr/s=2.6 ghz=1.01 us/wake=80.3
+round=1 idle_wait=2000us cpu=3.86% wakes/s=412 Mcycles/s=25.9 Minstr/s=5.3 ghz=0.67 us/wake=93.7
+round=1 idle_wait=1000us cpu=1.46% wakes/s=938 Mcycles/s=14.1 Minstr/s=11.1 ghz=0.96 us/wake=15.6
+round=1 idle_wait=500us cpu=2.44% wakes/s=1766 Mcycles/s=26.9 Minstr/s=21.9 ghz=1.10 us/wake=13.8
+round=1 idle_wait=200us cpu=4.75% wakes/s=3757 Mcycles/s=54.1 Minstr/s=44.4 ghz=1.14 us/wake=12.7
+round=1 idle_wait=100us cpu=8.29% wakes/s=5915 Mcycles/s=86.9 Minstr/s=70.7 ghz=1.05 us/wake=14.0

@@ -1,0 +1,3 @@
+idle entries of all cores in 5 s of `mixed` (POLL C1 C2 C3), one run each, /sys/devices/system/cpu/cpu*/cpuidle/state*/usage
+s4 253 1456 38669 24180
+s5 132 820 24940 15981

@@ -49,6 +49,35 @@ pub enum Durability {
     None,
 }
 
+/// How records get from the writers to the files, decided once at the start.
+/// What is stored and how losses are counted do not depend on it; the CPU time
+/// per record and the memory do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum WritePath {
+    /// The file thread writes records straight from the writers' queues. Taken
+    /// by a logger with file outputs only: no network output, no `remote()`,
+    /// and with several files no more than the default one of
+    /// [`Budget::io_threads`]. Takes less CPU time than `Dispatched`, and less
+    /// memory unless there are very many channels and few slots
+    /// ([`PlanWarning::DirectMemory`]).
+    ///
+    /// [`Budget::io_threads`]: super::Budget::io_threads
+    /// [`PlanWarning::DirectMemory`]: super::PlanWarning::DirectMemory
+    Direct,
+    /// A dispatcher copies records to the queue of each output.
+    Dispatched,
+}
+impl WritePath {
+    pub(crate) fn of(direct: bool) -> Self {
+        if direct {
+            Self::Direct
+        } else {
+            Self::Dispatched
+        }
+    }
+}
+
 /// Why required recording stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -92,6 +121,12 @@ pub struct Health {
     pub tracing_dropped: Option<u64>,
     /// File outputs' durability, or `None` for a network-only logger.
     pub durability: Durability,
+    /// How records get from the writers to the file.
+    pub write_path: WritePath,
+    /// Whether open files are synchronized ahead: `None` when not asked for with
+    /// `Budget::sync_ahead` (a `ring` output does it on Linux all the same),
+    /// `Some(false)` when it was but is not possible here.
+    pub sync_ahead: Option<bool>,
     /// The network output's loss accounting; `None` without
     /// `LoggerBuilder::network_output` (including `remote()` alone).
     #[cfg(feature = "remote")]
@@ -187,6 +222,8 @@ pub(crate) struct Shared {
     network_last: Mutex<crate::routing::ObserverCounts>,
     /// File outputs' sync interval.
     sync_every: Duration,
+    write_path: WritePath,
+    sync_ahead: Option<bool>,
     /// Test-only fault injection: 1 panics the host, 2 panics an IO thread,
     /// 3 panics its cleanup, 4 fails its start.
     #[cfg(test)]
@@ -210,9 +247,12 @@ pub(crate) struct Shared {
     pub(crate) hold_io_exit: AtomicBool,
     #[cfg(test)]
     pub(crate) hold_host: AtomicBool,
-    /// Test-only hold where a deleted file's contents are released.
+    /// Test-only holds of the disk thread.
     #[cfg(test)]
-    pub(crate) deletion: std::sync::Arc<super::deleter::TestHooks>,
+    pub(crate) disk_thread: std::sync::Arc<super::disk::TestHooks>,
+    /// Test-only holds and faults at the output files.
+    #[cfg(test)]
+    pub(crate) disk: std::sync::Arc<super::disk::DiskHooks>,
     /// Test-only: the network thread does not end after its work.
     #[cfg(all(test, feature = "remote"))]
     pub(crate) hold_network_exit: std::sync::Arc<AtomicBool>,
@@ -269,6 +309,14 @@ pub(crate) struct Shared {
     pub(crate) network_seal_tries: AtomicU64,
     #[cfg(all(test, feature = "remote"))]
     pub(crate) network_sealed: AtomicBool,
+    /// Test-only: where the direct path's writing thread waits in its next
+    /// batch: 1 before its records count as ended, 2 before they leave the
+    /// ring. `paused` is the place it is at. 3 and 4 panic at 1 and 2. 5 is
+    /// after a batch that no synchronization asked for.
+    #[cfg(test)]
+    pub(crate) pause: AtomicU8,
+    #[cfg(test)]
+    pub(crate) paused: AtomicU8,
     /// Test-only: the host is stopped at `hold_host` (REV-094 RV-375).
     #[cfg(test)]
     pub(crate) host_held: AtomicBool,
@@ -279,7 +327,13 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub(crate) fn new(outputs: usize, telemetry: bool, sync_every: Duration) -> Self {
+    pub(crate) fn new(
+        outputs: usize,
+        telemetry: bool,
+        sync_every: Duration,
+        write_path: WritePath,
+        sync_ahead: Option<bool>,
+    ) -> Self {
         Self {
             worker_failed: AtomicBool::new(false),
             io_failed: AtomicBool::new(false),
@@ -305,6 +359,8 @@ impl Shared {
             #[cfg(feature = "remote")]
             network_last: crate::sync::warm_mutex(Default::default()),
             sync_every,
+            write_path,
+            sync_ahead,
             #[cfg(test)]
             inject: AtomicU8::new(0),
             #[cfg(test)]
@@ -320,7 +376,9 @@ impl Shared {
             #[cfg(test)]
             hold_host: AtomicBool::new(false),
             #[cfg(test)]
-            deletion: std::sync::Arc::default(),
+            disk_thread: std::sync::Arc::default(),
+            #[cfg(test)]
+            disk: std::sync::Arc::default(),
             #[cfg(all(test, feature = "remote"))]
             hold_network_exit: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(all(test, feature = "remote"))]
@@ -354,10 +412,26 @@ impl Shared {
             #[cfg(all(test, feature = "remote"))]
             network_sealed: AtomicBool::new(false),
             #[cfg(test)]
+            pause: AtomicU8::new(0),
+            #[cfg(test)]
+            paused: AtomicU8::new(0),
+            #[cfg(test)]
             host_held: AtomicBool::new(false),
             #[cfg(test)]
             report_receive: std::sync::Arc::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_at(&self, place: u8) {
+        if self.pause.load(Ordering::Acquire) == 2 + place {
+            panic!("injected panic in a batch");
+        }
+        while self.pause.load(Ordering::Acquire) == place {
+            self.paused.store(place, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.paused.store(0, Ordering::Release);
     }
 
     /// Record a worker placement result observed outside the host (remote thread).
@@ -465,6 +539,8 @@ impl Shared {
                     sync_every: self.sync_every,
                 }
             },
+            write_path: self.write_path,
+            sync_ahead: self.sync_ahead,
             #[cfg(feature = "remote")]
             network: self.network_health(),
             #[cfg(feature = "remote")]

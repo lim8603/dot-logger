@@ -1,0 +1,10 @@
+{"root":"/dev/shm","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.9204,"file_s":0.9404,"durable_s":0.9422,"cpu_s":2.51,"peak_mib":25,"records":2002000,"retries":4495321}}
+{"root":"/dev/shm","bin":"rsbench-e10","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.5729,"file_s":0.5782,"durable_s":0.5799,"cpu_s":1.16,"peak_mib":14,"records":2002000,"retries":5229189}}
+{"root":"/data/db","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":1.1563,"file_s":1.1845,"durable_s":1.1909,"cpu_s":3.00,"peak_mib":26,"records":2002000,"retries":8425861}}
+{"root":"/data/db","bin":"rsbench-e10","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.7903,"file_s":0.8155,"durable_s":0.8204,"cpu_s":1.81,"peak_mib":14,"records":2002000,"retries":9219638}}
+{"root":"/dev/shm","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.9016,"file_s":0.9229,"durable_s":0.9244,"cpu_s":2.45,"peak_mib":26,"records":2002000,"retries":4465426}}
+{"root":"/dev/shm","bin":"rsbench-e10","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.5656,"file_s":0.5709,"durable_s":0.5724,"cpu_s":1.14,"peak_mib":15,"records":2002000,"retries":4936403}}
+{"root":"/data/db","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":1.1379,"file_s":1.1647,"durable_s":1.1715,"cpu_s":2.96,"peak_mib":25,"records":2002000,"retries":8092871}}
+{"root":"/data/db","bin":"rsbench-e10","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.7468,"file_s":0.7614,"durable_s":0.7697,"cpu_s":1.71,"peak_mib":14,"records":2002000,"retries":8332070}}
+{"root":"/dev/shm","bin":"rsbench","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.8964,"file_s":0.9163,"durable_s":0.9177,"cpu_s":2.47,"peak_mib":26,"records":2002000,"retries":4089794}}
+{"root":"/dev/shm","bin":"rsbench-e10","r":{"logger":"dot-logger","mode":"thr","n":2000000,"calls_s":0.5543,"file_s":0.5595,"durable_s":0.5612,"cpu_s":1.12,"peak_mib":14,"records":2002000,"retries":4918863}}

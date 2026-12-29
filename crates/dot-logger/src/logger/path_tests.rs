@@ -5,7 +5,7 @@
 //! the one through copies and a ledger and the one straight from the rings
 //! (`direct`, ADR-020), and says where they differ.
 //!
-//! The disk is stalled or failed at the output file (`deleter::DiskHooks`).
+//! The disk is stalled or failed at the output file (`disk::DiskHooks`).
 //! Most loggers keep one file output with continuous retention, whose files are
 //! written, synchronized and published on the file thread; those of `pair`
 //! keep two.
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use super::deleter::DiskHooks;
+use super::disk::DiskHooks;
 use super::tests::{Temp, stored};
 use super::{
     Budget, Channel, ChannelOptions, ConfigError, EventError, EventWindow, FacadeReport, Failure,
@@ -1214,13 +1214,13 @@ fn a_panic_is_reported_while_a_file_is_still_being_published() {
     let blob = logger.channel::<[u8]>("blob").unwrap();
     let core = writer.core();
     let shared = Arc::clone(&logger.shared);
-    let deletion = Arc::clone(&shared.deletion);
-    deletion.hold_begun.store(true, Ordering::Release);
+    let disk_thread = Arc::clone(&shared.disk_thread);
+    disk_thread.hold_begun.store(true, Ordering::Release);
     let mut logged = 0;
     until("a file is being published", || {
         log(&mut writer, blob, logged, logged + 1, SIZE);
         logged += 1;
-        deletion.held_begun.load(Ordering::Acquire)
+        disk_thread.held_begun.load(Ordering::Acquire)
     });
     shared.pause.store(3, Ordering::Release);
     until("admission closes", || {
@@ -1237,7 +1237,7 @@ fn a_panic_is_reported_while_a_file_is_still_being_published() {
     let r = report.core.required;
     assert_eq!((r.records, r.pending), (r.complete + r.unknown, 0));
     assert!(r.unknown > 0 && report.worker_failed && report.io_failed);
-    deletion.hold_begun.store(false, Ordering::Release);
+    disk_thread.hold_begun.store(false, Ordering::Release);
     let last = closed(pending.wait(BOUND).unwrap());
     assert_eq!(last.core.required, r);
     // The first file was published after all: no record of it that had ended is

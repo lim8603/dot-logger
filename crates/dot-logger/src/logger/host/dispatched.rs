@@ -58,15 +58,15 @@ pub(super) fn run(
     }
     // A failed network output is sealed once its ledger is free (RV-270).
     let mut sealing = false;
-    let mut deletions = config
+    let mut disk_queue = config
         .retention
         .iter()
         .any(RetentionConfig::deletes)
-        .then(Deletions::new);
+        .then(DiskQueue::new);
     let (mut logs, directories) = open_logs(
         |target| Ok(router.writer_budget(target)?),
         config,
-        deletions.as_ref().map(|(files, _)| files),
+        disk_queue.as_ref().map(|(files, _)| files),
     )?;
     let completion = core.completion().ok_or(StartError::InvalidBudget)?;
     let producers = core.producers();
@@ -110,14 +110,14 @@ pub(super) fn run(
             let stop = StopOnExit(config.flags);
             // Before the IO threads: any later failure leaves this scope, which
             // stops the thread by dropping it.
-            let mut deletion = match deletions.take() {
+            let mut disk_thread = match disk_queue.take() {
                 Some((files, work)) => Some(
-                    DeletionThread::spawn(
+                    DiskThread::spawn(
                         scope,
                         files,
                         work,
                         #[cfg(test)]
-                        Arc::clone(&config.flags.deletion),
+                        Arc::clone(&config.flags.disk_thread),
                     )
                     .map_err(StartError::Io)?,
                 ),
@@ -326,11 +326,11 @@ pub(super) fn run(
                                 }
                                 let files = files(&cells, state.deadline, config.origin);
                                 let net = network.report(config.flags, false);
-                                let ranges = |_| unconfirmed(&control, producers);
+                                let ranges = |_| session_ranges(&control, producers);
                                 let report =
                                     facade_report(report, ranges, mailboxes, config, files, net);
                                 if let Some(reply) = &state.reply {
-                                    let _ = reply.send(Progress::Incomplete(report));
+                                    let _ = reply.send(ShutdownProgress::Incomplete(report));
                                 }
                             }
                         }
@@ -359,11 +359,11 @@ pub(super) fn run(
             confirm_losses(core, &core_report, mailboxes, completion.active_calls());
             // Copying ended with the last dispatch: L1 is fixed.
             let l1 = dispatcher.observer_counts().unwrap_or_default();
-            publish_files(
+            finish_shutdown(
                 Ending {
                     cells: &cells,
                     handles: &mut handles,
-                    deletion: deletion.as_mut(),
+                    disk_thread: disk_thread.as_mut(),
                     reply,
                     incomplete_sent,
                     deadline,
@@ -373,11 +373,11 @@ pub(super) fn run(
                 remote,
                 l1,
                 &|state, net| {
-                    let ranges = |_| unconfirmed(&control, producers);
+                    let ranges = |_| session_ranges(&control, producers);
                     facade_report(core_report, ranges, mailboxes, config, state, net)
                 },
             );
-            drop(deletion);
+            drop(disk_thread);
             drop(stop);
             drop(senders);
             Ok(())
@@ -418,7 +418,7 @@ impl super::super::switch::Target for Switching<'_, '_, '_> {
 }
 
 struct ShutdownState {
-    reply: Option<Sender<Progress>>,
+    reply: Option<Sender<ShutdownProgress>>,
     token: Option<SyncToken>,
     pending: Vec<u32>,
     incomplete_sent: bool,
@@ -504,7 +504,7 @@ impl<'c, 'o> Host<'c, 'o> {
 
 /// Frozen shutdown ranges, reported whenever the facade report is not a
 /// success (REV-071 RV-176): an Incomplete report, a late file failure.
-fn unconfirmed(control: &ControlOwner<'_>, producers: usize) -> Vec<ProducerRange> {
+fn session_ranges(control: &ControlOwner<'_>, producers: usize) -> Vec<ProducerRange> {
     let mut ranges = vec![ProducerRange::default(); producers];
     match control.shutdown_ranges(&mut ranges) {
         Ok(n) => {
@@ -542,9 +542,8 @@ fn io_main(
         io_loop(targets, work, tuning, flags, origin)
     }));
     let Ok(at) = result else {
-        // Held guards were released by unwinding and observe Unknown. Close
-        // admission through the shared flag path and keep draining so the
-        // coordinator can still reach Closed.
+        // Close admission and keep draining, or the host never reaches Closed.
+        // The records of the broken batch are still held: draining ends them.
         flags.worker_failed.store(true, Ordering::Release);
         flags.io_failed.store(true, Ordering::Release);
         drain_failed(targets, work, tuning, flags);
@@ -777,7 +776,7 @@ pub(super) fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Share
         Err(error) => {
             // Copy what the file holds: the written prefix, plus the appended
             // records `settle` flushed after the failure (EV-137).
-            let kept = settle(&mut target.file, &refs, error, flags);
+            let kept = finish_failed_batch(&mut target.file, &refs, error, flags);
             if let Some(tap) = target.tap.as_mut() {
                 tap.offer(&refs[..kept]);
             }
@@ -792,7 +791,7 @@ pub(super) fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Share
 
 /// Finish a partially failed batch without ever appending its prefix again.
 /// Returns how many leading records the file holds (reported Written).
-fn settle(
+fn finish_failed_batch(
     file: &mut FileOutput<'_>,
     batch: &[&Delivery<'_>],
     error: RetentionBatchError,
@@ -921,8 +920,8 @@ mod tests {
             let budget = router.writer_budget(1).unwrap();
             let probe: Probe = Box::new(|| Ok(u64::MAX));
             let store = FileStore::new(&temp.0, &budget, probe).unwrap();
-            let (deletions, _work) = Deletions::new();
-            let store = OutputStore::new(store, &d.retention[0], Some(&deletions));
+            let (disk_queue, _work) = DiskQueue::new();
+            let store = OutputStore::new(store, &d.retention[0], Some(&disk_queue));
             let mut log =
                 SegmentLog::new(budget, d.writer, channels, d.retention[0], store, 0).unwrap();
             let flags = Shared::new(

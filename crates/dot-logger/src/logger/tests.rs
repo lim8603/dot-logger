@@ -2458,13 +2458,13 @@ fn log_frames(logger: &Logger, writer: &mut super::Writer, mut enough: impl FnMu
     }
 }
 
-/// Log past the ring's first deletion, then wait for the deletion thread to
+/// Log past the ring's first deletion, then wait for the disk thread to
 /// reach its hold, which the caller has set. On Linux it stops there at the
 /// first full file it publishes, with the deleted files behind that one.
 fn log_until_a_deletion_is_held(logger: &Logger, writer: &mut super::Writer) {
     log_frames(logger, writer, |n| n == 24);
     let begun = Instant::now();
-    while !logger.shared.deletion.held.load(Ordering::Acquire) {
+    while !logger.shared.disk_thread.held.load(Ordering::Acquire) {
         assert!(begun.elapsed() < BOUND, "the ring never deleted a file");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -2478,15 +2478,15 @@ fn log_until_a_deletion_is_held(logger: &Logger, writer: &mut super::Writer) {
 fn a_failed_publication_shows_in_a_quiet_logger() {
     let temp = Temp::new();
     let logger = ring_synced_every(&temp, 1, LONG);
-    let deletion = std::sync::Arc::clone(&logger.shared.deletion);
+    let disk_thread = std::sync::Arc::clone(&logger.shared.disk_thread);
     let mut writer = logger.take_writer("control").unwrap();
     // The final name of the first file is taken.
     std::fs::write(logger.directories()[0].join("0.mcap"), []).unwrap();
-    deletion.hold.store(true, Ordering::Release);
+    disk_thread.hold.store(true, Ordering::Release);
     // Enough for one full file, not for two: the ring deletes at the second.
     log_frames(&logger, &mut writer, |n| n == 9);
     let begun = Instant::now();
-    while !deletion.held.load(Ordering::Acquire) {
+    while !disk_thread.held.load(Ordering::Acquire) {
         assert!(begun.elapsed() < BOUND, "no file became full");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -2501,7 +2501,7 @@ fn a_failed_publication_shows_in_a_quiet_logger() {
     }
     drop(slots);
     assert!(!logger.health().outputs[0].failed, "still being published");
-    deletion.hold.store(false, Ordering::Release);
+    disk_thread.hold.store(false, Ordering::Release);
     let begun = Instant::now();
     while !logger.health().outputs[0].failed {
         assert!(begun.elapsed() < BOUND, "the failure never showed");
@@ -2536,12 +2536,12 @@ fn a_held_deletion_does_not_stop_the_file_thread() {
     let shared = std::sync::Arc::clone(&logger.shared);
     let directories = logger.directories().to_vec();
     let mut writer = logger.take_writer("control").unwrap();
-    shared.deletion.hold.store(true, Ordering::Release);
+    shared.disk_thread.hold.store(true, Ordering::Release);
     log_until_a_deletion_is_held(&logger, &mut writer);
     // Three more segments, so further files are deleted meanwhile.
     log_frames(&logger, &mut writer, |n| n == 24);
     drop(writer);
-    shared.deletion.hold.store(false, Ordering::Release);
+    shared.disk_thread.hold.store(false, Ordering::Release);
     let Shutdown::Closed(report) = logger.shutdown(BOUND).unwrap() else {
         panic!("closes");
     };
@@ -2563,14 +2563,14 @@ fn a_held_deletion_delays_closed_but_not_the_file_verdict() {
     let logger = ring(&temp, 1);
     let shared = std::sync::Arc::clone(&logger.shared);
     let mut writer = logger.take_writer("control").unwrap();
-    shared.deletion.hold.store(true, Ordering::Release);
+    shared.disk_thread.hold.store(true, Ordering::Release);
     log_until_a_deletion_is_held(&logger, &mut writer);
     drop(writer);
     let expirer = expire_when(&shared, |s| bits(&s.io_published, 1));
     let first = logger.shutdown(LONG);
     let arrived = Instant::now();
     let at = expirer.join().unwrap();
-    shared.deletion.hold.store(false, Ordering::Release);
+    shared.disk_thread.hold.store(false, Ordering::Release);
     let Ok(Shutdown::Incomplete { report, pending }) = first else {
         panic!("an unfinished deletion is not Closed: {first:?}");
     };
@@ -2583,7 +2583,7 @@ fn a_held_deletion_delays_closed_but_not_the_file_verdict() {
     assert!(last.is_success(), "{last:?}");
 }
 
-/// A start that fails after the deletion thread was spawned returns its
+/// A start that fails after the disk thread was spawned returns its
 /// error: nothing else would end that thread, because the outputs keep their
 /// end of its queue.
 #[test]
@@ -2640,7 +2640,7 @@ fn a_process_killed_during_a_deletion_leaves_nothing_open() {
         let logger = ring(&temp, 1);
         let shared = std::sync::Arc::clone(&logger.shared);
         let mut writer = logger.take_writer("control").unwrap();
-        shared.deletion.hold.store(true, Ordering::Release);
+        shared.disk_thread.hold.store(true, Ordering::Release);
         log_until_a_deletion_is_held(&logger, &mut writer);
         std::fs::write(temp.0.join("held"), []).unwrap();
         // Killed here; the bound only ends an orphan.

@@ -1,6 +1,8 @@
-//! The slow disk work that need not hold the file thread: deleting closed
-//! files, writing out the open one ahead of its sync, and publishing full ones.
-//! One thread does it for every output of a logger that has a `ring` output.
+//! The disk thread. It takes the slow disk work that need not hold the file
+//! thread: closing deleted files, writing out the open one ahead of its sync, and
+//! publishing full ones. One serves every output of a logger that has a `ring`
+//! output; without one the file thread does all of this itself, and nothing is
+//! written ahead.
 //!
 //! Deleting a file has two parts. Removing its name takes microseconds, can
 //! fail, and decides that the file no longer belongs to the log: the caller
@@ -46,15 +48,15 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{Scope, ScopedJoinHandle};
 use std::time::Duration;
 
-use super::budget::DELETION_STACK_BYTES;
+use super::budget::DISK_STACK_BYTES;
 use crate::storage::{FileStore, RetentionConfig, SegmentStore, SyncSink, publish_file};
 
 /// Bytes written to a file before the next sync ahead.
 const AHEAD_BYTES: u64 = 1024 * 1024;
 
-/// Files whose names are gone, on their way to the deletion thread.
+/// Files whose names are gone, on their way to the disk thread.
 #[derive(Clone)]
-pub(crate) struct Deletions {
+pub(crate) struct DiskQueue {
     queue: Sender<Work>,
     /// Files being deleted and not yet closed, over all outputs.
     open: Arc<AtomicUsize>,
@@ -78,7 +80,7 @@ pub(crate) struct Unnamed {
     _open: Open,
 }
 
-/// One deletion counted in [`Deletions::open`], from before the name goes.
+/// One deletion counted in [`DiskQueue::open`], from before the name goes.
 struct Open(Arc<AtomicUsize>);
 impl Open {
     fn new(count: &Arc<AtomicUsize>) -> Self {
@@ -180,7 +182,7 @@ impl AheadSync {
 }
 
 /// Test-only: stalls or fails the writes and synchronizations of one logger's
-/// output files. The deletion thread's publications do not pass through it.
+/// output files. The disk thread's publications do not pass through it.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct DiskHooks {
@@ -285,7 +287,7 @@ impl SyncSink for OutputFile {
     }
 }
 
-impl Deletions {
+impl DiskQueue {
     pub(crate) fn new() -> (Self, Receiver<Work>) {
         let (queue, work) = mpsc::channel();
         let open = Arc::default();
@@ -310,7 +312,7 @@ impl Deletions {
 
 /// Deletes the files of one output.
 struct Deleter {
-    deletions: Deletions,
+    disk_queue: DiskQueue,
     /// This output's last file was handed over and is not closed yet.
     closing: Arc<AtomicBool>,
     /// Its name is removed; handed over once the directory is synchronized,
@@ -324,7 +326,7 @@ impl Deleter {
     fn remove(&mut self, path: &Path) -> io::Result<()> {
         // Counted until the end, also where the caller closes the file here:
         // another IO thread may read the free space meanwhile.
-        let open = Open::new(&self.deletions.open);
+        let open = Open::new(&self.disk_queue.open);
         if self.closing.load(Ordering::Acquire) {
             return std::fs::remove_file(path);
         }
@@ -353,16 +355,16 @@ impl Deleter {
         };
         self.closing.store(true, Ordering::Release);
         // After the thread ended this drops, and so closes, the file here.
-        let _ = self.deletions.queue.send(Work::Close(file));
+        let _ = self.disk_queue.queue.send(Work::Close(file));
     }
 }
 
 /// The files of one facade output: a [`FileStore`] whose deletions go
-/// through the deletion thread.
+/// through the disk thread.
 pub(crate) struct OutputStore<F: FnMut() -> io::Result<u64>> {
     files: FileStore<F>,
     /// `None` when no output of the logger deletes.
-    deletions: Option<Deletions>,
+    disk_queue: Option<DiskQueue>,
     /// `None` when this output never deletes.
     deleter: Option<Deleter>,
     /// Free bytes the retention needs for the next segment.
@@ -379,15 +381,15 @@ impl<F: FnMut() -> io::Result<u64>> OutputStore<F> {
     pub(crate) fn new(
         files: FileStore<F>,
         retention: &RetentionConfig,
-        deletions: Option<&Deletions>,
+        disk_queue: Option<&DiskQueue>,
     ) -> Self {
         Self {
             files,
-            deletions: deletions.cloned(),
-            deleter: deletions
+            disk_queue: disk_queue.cloned(),
+            deleter: disk_queue
                 .filter(|_| retention.deletes())
-                .map(|deletions| Deleter {
-                    deletions: deletions.clone(),
+                .map(|disk_queue| Deleter {
+                    disk_queue: disk_queue.clone(),
                     closing: Arc::default(),
                     unnamed: None,
                 }),
@@ -411,7 +413,7 @@ impl<F: FnMut() -> io::Result<u64>> OutputStore<F> {
     /// Files another output would wait for on a full disk.
     #[cfg(test)]
     pub(crate) fn open_deletions(&self) -> usize {
-        self.deletions
+        self.disk_queue
             .as_ref()
             .map_or(0, |d| d.open.load(Ordering::Acquire))
     }
@@ -428,7 +430,7 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
     /// logger, without knowing which of them share a disk.
     fn available_bytes(&mut self) -> io::Result<u64> {
         // Read before the space: a file closed in between is not missed.
-        let open = self.deletions.as_ref().is_some_and(Deletions::any_open)
+        let open = self.disk_queue.as_ref().is_some_and(DiskQueue::any_open)
             || self.syncing.load(Ordering::Acquire);
         let free = self.files.available_bytes()?;
         if free >= self.free_needed {
@@ -438,7 +440,7 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
         // before the wait: two outputs never wait for each other's file.
         let own = self.deleter.as_mut().and_then(|d| d.unnamed.take());
         let closed = own.map(drop).is_some();
-        let waited = self.deletions.as_ref().is_some_and(Deletions::wait_closed);
+        let waited = self.disk_queue.as_ref().is_some_and(DiskQueue::wait_closed);
         // A sync ahead that runs holds its file, which may be deleted by now.
         while self.syncing.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(1));
@@ -453,12 +455,12 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
         let file = self.files.create(sequence)?;
         // Without a second descriptor the file thread's sync does it all.
         let ahead = self
-            .deletions
+            .disk_queue
             .as_ref()
             .filter(|_| cfg!(target_os = "linux"))
-            .and_then(|deletions| {
+            .and_then(|disk_queue| {
                 Some(AheadSync {
-                    queue: deletions.queue.clone(),
+                    queue: disk_queue.queue.clone(),
                     file: Arc::new(File::open(self.files.active_path(sequence)).ok()?),
                     waiting: Arc::clone(&self.syncing),
                     written: 0,
@@ -491,8 +493,8 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
         }
     }
     fn publish_later(&mut self, sequence: u64, file: OutputFile) -> Result<(), OutputFile> {
-        let Some(deletions) = self
-            .deletions
+        let Some(disk_queue) = self
+            .disk_queue
             .as_ref()
             .filter(|_| cfg!(target_os = "linux"))
         else {
@@ -506,7 +508,7 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
         })));
         // After the thread ended the file stays in its slot, and waiting for
         // it publishes it here.
-        let _ = deletions.queue.send(Work::Publish(Publish {
+        let _ = disk_queue.queue.send(Work::Publish(Publish {
             slot: Arc::clone(&slot),
             result,
         }));
@@ -538,23 +540,23 @@ impl<F: FnMut() -> io::Result<u64>> SegmentStore for OutputStore<F> {
 /// The outputs keep their end of the queue longer than the thread's scope, so
 /// the queue never disconnects by itself: dropping this stops the thread,
 /// whichever way the scope is left.
-pub(crate) struct DeletionThread<'scope> {
+pub(crate) struct DiskThread<'scope> {
     /// Taken by the one stop request.
     stop: Option<Sender<Work>>,
     handle: Option<ScopedJoinHandle<'scope, ()>>,
 }
 
-impl<'scope> DeletionThread<'scope> {
+impl<'scope> DiskThread<'scope> {
     /// Spawned by the host thread, whose CPU placement it inherits.
     pub(crate) fn spawn(
         scope: &'scope Scope<'scope, '_>,
-        deletions: Deletions,
+        disk_queue: DiskQueue,
         work: Receiver<Work>,
         #[cfg(test)] hooks: Arc<TestHooks>,
     ) -> io::Result<Self> {
         let handle = std::thread::Builder::new()
-            .name("dot-logger-del".into())
-            .stack_size(DELETION_STACK_BYTES)
+            .name("dot-logger-disk".into())
+            .stack_size(DISK_STACK_BYTES)
             .spawn_scoped(scope, move || {
                 loop {
                     match work.recv() {
@@ -577,7 +579,7 @@ impl<'scope> DeletionThread<'scope> {
                 }
             })?;
         Ok(Self {
-            stop: Some(deletions.queue),
+            stop: Some(disk_queue.queue),
             handle: Some(handle),
         })
     }
@@ -603,7 +605,7 @@ impl<'scope> DeletionThread<'scope> {
     }
 }
 
-impl Drop for DeletionThread<'_> {
+impl Drop for DiskThread<'_> {
     fn drop(&mut self) {
         self.request_stop();
     }
@@ -668,11 +670,11 @@ mod tests {
     }
     fn store<F: FnMut() -> io::Result<u64>>(
         temp: &Temp,
-        deletions: Option<&Deletions>,
+        disk_queue: Option<&DiskQueue>,
         free: F,
     ) -> OutputStore<F> {
         let files = FileStore::at(&temp.0, free);
-        OutputStore::new(files, &retention(RetentionMode::Circular), deletions)
+        OutputStore::new(files, &retention(RetentionMode::Circular), disk_queue)
     }
     fn file(temp: &Temp, sequence: u64, bytes: usize) {
         std::fs::write(temp.0.join(format!("{sequence}.mcap")), vec![1; bytes]).unwrap();
@@ -707,8 +709,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn an_open_file_is_synced_ahead_one_sync_at_a_time() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
-        let mut store = store(&temp, Some(&deletions), enough);
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
+        let mut store = store(&temp, Some(&disk_queue), enough);
         let mut sink = store.create(0).unwrap();
         let half = vec![1; (AHEAD_BYTES / 2) as usize];
         let ahead = || match work.try_recv() {
@@ -743,8 +745,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_sync_ahead_shares_no_file_description() {
-        let (temp, (deletions, _work)) = (Temp::new(), Deletions::new());
-        let mut store = store(&temp, Some(&deletions), enough);
+        let (temp, (disk_queue, _work)) = (Temp::new(), DiskQueue::new());
+        let mut store = store(&temp, Some(&disk_queue), enough);
         let mut sink = store.create(0).unwrap();
         sink.write_all(&[1; 100]).unwrap();
         // A shared description would share the position too.
@@ -759,9 +761,9 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn writing_goes_on_after_the_thread_ended() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
         drop(work);
-        let mut store = store(&temp, Some(&deletions), enough);
+        let mut store = store(&temp, Some(&disk_queue), enough);
         let mut sink = store.create(0).unwrap();
         for _ in 0..4 {
             sink.write_all(&vec![1; AHEAD_BYTES as usize]).unwrap();
@@ -776,8 +778,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_finished_file_is_published_by_the_thread_or_by_who_waits() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
-        let mut store = store(&temp, Some(&deletions), enough);
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
+        let mut store = store(&temp, Some(&disk_queue), enough);
         let finish = |store: &mut OutputStore<_>, sequence| {
             let mut sink = store.create(sequence).unwrap();
             sink.write_all(&[1; 10]).unwrap();
@@ -856,8 +858,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_publication_that_failed_or_broke_off_is_an_error() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
-        let mut store = store(&temp, Some(&deletions), enough);
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
+        let mut store = store(&temp, Some(&disk_queue), enough);
         for (sequence, wait) in [(0, false), (1, false), (2, true)] {
             let mut sink = store.create(sequence).unwrap();
             sink.write_all(&[1; 10]).unwrap();
@@ -883,9 +885,9 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_sync_ahead_does_not_hide_the_space_of_a_deleted_file() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
         let (free, probes) = (AtomicU64::new(NEEDED - 1), AtomicU64::new(0));
-        let mut store = store(&temp, Some(&deletions), || {
+        let mut store = store(&temp, Some(&disk_queue), || {
             let answer = free.load(Ordering::Acquire);
             probes.fetch_add(1, Ordering::AcqRel);
             Ok(answer)
@@ -920,8 +922,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_sync_ahead_that_ends_during_the_probe_is_not_missed() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
-        let mut store = store(&temp, Some(&deletions), || {
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
+        let mut store = store(&temp, Some(&disk_queue), || {
             Ok(match work.try_recv() {
                 Ok(Work::SyncAhead(_)) => NEEDED - 1,
                 _ => NEEDED,
@@ -937,8 +939,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn the_name_goes_at_once_and_the_contents_after_the_sync() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
-        let mut store = store(&temp, Some(&deletions), enough);
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
+        let mut store = store(&temp, Some(&disk_queue), enough);
         file(&temp, 0, 10);
         store.remove(0).unwrap();
         assert_eq!(names(&temp), 0);
@@ -955,9 +957,9 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn one_file_per_output_waits_and_outputs_are_independent() {
-        let (a, b, (deletions, work)) = (Temp::new(), Temp::new(), Deletions::new());
-        let mut first = store(&a, Some(&deletions), enough);
-        let mut second = store(&b, Some(&deletions), enough);
+        let (a, b, (disk_queue, work)) = (Temp::new(), Temp::new(), DiskQueue::new());
+        let mut first = store(&a, Some(&disk_queue), enough);
+        let mut second = store(&b, Some(&disk_queue), enough);
         for n in 0..3 {
             file(&a, n, 10);
             file(&b, n, 10);
@@ -986,8 +988,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn the_largest_of_several_files_is_handed_over() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
-        let mut store = store(&temp, Some(&deletions), enough);
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
+        let mut store = store(&temp, Some(&disk_queue), enough);
         for (n, bytes) in [(0, 10), (1, 300), (2, 20)] {
             file(&temp, n, bytes);
             store.remove(n).unwrap();
@@ -1006,7 +1008,7 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_full_disk_waits_for_the_files_of_every_output() {
-        let (a, b, (deletions, work)) = (Temp::new(), Temp::new(), Deletions::new());
+        let (a, b, (disk_queue, work)) = (Temp::new(), Temp::new(), DiskQueue::new());
         let free = AtomicU64::new(NEEDED - 1);
         let probes = AtomicU64::new(0);
         // Counted after the value is read: the count releases the file.
@@ -1015,8 +1017,8 @@ mod tests {
             probes.fetch_add(1, Ordering::AcqRel);
             Ok(answer)
         };
-        let mut first = store(&a, Some(&deletions), enough);
-        let mut second = store(&b, Some(&deletions), probe);
+        let mut first = store(&a, Some(&disk_queue), enough);
+        let mut second = store(&b, Some(&disk_queue), probe);
         assert_eq!(second.available_bytes().unwrap(), NEEDED - 1);
         assert_eq!(probes.load(Ordering::Acquire), 1, "nothing to wait for");
         file(&a, 0, 10);
@@ -1046,10 +1048,10 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_file_not_yet_handed_over_is_waited_for() {
-        let (a, b, (deletions, _work)) = (Temp::new(), Temp::new(), Deletions::new());
+        let (a, b, (disk_queue, _work)) = (Temp::new(), Temp::new(), DiskQueue::new());
         let (free, probes) = (AtomicU64::new(NEEDED - 1), AtomicU64::new(0));
-        let mut first = store(&a, Some(&deletions), enough);
-        let mut second = store(&b, Some(&deletions), || {
+        let mut first = store(&a, Some(&disk_queue), enough);
+        let mut second = store(&b, Some(&disk_queue), || {
             let answer = free.load(Ordering::Acquire);
             probes.fetch_add(1, Ordering::AcqRel);
             Ok(answer)
@@ -1073,13 +1075,13 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_file_closed_during_the_probe_is_not_missed() {
-        let (a, b, (deletions, work)) = (Temp::new(), Temp::new(), Deletions::new());
-        let mut first = store(&a, Some(&deletions), enough);
+        let (a, b, (disk_queue, work)) = (Temp::new(), Temp::new(), DiskQueue::new());
+        let mut first = store(&a, Some(&disk_queue), enough);
         file(&a, 0, 10);
         first.remove(0).unwrap();
         first.sync_directory().unwrap();
         let mut open = handed(&work);
-        let mut second = store(&b, Some(&deletions), || {
+        let mut second = store(&b, Some(&disk_queue), || {
             Ok(if open.take().is_some() {
                 NEEDED - 1
             } else {
@@ -1095,8 +1097,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_full_disk_closes_the_own_file_before_the_sync() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
-        let mut store = store(&temp, Some(&deletions), || Ok(0));
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
+        let mut store = store(&temp, Some(&disk_queue), || Ok(0));
         file(&temp, 0, 10);
         store.remove(0).unwrap();
         store.available_bytes().unwrap();
@@ -1115,7 +1117,7 @@ mod tests {
         use std::io::Read;
         use std::os::unix::net::UnixStream;
         let _undisturbed = super::super::tests::OPEN_FILES.lock();
-        let (deletions, work) = Deletions::new();
+        let (disk_queue, work) = DiskQueue::new();
         let closer = std::thread::spawn(move || {
             while let Ok(Work::Close(file)) = work.recv() {
                 drop(file);
@@ -1128,15 +1130,15 @@ mod tests {
                 _file: File::from(std::os::fd::OwnedFd::from(held)),
                 bytes: 0,
                 _closing: Closing(Arc::default()),
-                _open: Open::new(&deletions.open),
+                _open: Open::new(&disk_queue.open),
             };
-            assert!(deletions.queue.send(Work::Close(file)).is_ok());
-            while deletions.any_open() {
+            assert!(disk_queue.queue.send(Work::Close(file)).is_ok());
+            while disk_queue.any_open() {
                 std::hint::spin_loop();
             }
             assert_eq!(seen.read(&mut [0]).ok(), Some(0), "open in round {round}");
         }
-        drop(deletions);
+        drop(disk_queue);
         closer.join().unwrap();
     }
 
@@ -1145,19 +1147,19 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn an_ended_thread_leaves_no_file_open_and_nobody_waiting() {
-        let (temp, (deletions, work)) = (Temp::new(), Deletions::new());
-        let mut store = store(&temp, Some(&deletions), || Ok(0));
+        let (temp, (disk_queue, work)) = (Temp::new(), DiskQueue::new());
+        let mut store = store(&temp, Some(&disk_queue), || Ok(0));
         file(&temp, 0, 10);
         file(&temp, 1, 10);
         store.remove(0).unwrap();
         store.sync_directory().unwrap();
-        assert_eq!(deletions.open.load(Ordering::Acquire), 1);
+        assert_eq!(disk_queue.open.load(Ordering::Acquire), 1);
         drop(work);
-        assert_eq!(deletions.open.load(Ordering::Acquire), 0);
+        assert_eq!(disk_queue.open.load(Ordering::Acquire), 0);
         store.remove(1).unwrap();
         store.sync_directory().unwrap();
-        assert_eq!(deletions.open.load(Ordering::Acquire), 0);
-        assert!(!deletions.wait_closed());
+        assert_eq!(disk_queue.open.load(Ordering::Acquire), 0);
+        assert!(!disk_queue.wait_closed());
         assert_eq!(names(&temp), 0);
     }
 
@@ -1166,12 +1168,12 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn leaving_the_scope_early_stops_the_thread() {
-        let (deletions, work) = Deletions::new();
-        let kept = deletions.clone();
+        let (disk_queue, work) = DiskQueue::new();
+        let kept = disk_queue.clone();
         let (done, ended) = mpsc::channel();
         std::thread::spawn(move || {
             let result = std::thread::scope(|scope| {
-                let _thread = DeletionThread::spawn(scope, deletions, work, Arc::default())?;
+                let _thread = DiskThread::spawn(scope, disk_queue, work, Arc::default())?;
                 Err::<(), _>(io::Error::other("a later start step failed"))
             });
             done.send(result.is_err()).unwrap();
@@ -1185,8 +1187,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)]
     fn a_continuous_output_waits_for_the_files_of_a_ring() {
-        let (a, b, (deletions, work)) = (Temp::new(), Temp::new(), Deletions::new());
-        let mut ring = store(&a, Some(&deletions), enough);
+        let (a, b, (disk_queue, work)) = (Temp::new(), Temp::new(), DiskQueue::new());
+        let mut ring = store(&a, Some(&disk_queue), enough);
         file(&a, 0, 10);
         ring.remove(0).unwrap();
         ring.sync_directory().unwrap();
@@ -1201,7 +1203,7 @@ mod tests {
         let mut continuous = OutputStore::new(
             files,
             &retention(RetentionMode::Continuous),
-            Some(&deletions),
+            Some(&disk_queue),
         );
         assert!(continuous.deleter.is_none());
         assert_eq!(continuous.available_bytes().unwrap(), NEEDED);
@@ -1218,7 +1220,7 @@ mod tests {
         test: impl FnOnce(
             &mut crate::storage::SegmentLog<OutputStore<Probe>>,
             &Temp,
-            &Deletions,
+            &DiskQueue,
             &TestHooks,
             &AtomicU64,
         ),
@@ -1284,8 +1286,8 @@ mod tests {
                 Ok(free)
             });
             let files = FileStore::new(&temp.0, &budget, probe).unwrap();
-            let (deletions, work) = Deletions::new();
-            let store = OutputStore::new(files, &d.retention[0], Some(&deletions));
+            let (disk_queue, work) = DiskQueue::new();
+            let store = OutputStore::new(files, &d.retention[0], Some(&disk_queue));
             let mut log =
                 SegmentLog::new(budget, d.writer, channels, d.retention[0], store, 0).unwrap();
             for n in 1..=records {
@@ -1295,9 +1297,8 @@ mod tests {
             full.store(true, Ordering::Release);
             std::thread::scope(|scope| {
                 let _thread =
-                    DeletionThread::spawn(scope, deletions.clone(), work, Arc::clone(&hooks))
-                        .unwrap();
-                test(&mut log, &temp, &deletions, &hooks, &probes);
+                    DiskThread::spawn(scope, disk_queue.clone(), work, Arc::clone(&hooks)).unwrap();
+                test(&mut log, &temp, &disk_queue, &hooks, &probes);
             });
         });
     }
@@ -1347,13 +1348,13 @@ mod tests {
     #[cfg_attr(miri, ignore)]
     fn a_file_of_another_output_costs_neither_a_file_nor_a_record() {
         for records in [1, 5] {
-            with_full_disk(records, 0, |log, temp, deletions, hooks, probes| {
+            with_full_disk(records, 0, |log, temp, disk_queue, hooks, probes| {
                 let other = temp.0.join("other");
                 std::fs::create_dir(&other).unwrap();
                 std::fs::write(other.join("0.mcap"), [1; 10]).unwrap();
                 let files = FileStore::at(&other, enough);
                 let circular = retention(RetentionMode::Circular);
-                let mut other = OutputStore::new(files, &circular, Some(deletions));
+                let mut other = OutputStore::new(files, &circular, Some(disk_queue));
                 hooks.hold.store(true, Ordering::Release);
                 other.remove(0).unwrap();
                 other.sync_directory().unwrap();

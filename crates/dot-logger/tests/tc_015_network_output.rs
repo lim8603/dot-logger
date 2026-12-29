@@ -530,7 +530,7 @@ fn a_network_only_logger_runs_and_closes_without_files() {
 /// A network-only plan has no IO thread: its worker partition lacks the IO
 /// thread stack (and that output's IO batch) of the same plan with a file
 /// output (MS-013 §5.10: host, listener and network thread). Only a `ring`
-/// output, which deletes files, adds the stack of the deletion thread.
+/// output, which deletes files, adds the stack of the disk thread.
 #[test]
 fn a_network_only_plan_reserves_no_io_thread() {
     let dir = Temp::new();
@@ -554,7 +554,7 @@ fn a_network_only_plan_reserves_no_io_thread() {
         "one IO thread stack and one output's batch: {extra}"
     );
     assert_eq!(worker(&[ring]) - worker(&[continuous]), 256 * 1024);
-    // One deletion thread serves every ring output.
+    // One disk thread serves every ring output.
     assert_eq!(
         worker(&[ring, ring]) - worker(&[continuous, continuous]),
         256 * 1024

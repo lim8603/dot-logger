@@ -244,10 +244,10 @@ pub(crate) struct Shared {
     pub(crate) hold_host: AtomicBool,
     /// Test-only hold where a deleted file's contents are released.
     #[cfg(test)]
-    pub(crate) deletion: std::sync::Arc<super::deleter::TestHooks>,
+    pub(crate) disk_thread: std::sync::Arc<super::disk::TestHooks>,
     /// Test-only holds and faults at the output files.
     #[cfg(test)]
-    pub(crate) disk: std::sync::Arc<super::deleter::DiskHooks>,
+    pub(crate) disk: std::sync::Arc<super::disk::DiskHooks>,
     /// Test-only: the network thread does not end after its work.
     #[cfg(all(test, feature = "remote"))]
     pub(crate) hold_network_exit: std::sync::Arc<AtomicBool>,
@@ -369,7 +369,7 @@ impl Shared {
             #[cfg(test)]
             hold_host: AtomicBool::new(false),
             #[cfg(test)]
-            deletion: std::sync::Arc::default(),
+            disk_thread: std::sync::Arc::default(),
             #[cfg(test)]
             disk: std::sync::Arc::default(),
             #[cfg(all(test, feature = "remote"))]

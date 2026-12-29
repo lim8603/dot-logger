@@ -1,6 +1,32 @@
 //! Default worker: one management host thread plus file IO threads
 //! (ADR-012 §4–5). Every core borrow lives on these threads' stacks; the RT
 //! side only holds `Writer`s, so the existing scoped contracts are unchanged.
+//!
+//! # Which write path
+//!
+//! `budget::derive` decides once, at the start, from the declared outputs alone:
+//!
+//! - [`direct`]: one file thread writes straight from the writers' rings. For a
+//!   logger with file outputs only, and one file or one file thread.
+//! - [`dispatched`]: the host copies every record to its outputs and each file
+//!   thread writes its share. For the rest: a network output must go on while a
+//!   disk stalls, and file threads asked for keep the disks apart.
+//!
+//! What a record costs differs, not what is stored or how a loss is counted. What
+//! both do is here and in `file`; the differences that show are in ADR-020.
+//!
+//! # Limits that are rules of thumb
+//!
+//! | Limit | Value | Larger | Smaller |
+//! |---|---|---|---|
+//! | `direct::BATCH_BYTES` | 1 MiB | Originals return later, syncs and event requests wait longer | More calls: 256 KiB wrote large records 4 % slower |
+//! | `disk::AHEAD_BYTES` | 1 MiB | More left for the sync that counts | More syncs ahead |
+//! | `MAX_PENDING_FILES`, `MAX_PENDING_BYTES` (storage) | 4 files, 64 MiB | More unpublished behind a slow disk | The file thread waits sooner |
+//! | [`RawHold`] | Half of a writer's raw slots | A writer runs out before its batch is written | Smaller batches |
+//! | `BYTES_PER_READ` (query) | 8 KiB | Reads more between records to save a call | More calls |
+//!
+//! None follows from a contract. Change one only with `scripts/check-slowdown.py`:
+//! a better value for one size of record can be a worse one for another.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -24,7 +50,7 @@ use crate::storage::{
 
 use super::affinity::pin_current;
 use super::budget::{self, STACK_BYTES, Tuning};
-use super::deleter::{DeletionThread, Deletions, OutputStore};
+use super::disk::{DiskQueue, DiskThread, OutputStore};
 use super::event::Marks;
 use super::health::{AFFINITY_APPLIED, AFFINITY_FAILED, AFFINITY_NONE, Shared};
 use super::remote::Remote;
@@ -45,7 +71,7 @@ type Log = SegmentLog<OutputStore<Probe>>;
 pub(crate) enum Command {
     Shutdown {
         deadline: Instant,
-        reply: Sender<Progress>,
+        reply: Sender<ShutdownProgress>,
     },
     /// `Logger::set_channel` (API §22.2): post one channel policy, retrying
     /// while the previous change settles, until `deadline`.
@@ -63,7 +89,7 @@ impl Command {
     fn accept(
         self,
         configuring: &mut Option<Configure>,
-    ) -> Option<(Instant, Option<Sender<Progress>>)> {
+    ) -> Option<(Instant, Option<Sender<ShutdownProgress>>)> {
         match self {
             Self::Shutdown { deadline, reply } => return Some((deadline, Some(reply))),
             Self::Configure { reply, .. } if configuring.is_some() => {
@@ -87,7 +113,7 @@ impl Command {
 }
 
 /// Shutdown progress sent back to the waiting handle.
-pub(crate) enum Progress {
+pub(crate) enum ShutdownProgress {
     Incomplete(FacadeReport),
     Closed(FacadeReport),
 }
@@ -386,7 +412,7 @@ fn remove_created(directories: &[PathBuf]) {
 fn open_logs(
     budget: impl Fn(u32) -> Result<WriterBudget, StartError>,
     config: &Config<'_>,
-    deletions: Option<&Deletions>,
+    disk_queue: Option<&DiskQueue>,
 ) -> Result<(Vec<Log>, Vec<PathBuf>), StartError> {
     let mut logs = Vec::with_capacity(config.outputs.len());
     let mut directories = Vec::with_capacity(config.outputs.len());
@@ -399,7 +425,7 @@ fn open_logs(
             let probe: Probe = Box::new(move || available_bytes(&probe_path));
             let store = FileStore::new(base, &budget, probe).map_err(StartError::Io)?;
             directories.push(store.directory().to_path_buf());
-            let store = OutputStore::new(store, retention, deletions);
+            let store = OutputStore::new(store, retention, disk_queue);
             #[cfg(test)]
             let store = {
                 let mut store = store;
@@ -589,7 +615,7 @@ fn file_thread<T: ?Sized>(
     #[cfg(not(test))]
     let _ = index;
     let value = match at {
-        Some(at) if !failed => published(config.origin, at),
+        Some(at) if !failed => cell_value(config.origin, at),
         _ => CELL_FAILED,
     };
     let _ = cell.compare_exchange(CELL_PENDING, value, Ordering::AcqRel, Ordering::Acquire);
@@ -608,15 +634,15 @@ fn file_thread<T: ?Sized>(
 struct Ending<'e, 'scope> {
     cells: &'e [AtomicU64],
     handles: &'e mut [Option<ScopedJoinHandle<'scope, ()>>],
-    deletion: Option<&'e mut DeletionThread<'scope>>,
-    reply: Option<Sender<Progress>>,
+    disk_thread: Option<&'e mut DiskThread<'scope>>,
+    reply: Option<Sender<ShutdownProgress>>,
     incomplete_sent: bool,
     deadline: Instant,
 }
 
 /// Let the file threads publish their last files and the outputs end, and send
 /// the reports: `Incomplete` at the deadline, `Closed` at the end.
-fn publish_files(
+fn finish_shutdown(
     ending: Ending<'_, '_>,
     config: &Config<'_>,
     network: &mut super::remote::Network,
@@ -627,7 +653,7 @@ fn publish_files(
     let Ending {
         cells,
         handles,
-        mut deletion,
+        mut disk_thread,
         reply,
         mut incomplete_sent,
         deadline,
@@ -674,12 +700,12 @@ fn publish_files(
                 }
             }
         }
-        // The deletion thread ends after the last IO thread, which may
+        // The disk thread ends after the last IO thread, which may
         // still hand it a file.
         let files_reclaimed = handles.iter().all(Option::is_none)
-            && deletion
+            && disk_thread
                 .as_deref_mut()
-                .is_none_or(DeletionThread::poll_stopped);
+                .is_none_or(DiskThread::poll_stopped);
         #[cfg(test)]
         if let Some(at) = expire_for_test(config.flags, deadline) {
             deadline = at;
@@ -712,7 +738,7 @@ fn publish_files(
             let net = network.report(config.flags, true);
             let report = report(state, net);
             if let Some(reply) = reply {
-                let _ = reply.send(Progress::Closed(report));
+                let _ = reply.send(ShutdownProgress::Closed(report));
             }
             break;
         }
@@ -727,7 +753,7 @@ fn publish_files(
             let net = network.report(config.flags, true);
             let report = report(state, net);
             if let Some(reply) = &reply {
-                let _ = reply.send(Progress::Incomplete(report));
+                let _ = reply.send(ShutdownProgress::Incomplete(report));
             }
         }
         std::thread::sleep(config.tuning.idle_wait);
@@ -740,7 +766,7 @@ const CELL_PENDING: u64 = 0;
 const CELL_FAILED: u64 = 1;
 const CELL_AT: u64 = 2;
 
-fn published(origin: Instant, at: Instant) -> u64 {
+fn cell_value(origin: Instant, at: Instant) -> u64 {
     ns(origin, at).saturating_add(CELL_AT)
 }
 

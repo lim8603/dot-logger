@@ -1,6 +1,6 @@
-//! TASK-068 S2: what the logger writes and what a query reads fit each other. The
+//! What the logger writes and what a query reads fit each other. The
 //! windows of a query were fine and so were the files, and yet files of several
-//! writers took two to three times as long to read (TASK-067): the layout had
+//! writers took two to three times as long to read: the layout had
 //! changed. Counts where a query reads, not how long it takes, so it holds on any
 //! machine; `scripts/check-slowdown.py` takes the times.
 #![allow(clippy::unwrap_used)]
@@ -225,8 +225,9 @@ fn read(dir: &Path) -> Counts {
     })
 }
 
-/// Of 96,000 records, the reader and the files before TASK-067 took at least 2,900
-/// jumps on the direct path and 4,200 over the dispatcher; it is about 100 and 900 now.
+/// Of 96,000 records, a reader that did not follow the order of the file took at
+/// least 2,900 jumps on the direct path and 4,200 over the dispatcher. One that does
+/// takes about 100 and 900.
 #[test]
 fn a_query_reads_the_files_of_several_writers_in_their_order() {
     let records = WRITERS * EACH;

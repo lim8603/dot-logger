@@ -38,8 +38,10 @@ remote protocol are the same as in 0.2.
   `recovered_files` in the summary is the number of `recovered` sources.
 - A source of which nothing could be recovered, such as an empty file, makes
   the job `invalid_data` (exit 4) instead of `limit` (exit 3) or
-  `io_or_transport`, after the other sources were recovered.
-  `limit` now only means a limit.
+  `io_or_transport`, after the other sources were recovered. A compressed one
+  still makes it `unsupported` (exit 2). `limit` now only means a limit. The
+  results and exit codes are tabled under
+  [Recovery](crates/dot-logger-cli/README.md#recovery).
 
 ### Changed
 
@@ -71,7 +73,8 @@ remote protocol are the same as in 0.2.
     Before, the second half was shared, so a small writer could use the room of
     a large one, or lose its own to it. Likewise small records no longer take
     the room of raw slots that are not in use. Raw slots are not doubled, as
-    before.
+    before, nor is the reserve of `WriterQuota::important`: normal records are
+    refused once twice the small slots less the reserve are taken.
   - After a failed synchronization the loss counters hold every record written
     since the last good one. Before, records whose tracking slot had been used
     again were missing from them.
@@ -94,7 +97,7 @@ remote protocol are the same as in 0.2.
   256 KiB. Refusals while the disk itself is slow remain. Off by default. Where
   it can do nothing (other systems, no file output) `PlanWarning::NoSyncAhead`
   and `Health::sync_ahead == Some(false)` say so. `PlanSources` has a new last
-  budget key, `budget.sync_ahead`.
+  budget key, `budget.sync_ahead`; code that compares the whole list needs it.
 - `Plan::write_path` and `Health::write_path` tell which way records take to the
   files: `WritePath::Direct` or `WritePath::Dispatched`.
 - `PlanWarning::DirectMemory`: the direct path needs more memory for this plan
@@ -116,7 +119,7 @@ remote protocol are the same as in 0.2.
 - A logger that writes its files straight from the writers' queues (see Changed)
   no longer copies each record to an output queue or tracks its completion one
   by one. With one file, the 99th percentile of a `try_log` call went from 371 to 200 ns on the
-  test machine. With more 256-byte records offered than fit, 2.40 million a
+  test machine, with the file in memory. With more 256-byte records offered than fit, 2.40 million a
   second reached the SSD instead of 1.83 million, and the process peaked at 16
   MiB instead of 26. Together with the next item, 256-byte records to a file on
   an SSD take 41 % fewer CPU cycles each at 100,000 records/s and 35 % fewer at
@@ -184,18 +187,20 @@ remote protocol are the same as in 0.2.
   the CLI of each reads the status and the live records of a logger built with the
   other (Linux). The remote protocol major is still 1 and the file format is still
   `dot-logger/standard/2`.
-- The integration tests and examples of 0.2.0 compile unchanged against this
-  release.
+- All integration tests, examples and test programs of 0.2.0 compile unchanged
+  against this release.
 - Compared with 0.2.0 on one Linux PC (`scripts/check-slowdown.py`), recording,
   calls, queries and replays as a whole are as fast or faster. One figure is
-  worse: with 4-KiB records, the 99th percentile of a replay poll went from 1.7 to
-  8.5 µs from memory and from 53 to 75 µs from an SSD with a cold page cache,
+  worse: with 4-KiB records, the 99th percentile of a replay poll went from
+  1.7 to 2.0 µs to 8.5 µs from memory and from 53 µs to 73 to 77 µs from an SSD with
+  a cold page cache,
   because one poll in about 15 reads for the others. The whole replay takes 47 %
   and 8 % less time. With 256-byte records that percentile fell by about 90 %.
 - Writers killed with `SIGKILL` under load (Linux, one PC), with one and with
   several files, left files without a gap in the records.
 - The 24-hour soak, the 4-hour mixed run and the fault injection listed under
-  0.1.1 were not repeated since.
+  0.1.1 were not repeated since, nor was the 4-hour run of the network output
+  alone listed under 0.2.0.
 
 ### Known issues
 
@@ -210,7 +215,8 @@ remote protocol are the same as in 0.2.
 - Database outputs cannot be combined with the default `Logger`'s file and
   network outputs; use the advanced path for InfluxDB.
 - No subscription detects a connection that stops silently (no keepalive); a call
-  ends at its timeout.
+  ends at its timeout. The idle heartbeat a marker subscription receives is not
+  used to detect a dead link.
 - After a real `ENOSPC` the file output stays failed for the rest of the
   session (`IoPoisoned`); InfluxDB 3 Core has no `query_numeric`; power
   loss, old Lichtblick files, write-error reopening, compression, remote

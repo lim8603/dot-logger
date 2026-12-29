@@ -494,11 +494,13 @@ No feature is enabled by default.
   files, and after each `SIGKILL` the closed files were intact and the
   recovered records had no gaps. A connection that stops silently is not
   detected by a subscriber (no keepalive yet).
-- **Killed writers** (on 0.2 and before 0.3, Linux): after `SIGKILL` under load, with normal
+- **Killed writers** (Linux). On 0.2, after `SIGKILL` under load, with normal
   and with slowed synchronization, `recover` restored every unfinished file up
   to its last complete chunk, and the records of a logger continued without a
   gap across its files. `recover` reports such files as `recovered`
-  (exit 5); see [Recovery](crates/dot-logger-cli/README.md#recovery).
+  (exit 5); see [Recovery](crates/dot-logger-cli/README.md#recovery). The write
+  path of 0.3 was killed under load too, with one and with several files on a
+  memory disk: the records in the complete chunks had no gap.
 - **Not yet done:** a production integration, and since 0.1.1 the 24-hour soak, the
   mixed run and the other fault injections. The network output alone ran for
   4 hours without a loss (on 0.2).

@@ -549,7 +549,7 @@ fn run(
     let producers = core.producers();
     let telemetry = core.telemetry();
     let result = router.scope(|mut dispatcher, outputs| {
-        let mut targets: Vec<IoTarget<'_, '_>> = outputs
+        let targets: Vec<IoTarget<'_, '_>> = outputs
             .into_iter()
             .zip(logs.iter_mut())
             .zip(marks)
@@ -571,9 +571,14 @@ fn run(
         let count = targets.len();
         // A network-only logger has no file target and no IO thread.
         let threads = config.tuning.io_threads.min(count);
-        let per_thread = count.div_ceil(threads.max(1)).max(1);
+        // Round-robin, as `Budget::io_threads` says.
+        let mut shares: Vec<Vec<IoTarget<'_, '_>>> = (0..threads).map(|_| Vec::new()).collect();
+        for (index, target) in targets.into_iter().enumerate() {
+            shares[index % threads].push(target);
+        }
         // One publication cell per IO thread (MS-013 §5.9 2): its last act.
-        let cells: Vec<AtomicU64> = (0..targets.chunks(per_thread).count())
+        let cells: Vec<AtomicU64> = shares
+            .iter()
             .map(|_| AtomicU64::new(CELL_PENDING))
             .collect();
         std::thread::scope(|scope| -> Result<(), StartError> {
@@ -596,7 +601,7 @@ fn run(
             let mut senders = Vec::with_capacity(threads);
             let mut handles = Vec::with_capacity(threads);
             let (pinned, placed) = mpsc::sync_channel(threads);
-            for (index, (chunk, cell)) in targets.chunks_mut(per_thread).zip(&cells).enumerate() {
+            for (index, (share, cell)) in shares.iter_mut().zip(&cells).enumerate() {
                 let (send, receive) = mpsc::channel::<SyncWork<'_, '_>>();
                 senders.push(send);
                 let pinned = pinned.clone();
@@ -609,13 +614,13 @@ fn run(
                             cell,
                             config,
                             pinned,
-                            chunk,
-                            |chunk| io_main(chunk, &receive, config),
-                            |chunk| {
-                                for target in chunk.iter_mut() {
+                            share,
+                            |share| io_main(share, &receive, config),
+                            |share| {
+                                for target in share.iter_mut() {
                                     target.marks = None;
                                 }
-                                chunk.iter().any(|t| t.status.is_failed())
+                                share.iter().any(|t| t.status.is_failed())
                             },
                         );
                     })
@@ -630,7 +635,7 @@ fn run(
                 let _ = ready.send(Ok(directories.clone()));
             }
             let send = |target: u32, work| {
-                let index = (target as usize - 1) / per_thread;
+                let index = (target as usize - 1) % threads;
                 // A dead IO thread drops the work, which records Unknown.
                 let _ = senders[index].send(work);
             };
@@ -1358,8 +1363,8 @@ fn io_main(
     }));
     let Ok(at) = result else {
         // Held guards were released by unwinding and observe Unknown. Close
-        // admission through the shared flag path and keep draining as Failed
-        // so the coordinator can still reach Closed.
+        // admission through the shared flag path and keep draining so the
+        // coordinator can still reach Closed.
         flags.worker_failed.store(true, Ordering::Release);
         flags.io_failed.store(true, Ordering::Release);
         drain_failed(targets, work, tuning, flags);
@@ -1715,7 +1720,8 @@ fn settle(
     done
 }
 
-/// After an IO panic: fail every remaining delivery and barrier until stopped.
+/// After an IO panic: end every remaining delivery as Unknown, as those the
+/// thread held, and fail every barrier until stopped.
 fn drain_failed(
     targets: &mut [IoTarget<'_, '_>],
     work: &Receiver<SyncWork<'_, '_>>,
@@ -1733,10 +1739,8 @@ fn drain_failed(
         for target in targets.iter_mut() {
             target.batch.clear();
             while let Some(next) = target.consumer.try_next(now) {
-                if let Ok(delivery) = next {
-                    report(&delivery, Update::Failed(FailureReason::AdapterFailure));
-                    target.status.records_failed(1);
-                }
+                // Its guard reports Unknown. No output refused it.
+                drop(next);
             }
         }
         loop {

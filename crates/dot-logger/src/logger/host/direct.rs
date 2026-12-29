@@ -1007,8 +1007,10 @@ struct Books<'a> {
 }
 impl Books<'_> {
     /// The totals, and the ranges no synchronization covered, at one moment.
-    /// `over`: no further record will end.
-    fn read(&self, over: bool, mut range: impl FnMut(ProducerRange)) -> CompletionTotals {
+    /// `closed`: no further record will end. Nor will one once the writing
+    /// thread told that it is through, which it does after a panic too.
+    fn read(&self, closed: bool, mut range: impl FnMut(ProducerRange)) -> CompletionTotals {
+        let over = closed || self.handoff.drained.load(Ordering::Acquire) != CELL_PENDING;
         let mut counts = self.counts.borrow_mut();
         // Copies beyond one a record: of those that ended, and of the others
         // once it is known that they never will.

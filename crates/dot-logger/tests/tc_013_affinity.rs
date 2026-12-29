@@ -119,6 +119,24 @@ fn f11_required_worker_cpus_pin_every_worker_thread() {
     let Shutdown::Closed(_) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
         panic!("shutdown did not close");
     };
+    // As many file threads as asked for, not only where they divide the files.
+    for (files, asked) in [(4, 3), (5, 4), (5, 2), (2, 3)] {
+        let mut builder = Logger::builder()
+            .budget(budget().memory_bytes(256 * MIB).io_threads(asked))
+            .channel::<Pose>("robot/pose")
+            .writer("control");
+        for _ in 0..files {
+            builder = builder.file_output(&temp, Retention::continuous(256 * MIB as u64));
+        }
+        let logger = builder.start().unwrap();
+        let mut names = vec!["dot-logger-host"];
+        names.resize(1 + asked.min(files), "dot-logger-io");
+        workers_named(&names);
+        let Shutdown::Closed(report) = logger.shutdown(Duration::from_secs(10)).unwrap() else {
+            panic!("shutdown did not close");
+        };
+        assert!(report.is_success(), "{report:?}");
+    }
     #[cfg(feature = "remote")]
     {
         use dot_logger::adapters::remote::ServerConfig;

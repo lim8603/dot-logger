@@ -1,6 +1,6 @@
 # TASK-068 S2 — 속도 저하 검사가 잡는 것
 
-`scripts/check-slowdown.py`의 출력(`.txt`)과 회차마다의 값(`.jsonl`). 2026-12-29, 이 PC(RT 커널, `powersave`).
+`scripts/check-slowdown.py`의 출력(`.txt`)이나 회차마다의 값(`.jsonl`). `same`과 `revived`는 둘 다, `history`와 `60-instructions`는 값만, `v0.2.0`은 출력만 있다. 2026-12-29, 이 PC(RT 커널, `powersave`).
 
 | 파일 | 기준 → 대상 | 결과 |
 |---|---|---|

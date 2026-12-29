@@ -90,7 +90,7 @@
 #### 게이트 5 판정 규칙
 
 - `verification_evidence.md`를 기준 인덱스로 보고, Release 대상 범위의 최신 검증 결과와 문서 상태를 원본 기준 문서에서 다시 확인한다.
-- Integration / E2E / NFR / 문서 / 산출물 준비 상태는 evidence, `test_case.md`, `test_strategy.md`, `project_state.md`, `deliverable_plan.md`, `07_delivery/*`가 서로 일치해야 한다.
+- Integration / E2E / NFR / 속도 저하 / 문서 / 산출물 준비 상태는 evidence, `test_case.md`, `test_strategy.md`, `project_state.md`, `deliverable_plan.md`, `07_delivery/*`가 서로 일치해야 한다.
 - 미충족이면 Release를 보류하고 실패 범위, 누락 문서, 누락 산출물, 재검증 계획을 기록한다.
 - 예외는 Human 승인 후 미충족 항목, 수용 사유, 후속 보완 계획을 남긴다.
 

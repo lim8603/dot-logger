@@ -81,7 +81,7 @@
 | TASK-067 | 여러 스레드가 쓴 파일의 조회 · 재생을 다시 빠르게 | MS-011 | INT-001 | US-001 | AI | Done | 2026-12-29 | 완료: REV-145 Pass, CI 19/19 | TASK-065 | [상세](tasks/TASK-067.md) | — |
 | TASK-068 | 성능 작업 뒤의 구조 정리와 속도 저하 검사 | MS-011 | INT-001 | US-001 | AI | In Progress | 2026-12-29 | S1 ~ S3 Done → S4 | TASK-065 · TASK-067 | [상세](tasks/TASK-068.md) | — |
 | TASK-069 | 설정 안내 문서: 어떤 상황에 어떤 값 | MS-011 | INT-001 | US-001 | AI | In Progress | 2026-12-29 | S1 초안을 Human이 읽음 → S2 | S2는 TASK-068 S3 · B3 | [상세](tasks/TASK-069.md) | — |
-| TASK-070 | `continuous` 출력에도 미리 동기화를 켜는 옵션 | MS-011 | INT-001 | US-001 | AI | In Progress | 2026-12-29 | S2 | TASK-068 | [상세](tasks/TASK-070.md) | — |
+| TASK-070 | `continuous` 출력에도 미리 동기화를 켜는 옵션 | MS-011 | INT-001 | US-001 | AI | In Progress | 2026-12-29 | REV-149 → 푸시와 머지를 Human에게 물음 | TASK-068 | [상세](tasks/TASK-070.md) | — |
 
 2026-10-30 Human 「승인, TASK-008 진행하자.」: TASK-007 최신 구현 승인·REV-008 Closed, native 이월 상태로 TASK-008 착수.
 

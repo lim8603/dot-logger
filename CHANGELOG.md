@@ -64,6 +64,16 @@ version.
 
 ### Added
 
+- `Budget::sync_ahead(true)`, or `sync_ahead = true` under `[budget]` in a file:
+  on Linux a logger with only `continuous` outputs then writes its files out
+  between the synchronizations, as one with a `ring` output always does. Large
+  records are no longer refused because a long `sync_every` makes each
+  synchronization long: with 64 KiB records at 100 MB/s, a period of 1 s and 64
+  raw slots, 2 % before and none now, for 0.24 of a core instead of 0.18 and
+  256 KiB. Refusals while the disk itself is slow remain. Off by default. Where
+  it can do nothing (other systems, no file output) `PlanWarning::NoSyncAhead`
+  and `Health::sync_ahead == Some(false)` say so. `PlanSources` has a new last
+  budget key, `budget.sync_ahead`.
 - `Plan::write_path` and `Health::write_path` tell which way records take to the
   files: `WritePath::Direct` or `WritePath::Dispatched`.
 - `PlanWarning::DirectMemory`: the direct path needs more memory for this plan
@@ -588,12 +598,13 @@ design review.
 - Network-output throughput of records up to 4 KiB is bounded by the
   subscriber's receive window, which a pause of a few milliseconds fills, not
   by CPU (see "Network output throughput" in the README).
-- A long `Budget::sync_every` refuses large records in real time: each
+- A long `Budget::sync_every` refuses large records in real time in a logger
+  with only `continuous` outputs, and on systems other than Linux: each
   synchronization then has more data to write out and holds the file thread
   longer than the slots last. With 64 raw slots, 64 KiB records at 100 MB/s
-  were refused at 1 s (2 %) and not at 100 ms or 20 ms (9 s runs on Linux,
-  no file deleted). Shorten the period or
-  add raw slots.
+  were refused at 1 s (2 %) and not at 100 ms or 20 ms (Linux). Shorten the
+  period or add raw slots. A `ring` output on Linux writes ahead and refused
+  none.
 - `dot-logger recover` ends with `limit` (exit 3) when the file that was open
   at a crash stops inside a chunk, although everything before it is
   recovered. List that file last (see "Recovery" in the CLI README).

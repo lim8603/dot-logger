@@ -1,0 +1,40 @@
+test logger::path_tests::direct::a_continuous_output_is_synced_ahead_only_when_asked ... FAILED
+test logger::path_tests::ledger::a_continuous_output_is_synced_ahead_only_when_asked ... FAILED
+thread 'logger::path_tests::direct::a_continuous_output_is_synced_ahead_only_when_asked' (2416769) panicked at crates/dot-logger/src/logger/path_tests.rs:1997:9:
+assertion `left == right` failed
+  left: None
+ right: Some(true)
+thread 'logger::path_tests::ledger::a_continuous_output_is_synced_ahead_only_when_asked' (2416778) panicked at crates/dot-logger/src/logger/path_tests.rs:1997:9:
+assertion `left == right` failed
+  left: None
+ right: Some(true)
+test result: FAILED. 32 passed; 2 failed; 0 ignored; 0 measured; 378 filtered out; finished in 0.62s
+error: test failed, to rerun pass `-p dot-logger --lib`
+test a_later_budget_turns_sync_ahead_off_again ... FAILED
+test sync_ahead_takes_memory_only_where_it_starts_a_thread ... FAILED
+thread 'a_later_budget_turns_sync_ahead_off_again' (2416824) panicked at crates/dot-logger/tests/tc_015_config.rs:442:5:
+assertion `left != right` failed
+  left: Plan { memory: MemoryBudget { total_bytes: 67108864, input_bytes: 29696, raw_bytes: 0, output_bytes: 62882096, external_bytes: 0, control_bytes: 1798, worker_bytes: 4195274 }, required_bytes: 11872960, sync_every: 20ms, drop_deadline: 3s, writer_quota: Some(WriterQuota { small_slots: 64, small_slot_bytes: 64, raw_slots: 0, raw_slot_bytes: 0, important_slots: 0 }), preset_filled: [], batch_records: 32, warnings: [], write_path: Direct }
+ right: Plan { memory: MemoryBudget { total_bytes: 67108864, input_bytes: 29696, raw_bytes: 0, output_bytes: 62882096, external_bytes: 0, control_bytes: 1798, worker_bytes: 4195274 }, required_bytes: 11872960, sync_every: 20ms, drop_deadline: 3s, writer_quota: Some(WriterQuota { small_slots: 64, small_slot_bytes: 64, raw_slots: 0, raw_slot_bytes: 0, important_slots: 0 }), preset_filled: [], batch_records: 32, warnings: [], write_path: Direct }
+thread 'sync_ahead_takes_memory_only_where_it_starts_a_thread' (2416827) panicked at crates/dot-logger/tests/tc_015_config.rs:416:9:
+assertion `left == right` failed
+  left: 11872960
+ right: 12135104
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p dot-logger --test tc_015_config`
+test sync_ahead_reads_as_in_code ... FAILED
+thread 'sync_ahead_reads_as_in_code' (2416832) panicked at crates/dot-logger/tests/tc_015_config_file.rs:135:5:
+assertion `left != right` failed
+  left: Plan { memory: MemoryBudget { total_bytes: 67108864, input_bytes: 29696, raw_bytes: 0, output_bytes: 62882096, external_bytes: 0, control_bytes: 1798, worker_bytes: 4195274 }, required_bytes: 11872960, sync_every: 1s, drop_deadline: 3s, writer_quota: Some(WriterQuota { small_slots: 64, small_slot_bytes: 64, raw_slots: 0, raw_slot_bytes: 0, important_slots: 0 }), preset_filled: [], batch_records: 32, warnings: [], write_path: Direct }
+ right: Plan { memory: MemoryBudget { total_bytes: 67108864, input_bytes: 29696, raw_bytes: 0, output_bytes: 62882096, external_bytes: 0, control_bytes: 1798, worker_bytes: 4195274 }, required_bytes: 11872960, sync_every: 1s, drop_deadline: 3s, writer_quota: Some(WriterQuota { small_slots: 64, small_slot_bytes: 64, raw_slots: 0, raw_slot_bytes: 0, important_slots: 0 }), preset_filled: [], batch_records: 32, warnings: [], write_path: Direct }
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p dot-logger --test tc_015_config_file`
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.03s
+test sync_ahead_without_a_file_output_is_reported ... FAILED
+thread 'sync_ahead_without_a_file_output_is_reported' (2416843) panicked at crates/dot-logger/tests/tc_015_network_output.rs:488:5:
+assertion `left == right` failed
+  left: []
+ right: [NoSyncAhead]
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p dot-logger --test tc_015_network_output`
+error: 4 targets failed:

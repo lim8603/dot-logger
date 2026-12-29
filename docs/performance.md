@@ -22,10 +22,11 @@ scripts named at the end.
 - **Reading files back is limited by opening them**, which checks every record
   ([reading files back](#reading-files-back)).
 
-Measured on 2026-12-29 with the development version after 0.2.0 (commit
-`87ba7d7d`; reading files back `f7c7aa2f`). **0.2.0 itself is different**: it takes more CPU per record and
-writes fewer records per second. The [changelog](../CHANGELOG.md) has the
-differences.
+Measured on 2026-12-29 with development versions shortly before 0.3.0 (commit
+`87ba7d7d`; reading files back `f7c7aa2f`). 0.3.0 is not slower than the first of them
+(`scripts/check-slowdown.py`). **0.2.0 is
+different**: it takes more CPU per record and writes fewer records per second. The
+[changelog](../CHANGELOG.md) has the differences.
 
 ## Compared with other loggers
 

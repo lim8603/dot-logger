@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::completion::{Completion, CompletionConfig, CompletionError, Registry};
-use crate::progress::{Follow, Progress};
+use crate::progress::{Follow, Numbers};
 use crate::routing::RoutingConfig;
 
 use crate::config::{ConfigError, ImportancePolicy, MemoryBudget, Resource, ValidatedConfig};
@@ -408,7 +408,7 @@ impl CaptureOwner {
         }
         // Both reservations fit before either is made: a failure changes nothing.
         let producers = core.entries.len();
-        let numbers = Progress::required(producers)
+        let numbers = Numbers::required(producers)
             .ok_or(CaptureBuildError::Config(ConfigError::ArithmeticOverflow))?;
         let losses = Self::loss_bytes(core, targets.len())?;
         let required = numbers
@@ -422,7 +422,7 @@ impl CaptureOwner {
                 available: core.memory.control_bytes,
             }));
         }
-        core.follow = Some(Box::new(Follow::Numbers(Progress::new(producers))));
+        core.follow = Some(Box::new(Follow::Numbers(Numbers::new(producers))));
         let pools = core.entries.iter_mut().filter_map(|e| e.raw.as_mut());
         pools.for_each(RawPool::lend_returned);
         core.control_reserved_bytes += numbers;
@@ -731,7 +731,7 @@ impl CaptureCore {
     }
 
     /// The numbers records are followed by, without a ledger.
-    pub(crate) fn numbers(&self) -> Option<&Progress> {
+    pub(crate) fn numbers(&self) -> Option<&Numbers> {
         match self.follow.as_deref() {
             Some(Follow::Numbers(numbers)) => Some(numbers),
             _ => None,
@@ -873,7 +873,7 @@ pub struct Producer<'owner> {
     raw: Option<&'owner RawPool>,
     /// The ledger, or else the numbers, that follow accepted records.
     completion: Option<Completion<'owner>>,
-    numbers: Option<&'owner Progress>,
+    numbers: Option<&'owner Numbers>,
     telemetry: Option<&'owner crate::telemetry::CounterCell>,
     loss: Option<&'owner crate::loss::Bank>,
     updates: Option<&'owner crate::control::config_update::State>,

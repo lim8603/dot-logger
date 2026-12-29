@@ -75,7 +75,7 @@ mod budget;
 mod config;
 #[cfg(feature = "config-file")]
 mod config_file;
-mod deleter;
+mod disk;
 mod event;
 mod health;
 mod host;
@@ -137,7 +137,7 @@ use crate::routing::RoutingError;
 use crate::storage::{RetentionError, StorageChannel, StorageError};
 
 use health::Shared;
-use host::{Command, HostPlan, Progress};
+use host::{Command, HostPlan, ShutdownProgress};
 use writer::Owned;
 
 /// A loss value or declaration that `start()` requires but did not receive.
@@ -641,7 +641,7 @@ pub struct PendingShutdown {
 /// receive call in [`PendingShutdown::wait`] is the same code in both builds
 /// (REV-094 RV-374).
 #[cfg(not(test))]
-type ProgressReceiver = Receiver<Progress>;
+type ProgressReceiver = Receiver<ShutdownProgress>;
 #[cfg(test)]
 type ProgressReceiver = ObservedReceiver;
 
@@ -658,13 +658,13 @@ pub(crate) struct ReceiveProbe {
 #[cfg(test)]
 #[derive(Debug)]
 struct ObservedReceiver {
-    channel: Receiver<Progress>,
+    channel: Receiver<ShutdownProgress>,
     probe: Arc<ReceiveProbe>,
 }
 
 #[cfg(test)]
 impl ObservedReceiver {
-    fn recv_timeout(&self, timeout: Duration) -> Result<Progress, RecvTimeoutError> {
+    fn recv_timeout(&self, timeout: Duration) -> Result<ShutdownProgress, RecvTimeoutError> {
         if let Ok(mut bound) = self.probe.bound.lock() {
             *bound = Some(timeout);
         }
@@ -675,9 +675,9 @@ impl ObservedReceiver {
     }
 }
 
-impl fmt::Debug for Progress {
+impl fmt::Debug for ShutdownProgress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Progress")
+        f.write_str("ShutdownProgress")
     }
 }
 
@@ -695,8 +695,8 @@ impl PendingShutdown {
     /// [`ShutdownError::WorkerFailed`] when the worker ended without closing.
     pub fn wait(self, timeout: Duration) -> Result<Shutdown, ShutdownError> {
         match self.progress.recv_timeout(timeout) {
-            Ok(Progress::Closed(report)) => Ok(Shutdown::Closed(report)),
-            Ok(Progress::Incomplete(report)) => Ok(Shutdown::Incomplete {
+            Ok(ShutdownProgress::Closed(report)) => Ok(Shutdown::Closed(report)),
+            Ok(ShutdownProgress::Incomplete(report)) => Ok(Shutdown::Incomplete {
                 report,
                 pending: self,
             }),

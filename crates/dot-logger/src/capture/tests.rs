@@ -209,7 +209,7 @@ fn numbered(test: impl FnOnce(&CaptureCore, &mut WriteState, &mut ReadState)) {
     let mut owner = CaptureOwner::new(&plan(), 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
     let before = owner.control_reserved_bytes();
     owner.enable_numbers(vec![10]).unwrap();
-    let expected = Progress::required(1).unwrap() + crate::loss::Bank::required(1, 1, 1).unwrap();
+    let expected = Numbers::required(1).unwrap() + crate::loss::Bank::required(1, 1, 1).unwrap();
     assert_eq!(owner.control_reserved_bytes() - before, expected);
     assert!(owner.completion().is_none() && owner.loss_tracking().is_some());
     let routing = RoutingConfig {
@@ -307,7 +307,7 @@ fn numbers_without_room_for_the_loss_counters_change_nothing() {
     let plan = crate::routing::observer_tests::plan();
     let mut owner = CaptureOwner::new(&plan, 42, 1, &[ChannelConfig::new(7, 99, 1)]).unwrap();
     let before = owner.control_reserved_bytes();
-    let both = Progress::required(1).unwrap() + crate::loss::Bank::required(1, 1, 1).unwrap();
+    let both = Numbers::required(1).unwrap() + crate::loss::Bank::required(1, 1, 1).unwrap();
     let room = owner.core.memory.control_bytes;
     owner.core.memory.control_bytes = before + both - 1;
     assert!(matches!(

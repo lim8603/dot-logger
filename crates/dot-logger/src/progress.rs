@@ -15,7 +15,7 @@ pub(crate) enum Follow {
     /// A state per record, for outputs that may end records in any order.
     Ledger(Registry),
     /// Numbers per producer, for outputs one thread ends in order.
-    Numbers(Progress),
+    Numbers(Numbers),
 }
 
 /// What the accepting thread of one producer publishes. On a cache line of its
@@ -82,12 +82,12 @@ struct Ending {
     extra: u64,
 }
 
-pub(crate) struct Progress {
+pub(crate) struct Numbers {
     accepting: Box<[Accepting]>,
     written: Mutex<Ending>,
 }
 
-impl Progress {
+impl Numbers {
     pub(crate) fn new(producers: usize) -> Self {
         Self {
             accepting: (0..producers).map(|_| Accepting::default()).collect(),
@@ -181,7 +181,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    fn count<const N: usize>(progress: &Progress) -> [Counts; N] {
+    fn count<const N: usize>(progress: &Numbers) -> [Counts; N] {
         let mut out = [Counts::default(); N];
         progress.read(&mut out);
         out
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn counts_add_up_through_accepting_writing_failing_and_synchronizing() {
-        let progress = Progress::new(2);
+        let progress = Numbers::new(2);
         let of = || count::<2>(&progress)[1];
         assert_eq!(count(&progress), [Counts::default(); 2]);
         assert_eq!(of().unconfirmed(1), None);
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn a_running_call_is_seen_until_its_guard_drops() {
-        let progress = Progress::new(3);
+        let progress = Numbers::new(3);
         let first = progress.enter(0);
         let second = progress.enter(2);
         assert_eq!(progress.active_calls(), 2);
@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn counts_read_at_any_moment_never_contradict_each_other() {
         const RECORDS: u64 = if cfg!(miri) { 200 } else { 100_000 };
-        let progress = Progress::new(2);
+        let progress = Numbers::new(2);
         std::thread::scope(|threads| {
             threads.spawn(|| {
                 for n in 1..=RECORDS {
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     #[cfg(debug_assertions)]
     fn a_wrong_batch_changes_no_producer() {
-        let progress = Progress::new(2);
+        let progress = Numbers::new(2);
         progress.accept(0, 5);
         progress.accept(1, 5);
         progress.settle(&[ended(1, 0), ended(2, 1)], 0);
@@ -291,7 +291,7 @@ mod tests {
     /// A thread that panics while it holds the lock leaves the last whole step.
     #[test]
     fn a_panic_under_the_lock_leaves_the_numbers_usable() {
-        let progress = Progress::new(1);
+        let progress = Numbers::new(1);
         progress.accept(0, 5);
         progress.settle(&[ended(3, 1)], 0);
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

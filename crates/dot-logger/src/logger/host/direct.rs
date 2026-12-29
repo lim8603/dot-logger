@@ -13,7 +13,7 @@ use crate::capture::{CaptureConsumer, CapturedRecord, ReadError, Room, Taken};
 use crate::completion::CompletionTotals;
 use crate::control::ShutdownPhase;
 use crate::loss::{Bank, Cause};
-use crate::progress::{Counts, Ended, Progress as Numbers};
+use crate::progress::{Counts, Ended, Numbers};
 use crate::routing::RoutingConfig;
 use crate::storage::{Barrier, Fate, MAX_PENDING_FILES};
 use crate::telemetry::Observation;
@@ -844,7 +844,7 @@ impl<'a> Writing<'a> {
     }
 
     fn tell_drained(&self) {
-        let at = published(self.origin, Instant::now());
+        let at = cell_value(self.origin, Instant::now());
         self.handoff.drained.store(at, Ordering::Release);
         self.wake_host();
     }
@@ -935,7 +935,7 @@ fn raw_seen(quotas: &[crate::config::ProducerQuota]) -> Box<[RawSeen]> {
     holds.map(|hold| RawSeen { hold, seen: 0 }).collect()
 }
 
-/// The writing thread's work. Its result is [`io_main`]'s.
+/// The writing thread's work. Its result is `dispatched::io_main`'s.
 fn write_main(writing: &mut Writing<'_>) -> Option<Instant> {
     match catch_unwind(AssertUnwindSafe(|| writing.run())) {
         Ok(Ok(at)) => at,
@@ -947,7 +947,7 @@ fn write_main(writing: &mut Writing<'_>) -> Option<Instant> {
 }
 
 struct Ordered {
-    reply: Option<Sender<Progress>>,
+    reply: Option<Sender<ShutdownProgress>>,
     deadline: Instant,
     incomplete_sent: bool,
 }
@@ -1077,11 +1077,11 @@ pub(super) fn run(
         core.loss_bank().cloned(),
     )
     .ok_or(StartError::InvalidBudget)?;
-    let mut deletions = config
+    let mut disk_queue = config
         .retention
         .iter()
         .any(RetentionConfig::deletes)
-        .then(Deletions::new);
+        .then(DiskQueue::new);
     let (mut logs, directories) = open_logs(
         |target| {
             Ok(match target {
@@ -1090,7 +1090,7 @@ pub(super) fn run(
             })
         },
         config,
-        deletions.as_ref().map(|(files, _)| files),
+        disk_queue.as_ref().map(|(files, _)| files),
     )?;
     let rings = reads
         .iter_mut()
@@ -1129,14 +1129,14 @@ pub(super) fn run(
         };
         std::thread::scope(|scope| -> Result<(), StartError> {
             let _stop = StopOnExit(flags);
-            let mut deletion = match deletions.take() {
+            let mut disk_thread = match disk_queue.take() {
                 Some((files, work)) => Some(
-                    DeletionThread::spawn(
+                    DiskThread::spawn(
                         scope,
                         files,
                         work,
                         #[cfg(test)]
-                        Arc::clone(&flags.deletion),
+                        Arc::clone(&flags.disk_thread),
                     )
                     .map_err(StartError::Io)?,
                 ),
@@ -1169,11 +1169,11 @@ pub(super) fn run(
             flags.stop.store(true, Ordering::Release);
             writer.thread().unpark();
             network.request_stop();
-            publish_files(
+            finish_shutdown(
                 Ending {
                     cells: &cells,
                     handles: &mut [Some(writer)],
-                    deletion: deletion.as_mut(),
+                    disk_thread: disk_thread.as_mut(),
                     reply: ordered.reply,
                     incomplete_sent: ordered.incomplete_sent,
                     deadline: ordered.deadline,
@@ -1290,7 +1290,7 @@ fn manage(
                     let (core_report, unsynced) = books.report(false, true, loaned);
                     let ranges = |failed| books.unconfirmed(unsynced, failed);
                     let report = facade_report(core_report, ranges, mailboxes, config, files, None);
-                    let _ = reply.send(Progress::Incomplete(report));
+                    let _ = reply.send(ShutdownProgress::Incomplete(report));
                 }
             }
             within(LOOK);
@@ -1524,17 +1524,17 @@ mod tests {
     /// A writing thread's state without the thread: the test takes its steps.
     fn with_writing(
         temp: &Temp,
-        deletions: Option<&Deletions>,
+        disk_queue: Option<&DiskQueue>,
         loss_reports: bool,
         test: impl FnOnce(&mut Writing<'_>, &mut Producer<'_>, &CaptureCore),
     ) {
-        with_writing_of(temp, derived(true), deletions, loss_reports, test);
+        with_writing_of(temp, derived(true), disk_queue, loss_reports, test);
     }
 
     fn with_writing_of(
         temp: &Temp,
         d: budget::Derived,
-        deletions: Option<&Deletions>,
+        disk_queue: Option<&DiskQueue>,
         loss_reports: bool,
         test: impl FnOnce(&mut Writing<'_>, &mut Producer<'_>, &CaptureCore),
     ) {
@@ -1558,7 +1558,7 @@ mod tests {
         );
         let probe: Probe = Box::new(|| Ok(u64::MAX));
         let store = FileStore::new(&temp.0, &budget, probe).unwrap();
-        let mut store = OutputStore::new(store, &d.retention[0], deletions);
+        let mut store = OutputStore::new(store, &d.retention[0], disk_queue);
         store.disk = Some((Arc::clone(&flags.disk), 1));
         let mut log =
             SegmentLog::new(budget, d.writer, channels(), d.retention[0], store, 0).unwrap();
@@ -1698,11 +1698,11 @@ mod tests {
         let mut d = derived_for(true, Retention::ring(256 << 20).events(window));
         d.writer.max_records = 1;
         d.retention[0].max_segments = 2;
-        let (deletions, _work) = Deletions::new();
+        let (disk_queue, _work) = DiskQueue::new();
         with_writing_of(
             &temp,
             d,
-            Some(&deletions),
+            Some(&disk_queue),
             true,
             |writing, producer, core| {
                 let mut count = 0;
@@ -1789,9 +1789,9 @@ mod tests {
             .flat_map(|by| [(by, false), (by, true)])
         {
             let temp = Temp::new();
-            let (deletions, work) = Deletions::new();
+            let (disk_queue, work) = DiskQueue::new();
             let hooks = Arc::default();
-            with_writing(&temp, Some(&deletions), true, |writing, producer, core| {
+            with_writing(&temp, Some(&disk_queue), true, |writing, producer, core| {
                 let mut directories = Vec::new();
                 collect_directories(&temp.0, &mut directories);
                 let directory = directories.pop().unwrap();
@@ -1803,8 +1803,8 @@ mod tests {
                 }
                 if helped {
                     std::thread::scope(|scope| {
-                        let files = deletions.clone();
-                        let helper = DeletionThread::spawn(scope, files, work, Arc::clone(&hooks));
+                        let files = disk_queue.clone();
+                        let helper = DiskThread::spawn(scope, files, work, Arc::clone(&hooks));
                         let mut helper = helper.unwrap();
                         while !helper.poll_stopped() {
                             std::thread::yield_now();

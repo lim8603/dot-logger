@@ -357,9 +357,6 @@ fn catalog_extra(
         .and_then(|n| n.checked_add(config.max_payload_bytes.checked_add(codec::OVERHEAD)?))
         .ok_or(RetentionError::InvalidConfig)
 }
-/// Peak output bytes one log holds: its catalog plus one active writer
-/// (rotation publishes the old writer before opening the next). Shared
-/// with the facade sizing so both use the constructors' formulas.
 /// Bytes an MCAP message record adds besides its data: opcode, length,
 /// channel, sequence, log time and publish time.
 const MESSAGE_HEADER_BYTES: u64 = 1 + 8 + 2 + 4 + 8 + 8;
@@ -378,6 +375,9 @@ pub(crate) fn smallest_rotated_segment(max_segment_bytes: u64, max_records: usiz
 /// `record_bound` of an empty payload.
 const RECORD_BOUND_OVERHEAD: u64 = codec::OVERHEAD as u64 + 2048;
 
+/// Peak output bytes one log holds: its catalog plus one active writer
+/// (rotation publishes the old writer before opening the next). Shared
+/// with the facade sizing so both use the constructors' formulas.
 pub(crate) fn log_required(
     config: WriterConfig,
     channels: &[StorageChannel],

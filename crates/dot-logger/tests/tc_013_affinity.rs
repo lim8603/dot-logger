@@ -96,8 +96,8 @@ fn f11_required_worker_cpus_pin_every_worker_thread() {
         .start()
         .unwrap();
     assert_eq!(logger.health().affinity, Some(true));
-    // A ring deletes files, so it has the deletion thread as well.
-    let workers = workers_named(&["dot-logger-del", "dot-logger-host", "dot-logger-io"]);
+    // A ring deletes files, so it has the disk thread as well.
+    let workers = workers_named(&["dot-logger-disk", "dot-logger-host", "dot-logger-io"]);
     for (name, cpus) in &workers {
         assert_eq!(cpus, &cpu.to_string(), "{name} is not pinned");
     }

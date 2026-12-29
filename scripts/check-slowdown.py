@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Is this version slower than an earlier one? (TASK-068 S2)
+"""Is this version slower than an earlier one?
 
 Builds the bench in tests/slowdown against two versions of dot-logger and runs
 them in turn on this machine:
@@ -10,8 +10,8 @@ them in turn on this machine:
   read    a full query and a replay, from memory and from the disk with a cold
           page cache
 
-Each version reads the files it wrote itself. That is the point: in TASK-067 a new
-layout of the files made an unchanged reader two to three times slower.
+Each version reads the files it wrote itself. That is the point: a new layout of
+the files once made an unchanged reader two to three times slower.
 
 A figure counts as slower when both the median and the best round of a set are above
 its limit (LIMITS), and are so again in a second set, which runs only what the first

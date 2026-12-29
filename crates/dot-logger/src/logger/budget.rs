@@ -39,10 +39,9 @@ pub(crate) const NETWORK_OBSERVER: u32 = 0;
 
 /// Stack reserved for every facade thread, counted in the worker partition.
 pub(crate) const STACK_BYTES: usize = 2 * 1024 * 1024;
-/// Stack of the thread that closes deleted files, and syncs and renames full
-/// ones. It only makes a few file calls, and is charged beside the
+/// Stack of the disk thread. It only makes a few file calls, and is charged beside the
 /// `STACK_BYTES` threads.
-pub(crate) const DELETION_STACK_BYTES: usize = 256 * 1024;
+pub(crate) const DISK_STACK_BYTES: usize = 256 * 1024;
 /// Queued deliveries older than this are dropped; only reachable on an IO stall.
 const MAX_QUEUE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const SEGMENT_CEILING: u64 = 256 * 1024 * 1024;
@@ -274,8 +273,7 @@ impl Budget {
         self.given |= 1 << IDLE_WAIT;
         self
     }
-    /// Restrict every worker thread (host, IO and the one that closes deleted
-    /// files) to these CPUs to reduce interference with RT threads; this is
+    /// Restrict every worker thread (host, file and disk threads) to these CPUs to reduce interference with RT threads; this is
     /// not isolation. Default: no restriction. An unknown or duplicate CPU always rejects `start()`. An
     /// `Optional` placement that the platform cannot apply is reported by
     /// `Health::affinity`; a `Required` one rejects `start()`.
@@ -784,6 +782,7 @@ pub(crate) fn derive(
         return Err(StartError::InvalidBudget);
     }
     let overflow = || StartError::InvalidBudget;
+    // See "Which write path" in `host.rs`.
     let direct = extra.direct
         && extra.threads == 0
         // Threads asked for keep disks apart; the direct path has one.
@@ -833,17 +832,17 @@ pub(crate) fn derive(
         .filter_map(|r| r.events.and_then(|w| w.limits))
         .try_fold(0usize, |sum, (n, _)| sum.checked_add(n))
         .ok_or_else(overflow)?;
-    let deletion = if retention
+    let disk_stack = if retention
         .iter()
         .any(|r| r.mode != RetentionMode::Continuous)
     {
-        DELETION_STACK_BYTES
+        DISK_STACK_BYTES
     } else {
         0
     };
     let worker = threads
         .checked_mul(STACK_BYTES)
-        .and_then(|n| n.checked_add(deletion))
+        .and_then(|n| n.checked_add(disk_stack))
         .and_then(|n| {
             n.checked_add(facade_bytes(
                 &quotas,
@@ -1111,7 +1110,7 @@ pub(crate) fn derive(
         crate::loss::Bank::required(producer_count, channels.len(), target_count)
             .ok_or_else(overflow)?,
         if direct {
-            crate::progress::Progress::required(producer_count).ok_or_else(overflow)?
+            crate::progress::Numbers::required(producer_count).ok_or_else(overflow)?
         } else {
             Registry::required(producer_count, window, target_count, &routing)
                 .map_err(|_| overflow())?

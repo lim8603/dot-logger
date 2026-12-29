@@ -7,7 +7,7 @@
 | 대상 | `feature/task-068-tidy`, `749a490d..b91d6d91`(코드 `8020172b`, 문서 `b91d6d91`). 조치 `320000e2` · `39e2e6b7`. 사이의 `1cb2308a` · `3d0500fc`(TASK-069 초안)는 범위 밖 |
 | 기준 | [TASK-068](../../04_implementation/tasks/TASK-068.md) S2와 「S2의 결과」, [자료](../perf_runs/task068-s2-2026-12-29/notes.md) |
 | 종합 판정 | 최초 **Conditional**(P1 2 · P2 4 · P3 1) → 1차 재확인 **Pass**(7건 해소, 신규 0건) |
-| 상태 | **Resolved**(브랜치 CI 전). 다음 번호 REV-147 · RV-631 |
+| 상태 | **Closed**(브랜치 CI `52454819309`: Linux · Windows 통과). 다음 번호 REV-147 · RV-631 |
 
 리뷰어가 메시지로 보낸 결과를 개발 세션이 옮겨 적었다. 제품 코드의 변경은 없다.
 

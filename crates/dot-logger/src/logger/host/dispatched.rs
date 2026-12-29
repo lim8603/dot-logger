@@ -1,7 +1,7 @@
 //! The write path of a logger with a network output, `remote()` or several file
 //! threads (`WritePath::Dispatched`): the host copies every record to its outputs
 //! and keeps a completion ledger, and each file thread serves its share of the
-//! files. The other path is [`direct`](super::direct); what both need is in the
+//! files. The other path is [`direct`]; what both need is in the
 //! parent module.
 
 use super::super::remote::Tap;

@@ -8,7 +8,7 @@ Lichtblick and the `mcap` tools read directly. Every queue, pool, file and
 reservation has a declared limit, and every record that does not make it is
 counted rather than silently lost.
 
-> **Status:** pre-release (0.2). The API may still change. Linux is the
+> **Status:** pre-release (0.3). The API may still change. Linux is the
 > measured platform, and CI passes on Linux, Windows and macOS; see
 > [Verification](#verification). Licensed under MIT or
 > Apache-2.0; see [License](#license).
@@ -58,7 +58,7 @@ use it as a git dependency pinned to a release tag (see
 
 ```toml
 [dependencies]
-dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.2.0" }
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.3.0" }
 ```
 
 dot-logger's dependencies are version ranges, so Cargo picks their newest
@@ -372,8 +372,8 @@ Paging through files on an SSD takes 0.3 µs per record of 256 B that one thread
 wrote and 0.5 µs when several did, after opening them, which checks every record
 and takes 0.4 µs each.
 
-Measured on 2026-12-29 on one PC with the development version after 0.2.0;
-0.2.0 is slower in most of these. All sizes, reading files back, conditions,
+Measured on 2026-12-29 on one PC with a development version shortly before
+0.3.0; 0.2.0 is slower in most of these. All sizes, reading files back, conditions,
 limits and how to measure again: [docs/performance.md](docs/performance.md).
 
 ## Live view and dashboard
@@ -463,7 +463,7 @@ No feature is enabled by default.
 
 ## Verification
 
-- **Tests.** The workspace has about 1,150 unit and integration tests, run with
+- **Tests.** The workspace has about 1,290 unit and integration tests, run with
   Rust 1.96.0 and the 1.85 MSRV. The library's unit tests and its pool,
   routing, completion, control, retention, storage-fault, query and replay
   tests also run under Miri.
@@ -494,14 +494,16 @@ No feature is enabled by default.
   files, and after each `SIGKILL` the closed files were intact and the
   recovered records had no gaps. A connection that stops silently is not
   detected by a subscriber (no keepalive yet).
-- **Killed writers** (on 0.2, Linux): after `SIGKILL` under load, with normal
+- **Killed writers** (Linux). On 0.2, after `SIGKILL` under load, with normal
   and with slowed synchronization, `recover` restored every unfinished file up
   to its last complete chunk, and the records of a logger continued without a
   gap across its files. `recover` reports such files as `recovered`
-  (exit 5); see [Recovery](crates/dot-logger-cli/README.md#recovery).
-- **Not yet done:** a production integration, and on 0.2 the 24-hour soak, the
+  (exit 5); see [Recovery](crates/dot-logger-cli/README.md#recovery). The write
+  path of 0.3 was killed under load too, with one and with several files on a
+  memory disk: the records in the complete chunks had no gap.
+- **Not yet done:** a production integration, and since 0.1.1 the 24-hour soak, the
   mixed run and the other fault injections. The network output alone ran for
-  4 hours without a loss.
+  4 hours without a loss (on 0.2).
 - **Dependencies** are audited with RustSec. One indirect dependency, `paste`,
   is reported as unmaintained.
 

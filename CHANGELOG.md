@@ -7,6 +7,27 @@ version.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-30 (preview)
+
+Recording costs less, and files that several threads wrote read back faster. A
+logger with only files writes them straight from the writers' queues: a record of
+256 B takes 35 to 41 % fewer CPU cycles, a call almost half as long at the 99th
+percentile, and the process less memory. `recover` tells a recovered file from an
+undamaged one. A logger with only `continuous` outputs can write ahead between
+synchronizations, and there is a
+[configuration guide](docs/configuration.md). Still a GitHub pre-release; the
+crates are not on crates.io yet.
+
+```toml
+[dependencies]
+dot-logger = { git = "https://github.com/lim8603/dot-logger", tag = "v0.3.0" }
+```
+
+Code written for 0.2 compiles unchanged. Scripts that look at the exit code of
+`dot-logger recover` need a change, and a memory budget that was just enough can be
+too small in rare configurations (see the two Changed sections). Files and the
+remote protocol are the same as in 0.2.
+
 ### Changed (breaking for scripts that use the CLI)
 
 - `dot-logger recover` reports `recovered` with exit code 5 when a source was
@@ -17,8 +38,10 @@ version.
   `recovered_files` in the summary is the number of `recovered` sources.
 - A source of which nothing could be recovered, such as an empty file, makes
   the job `invalid_data` (exit 4) instead of `limit` (exit 3) or
-  `io_or_transport`, after the other sources were recovered.
-  `limit` now only means a limit.
+  `io_or_transport`, after the other sources were recovered. A compressed one
+  still makes it `unsupported` (exit 2). `limit` now only means a limit. The
+  results and exit codes are tabled under
+  [Recovery](crates/dot-logger-cli/README.md#recovery).
 
 ### Changed
 
@@ -50,7 +73,8 @@ version.
     Before, the second half was shared, so a small writer could use the room of
     a large one, or lose its own to it. Likewise small records no longer take
     the room of raw slots that are not in use. Raw slots are not doubled, as
-    before.
+    before, nor is the reserve of `WriterQuota::important`: normal records are
+    refused once twice the small slots less the reserve are taken.
   - After a failed synchronization the loss counters hold every record written
     since the last good one. Before, records whose tracking slot had been used
     again were missing from them.
@@ -73,7 +97,7 @@ version.
   256 KiB. Refusals while the disk itself is slow remain. Off by default. Where
   it can do nothing (other systems, no file output) `PlanWarning::NoSyncAhead`
   and `Health::sync_ahead == Some(false)` say so. `PlanSources` has a new last
-  budget key, `budget.sync_ahead`.
+  budget key, `budget.sync_ahead`; code that compares the whole list needs it.
 - `Plan::write_path` and `Health::write_path` tell which way records take to the
   files: `WritePath::Direct` or `WritePath::Dispatched`.
 - `PlanWarning::DirectMemory`: the direct path needs more memory for this plan
@@ -95,7 +119,7 @@ version.
 - A logger that writes its files straight from the writers' queues (see Changed)
   no longer copies each record to an output queue or tracks its completion one
   by one. With one file, the 99th percentile of a `try_log` call went from 371 to 200 ns on the
-  test machine. With more 256-byte records offered than fit, 2.40 million a
+  test machine, with the file in memory. With more 256-byte records offered than fit, 2.40 million a
   second reached the SSD instead of 1.83 million, and the process peaked at 16
   MiB instead of 26. Together with the next item, 256-byte records to a file on
   an SSD take 41 % fewer CPU cycles each at 100,000 records/s and 35 % fewer at
@@ -153,6 +177,50 @@ version.
 - After a panic of the file thread, a shutdown report at the deadline counts the
   records that did not end as `unknown` at once, not as `pending` until every raw
   loan is back.
+
+### Verified
+
+- About 1,290 tests pass with Rust 1.96.0 and the 1.85 MSRV on Ubuntu
+  24.04, Windows Server 2025 and macOS 15, and logs written on each of the
+  three systems are read back on all three.
+- 0.2.0 and this release work together: each reads the files the other wrote, and
+  the CLI of each reads the status and the live records of a logger built with the
+  other (Linux). The remote protocol major is still 1 and the file format is still
+  `dot-logger/standard/2`.
+- All integration tests, examples and test programs of 0.2.0 compile unchanged
+  against this release.
+- Compared with 0.2.0 on one Linux PC (`scripts/check-slowdown.py`), recording,
+  calls, queries and replays as a whole are as fast or faster. One figure is
+  worse: with 4-KiB records, the 99th percentile of a replay poll went from
+  1.7 to 2.0 µs to 8.5 µs from memory and from 53 µs to 73 to 77 µs from an SSD with
+  a cold page cache,
+  because one poll in about 15 reads for the others. The whole replay takes 47 %
+  and 8 % less time. With 256-byte records that percentile fell by about 90 %.
+- Writers killed with `SIGKILL` under load (Linux, one PC), with one and with
+  several files, left files without a gap in the records.
+- The 24-hour soak, the 4-hour mixed run and the fault injection listed under
+  0.1.1 were not repeated since, nor was the 4-hour run of the network output
+  alone listed under 0.2.0.
+
+### Known issues
+
+- No production integration yet.
+- With the default receive window of 128 records the network output loses copies
+  of small records at high rates: a pause of a few milliseconds fills it. Of
+  256 B, no rate tried held for three 60 s runs in a row; use a larger window
+  ([docs/performance.md](docs/performance.md#network-output-without-a-loss)).
+- A long `Budget::sync_every` refuses large records in real time in a logger with
+  only `continuous` outputs, unless `Budget::sync_ahead` is on, and on systems
+  other than Linux. Shorten the period or add raw slots there.
+- Database outputs cannot be combined with the default `Logger`'s file and
+  network outputs; use the advanced path for InfluxDB.
+- No subscription detects a connection that stops silently (no keepalive); a call
+  ends at its timeout. The idle heartbeat a marker subscription receives is not
+  used to detect a dead link.
+- After a real `ENOSPC` the file output stays failed for the rest of the
+  session (`IoPoisoned`); InfluxDB 3 Core has no `query_numeric`; power
+  loss, old Lichtblick files, write-error reopening, compression, remote
+  pause or split, and the `paste` warning: unchanged from 0.1.1.
 
 ## [0.2.0] — 2026-12-25 (preview)
 
@@ -797,6 +865,7 @@ file profile and version 1 manifests.
   warning, no vulnerability). `cargo audit` does not check the vendored MCAP
   crate (`vendor/mcap-0.26.0`); check MCAP advisories by hand.
 
+[0.3.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.3.0
 [0.2.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.2.0
 [0.1.1]: https://github.com/lim8603/dot-logger/releases/tag/v0.1.1
 [0.1.0]: https://github.com/lim8603/dot-logger/releases/tag/v0.1.0

@@ -1,0 +1,91 @@
+base 87ba7d7d (87ba7d7d), head dc87e9bc; building
+built in 0 s
+3 rounds, about 75 s and 1 GB written to /data/build/target/slowdown; a second set runs only if something looks slower
+  set 1: round 1 of 3 done (21:23:02)
+  set 1: round 2 of 3 done (21:23:25)
+  set 1: round 3 of 3 done (21:23:48)
+
+  what                              figure                     base      head   change   range of base / head
+  calls dispatched                  p50                       180.0     180.0    +0.0%   171.0 - 180.0 / 180.0 - 180.0
+  calls dispatched                  p99                       340.0     330.0    -2.9%   340.0 - 341.0 / 321.0 - 330.0
+  calls dispatched                  p999                      481.0     420.0   -12.7%   411.0 - 521.0 / 401.0 - 431.0
+  calls one writer                  p50                        80.0      80.0    +0.0%   80.0 - 80.0 / 80.0 - 80.0
+  calls one writer                  p99                       160.0     160.0    +0.0%   160.0 - 170.0 / 150.0 - 160.0
+  calls one writer                  p999                      231.0     220.0    -4.8%   221.0 - 291.0 / 210.0 - 240.0
+  read 4 KiB cold                   bytes                     4,208     4,208    +0.0%   4,208 - 4,208 / 4,208 - 4,208
+  read 4 KiB cold                   open_ns                   2,942     2,846    -3.2%   2,828 - 2,951 / 2,767 - 2,916
+  read 4 KiB cold                   poll_p99                 81,650    81,560    -0.1%   72,414 - 84,386 / 66,211 - 82,031
+  read 4 KiB cold                   query_ns                  2,735     2,713    -0.8%   2,728 - 2,746 / 2,676 - 2,765
+  read 4 KiB cold                   read_cost                 4,755     4,755    +0.0%   4,754 - 4,755 / 4,755 - 4,755
+  read 4 KiB cold                   reads                    0.0667    0.0667    +0.0%   0.0667 - 0.0667 / 0.0667 - 0.0667
+  read 4 KiB cold                   replay_ns                 2,790     2,756    -1.2%   2,779 - 2,838 / 2,600 - 2,828
+  read 4 KiB warm                   bytes                     4,208     4,208    +0.0%   4,208 - 4,208 / 4,208 - 4,208
+  read 4 KiB warm                   open_ns                   796.5     789.2    -0.9%   780.0 - 810.2 / 775.5 - 798.2
+  read 4 KiB warm                   poll_p99                  8,445     8,486    +0.5%   8,436 - 8,616 / 8,326 - 8,506
+  read 4 KiB warm                   query_ns                  692.9     701.9    +1.3%   692.2 - 704.1 / 695.7 - 721.8
+  read 4 KiB warm                   read_cost                 4,755     4,755    +0.0%   4,754 - 4,755 / 4,755 - 4,755
+  read 4 KiB warm                   reads                    0.0667    0.0667    +0.0%   0.0667 - 0.0667 / 0.0667 - 0.0667
+  read 4 KiB warm                   replay_ns                 715.1     725.5    +1.5%   710.1 - 766.0 / 707.8 - 754.2
+  read 4 files warm                 bytes                     374.3     374.4    +0.0%   374.1 - 374.5 / 374.2 - 374.5
+  read 4 files warm                 open_ns                   243.5     236.3    -3.0%   241.1 - 246.4 / 233.5 - 238.7
+  read 4 files warm                 poll_p99                  3,967     101.0   -97.5%   3,937 - 3,978 / 101.0 - 211.0
+  read 4 files warm                 query_ns                  139.9     133.3    -4.7%   139.1 - 141.2 / 131.4 - 134.0
+  read 4 files warm                 read_cost                 491.5     421.9   -14.2%   489.4 - 493.0 / 421.7 - 422.0
+  read 4 files warm                 reads                    0.0143    0.0058   -59.5%   0.0141 - 0.0145 / 0.0058 - 0.0058
+  read 4 files warm                 replay_ns                 211.2     207.7    -1.7%   210.6 - 212.1 / 203.7 - 220.5
+  read 8 writers cold               bytes                     797.9     380.0   -52.4%   770.1 - 853.2 / 378.6 - 381.0
+  read 8 writers cold               open_ns                   393.6     390.7    -0.7%   389.5 - 394.8 / 379.9 - 390.9
+  read 8 writers cold               poll_p99                  5,490     211.0   -96.2%   5,109 - 5,661 / 181.0 - 220.0
+  read 8 writers cold               query_ns                  793.6     357.8   -54.9%   773.4 - 865.1 / 349.9 - 374.4
+  read 8 writers cold               read_cost                 955.6     428.1   -55.2%   917.2 - 1,052 / 426.4 - 429.2
+  read 8 writers cold               reads                    0.0192    0.0059   -69.5%   0.0180 - 0.0242 / 0.0058 - 0.0059
+  read 8 writers cold               replay_ns                 841.1     423.3   -49.7%   837.7 - 895.3 / 408.1 - 431.8
+  read 8 writers warm               bytes                     797.9     380.0   -52.4%   770.1 - 853.2 / 378.6 - 381.0
+  read 8 writers warm               open_ns                   253.4     248.2    -2.1%   250.4 - 256.2 / 248.0 - 252.4
+  read 8 writers warm               poll_p99                  4,539     160.0   -96.5%   4,518 - 4,578 / 151.0 - 160.0
+  read 8 writers warm               query_ns                  177.0     142.7   -19.4%   174.5 - 186.8 / 142.6 - 142.9
+  read 8 writers warm               read_cost                 955.6     428.1   -55.2%   917.2 - 1,052 / 426.4 - 429.2
+  read 8 writers warm               reads                    0.0192    0.0059   -69.5%   0.0180 - 0.0242 / 0.0058 - 0.0059
+  read 8 writers warm               replay_ns                 247.8     214.0   -13.6%   247.2 - 256.1 / 213.8 - 215.2
+  read one writer cold              bytes                     372.8     373.1    +0.1%   372.6 - 373.0 / 372.8 - 373.2
+  read one writer cold              open_ns                   345.1     352.3    +2.1%   343.1 - 369.1 / 336.3 - 357.8
+  read one writer cold              poll_p99                   90.0     100.0   +11.1%   90.0 - 190.0 / 91.0 - 190.0
+  read one writer cold              query_ns                  292.5     290.0    -0.9%   274.9 - 299.4 / 260.6 - 312.9
+  read one writer cold              read_cost                 419.8     420.1    +0.1%   419.6 - 420.0 / 419.8 - 420.2
+  read one writer cold              reads                    0.0057    0.0057    +0.0%   0.0057 - 0.0057 / 0.0057 - 0.0057
+  read one writer cold              replay_ns                 309.8     309.9    +0.0%   304.9 - 314.4 / 308.6 - 320.8
+  read one writer warm              bytes                     372.8     373.1    +0.1%   372.6 - 373.0 / 372.8 - 373.2
+  read one writer warm              open_ns                   205.8     205.7    -0.0%   203.6 - 210.2 / 204.5 - 206.6
+  read one writer warm              poll_p99                   90.0      91.0    +1.1%   90.0 - 91.0 / 91.0 - 120.0
+  read one writer warm              query_ns                   82.4      86.8    +5.3%   81.7 - 84.1 / 85.5 - 89.2
+  read one writer warm              read_cost                 419.8     420.1    +0.1%   419.6 - 420.0 / 419.8 - 420.2
+  read one writer warm              reads                    0.0057    0.0057    +0.0%   0.0057 - 0.0057 / 0.0057 - 0.0057
+  read one writer warm              replay_ns                 151.9     160.3    +5.5%   150.8 - 152.0 / 155.4 - 172.8
+  write 1,000 a second              caller_cycles             9,756     8,881    -9.0%   7,478 - 10,126 / 8,350 - 11,468
+  write 1,000 a second              caller_instructions       4,713     4,722    +0.2%   4,710 - 4,732 / 4,710 - 4,726
+  write 1,000 a second              cycles                   77,486    68,416   -11.7%   58,129 - 80,624 / 64,577 - 85,199
+  write 1,000 a second              instructions             44,479    43,257    -2.7%   43,503 - 45,102 / 43,136 - 46,249
+  write 4 KiB                       caller_cycles             1,285     1,256    -2.3%   1,251 - 1,478 / 1,252 - 1,677
+  write 4 KiB                       caller_instructions       2,323     2,324    +0.0%   2,322 - 2,324 / 2,323 - 2,327
+  write 4 KiB                       cycles                   12,179    12,232    +0.4%   11,898 - 14,118 / 11,976 - 14,950
+  write 4 KiB                       instructions             13,516    13,600    +0.6%   13,502 - 13,548 / 13,404 - 13,601
+  write 4 files                     caller_cycles             772.3     741.5    -4.0%   731.8 - 870.1 / 711.2 - 762.1
+  write 4 files                     caller_instructions       1,273     1,272    -0.0%   1,272 - 1,274 / 1,272 - 1,275
+  write 4 files                     cycles                    3,629     3,414    -5.9%   3,320 - 3,906 / 3,286 - 3,533
+  write 4 files                     instructions              5,589     5,581    -0.1%   5,560 - 5,617 / 5,555 - 5,597
+  write 8 writers                   caller_cycles             860.5     817.5    -5.0%   851.0 - 873.6 / 810.5 - 879.8
+  write 8 writers                   caller_instructions       1,249     1,250    +0.1%   1,248 - 1,252 / 1,248 - 1,260
+  write 8 writers                   cycles                    3,377     3,331    -1.4%   3,339 - 3,381 / 3,321 - 3,796
+  write 8 writers                   instructions              5,342     5,352    +0.2%   5,340 - 5,346 / 5,338 - 5,627
+  write dispatched                  caller_cycles             1,156     1,173    +1.5%   1,144 - 1,167 / 1,156 - 1,183
+  write dispatched                  caller_instructions       1,840     1,840    +0.0%   1,840 - 1,840 / 1,840 - 1,840
+  write dispatched                  cycles                    7,478     7,440    -0.5%   7,474 - 7,486 / 7,312 - 7,579
+  write dispatched                  instructions             14,727    14,676    -0.3%   14,549 - 15,000 / 14,558 - 14,695
+  write one writer                  caller_cycles             493.4     456.8    -7.4%   451.4 - 514.7 / 453.8 - 527.7
+  write one writer                  caller_instructions       1,139     1,139    +0.0%   1,139 - 1,139 / 1,139 - 1,144
+  write one writer                  cycles                    3,100     2,410   -22.2%   2,406 - 3,336 / 2,374 - 3,329
+  write one writer                  instructions              4,826     4,843    +0.4%   4,798 - 4,861 / 4,805 - 4,869
+
+every value: /data/build/target/slowdown/slowdown-b31b6i21.jsonl
+nothing slower
+exit 0

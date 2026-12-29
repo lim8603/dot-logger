@@ -19,12 +19,11 @@ scripts named at the end.
   a 512-record receive window, 174 MB/s with the default one. Small records
   with the default window are the weak spot: of 256 B, no rate tried held for
   three 60 s runs in a row ([network output](#network-output-without-a-loss)).
-- **Reading files back is limited by opening them**, which checks every record.
-  Files that several threads wrote take longer, and longer than in 0.2.0
+- **Reading files back is limited by opening them**, which checks every record
   ([reading files back](#reading-files-back)).
 
 Measured on 2026-12-29 with the development version after 0.2.0 (commit
-`87ba7d7d`). **0.2.0 itself is different**: it takes more CPU per record and
+`87ba7d7d`; reading files back `f7c7aa2f`). **0.2.0 itself is different**: it takes more CPU per record and
 writes fewer records per second. The [changelog](../CHANGELOG.md) has the
 differences.
 
@@ -203,29 +202,27 @@ runs, per record.
 
 | Files | From | Open | Page through all | Open and page | Replay without pauses |
 |---|---|---|---|---|---|
-| 256 B, 1 producer | SSD | 352 ns | 289 ns | 641 ns | 318 ns |
-| | memory | 220 ns | 95 ns | 315 ns | 173 ns |
-| 256 B, 8 producers | SSD | 410 ns | 1,469 ns | 1,879 ns | 1,530 ns |
-| | memory | 261 ns | 703 ns | 964 ns | 725 ns |
-| 256 B, 32 producers in 16 files at once | SSD | 431 ns | 751 ns | 1,182 ns | 826 ns |
-| | memory | 277 ns | 579 ns | 856 ns | 652 ns |
-| 4 KiB, 1 producer | SSD | 2,838 ns | 2,732 ns | 5,570 ns | 2,725 ns |
-| | memory | 645 ns | 520 ns | 1,165 ns | 560 ns |
+| 256 B, 1 producer | SSD | 346 ns | 281 ns | 627 ns | 311 ns |
+| | memory | 223 ns | 94 ns | 317 ns | 171 ns |
+| 256 B, 8 producers | SSD | 400 ns | 476 ns | 876 ns | 518 ns |
+| | memory | 272 ns | 274 ns | 546 ns | 350 ns |
+| 256 B, 32 producers in 16 files at once | SSD | 420 ns | 458 ns | 878 ns | 520 ns |
+| | memory | 284 ns | 292 ns | 576 ns | 370 ns |
+| 4 KiB, 1 producer | SSD | 2,888 ns | 2,630 ns | 5,518 ns | 2,615 ns |
+| | memory | 725 ns | 628 ns | 1,353 ns | 658 ns |
 
 - **Opening reads and checks every record**, whatever is asked for afterwards:
   0.14 s for the 151 MB of the first row. A range of 1 ms in an open snapshot of
-  about 400,000 records of 256 B then takes 3 to 6 ms at the median, 8 ms at
-  most.
-- **A file that several threads wrote is slower to page through than one written
-  by 0.2.0.** Since then a logger writes the waiting records of one thread after
-  those of another, and a page in the order of time jumps between them. Paging
-  through the 8 producers' records of files written before that change takes
-  about 0.55 µs from the SSD and 0.35 µs from memory. How much slower differs
-  from file to file: other files written the same way took 1.2 µs and 0.4 µs.
+  about 400,000 records of 256 B then takes 3 to 5 ms.
+- A file that several threads wrote takes longer to page through than one of a
+  single thread: their records lie in turns, and a page is in the order of time.
+- The figures of 4 KiB from memory differ by a third from hour to hour, those of
+  one version as much as those of two.
 - Most replay polls take 0.1 µs because several records are read at once; the
-  one that reads takes longer: the 99th percentile is 0.1 to 7 µs from memory
-  and up to 71 µs from the SSD. The first poll sorts the selection and took up
-  to 82 ms.
+  one that reads takes longer: the 99th percentile is 0.1 to 8 µs from memory
+  and up to 69 µs from the SSD, the 99.9th 6 to 12 µs and 40 to 104 µs. With 4
+  producers of 4 KiB records it is 66 µs from memory. The first poll sorts the
+  selection and took up to 76 ms.
 
 ## Older figures
 

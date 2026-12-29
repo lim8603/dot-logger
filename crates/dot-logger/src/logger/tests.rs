@@ -204,7 +204,7 @@ fn settle_promotes_a_failed_prefix_flush_to_io_failure() {
 fn busy_reports_are_retried_for_the_patience_not_a_yield_count() {
     use crate::completion::CompletionError;
     let mut calls = 0_u32;
-    let result = super::host::retry_busy(
+    let result = super::host::dispatched::retry_busy(
         || {
             calls += 1;
             if calls < 5000 {
@@ -220,12 +220,15 @@ fn busy_reports_are_retried_for_the_patience_not_a_yield_count() {
     assert_eq!(calls, 5000);
     // A slot that never frees ends as Busy once the patience is spent.
     let started = Instant::now();
-    let stuck = super::host::retry_busy(|| Err(CompletionError::Busy), Duration::from_millis(20));
+    let stuck = super::host::dispatched::retry_busy(
+        || Err(CompletionError::Busy),
+        Duration::from_millis(20),
+    );
     assert_eq!(stuck, Err(CompletionError::Busy));
     assert!(started.elapsed() >= Duration::from_millis(20));
     // Other outcomes return at once.
     let mut once = 0;
-    let other = super::host::retry_busy(
+    let other = super::host::dispatched::retry_busy(
         || {
             once += 1;
             Err(CompletionError::Expired)
@@ -531,14 +534,42 @@ fn configuration_does_not_wait_for_the_held_writer_mutex() {
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_waiting_configuration_is_retained_and_additional_requests_are_busy() {
-    use super::{Command, ConfigError, Level};
-    use crate::control::config_update::ChannelPatch;
-    let temp = Temp::new();
-    let logger = start(&temp);
-    let blob = logger.channel::<[u8]>("blob").unwrap();
-    let mut writer = logger.take_writer("control").unwrap();
-    assert_eq!(logger.set_channel(blob, Level::Warn, 1), Ok(2));
-    let request = |minimum_level| {
+    for direct in [true, false] {
+        use super::{Command, ConfigError, Level};
+        use crate::control::config_update::ChannelPatch;
+        let temp = Temp::new();
+        let logger = builder(&temp).write_directly(direct).start().unwrap();
+        let blob = logger.channel::<[u8]>("blob").unwrap();
+        let mut writer = logger.take_writer("control").unwrap();
+        assert_eq!(logger.set_channel(blob, Level::Warn, 1), Ok(2));
+        let request = |minimum_level| {
+            let (reply, answer) = std::sync::mpsc::channel();
+            logger
+                .commands
+                .as_ref()
+                .unwrap()
+                .send(Command::Configure {
+                    channel: ChannelPatch {
+                        channel_id: 1,
+                        minimum_level,
+                        sample_every: 1,
+                    },
+                    deadline: Instant::now() + Duration::from_secs(5),
+                    reply,
+                })
+                .unwrap();
+            answer
+        };
+        let first = request(Level::Error);
+        let second = request(Level::Info);
+        assert_eq!(
+            second.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Err(ConfigError::Busy)
+        );
+        assert_eq!(writer.refresh(), 2);
+        assert_eq!(first.recv_timeout(Duration::from_secs(1)).unwrap(), Ok(3));
+        assert_eq!(writer.refresh(), 3);
+        // An already expired queued request must never be posted later.
         let (reply, answer) = std::sync::mpsc::channel();
         logger
             .commands
@@ -547,47 +578,21 @@ fn a_waiting_configuration_is_retained_and_additional_requests_are_busy() {
             .send(Command::Configure {
                 channel: ChannelPatch {
                     channel_id: 1,
-                    minimum_level,
+                    minimum_level: Level::Trace,
                     sample_every: 1,
                 },
-                deadline: Instant::now() + Duration::from_secs(5),
+                deadline: Instant::now() - Duration::from_secs(1),
                 reply,
             })
             .unwrap();
-        answer
-    };
-    let first = request(Level::Error);
-    let second = request(Level::Info);
-    assert_eq!(
-        second.recv_timeout(Duration::from_secs(1)).unwrap(),
-        Err(ConfigError::Busy)
-    );
-    assert_eq!(writer.refresh(), 2);
-    assert_eq!(first.recv_timeout(Duration::from_secs(1)).unwrap(), Ok(3));
-    assert_eq!(writer.refresh(), 3);
-    // An already expired queued request must never be posted later.
-    let (reply, answer) = std::sync::mpsc::channel();
-    logger
-        .commands
-        .as_ref()
-        .unwrap()
-        .send(Command::Configure {
-            channel: ChannelPatch {
-                channel_id: 1,
-                minimum_level: Level::Trace,
-                sample_every: 1,
-            },
-            deadline: Instant::now() - Duration::from_secs(1),
-            reply,
-        })
-        .unwrap();
-    assert_eq!(
-        answer.recv_timeout(Duration::from_secs(1)).unwrap(),
-        Err(ConfigError::Busy)
-    );
-    assert_eq!(logger.set_channel(blob, Level::Error, 1), Ok(3));
-    drop(writer);
-    logger.shutdown(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            answer.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Err(ConfigError::Busy)
+        );
+        assert_eq!(logger.set_channel(blob, Level::Error, 1), Ok(3));
+        drop(writer);
+        logger.shutdown(Duration::from_secs(5)).unwrap();
+    }
 }
 
 /// H5 default path and the routes `resolve` derives (API §25.2, TASK-050
@@ -2584,31 +2589,34 @@ fn a_held_deletion_delays_closed_but_not_the_file_verdict() {
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_failed_io_start_returns_its_error_and_leaves_no_files() {
-    let temp = Temp::new();
-    let base = temp.0.clone();
-    let (done, started) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        super::host::FAIL_IO_START.set(true);
-        let result = Logger::builder()
-            .budget(
-                Budget::new()
-                    .memory_bytes(64 * MIB)
-                    .sync_every(Duration::from_millis(20))
-                    .drop_deadline(Duration::from_secs(3))
-                    .writer_quota(WriterQuota::small(64, 64)),
-            )
-            .file_output(&base, Retention::ring(256 * MIB as u64))
-            .channel::<[u8]>("blob")
-            .writer("control")
-            .start();
-        done.send(result.map(|_| ())).unwrap();
-    });
-    let result = started.recv_timeout(BOUND).expect("start() never returned");
-    assert!(
-        matches!(result, Err(super::StartError::WorkerFailed)),
-        "{result:?}"
-    );
-    assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 0);
+    for direct in [true, false] {
+        let temp = Temp::new();
+        let base = temp.0.clone();
+        let (done, started) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            super::host::FAIL_IO_START.set(true);
+            let result = Logger::builder()
+                .write_directly(direct)
+                .budget(
+                    Budget::new()
+                        .memory_bytes(64 * MIB)
+                        .sync_every(Duration::from_millis(20))
+                        .drop_deadline(Duration::from_secs(3))
+                        .writer_quota(WriterQuota::small(64, 64)),
+                )
+                .file_output(&base, Retention::ring(256 * MIB as u64))
+                .channel::<[u8]>("blob")
+                .writer("control")
+                .start();
+            done.send(result.map(|_| ())).unwrap();
+        });
+        let result = started.recv_timeout(BOUND).expect("start() never returned");
+        assert!(
+            matches!(result, Err(super::StartError::WorkerFailed)),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 0);
+    }
 }
 
 /// A process killed between the two parts of a deletion: the deleted name
@@ -2697,39 +2705,42 @@ pub(super) fn stored(dir: &std::path::Path, all: &mut Vec<(Vec<u8>, u64)>) {
 #[test]
 #[cfg_attr(miri, ignore)]
 fn a_long_idle_wait_does_not_delay_the_wall_clock_check() {
-    const HOUR: i64 = 3_600_000_000_000;
-    let temp = Temp::new();
-    let logger = Logger::builder()
-        .budget(
-            Budget::new()
-                .memory_bytes(64 * MIB)
-                .sync_every(Duration::from_secs(60))
-                .drop_deadline(Duration::from_secs(3))
-                .idle_wait(Duration::from_secs(3))
-                .writer_quota(WriterQuota::small(64, 64)),
-        )
-        .file_output(&temp.0, Retention::ring(256 * MIB as u64))
-        .channel::<[u8]>("blob")
-        .writer("control")
-        .start()
-        .unwrap();
-    let writer = logger.take_writer("control").unwrap();
-    let core = writer.core();
-    let right = core.wall().real_ns(0);
-    // The host is idle by the second round at the latest.
-    for _ in 0..2 {
-        core.wall().shift(-HOUR);
-        let waited = Instant::now();
-        while right - core.wall().real_ns(0) > HOUR / 2 {
-            assert!(
-                waited.elapsed() < Duration::from_millis(2500),
-                "slept past it"
-            );
-            std::thread::sleep(Duration::from_millis(1));
+    for direct in [true, false] {
+        const HOUR: i64 = 3_600_000_000_000;
+        let temp = Temp::new();
+        let logger = Logger::builder()
+            .write_directly(direct)
+            .budget(
+                Budget::new()
+                    .memory_bytes(64 * MIB)
+                    .sync_every(Duration::from_secs(60))
+                    .drop_deadline(Duration::from_secs(3))
+                    .idle_wait(Duration::from_secs(3))
+                    .writer_quota(WriterQuota::small(64, 64)),
+            )
+            .file_output(&temp.0, Retention::ring(256 * MIB as u64))
+            .channel::<[u8]>("blob")
+            .writer("control")
+            .start()
+            .unwrap();
+        let writer = logger.take_writer("control").unwrap();
+        let core = writer.core();
+        let right = core.wall().real_ns(0);
+        // The host is idle by the second round at the latest.
+        for _ in 0..2 {
+            core.wall().shift(-HOUR);
+            let waited = Instant::now();
+            while right - core.wall().real_ns(0) > HOUR / 2 {
+                assert!(
+                    waited.elapsed() < Duration::from_millis(2500),
+                    "slept past it"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
+        drop((writer, core));
+        drop(logger);
     }
-    drop((writer, core));
-    drop(logger);
 }
 
 /// TASK-065 S1: `try_log` reads one clock. A record carries the wall-clock
@@ -2737,54 +2748,56 @@ fn a_long_idle_wait_does_not_delay_the_wall_clock_check() {
 #[test]
 #[cfg_attr(miri, ignore)]
 fn records_carry_the_wall_clock_the_host_keeps_right() {
-    const HOUR: i64 = 3_600_000_000_000;
-    let unix = || {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        i64::try_from(now.as_nanos()).unwrap()
-    };
-    let temp = Temp::new();
-    let logger = start(&temp);
-    let blob = logger.channel::<[u8]>("blob").unwrap();
-    let mut writer = logger.take_writer("control").unwrap();
-    let core = writer.core();
-    let begun = unix();
-    writer.try_log(blob, &[0][..]).unwrap();
-    // As if the wall clock had been set an hour ahead since the last check. A
-    // check between the two lines undoes it early: then try again.
-    let mut tries = 0..100u8;
-    let shifted = loop {
-        let round = tries.next().expect("the host checks far too often");
-        core.wall().shift(-HOUR);
-        writer.try_log(blob, &[1, round][..]).unwrap();
-        if unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
-            break round;
+    for direct in [true, false] {
+        const HOUR: i64 = 3_600_000_000_000;
+        let unix = || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            i64::try_from(now.as_nanos()).unwrap()
+        };
+        let temp = Temp::new();
+        let logger = builder(&temp).write_directly(direct).start().unwrap();
+        let blob = logger.channel::<[u8]>("blob").unwrap();
+        let mut writer = logger.take_writer("control").unwrap();
+        let core = writer.core();
+        let begun = unix();
+        writer.try_log(blob, &[0][..]).unwrap();
+        // As if the wall clock had been set an hour ahead since the last check. A
+        // check between the two lines undoes it early: then try again.
+        let mut tries = 0..100u8;
+        let shifted = loop {
+            let round = tries.next().expect("the host checks far too often");
+            core.wall().shift(-HOUR);
+            writer.try_log(blob, &[1, round][..]).unwrap();
+            if unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
+                break round;
+            }
+        };
+        let waited = Instant::now();
+        while unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
+            assert!(waited.elapsed() < Duration::from_secs(10), "never checked");
+            std::thread::sleep(Duration::from_millis(1));
         }
-    };
-    let waited = Instant::now();
-    while unix() - core.wall().real_ns(writer.now_ns()) > HOUR / 2 {
-        assert!(waited.elapsed() < Duration::from_secs(10), "never checked");
-        std::thread::sleep(Duration::from_millis(1));
+        writer.try_log(blob, &[2][..]).unwrap();
+        let ended = unix();
+        drop((writer, core));
+        assert!(matches!(
+            logger.shutdown(Duration::from_secs(10)),
+            Ok(Shutdown::Closed(_))
+        ));
+        let mut records = Vec::new();
+        stored(&temp.0, &mut records);
+        let at = |payload: &[u8]| {
+            let found = records.iter().find(|(data, _)| data == payload);
+            i64::try_from(found.expect("stored").1).unwrap()
+        };
+        // The host may measure the offset a little off when it loses its CPU; half
+        // the shift tells the right time from the wrong one.
+        let near = begun - HOUR / 2..=ended + HOUR / 2;
+        assert!(near.contains(&at(&[0])));
+        assert!(
+            near.contains(&(at(&[1, shifted]) + HOUR)),
+            "one clock per record"
+        );
+        assert!(near.contains(&at(&[2])));
     }
-    writer.try_log(blob, &[2][..]).unwrap();
-    let ended = unix();
-    drop((writer, core));
-    assert!(matches!(
-        logger.shutdown(Duration::from_secs(10)),
-        Ok(Shutdown::Closed(_))
-    ));
-    let mut records = Vec::new();
-    stored(&temp.0, &mut records);
-    let at = |payload: &[u8]| {
-        let found = records.iter().find(|(data, _)| data == payload);
-        i64::try_from(found.expect("stored").1).unwrap()
-    };
-    // The host may measure the offset a little off when it loses its CPU; half
-    // the shift tells the right time from the wrong one.
-    let near = begun - HOUR / 2..=ended + HOUR / 2;
-    assert!(near.contains(&at(&[0])));
-    assert!(
-        near.contains(&(at(&[1, shifted]) + HOUR)),
-        "one clock per record"
-    );
-    assert!(near.contains(&at(&[2])));
 }

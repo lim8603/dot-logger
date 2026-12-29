@@ -75,6 +75,8 @@ on_both_paths! {
     one_stalled_output_holds_twice_the_slots
     raw_records_of_two_outputs_return_their_slots_once_both_have_them
     events_protect_only_the_output_that_keeps_them
+    a_panic_of_the_file_thread_leaves_its_records_unconfirmed
+    a_panic_leaves_nothing_pending_while_a_loan_is_held
 }
 
 const MIB: usize = 1024 * 1024;
@@ -1858,6 +1860,102 @@ fn a_panic_counts_each_copy_of_two_outputs_once() {
         losses.sort_by_key(|(target, cause, _)| (*cause != Cause::Unconfirmed, *target));
         assert_eq!(losses, expected, "in_batch {in_batch}");
     }
+}
+
+/// The file thread panics with records in its hands and more waiting: nobody
+/// knows what became of any of them, and no output refused one.
+fn a_panic_of_the_file_thread_leaves_its_records_unconfirmed(direct: bool) {
+    let temp = Temp::new();
+    let quota = WriterQuota::small(64, 64);
+    let (logger, mut writer, blob) = single(direct, &temp, LONG, 64, quota);
+    let core = writer.core();
+    let disk = stall_with_records(&logger, &mut writer, blob);
+    panic_after(&disk, &logger);
+    until("admission closes", || {
+        matches!(writer.try_log(blob, &[0; 8][..]), Err(LogError::Closing))
+    });
+    drop(writer);
+    let status = Arc::clone(&logger.shared);
+    let report = closed(logger.shutdown(LONG).unwrap());
+    let health = status.health(0, LONG);
+    assert_eq!(health.outputs[0].failed_records, 0, "{health:?}");
+    let r = report.core.required;
+    assert_eq!((r.failed, r.pending), (0, 0), "{report:?}");
+    assert_eq!(r.records, r.complete + r.unknown, "{report:?}");
+    assert!(r.unknown > 0, "{report:?}");
+    let losses = output_losses(&core);
+    let refused = losses.iter().find(|(_, cause, _)| *cause == Cause::Adapter);
+    assert_eq!(refused, None, "{losses:?}");
+    let unconfirmed = losses
+        .iter()
+        .filter(|(_, cause, _)| *cause == Cause::Unconfirmed);
+    let unconfirmed: u64 = unconfirmed.map(|(_, _, n)| n).sum();
+    assert_eq!(unconfirmed, r.unknown, "{losses:?}");
+}
+
+/// 32 records, the first of them stalled in the file.
+fn stall_with_records(logger: &Logger, writer: &mut Writer, blob: Channel<[u8]>) -> Disk {
+    let disk = Disk::of(logger);
+    disk.0.hold_writes.store(true, Ordering::Release);
+    log(writer, blob, 0, 1, 8);
+    until("the write stalls", || disk.0.held.load(Ordering::Acquire));
+    log(writer, blob, 1, 32, 8);
+    disk
+}
+
+/// The file thread panics as soon as the write it stands in returns.
+fn panic_after(disk: &Disk, logger: &Logger) {
+    logger.shared.inject.store(2, Ordering::Release);
+    disk.release();
+}
+
+/// After such a panic no record will end any more. A report at the deadline says
+/// so, although an original the application holds keeps it from being the last.
+fn a_panic_leaves_nothing_pending_while_a_loan_is_held(direct: bool) {
+    let temp = Temp::new();
+    let quota = WriterQuota::small(64, 64).with_raw(4, 64);
+    let (logger, mut writer, blob) = started(direct, &temp, LONG, continuous(64), quota);
+    let disk = stall_with_records(&logger, &mut writer, blob);
+    let loan = writer.producer().try_acquire(64, Importance::Normal);
+    let loan = loan.unwrap();
+    // A second is plenty to count 32 records in, on a busy machine too.
+    let deadline = Duration::from_secs(1);
+    panic_after(&disk, &logger);
+    until("the panic shows", || {
+        logger.health().state == HealthState::Failed(Failure::WorkerFailed)
+    });
+    let (report, pending) = incomplete(logger.shutdown(deadline).unwrap());
+    let r = report.core.required;
+    assert_eq!((r.pending, r.failed), (0, 0), "{report:?}");
+    assert_eq!(r.records, r.complete + r.unknown, "{report:?}");
+    assert!(r.unknown > 0 && report.core.raw_loaned == 1, "{report:?}");
+    drop(loan);
+    drop(writer);
+    let last = closed(pending.wait(BOUND).unwrap()).core.required;
+    assert_eq!(last, r);
+}
+
+/// Only threads that start are paid for: there is at most one a file.
+#[test]
+fn threads_beyond_one_a_file_take_no_memory() {
+    let plan = |threads: usize, files: usize| {
+        let temp = Temp::new();
+        let budget = Budget::new()
+            .memory_bytes(128 * MIB)
+            .sync_every(LONG)
+            .drop_deadline(LONG)
+            .io_threads(threads)
+            .writer_quota(WriterQuota::small(64, 64));
+        let mut builder = Logger::builder().budget(budget).channel::<[u8]>("blob");
+        for _ in 0..files {
+            builder = builder.file_output(&temp.0, continuous(64));
+        }
+        let plan = builder.writer("w").plan().unwrap();
+        (plan.required_bytes, plan.memory.worker_bytes)
+    };
+    assert_eq!(plan(3, 2), plan(2, 2));
+    assert_eq!(plan(3, 1), plan(1, 1));
+    assert!(plan(2, 3) < plan(3, 3));
 }
 
 /// Threads asked for keep the disks apart: such a logger is not written by one.

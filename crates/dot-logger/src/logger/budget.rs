@@ -814,7 +814,7 @@ pub(crate) fn derive(
         }
     }
     // IO threads serve file outputs only; a network-only logger has none.
-    let io_threads = if files { budget.io_threads } else { 0 };
+    let io_threads = budget.io_threads.min(retention.len());
     let threads = io_threads
         .checked_add(1 + extra.threads)
         .ok_or_else(overflow)?;

@@ -123,6 +123,20 @@ version.
   one 60 s run per rate with the `profiling` counters on, the new one uses three
   runs for the main sizes and builds without them.
 
+### Fixed
+
+- `Budget::io_threads` starts as many file threads as asked for, up to one a
+  file, and gives them the files in turn. Three threads for four files were two.
+  `Plan::required_bytes` no longer holds the stacks (2 MiB each) of threads
+  beyond one a file, which never start.
+- When a file thread panics, the records that did not end count as `Unknown`
+  (cause `Unconfirmed`) with several file threads, a network output or
+  `remote()` too, as they do otherwise. Those still waiting counted as refused by the output, in
+  `failed` and `Health::outputs[].failed_records`.
+- After a panic of the file thread, a shutdown report at the deadline counts the
+  records that did not end as `unknown` at once, not as `pending` until every raw
+  loan is back.
+
 ## [0.2.0] — 2026-12-25 (preview)
 
 A logger can now pick its outputs: files, one network output, or both,

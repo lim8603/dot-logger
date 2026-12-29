@@ -69,7 +69,7 @@ hotfix/<X.Y.Z>                                   예: hotfix/0.2.1
 
 | 브랜치 | 역할 | 분기 · 머지 |
 |---------|------|----------|
-| `main` | 릴리즈만. main의 merge 커밋마다 주석 태그 `vX.Y.Z` | ← `release/*`, `hotfix/*` |
+| `main` | 릴리즈만. main의 merge 커밋마다 주석 태그 `vX.Y.Z`. 예외는 `ci-macos.yml`뿐이다(예약 실행이 기본 브랜치의 파일로만 돈다, 2026-12-29 Human) | ← `release/*`, `hotfix/*` |
 | `develop` | 통합 개발. 다음 릴리즈 후보 | ← `feature/*`, `release/*`·`hotfix/*` 역머지 |
 | `feature/task-NNN…` | Task 또는 단계(S) 작업 | `develop`에서 분기 → `develop` |
 | `release/X.Y.Z` | 릴리즈 준비 — 버전 문자열·CHANGELOG·릴리즈 문서·리뷰 지적만. 새 기능 금지 | `develop`에서 분기 → `main`(+ 태그) → `develop` |

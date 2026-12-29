@@ -842,7 +842,7 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 ### 18.4 기본 worker
 
 - host thread(이름 `dot-logger-host`, management): dispatcher turn, raw reclaim, `Budget.sync_every` 주기의 `request_sync`/`next_sync`, completion feedback 적용, telemetry 표본(S3).
-- IO thread `Budget.io_threads`개(기본 1): file target을 round-robin으로 배정한다. `write_batch` 크기와 최대 보유 지연은 `Budget`에서 온다. 회전·보존·`SyncWork`는 기존 `SegmentLog` 계약을 따른다.
+- IO thread `Budget.io_threads`개(기본 1): file target을 round-robin으로 배정한다. 파일 수보다 많이 달라고 하면 파일 수만큼 뜬다. `write_batch` 크기와 최대 보유 지연은 `Budget`에서 온다. 회전·보존·`SyncWork`는 기존 `SegmentLog` 계약을 따른다.
 - **삭제 스레드의 추가 일(Linux, 이 스레드가 있는 로거의 모든 파일 출력, 2026-12-25, [EV-193](../05_verification/verification_evidence.md#ev-193)):** ① 쓰는 중인 파일을 1 MiB마다 미리 동기화한다(결과는 쓰지 않는다). ② 다 쓴 파일을 동기화하고 이름을 바꾸고 디렉터리를 동기화한다. 넘긴 파일은 출력마다 4개 · 64 MiB까지이고(하나는 크기와 상관없이), `Synced`는 해당 파일이 모두 끝난 뒤에만 알린다(포화 때는 그만큼 늦어진다). 파일 스레드가 기다려야 할 때 시작하지 않은 파일은 도로 가져와 한다. 강제 종료 뒤 `.active`가 출력마다 다섯 개까지 남을 수 있다.
 - 삭제 스레드(이름 `dot-logger-del`, 스택 256 KiB): `ring` 출력이 있을 때만 로거마다 하나. 지운 파일의 이름은 IO thread가 지우고 결과를 바로 받으며, 삭제에서 이 스레드가 하는 일은 **마지막 핸들을 닫는 것뿐**이다(256 MiB 파일에 약 40 ms). 출력마다 닫기를 기다리는 파일은 최대 1개이고, 앞의 것이 안 끝났으면 IO thread가 그 자리에서 끝까지 지운다. 그동안 실제 디스크 사용량은 보관 한도를 넘을 수 있다(상한은 출력마다 파일 하나). 여유 공간이 `reserve` + 파일 상한보다 적으면 지울 파일을 고르기 전에 로거의 밀린 닫기와 이 출력의 미리 하는 동기화를 모두 기다린다(`continuous` 출력도 같다. 어느 출력이 같은 디스크인지는 가리지 않으며, 이 기다림에는 기한이 없다). 만들지 못하면 `start()` 오류다(TASK-060 S4).
 - CPU affinity는 `Budget.cpu_ids`에 지정한 경우에만 적용한다. 적용 실패는 기존 `Requirement` 규칙(Optional은 결과에 보존, Required는 `start()` 거절)을 따른다.
@@ -1866,7 +1866,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 **`Direct`의 조건:** 파일 출력만 있고(하나 이상) 네트워크 출력과 `remote()`가 없다. 파일이 둘 이상이면 `Budget::io_threads`가 1(기본)이어야 한다. 아니면 `Dispatched`다. raw 풀(`WriterQuota::with_raw`)과 `Retention::events`는 경로를 바꾸지 않는다. 한 파일의 쓰기 · 거절 · 동기화 실패는 두 경로 모두 그 출력의 사본만 잃는다. 파일 스레드가 하나면 디스크 하나가 멈춘 동안 다른 파일도 기다린다(두 경로 같음).
 
-**두 경로에서 같은 것:** 작성자마다의 기록 순서와 내용, 파일 형식과 메타데이터, `sync_every`의 뜻, 손실 원인, 종료 시한의 뜻, 실시간 호출이 기다리지 않는 것.
+**두 경로에서 같은 것:** 작성자마다의 기록 순서와 내용, 파일 형식과 메타데이터, `sync_every`의 뜻, 손실 원인, 종료 시한의 뜻, 실시간 호출이 기다리지 않는 것. 파일 스레드가 panic하면 끝나지 않은 기록은 두 경로 모두 `Unconfirmed`(`totals.unknown`)이고, 출력이 거절한 것으로 세지 않는다. 시한의 `Incomplete`에서도 `pending`은 0이다.
 
 **`Direct`에서 다른 것:**
 
@@ -1876,6 +1876,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | `Plan::memory` · `required_bytes` | 복사본 · 출력 큐 · 완료 칸이 없고 입력 링이 두 배다. 요구량은 보통 `Dispatched`보다 적다. 작성자 × 채널 × 파일마다 세는 표가 있어 **채널이 수천 개이거나(파일이 여럿이면 수백 개) 칸이 아주 적으면 더 클 수 있다**(작성자 32, 칸 4, 채널 5,000에서 169.2 → 170.3 MB. 작성자 32, 칸 1, 채널 100, 파일 2에서 38.190 → 38.193 MB). 그때도 경로는 바꾸지 않는다. 예산이 충분하면 `Plan::warnings`에 `PlanWarning::DirectMemory { required_bytes, dispatched_bytes }`를 넣고 시작하며, 모자라면 `StartError::Budget`로 거절한다(2026-12-28 Human). `Plan::writer_quota`는 사용자가 정한 값 그대로다. `Plan::batch_records`는 두 경로에서 같은 식(정한 묶음 크기, 모든 작성자 칸 수 합의 절반까지)이고, 묶음 하나에 든 모든 작성자의 기록을 합친 상한이며 파일마다 따로다 |
 | 종료 보고의 단계 | 끝나지 않은 기록은 모두 `ShutdownReport::ingress`에 있고(= `totals.pending`) `queued` · `pending` · `in_flight` · `feedback` · `raw_in_use` · `raw_queued` · `raw_return_pending`은 0이다. `raw_loaned`는 앱이 들고 있는 raw 칸의 수다. 0이 되어야 `Closed`가 온다(두 경로 같음). `totals`에서 `assigned = complete + failed + pending + unknown`은 늘 맞는다. 파일이 여럿이면 한 기록이 가는 파일마다 사본 하나로 센다. 끝나지 않은 기록이 있는 `Incomplete`에서는 그 기록을 사본 하나로 세고, `Closed`에서는 모든 사본을 센다 |
 | `FacadeReport::unconfirmed` | 마지막으로 성공한 동기화 뒤의 기록만 싣는다(`Dispatched`는 받은 기록 전체). 동기화는 끝났고 시한 안에 발행만 못 했으면 비어 있다. 마지막 파일의 발행이 실패했으면 받은 기록 전체를 싣는다 |
+| 시한이 지난 뒤 저장된 기록 | 디스크가 멈춰 종료 시한이 지난 뒤 돌아와 파일이 동기화되고 발행까지 끝나면 유실이 아니다. `Dispatched`는 시한에 마지막 동기화 명령이 끝나므로 그 기록들이 유실 계수에 `Unconfirmed`로 남고 `sync_failed`가 참이다. 파일에는 모두 있다. 유실을 더 세는 쪽이며, 줄이려면 저수준 API의 시한 처리를 바꿔야 해서 그대로 둔다(2026-12-29 Human, TASK-068의 결함 D) |
 | 동기화 실패의 수 | 마지막으로 성공한 동기화 뒤에 쓴 기록을 모두 `Sync`로 센다 |
 | 쓰기 스레드의 panic | 접수를 바로 닫고 `Health`에 바로 실패가 보인다. 끝나지 않은 기록은 `Unconfirmed`로 한 번 세고 종료 보고에서는 `totals.unknown`에 있다(`pending`은 0). `shutdown(시한)`은 남은 파일의 발행이 끝나면 `Closed`를, 발행이 멈춰 있으면 시한에 `Incomplete`를 돌려주고 최종 `Closed`는 발행이 끝난 뒤 온다. 응답이 없다고 보고 더 기다리는 5 s의 여유는 쓰지 않는다 |
 | `profiling` | 배분기를 재는 구간(`TargetQueue` 등)과 계수는 0이다 |

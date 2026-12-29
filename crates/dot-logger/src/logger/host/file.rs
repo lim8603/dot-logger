@@ -19,7 +19,6 @@ pub(super) struct FileOutput<'a> {
     pub(super) status: &'a OutputStatus,
     /// Event windows of an output declared with `Retention::events`.
     pub(super) marks: Option<Marks>,
-    pub(super) flags: &'a Shared,
     /// Its place among the file outputs, from 0.
     #[cfg(test)]
     pub(super) index: usize,
@@ -27,63 +26,63 @@ pub(super) struct FileOutput<'a> {
 
 impl FileOutput<'_> {
     /// The file or its disk failed: this output is over, admission is not.
-    pub(super) fn fail(&self) {
-        fail(self.status, self.flags);
+    pub(super) fn fail(&self, flags: &Shared) {
+        fail(self.status, flags);
     }
 
     /// Store the loss counters as of `now`. A full retention leaves the
     /// cumulative counters for the next time.
-    pub(super) fn checkpoint(&mut self, now: u64) {
+    pub(super) fn checkpoint(&mut self, now: u64, flags: &Shared) {
         if let Err(error) = self.log.checkpoint(now) {
             if !matches!(error, RetentionError::Capacity | RetentionError::EventQuota) {
-                self.fail();
+                self.fail(flags);
             }
         }
     }
 
     /// Release the event windows whose hold is over at `now`.
-    pub(super) fn expire_events(&mut self, now: u64) {
+    pub(super) fn expire_events(&mut self, now: u64, flags: &Shared) {
         let Some(marks) = self.marks.as_mut() else {
             return;
         };
         if let Err(error) = marks.expire(self.log, now) {
             if failure(&error) == FailureReason::IoFailure {
-                self.fail();
+                self.fail(flags);
             }
         }
     }
 
     /// Answer every queued mark and release request. Returns whether there was one.
-    pub(super) fn serve_events(&mut self, origin: Instant) -> bool {
+    pub(super) fn serve_events(&mut self, origin: Instant, flags: &Shared) -> bool {
         let Some(marks) = self.marks.as_mut() else {
             return false;
         };
         let clock = || ns(origin, Instant::now());
         marks.serve(self.log, clock, |error| {
             if failure(error) == FailureReason::IoFailure {
-                fail(self.status, self.flags);
+                fail(self.status, flags);
             }
         })
     }
 
     /// See the result of a file handed over for publication. Returns whether one
     /// had failed; the files behind it have results of their own.
-    pub(super) fn publication_failed(&mut self) -> bool {
+    pub(super) fn publication_failed(&mut self, flags: &Shared) -> bool {
         let failed = self.log.poll_published().is_err();
         if failed {
-            self.fail();
+            self.fail(flags);
         }
         failed
     }
 
     /// Close and publish the last file.
-    pub(super) fn finish(&mut self, now: u64) {
+    pub(super) fn finish(&mut self, now: u64, flags: &Shared) {
         #[cfg(test)]
-        let injected = self.flags.fail_finish.load(Ordering::Acquire) == self.index as u64 + 1;
+        let injected = flags.fail_finish.load(Ordering::Acquire) == self.index as u64 + 1;
         #[cfg(not(test))]
         let injected = false;
         if self.log.finish(now).is_err() || injected {
-            self.fail();
+            self.fail(flags);
         }
     }
 

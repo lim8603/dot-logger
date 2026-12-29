@@ -83,7 +83,6 @@ pub(super) fn run(
                     log,
                     status: &config.flags.outputs[index],
                     marks,
-                    flags: config.flags,
                     #[cfg(test)]
                     index,
                 },
@@ -580,7 +579,7 @@ fn io_loop(
         if expire {
             expired = now;
             for target in targets.iter_mut() {
-                target.file.expire_events(ns(origin, now));
+                target.file.expire_events(ns(origin, now), flags);
             }
         }
         while let Ok(next) = work.try_recv() {
@@ -611,7 +610,7 @@ fn io_loop(
                     || flags.closing.load(Ordering::Acquire)
                     || flags.stop.load(Ordering::Acquire));
             if due {
-                write_batch(target, ns(origin, now));
+                write_batch(target, ns(origin, now), flags);
                 busy = true;
             }
         }
@@ -633,7 +632,7 @@ fn io_loop(
             // Observe after the drained batch and before its sync barrier.
             // Capacity leaves cumulative counters for the next observation.
             if !checkpointed {
-                target.file.checkpoint(ns(origin, Instant::now()));
+                target.file.checkpoint(ns(origin, Instant::now()), flags);
             }
             match target.file.log.sync_work(work) {
                 Ok(()) => target.file.status.synced(ns(origin, Instant::now())),
@@ -648,12 +647,12 @@ fn io_loop(
                             // (e.g. a full retention) fails the barrier, not
                             // the file (RV-125).
                             if matches!(error.error, StorageError::Io(_) | StorageError::Poisoned) {
-                                target.file.fail();
+                                target.file.fail(flags);
                             }
                         }
                     } else {
                         // The sync itself failed; the log is now poisoned.
-                        target.file.fail();
+                        target.file.fail(flags);
                     }
                 }
             }
@@ -662,8 +661,8 @@ fn io_loop(
         syncs.append(&mut retry);
         for target in targets.iter_mut() {
             // A file published by the other thread; its records were Written.
-            target.file.publication_failed();
-            busy |= target.file.serve_events(origin);
+            target.file.publication_failed(flags);
+            busy |= target.file.serve_events(origin, flags);
         }
         // Read `stop` before `finish`: the host stores `finish` before it
         // releases `stop`, so a seen stop implies a seen finish. Reading them
@@ -678,9 +677,9 @@ fn io_loop(
             let now = ns(origin, Instant::now());
             for target in targets.iter_mut() {
                 if !target.batch.is_empty() {
-                    write_batch(target, now);
+                    write_batch(target, now, flags);
                 }
-                target.file.finish(now);
+                target.file.finish(now, flags);
             }
             // The publication time: right after the last `finish` returned.
             let at = Instant::now();
@@ -755,7 +754,7 @@ pub(crate) fn retry_busy(
     }
 }
 
-pub(super) fn write_batch(target: &mut IoTarget<'_, '_>, now: u64) {
+pub(super) fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
     #[cfg(feature = "profiling")]
     let _write = {
         use crate::profiling::{Counter, Section, add, record, span};
@@ -780,7 +779,7 @@ pub(super) fn write_batch(target: &mut IoTarget<'_, '_>, now: u64) {
         Err(error) => {
             // Copy what the file holds: the written prefix, plus the appended
             // records `settle` flushed after the failure (EV-137).
-            let kept = settle(&mut target.file, &refs, error);
+            let kept = settle(&mut target.file, &refs, error, flags);
             if let Some(tap) = target.tap.as_mut() {
                 tap.offer(&refs[..kept]);
             }
@@ -795,7 +794,12 @@ pub(super) fn write_batch(target: &mut IoTarget<'_, '_>, now: u64) {
 
 /// Finish a partially failed batch without ever appending its prefix again.
 /// Returns how many leading records the file holds (reported Written).
-fn settle(file: &mut FileOutput<'_>, batch: &[&Delivery<'_>], error: RetentionBatchError) -> usize {
+fn settle(
+    file: &mut FileOutput<'_>,
+    batch: &[&Delivery<'_>],
+    error: RetentionBatchError,
+    flags: &Shared,
+) -> usize {
     let RetentionBatchError {
         error,
         appended,
@@ -824,7 +828,7 @@ fn settle(file: &mut FileOutput<'_>, batch: &[&Delivery<'_>], error: RetentionBa
     // Only a fault of the file itself is an IO failure; a full retention or a
     // rejected record fails records without failing the output (RV-125).
     if reason == FailureReason::IoFailure {
-        file.fail();
+        file.fail(flags);
     }
     for delivery in &batch[done..] {
         report(delivery, Update::Failed(reason));
@@ -952,7 +956,6 @@ mod tests {
                         log: &mut log,
                         status: &flags.outputs[0],
                         marks: Some(Marks::new(d.events[0].unwrap(), receive)),
-                        flags: &flags,
                         index: 0,
                     },
                     tap: None,
@@ -968,7 +971,7 @@ mod tests {
                         .batch
                         .push(target.consumer.try_next(now).unwrap().unwrap());
                 }
-                write_batch(&mut target, 0);
+                write_batch(&mut target, 0, &flags);
                 target
                     .file
                     .marks

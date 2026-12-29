@@ -331,8 +331,8 @@ impl<'a> Output<'a> {
     }
 
     /// See what became of the files handed over, and of the rest after a fault.
-    fn published(&mut self, bank: &Bank) {
-        while self.file.publication_failed() {}
+    fn published(&mut self, flags: &Shared, bank: &Bank) {
+        while self.file.publication_failed(flags) {}
         let log = &*self.file.log;
         self.unsynced.decide(|file| log.fate(file), bank);
     }
@@ -539,7 +539,7 @@ impl<'a> Writing<'a> {
         }
         self.expired = now;
         for output in self.outputs.iter_mut() {
-            output.file.expire_events(ns(self.origin, now));
+            output.file.expire_events(ns(self.origin, now), self.flags);
         }
     }
 
@@ -547,7 +547,7 @@ impl<'a> Writing<'a> {
     fn serve_events(&mut self) -> bool {
         let mut any = false;
         for output in self.outputs.iter_mut() {
-            any |= output.file.serve_events(self.origin);
+            any |= output.file.serve_events(self.origin, self.flags);
         }
         any
     }
@@ -685,7 +685,7 @@ impl<'a> Writing<'a> {
     fn reject(&mut self, index: usize, kept: usize, reason: FailureReason) {
         let output = &mut self.outputs[index];
         let cause = if reason == FailureReason::IoFailure {
-            output.file.fail();
+            output.file.fail(self.flags);
             Cause::Io
         } else {
             Cause::Adapter
@@ -731,7 +731,7 @@ impl<'a> Writing<'a> {
 
     fn published(&mut self) {
         for output in self.outputs.iter_mut() {
-            output.published(self.bank);
+            output.published(self.flags, self.bank);
         }
     }
 
@@ -750,7 +750,7 @@ impl<'a> Writing<'a> {
     fn begin_sync(&mut self) {
         let now = self.now();
         for output in self.outputs.iter_mut() {
-            output.file.checkpoint(now);
+            output.file.checkpoint(now, self.flags);
             output.barrier = Some(output.file.log.barrier());
         }
         for (through, ring) in self.through.iter_mut().zip(&self.rings) {
@@ -777,10 +777,10 @@ impl<'a> Writing<'a> {
                 }
                 Err(StorageError::Busy) => continue,
                 Err(_) => {
-                    output.file.fail();
+                    output.file.fail(self.flags);
                     self.handoff.sync_failed.store(true, Ordering::Release);
                     self.sync_ok = false;
-                    output.published(self.bank);
+                    output.published(self.flags, self.bank);
                 }
             }
             output.barrier = None;
@@ -816,7 +816,7 @@ impl<'a> Writing<'a> {
         // After a fault files may still be on their way.
         for output in self.outputs.iter_mut() {
             if output.file.log.wait_published().is_err() {
-                output.file.fail();
+                output.file.fail(self.flags);
             }
         }
         self.published();
@@ -838,7 +838,7 @@ impl<'a> Writing<'a> {
         }
         let now = self.now();
         for output in self.outputs.iter_mut() {
-            output.file.finish(now);
+            output.file.finish(now, self.flags);
         }
         Ok(Some(Instant::now()))
     }
@@ -1109,7 +1109,6 @@ pub(super) fn run(
                 log,
                 status,
                 marks,
-                flags,
                 #[cfg(test)]
                 index,
             };
@@ -1500,7 +1499,6 @@ mod tests {
                         log: &mut log,
                         status: &flags.outputs[0],
                         marks: None,
-                        flags: &flags,
                         index: 0,
                     },
                     tap: None,
@@ -1523,7 +1521,7 @@ mod tests {
                         }
                     }
                     assert_eq!(target.batch.len(), sizes.len());
-                    write_batch(&mut target, 0);
+                    write_batch(&mut target, 0, &flags);
                 }
                 target.file.log.finish(0).unwrap();
             });
@@ -1597,7 +1595,6 @@ mod tests {
             log: &mut log,
             status: &flags.outputs[0],
             marks,
-            flags: &flags,
             index: 0,
         };
         let output = Output::new(0, file, 1, 2, bank);

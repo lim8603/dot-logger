@@ -1,0 +1,101 @@
+//! What either write path does for one file output besides writing its records:
+//! which errors end the output, its event windows, the loss counters it stores
+//! and its last file.
+//!
+//! An output ends when its file or disk fails. A full retention or a refused
+//! record costs records, not the output (RV-125).
+
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+use super::super::event::Marks;
+use super::super::health::{OutputStatus, Shared};
+use super::{Log, failure, ns};
+use crate::completion::FailureReason;
+use crate::storage::RetentionError;
+
+pub(super) struct FileOutput<'a> {
+    pub(super) log: &'a mut Log,
+    pub(super) status: &'a OutputStatus,
+    /// Event windows of an output declared with `Retention::events`.
+    pub(super) marks: Option<Marks>,
+    pub(super) flags: &'a Shared,
+    /// Its place among the file outputs, from 0.
+    #[cfg(test)]
+    pub(super) index: usize,
+}
+
+impl FileOutput<'_> {
+    /// The file or its disk failed: this output is over, admission is not.
+    pub(super) fn fail(&self) {
+        fail(self.status, self.flags);
+    }
+
+    /// Store the loss counters as of `now`. A full retention leaves the
+    /// cumulative counters for the next time.
+    pub(super) fn checkpoint(&mut self, now: u64) {
+        if let Err(error) = self.log.checkpoint(now) {
+            if !matches!(error, RetentionError::Capacity | RetentionError::EventQuota) {
+                self.fail();
+            }
+        }
+    }
+
+    /// Release the event windows whose hold is over at `now`.
+    pub(super) fn expire_events(&mut self, now: u64) {
+        let Some(marks) = self.marks.as_mut() else {
+            return;
+        };
+        if let Err(error) = marks.expire(self.log, now) {
+            if failure(&error) == FailureReason::IoFailure {
+                self.fail();
+            }
+        }
+    }
+
+    /// Answer every queued mark and release request. Returns whether there was one.
+    pub(super) fn serve_events(&mut self, origin: Instant) -> bool {
+        let Some(marks) = self.marks.as_mut() else {
+            return false;
+        };
+        let clock = || ns(origin, Instant::now());
+        marks.serve(self.log, clock, |error| {
+            if failure(error) == FailureReason::IoFailure {
+                fail(self.status, self.flags);
+            }
+        })
+    }
+
+    /// See the result of a file handed over for publication. Returns whether one
+    /// had failed; the files behind it have results of their own.
+    pub(super) fn publication_failed(&mut self) -> bool {
+        let failed = self.log.poll_published().is_err();
+        if failed {
+            self.fail();
+        }
+        failed
+    }
+
+    /// Close and publish the last file.
+    pub(super) fn finish(&mut self, now: u64) {
+        #[cfg(test)]
+        let injected = self.flags.fail_finish.load(Ordering::Acquire) == self.index as u64 + 1;
+        #[cfg(not(test))]
+        let injected = false;
+        if self.log.finish(now).is_err() || injected {
+            self.fail();
+        }
+    }
+
+    /// After a panic of the file thread: event requests are answered `Closing`
+    /// from here on, and nobody waits for a file whose deletion was interrupted.
+    pub(super) fn abandon(&mut self) {
+        self.marks = None;
+        self.log.store_mut().abandon_deletion();
+    }
+}
+
+fn fail(status: &OutputStatus, flags: &Shared) {
+    flags.io_failed.store(true, Ordering::Release);
+    status.fail();
+}

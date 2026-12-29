@@ -29,13 +29,16 @@ use super::affinity::pin_current;
 use super::budget::{self, STACK_BYTES, Tuning};
 use super::deleter::{DeletionThread, Deletions, OutputStore};
 use super::event::Marks;
-use super::health::{AFFINITY_APPLIED, AFFINITY_FAILED, AFFINITY_NONE, OutputStatus, Shared};
+use super::health::{AFFINITY_APPLIED, AFFINITY_FAILED, AFFINITY_NONE, Shared};
 use super::remote::{Remote, Tap};
 use super::writer::Owned;
 use super::{ConfigError, FacadeReport, Held, StartError};
 use crate::control::config_update::{ChannelPatch, ConfigPatch, ConfigUpdateError, ConfigUpdates};
 
 pub(super) mod direct;
+mod file;
+
+use file::FileOutput;
 
 type Probe = Box<dyn FnMut() -> std::io::Result<u64> + Send>;
 type Log = SegmentLog<OutputStore<Probe>>;
@@ -556,12 +559,17 @@ fn run(
             .enumerate()
             .map(|(index, ((consumer, log), marks))| IoTarget {
                 id: index as u32 + 1,
-                status: &config.flags.outputs[index],
+                file: FileOutput {
+                    log,
+                    status: &config.flags.outputs[index],
+                    marks,
+                    flags: config.flags,
+                    #[cfg(test)]
+                    index,
+                },
                 // Subscribers see what the first output wrote, once per record.
                 tap: if index == 0 { remote.tap() } else { None },
                 consumer,
-                log,
-                marks,
                 batch: Vec::with_capacity(config.tuning.batch_records),
                 held_since: None,
                 raw: raw_holds(&config.plan.config().producers, config.flags.outputs.len()),
@@ -618,9 +626,9 @@ fn run(
                             |share| io_main(share, &receive, config),
                             |share| {
                                 for target in share.iter_mut() {
-                                    target.marks = None;
+                                    target.file.marks = None;
                                 }
-                                share.iter().any(|t| t.status.is_failed())
+                                share.iter().any(|t| t.file.status.is_failed())
                             },
                         );
                     })
@@ -1336,12 +1344,9 @@ fn raw_holds(producers: &[crate::config::ProducerQuota], outputs: usize) -> Box<
 /// from the host, so a panicking IO thread returns them for draining.
 struct IoTarget<'s, 'o> {
     id: u32,
-    status: &'s OutputStatus,
+    file: FileOutput<'s>,
     tap: Option<Tap>,
     consumer: TargetConsumer<'s, 'o>,
-    log: &'s mut Log,
-    /// Event windows of an output declared with `Retention::events`.
-    marks: Option<Marks>,
     batch: Vec<Delivery<'o>>,
     held_since: Option<Instant>,
     raw: Box<[RawHold]>,
@@ -1397,7 +1402,7 @@ fn io_loop(
         if expire {
             expired = now;
             for target in targets.iter_mut() {
-                expire_events(target, ns(origin, now), flags);
+                target.file.expire_events(ns(origin, now));
             }
         }
         while let Ok(next) = work.try_recv() {
@@ -1428,7 +1433,7 @@ fn io_loop(
                     || flags.closing.load(Ordering::Acquire)
                     || flags.stop.load(Ordering::Acquire));
             if due {
-                write_batch(target, ns(origin, now), flags);
+                write_batch(target, ns(origin, now));
                 busy = true;
             }
         }
@@ -1450,15 +1455,10 @@ fn io_loop(
             // Observe after the drained batch and before its sync barrier.
             // Capacity leaves cumulative counters for the next observation.
             if !checkpointed {
-                if let Err(error) = target.log.checkpoint(ns(origin, Instant::now())) {
-                    if !matches!(error, RetentionError::Capacity | RetentionError::EventQuota) {
-                        flags.io_failed.store(true, Ordering::Release);
-                        target.status.fail();
-                    }
-                }
+                target.file.checkpoint(ns(origin, Instant::now()));
             }
-            match target.log.sync_work(work) {
-                Ok(()) => target.status.synced(ns(origin, Instant::now())),
+            match target.file.log.sync_work(work) {
+                Ok(()) => target.file.status.synced(ns(origin, Instant::now())),
                 Err(error) => {
                     if let Some(work) = error.work {
                         if matches!(error.error, StorageError::Busy) {
@@ -1470,14 +1470,12 @@ fn io_loop(
                             // (e.g. a full retention) fails the barrier, not
                             // the file (RV-125).
                             if matches!(error.error, StorageError::Io(_) | StorageError::Poisoned) {
-                                flags.io_failed.store(true, Ordering::Release);
-                                target.status.fail();
+                                target.file.fail();
                             }
                         }
                     } else {
                         // The sync itself failed; the log is now poisoned.
-                        flags.io_failed.store(true, Ordering::Release);
-                        target.status.fail();
+                        target.file.fail();
                     }
                 }
             }
@@ -1486,11 +1484,8 @@ fn io_loop(
         syncs.append(&mut retry);
         for target in targets.iter_mut() {
             // A file published by the other thread; its records were Written.
-            if target.log.poll_published().is_err() {
-                flags.io_failed.store(true, Ordering::Release);
-                target.status.fail();
-            }
-            busy |= serve_events(target, origin, flags);
+            target.file.publication_failed();
+            busy |= target.file.serve_events(origin);
         }
         // Read `stop` before `finish`: the host stores `finish` before it
         // releases `stop`, so a seen stop implies a seen finish. Reading them
@@ -1505,16 +1500,9 @@ fn io_loop(
             let now = ns(origin, Instant::now());
             for target in targets.iter_mut() {
                 if !target.batch.is_empty() {
-                    write_batch(target, now, flags);
+                    write_batch(target, now);
                 }
-                #[cfg(test)]
-                let injected = flags.fail_finish.load(Ordering::Acquire) == u64::from(target.id);
-                #[cfg(not(test))]
-                let injected = false;
-                if target.log.finish(now).is_err() || injected {
-                    flags.io_failed.store(true, Ordering::Release);
-                    target.status.fail();
-                }
+                target.file.finish(now);
             }
             // The publication time: right after the last `finish` returned.
             let at = Instant::now();
@@ -1553,33 +1541,6 @@ impl<'o> IoTarget<'_, 'o> {
     fn log_target(&self) -> u32 {
         self.id
     }
-}
-
-fn expire_events(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
-    let Some(marks) = target.marks.as_mut() else {
-        return;
-    };
-    if let Err(error) = marks.expire(target.log, now) {
-        if failure(&error) == FailureReason::IoFailure {
-            flags.io_failed.store(true, Ordering::Release);
-            target.status.fail();
-        }
-    }
-}
-
-/// Answer every queued mark and release request of one output, after the batch
-/// writes of this turn. Returns whether a request was served.
-fn serve_events(target: &mut IoTarget<'_, '_>, origin: Instant, flags: &Shared) -> bool {
-    let Some(marks) = target.marks.as_mut() else {
-        return false;
-    };
-    let clock = || ns(origin, Instant::now());
-    marks.serve(target.log, clock, |error| {
-        if failure(error) == FailureReason::IoFailure {
-            flags.io_failed.store(true, Ordering::Release);
-            target.status.fail();
-        }
-    })
 }
 
 /// Report with a bounded Busy retry; a failed report leaves the guard Unknown.
@@ -1636,7 +1597,7 @@ pub(crate) fn tail_reason(write: FailureReason, flush: Option<&RetentionError>) 
     }
 }
 
-fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
+fn write_batch(target: &mut IoTarget<'_, '_>, now: u64) {
     #[cfg(feature = "profiling")]
     let _write = {
         use crate::profiling::{Counter, Section, add, record, span};
@@ -1652,7 +1613,7 @@ fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
         span(Section::BatchWrite)
     };
     let refs: Vec<&Delivery<'_>> = target.batch.iter().collect();
-    match target.log.write_batch(&refs, now) {
+    match target.file.log.write_batch(&refs, now) {
         Ok(()) => {
             if let Some(tap) = target.tap.as_mut() {
                 tap.offer(&refs);
@@ -1661,7 +1622,7 @@ fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
         Err(error) => {
             // Copy what the file holds: the written prefix, plus the appended
             // records `settle` flushed after the failure (EV-137).
-            let kept = settle(target.log, &refs, error, flags, target.status);
+            let kept = settle(&mut target.file, &refs, error);
             if let Some(tap) = target.tap.as_mut() {
                 tap.offer(&refs[..kept]);
             }
@@ -1676,13 +1637,7 @@ fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Shared) {
 
 /// Finish a partially failed batch without ever appending its prefix again.
 /// Returns how many leading records the file holds (reported Written).
-fn settle(
-    log: &mut Log,
-    batch: &[&Delivery<'_>],
-    error: RetentionBatchError,
-    flags: &Shared,
-    status: &OutputStatus,
-) -> usize {
+fn settle(file: &mut FileOutput<'_>, batch: &[&Delivery<'_>], error: RetentionBatchError) -> usize {
     let RetentionBatchError {
         error,
         appended,
@@ -1695,7 +1650,7 @@ fn settle(
     let mut reason = failure(&error);
     let mut done = written;
     if reason == FailureReason::AdapterFailure && appended > written {
-        match log.flush() {
+        match file.log.flush() {
             Ok(()) => {
                 for delivery in &batch[written..appended] {
                     report(delivery, Update::Confirmed(Boundary::Written));
@@ -1706,13 +1661,12 @@ fn settle(
         }
     }
     if done < batch.len() {
-        status.records_failed(batch.len() - done);
+        file.status.records_failed(batch.len() - done);
     }
     // Only a fault of the file itself is an IO failure; a full retention or a
     // rejected record fails records without failing the output (RV-125).
     if reason == FailureReason::IoFailure {
-        flags.io_failed.store(true, Ordering::Release);
-        status.fail();
+        file.fail();
     }
     for delivery in &batch[done..] {
         report(delivery, Update::Failed(reason));
@@ -1731,8 +1685,7 @@ fn drain_failed(
     // Drop queued replies before draining; their callers must see Closing
     // immediately instead of waiting for the full event response deadline.
     for target in targets.iter_mut() {
-        target.marks = None;
-        target.log.store_mut().abandon_deletion();
+        target.file.abandon();
     }
     loop {
         let now = Instant::now();
@@ -1837,11 +1790,15 @@ mod tests {
                 let (_send, receive) = mpsc::channel();
                 let mut target = IoTarget {
                     id: 1,
-                    status: &flags.outputs[0],
+                    file: FileOutput {
+                        log: &mut log,
+                        status: &flags.outputs[0],
+                        marks: Some(Marks::new(d.events[0].unwrap(), receive)),
+                        flags: &flags,
+                        index: 0,
+                    },
                     tap: None,
                     consumer: outputs.remove(0),
-                    log: &mut log,
-                    marks: Some(Marks::new(d.events[0].unwrap(), receive)),
                     batch: Vec::new(),
                     held_since: None,
                     raw: Box::default(),
@@ -1853,12 +1810,13 @@ mod tests {
                         .batch
                         .push(target.consumer.try_next(now).unwrap().unwrap());
                 }
-                write_batch(&mut target, 0, &flags);
+                write_batch(&mut target, 0);
                 target
+                    .file
                     .marks
                     .as_mut()
                     .unwrap()
-                    .mark(target.log, 1, 0, 0)
+                    .mark(target.file.log, 1, 0, 0)
                     .unwrap();
                 test(&mut target, d.tuning, &flags);
             });
@@ -1958,7 +1916,7 @@ mod tests {
     fn panic_drain_disconnects_queued_event_replies_before_shutdown() {
         with_target(|target, tuning, flags| {
             let (send, receive) = mpsc::channel();
-            target.marks = Some(Marks::new(
+            target.file.marks = Some(Marks::new(
                 super::super::event::EventSpec {
                     post_ns: 0,
                     hold_ns: 100,
@@ -1975,7 +1933,7 @@ mod tests {
                 matches!(answer.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
                 "panic drain retained a queued event reply"
             );
-            assert!(target.marks.is_none());
+            assert!(target.file.marks.is_none());
         });
     }
 
@@ -1986,14 +1944,14 @@ mod tests {
     fn panic_drain_closes_the_file_of_an_interrupted_deletion() {
         use crate::storage::SegmentStore;
         with_target(|target, tuning, flags| {
-            target.log.wait_published().unwrap();
-            let oldest = target.log.segments()[0].sequence;
-            target.log.store_mut().remove(oldest).unwrap();
-            assert_eq!(target.log.store_mut().open_deletions(), 1);
+            target.file.log.wait_published().unwrap();
+            let oldest = target.file.log.segments()[0].sequence;
+            target.file.log.store_mut().remove(oldest).unwrap();
+            assert_eq!(target.file.log.store_mut().open_deletions(), 1);
             let (_sync, work) = mpsc::channel();
             flags.stop.store(true, Ordering::Release);
             drain_failed(std::slice::from_mut(target), &work, tuning, flags);
-            assert_eq!(target.log.store_mut().open_deletions(), 0);
+            assert_eq!(target.file.log.store_mut().open_deletions(), 0);
         });
     }
 
@@ -2017,7 +1975,13 @@ mod tests {
                 health.outputs[0].failed_records, 0,
                 "expired protection blocked rotation"
             );
-            let sequences: Vec<_> = target.log.segments().iter().map(|s| s.sequence).collect();
+            let sequences: Vec<_> = target
+                .file
+                .log
+                .segments()
+                .iter()
+                .map(|s| s.sequence)
+                .collect();
             assert_eq!(sequences, [1, 2]);
         });
     }

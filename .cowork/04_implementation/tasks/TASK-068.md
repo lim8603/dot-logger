@@ -90,15 +90,15 @@ S2가 S3보다 먼저다. 합치다가 느려지는 것을 알아채야 하기 �
 
 | 결함 | 고친 것 | 시험(고치기 전에 실패) |
 |---|---|---|
-| A | 파일을 스레드에 돌아가며 나눈다. 파일 넷에 셋을 달라고 하면 셋이 뜬다 | `tc_013_affinity`: (4, 3) · (5, 4) · (5, 2) · (2, 3) |
+| A | 파일을 스레드에 돌아가며 나눈다. 파일 넷에 셋을 달라고 하면 셋이 뜬다. 파일보다 많이 달라고 하면 뜨지 않을 스레드의 스택(2 MiB씩)은 메모리 계획에 넣지 않는다(RV-631) | `tc_013_affinity`: (4, 3) · (5, 4) · (5, 2) · (2, 3), `threads_beyond_one_a_file_take_no_memory` |
 | B | 쓰기 스레드가 끝났다고 알린 뒤의 중간 보고는 끝나지 않은 기록을 `unknown`으로 센다. 배분 경로는 같은 때 `failed`로 세고 있었고 C와 함께 고쳐졌다 | `a_panic_leaves_nothing_pending_while_a_loan_is_held`(두 경로) |
 | C | 배분 경로에서 파일 스레드가 panic한 뒤 큐에 남은 기록을 `Adapter`가 아니라 `Unconfirmed`로 센다. `failed_records`에도 들어가지 않는다 | `a_panic_of_the_file_thread_leaves_its_records_unconfirmed`(두 경로) |
 | D | 계약 §26에 적었다 | — |
 
 - **시험의 빈틈:** 시작 실패의 뒷정리, 벽시계 확인, 기다리는 설정 변경 하나, 유실 계수의 확정을 배분 경로에서도 돌린다. 배분 경로의 코드에서 규칙을 하나씩 지운 판 넷에서 모두 실패하는 것을 확인했다.
-- **합치기:** ① `host/file.rs`의 `FileOutput`(출력의 실패, 이벤트 창, 체크포인트, 발행 결과, 닫기, panic 뒤의 정리) ② `confirm_losses` ③ `Command::accept` ④ 배분 경로만의 코드는 `host/dispatched.rs`. `host.rs`는 약 2,010줄에서 872줄이 됐다(시험 포함).
+- **합치기:** ① `host/file.rs`의 `FileOutput`(출력의 실패, 이벤트 창, 체크포인트, 발행 결과, 닫기, panic 뒤의 정리) ② `confirm_losses` ③ `Command::accept` ④ 배분 경로만의 코드는 `host/dispatched.rs`. `host.rs`는 2,020줄(시험 390줄 포함)에서 872줄(시험 없음)이 됐다. 시험도 함께 옮겼다.
 - 동작, 공개 API, 파일 형식, 메모리 계획은 A ~ C 말고는 그대로다. 메모리 계획은 골든 시험이 지킨다(처음에 출력마다 8바이트 늘었던 것을 이 시험이 잡았다).
-- 속도: S3 시작(`c03ec328`)과 견주어 느려진 것이 없다([자료](../../05_verification/perf_runs/task068-s3-2026-12-29/slowdown.txt)). 로컬 전체 검사 16 / 16.
+- 속도: S3 시작(`c03ec328`)과 견주어 느려진 것이 없다([자료](../../05_verification/perf_runs/task068-s3-2026-12-29/slowdown.txt), 커밋 `a11ac3b6`이 되기 직전의 같은 코드로 쟀다). 로컬 전체 검사 16 / 16.
 
 ## 하지 않는 것
 

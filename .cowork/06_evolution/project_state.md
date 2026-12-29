@@ -163,6 +163,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | [REV-144](../05_verification/reviews/REV-144_TASK062_S6_PERFORMANCE_DOC_REVIEW.md) | 성능 공개 문서와 재측정, `b2cd16fe..4fd53105` | **Resolved** | 1차 재확인 Pass. 숫자 불일치 0건, RV-620(문구) 조치 |
 | [REV-145](../05_verification/reviews/REV-145_TASK067_QUERY_INTERLEAVED_REVIEW.md) | TASK-067 조회 창, `290d91f7..23062923` | **Resolved** | 1차 재확인 Pass. RV-621(허락량을 합으로) · 622(빈 기록) · 623(문서, 시험 보강) 조치. 다음 번호 REV-146 · RV-624. **다음 리뷰부터 세션 `17e5b540-b613-4249-98ea-fa6411ed2b20`**(Antigravity, `61e5d617`의 후임) |
 | [REV-146](../05_verification/reviews/REV-146_TASK068_S2_SLOWDOWN_CHECK_REVIEW.md) | TASK-068 S2 속도 저하 검사, `749a490d..39e2e6b7` | **Closed** | 최초 Conditional(P1 2 · P2 4 · P3 1) → 1차 재확인 Pass(2026-12-29, 세션 `17e5b540`). RV-624 ~ 630 조치, 브랜치 CI `52454819309`. 다음 번호 REV-147 · RV-631 |
+| REV-147 | TASK-068 S3 결함 고치기와 합치기, `c03ec328..5ff4d841` | **Conditional** | 최초 Conditional(P1 0 · P2 1 · P3 2, 2026-12-29, 세션 `17e5b540`). RV-631 ~ 633 조치, 재확인 전. 다음 번호 REV-148 · RV-634 |
 
 이전 회차별 대상·판정·처리 이력은 [리뷰 문서](../05_verification/reviews/)와 [상태 아카이브](state_archive.md)의 #014·#024·#029 이관을 따른다.
 

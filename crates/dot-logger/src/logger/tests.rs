@@ -204,7 +204,7 @@ fn settle_promotes_a_failed_prefix_flush_to_io_failure() {
 fn busy_reports_are_retried_for_the_patience_not_a_yield_count() {
     use crate::completion::CompletionError;
     let mut calls = 0_u32;
-    let result = super::host::retry_busy(
+    let result = super::host::dispatched::retry_busy(
         || {
             calls += 1;
             if calls < 5000 {
@@ -220,12 +220,15 @@ fn busy_reports_are_retried_for_the_patience_not_a_yield_count() {
     assert_eq!(calls, 5000);
     // A slot that never frees ends as Busy once the patience is spent.
     let started = Instant::now();
-    let stuck = super::host::retry_busy(|| Err(CompletionError::Busy), Duration::from_millis(20));
+    let stuck = super::host::dispatched::retry_busy(
+        || Err(CompletionError::Busy),
+        Duration::from_millis(20),
+    );
     assert_eq!(stuck, Err(CompletionError::Busy));
     assert!(started.elapsed() >= Duration::from_millis(20));
     // Other outcomes return at once.
     let mut once = 0;
-    let other = super::host::retry_busy(
+    let other = super::host::dispatched::retry_busy(
         || {
             once += 1;
             Err(CompletionError::Expired)

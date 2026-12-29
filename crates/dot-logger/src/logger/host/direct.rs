@@ -1048,7 +1048,7 @@ pub(super) struct Declared<'a> {
     pub(super) marks: Vec<Option<Marks>>,
 }
 
-/// The host thread's work for such a logger: `run` of the other write path.
+/// The host thread's work for such a logger: `dispatched::run` of the other path.
 pub(super) fn run(
     core: &CaptureCore,
     reads: &mut [ReadState],
@@ -1339,6 +1339,7 @@ fn manage(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::super::super::tests::Temp;
+    use super::super::dispatched::{IoTarget, write_batch};
     use super::*;
     use crate::capture::{CaptureOwner, ChannelConfig, Importance, Level, Producer};
     use crate::capture::{RecordMetadata, RecordOutcome};

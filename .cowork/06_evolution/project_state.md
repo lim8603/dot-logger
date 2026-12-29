@@ -164,6 +164,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | [REV-145](../05_verification/reviews/REV-145_TASK067_QUERY_INTERLEAVED_REVIEW.md) | TASK-067 조회 창, `290d91f7..23062923` | **Resolved** | 1차 재확인 Pass. RV-621(허락량을 합으로) · 622(빈 기록) · 623(문서, 시험 보강) 조치. 다음 번호 REV-146 · RV-624. **다음 리뷰부터 세션 `17e5b540-b613-4249-98ea-fa6411ed2b20`**(Antigravity, `61e5d617`의 후임) |
 | [REV-146](../05_verification/reviews/REV-146_TASK068_S2_SLOWDOWN_CHECK_REVIEW.md) | TASK-068 S2 속도 저하 검사, `749a490d..39e2e6b7` | **Closed** | 최초 Conditional(P1 2 · P2 4 · P3 1) → 1차 재확인 Pass(2026-12-29, 세션 `17e5b540`). RV-624 ~ 630 조치, 브랜치 CI `52454819309`. 다음 번호 REV-147 · RV-631 |
 | [REV-147](../05_verification/reviews/REV-147_TASK068_S3_DEFECTS_AND_MERGE_REVIEW.md) | TASK-068 S3 결함 고치기와 합치기, `c03ec328..ebd80a5a` | **Closed** | 최초 Conditional(P1 0 · P2 1 · P3 2) → 1차 재확인 Pass(2026-12-29, 세션 `17e5b540`). RV-631 ~ 633 조치, 브랜치 CI `52473092997`. 다음 번호 REV-148 · RV-634 |
+| REV-148 | TASK-068 S4 이름과 설명, `02019a40..feature/task-068-s4` | **Open** | 2026-12-29 요청, 세션 `17e5b540`. 지적 번호는 RV-634부터 |
 
 이전 회차별 대상·판정·처리 이력은 [리뷰 문서](../05_verification/reviews/)와 [상태 아카이브](state_archive.md)의 #014·#024·#029 이관을 따른다.
 

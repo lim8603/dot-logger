@@ -9,9 +9,9 @@
 | 항목 | 내용 |
 | --- | --- |
 | 프로젝트 | dot-logger |
-| 버전 | 0.3.0 (준비 중 — 태그 전). 이전 0.2.0 (미리보기), 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
-| 릴리즈 일자 | 0.3.0: 태그 전([TASK-071](../04_implementation/tasks/TASK-071.md)). 0.2.0: 2026-12-25([TASK-059](../04_implementation/tasks/TASK-059.md), TASK-060 · 061 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
-| 상태 | 0.3.0은 태그 전. 외부 공개본은 저장소의 `CHANGELOG.md`(영어, FR 번호 없음) |
+| 버전 | 0.3.0 (미리보기). 이전 0.2.0 (미리보기), 0.1.1 (패치 미리보기), 0.1.0 (첫 릴리즈, 미리보기) |
+| 릴리즈 일자 | 0.3.0: 2026-12-30([TASK-071](../04_implementation/tasks/TASK-071.md)). 0.2.0: 2026-12-25([TASK-059](../04_implementation/tasks/TASK-059.md), TASK-060 · 061 뒤). 0.1.1: 2026-11-28 — 주석 태그 `v0.1.1`(`ed2b66a`), GitHub pre-release([TASK-041](../04_implementation/tasks/TASK-041.md), Human 「CI 통과하면 진행해」, EV-136). 0.1.0: 2026-11-22 — 주석 태그 `v0.1.0`, GitHub pre-release([TASK-037](../04_implementation/tasks/TASK-037.md), Human 「CI 통과하면 진행해」) |
+| 상태 | 0.3.0 공개. 외부 공개본은 저장소의 `CHANGELOG.md`(영어, FR 번호 없음) |
 
 ---
 
@@ -38,6 +38,8 @@
 ## 릴리즈 이력
 
 ### v0.3.0 — 2026-12-30 (미리보기)
+
+- **공개:** 2026-12-30 주석 태그 `v0.3.0`(main `2c9afc82`)과 [GitHub pre-release](https://github.com/lim8603/dot-logger/releases/tag/v0.3.0). 근거 [EV-198](../05_verification/verification_evidence.md#ev-198).
 
 #### 핵심 요약
 

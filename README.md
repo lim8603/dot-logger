@@ -121,7 +121,9 @@ cargo run --locked -p dot-logger --example recipe_l1_file
 ```
 
 - `Preset::control(1000)` fills in memory, sync interval, shutdown deadline
-  and writer quotas for a 1 kHz loop. Use `Budget` to set them yourself.
+  and writer quotas for a 1 kHz loop. Use `Budget` to set them yourself:
+  [docs/configuration.md](docs/configuration.md) has every setting with its
+  default, values to start from and what to change for which symptom.
 - `try_log` never waits. When the queue is full the record is rejected and
   counted.
 - `shutdown(..).is_success()` is true only when every record was written,

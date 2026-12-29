@@ -104,7 +104,7 @@ cargo run --locked -p dot-logger --example recipe_l1_file
 #### 사용 절차
 
 1. §2의 L1 순서를 따른다.
-2. 크기는 `Preset::control(hz)`로 시작하고, 직접 정해야 하면 `Budget`을 쓴다. `builder.plan()`을 먼저 호출하면 시작하지 않고 계산 결과와 경고(`PlanWarning`)를 볼 수 있다.
+2. 크기는 `Preset::control(hz)`로 시작하고, 직접 정해야 하면 `Budget`을 쓴다. 상황별로 시작할 값과 고르는 방법은 [설정 안내](../../docs/configuration.md)에 있다. `builder.plan()`을 먼저 호출하면 시작하지 않고 계산 결과와 경고(`PlanWarning`)를 볼 수 있다.
 3. 보존은 `Retention::ring(bytes)`로 디스크 상한을 정한다.
 4. 상태는 `logger.health()`로 확인한다. `Running`, `Degraded(..)`(기록은 계속되지만 일부 손실 또는 동기화 지연), `Failed(..)`(필수 기록이 더 이상 성공할 수 없음, 종료 후 점검)로 나뉜다.
 

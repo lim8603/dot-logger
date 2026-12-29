@@ -29,8 +29,8 @@ deadline from your record rate; anything you set yourself on a `Budget` wins.
 | Several files on one disk | The preset of the records, one `file_output_named` each | Leave `io_threads` at 1 |
 | Files on disks of different speed | The same | `io_threads` = the number of disks, so that a slow one does not hold up the others. It costs CPU |
 | Streaming over the network | The preset of the records and `network_output` | A 512-record `window` for many small records ([below](#the-network-window)) |
-| Little memory | `Sizing` with a shorter `absorb` | Shorter pauses of the disk then refuse records |
-| Little CPU while idle | The preset of the records | A longer `idle_wait` ([below](#what-you-can-tune)) |
+| Little memory | `Sizing` with a shorter `absorb` | Shorter pauses of the disk then refuse records. With large records and only `continuous` outputs, `sync_ahead` keeps the logger's own synchronizations from being such a pause ([below](#what-is-off-until-you-ask-for-it)) |
+| Little CPU while idle | The preset of the records | `idle_wait` of 1 ms; more need not save more ([below](#what-you-can-tune)) |
 
 What the presets fill in, for each writer without a quota of its own:
 
@@ -42,15 +42,44 @@ What the presets fill in, for each writer without a quota of its own:
 | `sync_every` | 1 s | 1 s | 100 ms |
 | `drop_deadline` | 3 s | 3 s | 3 s |
 
-```rust,ignore
-let logger = Logger::builder()
-    .preset(Preset::control(1000).sync_every(Duration::from_millis(100)))
-    .file_output(dir, Retention::ring(4 << 30).reserve(1 << 30))
-    .channel::<Pose>("robot/pose")
-    .writer("control");
-println!("{:#?}", logger.plan()?);     // what start() would use; creates nothing
-println!("{:#?}", logger.explain()?);  // who set each value
-let logger = logger.start()?;
+In code:
+
+```rust,no_run
+use dot_logger::logger::{Logger, Preset, Retention};
+use std::time::Duration;
+
+fn start(dir: &std::path::Path) -> Result<Logger, Box<dyn std::error::Error>> {
+    let logger = Logger::builder()
+        .preset(Preset::control(1000).sync_every(Duration::from_millis(100)))
+        .file_output(dir, Retention::ring(4 << 30).reserve(1 << 30))
+        .channel::<[u8]>("robot/state") // or a type of yours with `Record`
+        .writer("control");
+    println!("{:#?}", logger.plan()?); // what start() would use; creates nothing
+    println!("{:#?}", logger.explain()?); // who set each value
+    Ok(logger.start()?)
+}
+```
+
+In an option file (feature `config-file`), which has no presets, so every value is
+written out. The program names the channel and the writer:
+
+```toml
+version = 1
+
+[budget]
+memory = "64 MiB"
+sync_every = "100 ms"
+drop_deadline = "3 s"
+writer_quota = { small_slots = 1250, small_slot_bytes = 256 }
+
+[[output]]
+name = "disk"
+kind = "file"
+directory = "logs"
+retention = { ring = "4 GiB", reserve = "1 GiB" }
+
+[channel."robot/state"]
+minimum = "info"
 ```
 
 Read the plan before you deploy, and keep it: it reproduces the configuration.
@@ -77,7 +106,9 @@ deleted.
 **Slots.** A writer never waits: when its slots are full, the record is refused
 and counted. They have to last through the longest pause of the disk:
 
-    slots = records per second x longest pause in seconds x 1.25
+```text
+slots = records per second x longest pause in seconds x 1.25
+```
 
 A loop of 1 kHz that is to ride out 1 s takes 1,250 slots, which is what
 `Preset::control(1000)` gives it. A record larger than `small_slot_bytes` is
@@ -108,26 +139,36 @@ The defaults suit most loggers. Change one at a time, for a reason you can see i
 
 | Setting | Default | Raise it | Lower it |
 |---|---|---|---|
-| `io_threads` | 1 | For files on several disks. Several files with 2 or more go through a dispatcher, which takes more CPU per record | |
+| `io_threads` | 1 | For files on several disks. At most one a file is started and takes memory. Several files with 2 or more go through a dispatcher, which takes more CPU per record | |
 | `batching(records, wait)` | 256, 10 ms | Seldom useful | For a record to reach the file sooner |
-| `idle_wait` | 500 µs | For less CPU while idle | For large records at a high rate with few slots |
+| `idle_wait` | 500 µs | To 1 ms for less CPU while idle | For large records at a high rate with few slots |
 | `NetworkOutput::window` | 128 records, up to 8 MiB | For many small records | For less memory with every subscription |
 | `NetworkOutput::ring` | One window | For bursts that lose copies as `ring_full` | |
 | `NetworkOutput::copy_bytes_per_turn` | The byte budget of a turn | When copies are lost as `copy_budget_dropped` | |
 
-**`idle_wait`**, *measured* on the dispatcher path (two threads; a logger with
-files only has one), with 64 KiB records at 4,000 a second to a file and the network:
+**`idle_wait`**, *measured*: CPU of the logger while nothing is logged, of one core. With
+files only, one thread wakes up; on the dispatcher path, two. The last column is that
+path with 64 KiB records at 4,000 a second to a file and the network.
 
-| `idle_wait` | CPU while idle, of one core | Refused in 20 s |
-|---|---|---|
-| 1 ms | 2.0 % | 48 to 65 |
-| **500 µs** | 3.4 % | 0 |
-| 200 µs | 6.9 % | 0 |
-| 100 µs | 10.9 % | 0 |
+| `idle_wait` | Files only | Dispatcher path | Refused in 20 s |
+|---|---|---|---|
+| 10 ms | 1.0 to 1.1 % | | |
+| 5 ms | 1.5 to 1.9 % | | |
+| 2 ms | 3.7 to 3.9 % | | |
+| 1 ms | 1.1 to 1.5 % | 2.0 % | 48 to 65 |
+| **500 µs** | 1.8 to 2.4 % | 3.4 % | 0 |
+| 200 µs | 3.6 to 4.8 % | 6.9 % | 0 |
+| 100 µs | 5.7 to 8.4 % | 10.9 % | 0 |
+
+More than 1 ms saved nothing here: the cores then slept so deeply that each wake-up
+took 90 µs instead of 13. With the cores kept awake it was 0.55 % at 500 µs and fell in
+step with the wait. Measure on your machine before you go beyond 1 ms.
 
 ### The network window
 
-    records >= records per second x longest pause in seconds
+```text
+records >= records per second x longest pause in seconds
+```
 
 *Measured* over loopback, the highest rate that lost nothing in three 60 s runs: 4 KiB
 records at 42,365 a second with the default window and 66,913 with 512 records; 256 B
@@ -140,7 +181,7 @@ and [performance](performance.md#network-output-without-a-loss).
 
 | Setting | Turn it on | Mind |
 |---|---|---|
-| `Retention::reserve(bytes)` | When the disk is shared: recording stops before it is full | |
+| `Retention::reserve(bytes)` | When the disk is shared: that much of it stays free | A `ring` then deletes its oldest files early, also when others fill the disk, and stops storing records only when nothing is left to delete. A `continuous` output stops at once. Both show in `failed_records` of `health()` |
 | `Retention::events(..)` | To keep the files around a `mark_event` out of the ring's reach | Only with `ring`. `hold` and `limits` have no default |
 | `Budget::sync_ahead(true)` | With only `continuous` outputs, large records and a long `sync_every`: when records are refused with `Capacity` while the disk is fast enough on average | Linux only; elsewhere `health().sync_ahead` is `Some(false)`. *Measured* with 64 KiB records at 100 MB/s: 0.18 to 0.24 of a core; with 256 B at 100,000 a second, 11 to 16 % more CPU per record. It does not help while the disk itself is slow. On Linux a `ring` output has it already |
 | `WriterQuota::important(n)` | So that important records still fit when normal ones are refused | Must be fewer than the small slots |
@@ -172,6 +213,6 @@ Cargo features, all off: `remote`, `config-file`, `tracing-adapter`, `influxdb`,
 | Gaps at a subscriber, `gap` in `Health::network` | The window was full of unacknowledged records | A larger `window` on both sides |
 | `ring_full` | The network thread fell behind | A larger `NetworkOutput::ring` or `window` |
 | Too much lost in a power cut | `sync_every` is too long | Shorten it |
-| CPU while nothing is logged | The threads wake up to look | A longer `idle_wait` |
+| CPU while nothing is logged | The threads wake up to look | `idle_wait` of 1 ms |
 | Late calls after a sleep of the calling thread | The core was in a deep idle state | Not a setting of the logger: hold `/dev/cpu_dma_latency` open with a low value on Linux |
 | Records skipped, but no loss counted | `minimum` or sampling | `Logger::set_channel` |

@@ -105,6 +105,20 @@ fn code() -> LoggerBuilder {
 
 // --- reading ---
 
+/// The option file in `docs/configuration.md` loads and plans as it stands.
+#[test]
+fn the_documented_option_file_plans() {
+    let guide = include_str!("../../../docs/configuration.md").replace('\r', "");
+    let (_, rest) = guide.split_once("```toml\n").unwrap();
+    let (text, _) = rest.split_once("```").unwrap();
+    let logger = Logger::builder()
+        .channel::<[u8]>("robot/state")
+        .writer("control")
+        .config(load(text).unwrap());
+    let plan = logger.plan().unwrap();
+    assert!(plan.warnings.is_empty(), "{plan:?}");
+}
+
 #[test]
 fn sync_ahead_reads_as_in_code() {
     let text = |line: &str| {

@@ -1,0 +1,15 @@
+round=0 idle_wait=5000us cpu=1.68% of a core
+round=0 idle_wait=1000us cpu=1.05% of a core
+round=0 idle_wait=500us cpu=1.84% of a core
+round=0 idle_wait=200us cpu=3.65% of a core
+round=0 idle_wait=100us cpu=5.81% of a core
+round=1 idle_wait=5000us cpu=1.66% of a core
+round=1 idle_wait=1000us cpu=1.50% of a core
+round=1 idle_wait=500us cpu=1.78% of a core
+round=1 idle_wait=200us cpu=3.71% of a core
+round=1 idle_wait=100us cpu=5.66% of a core
+round=2 idle_wait=5000us cpu=1.64% of a core
+round=2 idle_wait=1000us cpu=1.18% of a core
+round=2 idle_wait=500us cpu=1.83% of a core
+round=2 idle_wait=200us cpu=3.60% of a core
+round=2 idle_wait=100us cpu=5.76% of a core

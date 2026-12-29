@@ -130,6 +130,9 @@ version.
 
 ### Documentation
 
+- [docs/configuration.md](docs/configuration.md): every setting with its default,
+  values to start from, how to work out your own, and what to change for which
+  symptom.
 - [docs/performance.md](docs/performance.md): a comparison with other loggers at
   the same rate and the same synchronization, the lossless network rates and the
   speed of reading files back. It replaces the README's section on network

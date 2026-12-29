@@ -83,8 +83,6 @@ pub(super) fn run(
                     log,
                     status: &config.flags.outputs[index],
                     marks,
-                    #[cfg(test)]
-                    index,
                 },
                 // Subscribers see what the first output wrote, once per record.
                 tap: if index == 0 { remote.tap() } else { None },
@@ -956,7 +954,6 @@ mod tests {
                         log: &mut log,
                         status: &flags.outputs[0],
                         marks: Some(Marks::new(d.events[0].unwrap(), receive)),
-                        index: 0,
                     },
                     tap: None,
                     consumer: outputs.remove(0),

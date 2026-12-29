@@ -1105,13 +1105,7 @@ pub(super) fn run(
         let mut output = |index: usize| {
             let ((log, status), marks) = parts.next().ok_or(StartError::InvalidOutputs)?;
             let channels = config.channels.len();
-            let file = FileOutput {
-                log,
-                status,
-                marks,
-                #[cfg(test)]
-                index,
-            };
+            let file = FileOutput { log, status, marks };
             Output::new(index, file, producers, channels, bank).ok_or(StartError::InvalidBudget)
         };
         let (mut single, mut several);
@@ -1499,7 +1493,6 @@ mod tests {
                         log: &mut log,
                         status: &flags.outputs[0],
                         marks: None,
-                        index: 0,
                     },
                     tap: None,
                     consumer: outputs.remove(0),
@@ -1595,7 +1588,6 @@ mod tests {
             log: &mut log,
             status: &flags.outputs[0],
             marks,
-            index: 0,
         };
         let output = Output::new(0, file, 1, 2, bank);
         let mut outputs = [output.unwrap()];

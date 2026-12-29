@@ -1875,7 +1875,10 @@ fn a_panic_of_the_file_thread_leaves_its_records_unconfirmed(direct: bool) {
         matches!(writer.try_log(blob, &[0; 8][..]), Err(LogError::Closing))
     });
     drop(writer);
+    let status = Arc::clone(&logger.shared);
     let report = closed(logger.shutdown(LONG).unwrap());
+    let health = status.health(0, LONG);
+    assert_eq!(health.outputs[0].failed_records, 0, "{health:?}");
     let r = report.core.required;
     assert_eq!((r.failed, r.pending), (0, 0), "{report:?}");
     assert_eq!(r.records, r.complete + r.unknown, "{report:?}");
@@ -1915,11 +1918,13 @@ fn a_panic_leaves_nothing_pending_while_a_loan_is_held(direct: bool) {
     let disk = stall_with_records(&logger, &mut writer, blob);
     let loan = writer.producer().try_acquire(64, Importance::Normal);
     let loan = loan.unwrap();
+    // A second is plenty to count 32 records in, on a busy machine too.
+    let deadline = Duration::from_secs(1);
     panic_after(&disk, &logger);
     until("the panic shows", || {
         logger.health().state == HealthState::Failed(Failure::WorkerFailed)
     });
-    let (report, pending) = incomplete(logger.shutdown(Duration::from_millis(300)).unwrap());
+    let (report, pending) = incomplete(logger.shutdown(deadline).unwrap());
     let r = report.core.required;
     assert_eq!((r.pending, r.failed), (0, 0), "{report:?}");
     assert_eq!(r.records, r.complete + r.unknown, "{report:?}");
@@ -1928,6 +1933,29 @@ fn a_panic_leaves_nothing_pending_while_a_loan_is_held(direct: bool) {
     drop(writer);
     let last = closed(pending.wait(BOUND).unwrap()).core.required;
     assert_eq!(last, r);
+}
+
+/// Only threads that start are paid for: there is at most one a file.
+#[test]
+fn threads_beyond_one_a_file_take_no_memory() {
+    let plan = |threads: usize, files: usize| {
+        let temp = Temp::new();
+        let budget = Budget::new()
+            .memory_bytes(128 * MIB)
+            .sync_every(LONG)
+            .drop_deadline(LONG)
+            .io_threads(threads)
+            .writer_quota(WriterQuota::small(64, 64));
+        let mut builder = Logger::builder().budget(budget).channel::<[u8]>("blob");
+        for _ in 0..files {
+            builder = builder.file_output(&temp.0, continuous(64));
+        }
+        let plan = builder.writer("w").plan().unwrap();
+        (plan.required_bytes, plan.memory.worker_bytes)
+    };
+    assert_eq!(plan(3, 2), plan(2, 2));
+    assert_eq!(plan(3, 1), plan(1, 1));
+    assert!(plan(2, 3) < plan(3, 3));
 }
 
 /// Threads asked for keep the disks apart: such a logger is not written by one.

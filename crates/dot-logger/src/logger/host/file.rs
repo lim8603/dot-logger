@@ -19,9 +19,6 @@ pub(super) struct FileOutput<'a> {
     pub(super) status: &'a OutputStatus,
     /// Event windows of an output declared with `Retention::events`.
     pub(super) marks: Option<Marks>,
-    /// Its place among the file outputs, from 0.
-    #[cfg(test)]
-    pub(super) index: usize,
 }
 
 impl FileOutput<'_> {
@@ -77,8 +74,10 @@ impl FileOutput<'_> {
 
     /// Close and publish the last file.
     pub(super) fn finish(&mut self, now: u64, flags: &Shared) {
+        // The test names the output by its place, from 1.
         #[cfg(test)]
-        let injected = flags.fail_finish.load(Ordering::Acquire) == self.index as u64 + 1;
+        let injected = (flags.fail_finish.load(Ordering::Acquire).checked_sub(1))
+            .is_some_and(|i| std::ptr::eq(self.status, &raw const flags.outputs[i as usize]));
         #[cfg(not(test))]
         let injected = false;
         if self.log.finish(now).is_err() || injected {

@@ -78,6 +78,7 @@ on_both_paths! {
     a_panic_of_the_file_thread_leaves_its_records_unconfirmed
     a_panic_leaves_nothing_pending_while_a_loan_is_held
     a_continuous_output_is_synced_ahead_only_when_asked
+    a_full_continuous_output_keeps_the_same_records_when_synced_ahead
 }
 
 const MIB: usize = 1024 * 1024;
@@ -2018,8 +2019,59 @@ fn a_continuous_output_is_synced_ahead_only_when_asked(direct: bool) {
         let mut records = Vec::new();
         stored(&temp.0, &mut records);
         assert_eq!(records.len(), RECORDS as usize);
-        if !on {
+        if !(on && linux) {
             assert_eq!(hooks.ahead.load(Ordering::Acquire), 0);
         }
     }
+}
+
+/// With `Budget::sync_ahead` the other thread publishes the full files of a
+/// `continuous` output (Linux). Where the retention is used up does not move,
+/// and what it refuses is counted the same.
+fn a_full_continuous_output_keeps_the_same_records_when_synced_ahead(direct: bool) {
+    // 16 MiB hold one full file of about 8 MiB and most of a second one.
+    const RECORDS: u32 = 24;
+    let kept = [false, true].map(|on| {
+        let temp = Temp::new();
+        let logger = builder(direct, &temp, LONG, 16)
+            .budget(Budget::new().sync_ahead(on))
+            .writer_with("w", WriterQuota::small(8, 64).with_raw(4, MIB))
+            .start()
+            .unwrap();
+        let hooks = Arc::clone(&logger.shared.disk_thread);
+        let published_there = on && cfg!(target_os = "linux");
+        hooks.hold.store(published_there, Ordering::Release);
+        let mut writer = logger.take_writer("w").unwrap();
+        let core = writer.core();
+        let blob = logger.channel::<[u8]>("blob").unwrap();
+        for number in 0..RECORDS {
+            if number == 10 && published_there {
+                // The first file is full: it came to the other thread.
+                let begun = Instant::now();
+                while !hooks.held.load(Ordering::Acquire) {
+                    assert!(begun.elapsed() < BOUND, "no file was handed over");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                hooks.hold.store(false, Ordering::Release);
+            }
+            let begun = Instant::now();
+            while !try_raw(&mut writer, blob, number, MIB) {
+                assert!(begun.elapsed() < BOUND, "no slot for record {number}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let directory = logger.directories()[0].clone();
+        drop(writer);
+        let report = closed(logger.shutdown(BOUND).unwrap());
+        // Refused by the retention: no fault of the disk.
+        assert!(!report.io_failed && !report.worker_failed, "{report:?}");
+        let all = u64::from(RECORDS);
+        assert_eq!(report.unconfirmed, unconfirmed(direct, all, all));
+        let stored = stored_in(&directory).len() as u64;
+        assert!(stored > 8 && stored < all, "{stored}");
+        assert_eq!(losses_by_output(&core), [(1, Cause::Adapter, all - stored)]);
+        assert_eq!(files(&directory, "active"), 0);
+        (stored, files(&directory, "mcap"))
+    });
+    assert_eq!(kept[0], kept[1]);
 }

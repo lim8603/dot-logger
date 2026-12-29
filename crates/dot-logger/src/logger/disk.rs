@@ -361,11 +361,11 @@ impl Deleter {
     }
 }
 
-/// The files of one facade output: a [`FileStore`] whose deletions go
-/// through the disk thread.
+/// The files of one facade output: a [`FileStore`] that leaves to the disk
+/// thread, where there is one, what the module text says.
 pub(crate) struct OutputStore<F: FnMut() -> io::Result<u64>> {
     files: FileStore<F>,
-    /// `None` when no output of the logger deletes.
+    /// `None` when the logger has no disk thread.
     disk_queue: Option<DiskQueue>,
     /// `None` when this output never deletes.
     deleter: Option<Deleter>,

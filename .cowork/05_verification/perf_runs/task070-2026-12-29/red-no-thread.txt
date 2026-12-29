@@ -1,0 +1,13 @@
+test logger::path_tests::direct::a_continuous_output_is_synced_ahead_only_when_asked ... FAILED
+test logger::path_tests::ledger::a_continuous_output_is_synced_ahead_only_when_asked ... FAILED
+test logger::path_tests::direct::a_full_continuous_output_keeps_the_same_records_when_synced_ahead ... FAILED
+test logger::path_tests::ledger::a_full_continuous_output_keeps_the_same_records_when_synced_ahead ... FAILED
+thread 'logger::path_tests::direct::a_continuous_output_is_synced_ahead_only_when_asked' (2500289) panicked at crates/dot-logger/src/logger/path_tests.rs:2011:13:
+nothing was synced ahead
+thread 'logger::path_tests::ledger::a_continuous_output_is_synced_ahead_only_when_asked' (2500291) panicked at crates/dot-logger/src/logger/path_tests.rs:2011:13:
+nothing was synced ahead
+thread 'logger::path_tests::direct::a_full_continuous_output_keeps_the_same_records_when_synced_ahead' (2500290) panicked at crates/dot-logger/src/logger/path_tests.rs:2052:21:
+no file was handed over
+thread 'logger::path_tests::ledger::a_full_continuous_output_keeps_the_same_records_when_synced_ahead' (2500292) panicked at crates/dot-logger/src/logger/path_tests.rs:2052:21:
+no file was handed over
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 410 filtered out; finished in 30.11s

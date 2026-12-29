@@ -142,7 +142,7 @@ and [performance](performance.md#network-output-without-a-loss).
 |---|---|---|
 | `Retention::reserve(bytes)` | When the disk is shared: recording stops before it is full | |
 | `Retention::events(..)` | To keep the files around a `mark_event` out of the ring's reach | Only with `ring`. `hold` and `limits` have no default |
-| `Budget::sync_ahead(true)` | With only `continuous` outputs, large records and a long `sync_every`: when records are refused with `Capacity` while the disk is fast enough on average | Linux only; elsewhere `health().sync_ahead` is `Some(false)`. *Measured* with 64 KiB records at 100 MB/s: 0.18 to 0.24 of a core; with 256 B at 100,000 a second, 11 to 16 % more CPU per record. It does not help while the disk itself is slow. A `ring` output has it already |
+| `Budget::sync_ahead(true)` | With only `continuous` outputs, large records and a long `sync_every`: when records are refused with `Capacity` while the disk is fast enough on average | Linux only; elsewhere `health().sync_ahead` is `Some(false)`. *Measured* with 64 KiB records at 100 MB/s: 0.18 to 0.24 of a core; with 256 B at 100,000 a second, 11 to 16 % more CPU per record. It does not help while the disk itself is slow. On Linux a `ring` output has it already |
 | `WriterQuota::important(n)` | So that important records still fit when normal ones are refused | Must be fewer than the small slots |
 | `ChannelOptions::important_from(level)` | To call records important by their level | Does nothing without the reserve above; the plan warns |
 | `ChannelOptions::minimum(level)` | To skip less severe records | They are not counted as lost |

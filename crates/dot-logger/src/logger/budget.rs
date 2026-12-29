@@ -293,8 +293,8 @@ impl Budget {
     ///
     /// One more thread (`dot-logger-disk`, 256 KiB) serves every file output of
     /// the logger. It synchronizes an open file after each MiB written, and
-    /// finishes full files. A logger with a [`Retention::ring`] output always
-    /// has this thread and needs no setting; `false` does not take it away.
+    /// finishes full files. On Linux a logger with a [`Retention::ring`] output
+    /// always does this and needs no setting; `false` does not turn it off.
     /// What `sync_every` promises stays the same.
     ///
     /// It costs CPU time for the additional synchronizations: 0.24 of a core
@@ -304,8 +304,9 @@ impl Budget {
     /// instead of one, and on a disk that cannot keep up, a barrier can be
     /// reported later.
     ///
-    /// On other systems and without a file output nothing is started: `start()`
-    /// succeeds, [`PlanWarning::NoSyncAhead`] and [`Health::sync_ahead`] say so.
+    /// On other systems and without a file output nothing is synchronized ahead
+    /// and the setting adds no thread: `start()` succeeds,
+    /// [`PlanWarning::NoSyncAhead`] and [`Health::sync_ahead`] say so.
     ///
     /// [`PlanWarning::NoSyncAhead`]: crate::logger::PlanWarning::NoSyncAhead
     /// [`Health::sync_ahead`]: crate::logger::Health::sync_ahead

@@ -54,7 +54,8 @@ use crate::storage::{FileStore, RetentionConfig, SegmentStore, SyncSink, publish
 /// Bytes written to a file before the next sync ahead.
 const AHEAD_BYTES: u64 = 1024 * 1024;
 
-/// Files whose names are gone, on their way to the disk thread.
+/// The way to the disk thread: deleted files to close, open ones to sync ahead
+/// and full ones to publish.
 #[derive(Clone)]
 pub(crate) struct DiskQueue {
     queue: Sender<Work>,

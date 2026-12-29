@@ -4,16 +4,19 @@
 //!
 //! # Which write path
 //!
-//! `budget::derive` decides once, at the start, from the declared outputs alone:
+//! `budget::derive` decides once, at the start, from the outputs and
+//! `Budget::io_threads`:
 //!
 //! - [`direct`]: one file thread writes straight from the writers' rings. For a
-//!   logger with file outputs only, and one file or one file thread.
+//!   logger with file outputs only, no `remote()`, and either one file or
+//!   `io_threads` left at 1.
 //! - [`dispatched`]: the host copies every record to its outputs and each file
 //!   thread writes its share. For the rest: a network output must go on while a
 //!   disk stalls, and file threads asked for keep the disks apart.
 //!
-//! What a record costs differs, not what is stored or how a loss is counted. What
-//! both do is here and in `file`; the differences that show are in ADR-020.
+//! The files and the causes of loss are the same. What a record costs is not, nor
+//! are some counts after a failed sync or a missed deadline: the API contract, §26,
+//! lists every difference that shows. What both paths do is here and in `file`.
 //!
 //! # Limits that are rules of thumb
 //!
@@ -25,8 +28,9 @@
 //! | [`RawHold`] | Half of a writer's raw slots | A writer runs out before its batch is written | Smaller batches |
 //! | `BYTES_PER_READ` (query) | 8 KiB | Reads more between records to save a call | More calls |
 //!
-//! None follows from a contract. Change one only with `scripts/check-slowdown.py`:
-//! a better value for one size of record can be a worse one for another.
+//! Change one only with `scripts/check-slowdown.py`: a better value for one size of
+//! record can be a worse one for another. The API contract, §18.4, states those of
+//! the disk thread, and `MAX_PENDING_FILES` is part of the memory plan.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;

@@ -935,7 +935,7 @@ fn raw_seen(quotas: &[crate::config::ProducerQuota]) -> Box<[RawSeen]> {
     holds.map(|hold| RawSeen { hold, seen: 0 }).collect()
 }
 
-/// The writing thread's work. Its result is [`io_main`]'s.
+/// The writing thread's work. Its result is `dispatched::io_main`'s.
 fn write_main(writing: &mut Writing<'_>) -> Option<Instant> {
     match catch_unwind(AssertUnwindSafe(|| writing.run())) {
         Ok(Ok(at)) => at,

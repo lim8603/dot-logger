@@ -242,7 +242,7 @@ pub(crate) struct Shared {
     pub(crate) hold_io_exit: AtomicBool,
     #[cfg(test)]
     pub(crate) hold_host: AtomicBool,
-    /// Test-only hold where a deleted file's contents are released.
+    /// Test-only holds of the disk thread.
     #[cfg(test)]
     pub(crate) disk_thread: std::sync::Arc<super::disk::TestHooks>,
     /// Test-only holds and faults at the output files.

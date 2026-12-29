@@ -775,7 +775,7 @@ pub(super) fn write_batch(target: &mut IoTarget<'_, '_>, now: u64, flags: &Share
         }
         Err(error) => {
             // Copy what the file holds: the written prefix, plus the appended
-            // records `settle` flushed after the failure (EV-137).
+            // records `finish_failed_batch` flushed after the failure (EV-137).
             let kept = finish_failed_batch(&mut target.file, &refs, error, flags);
             if let Some(tap) = target.tap.as_mut() {
                 tap.offer(&refs[..kept]);

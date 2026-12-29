@@ -23,8 +23,8 @@ version.
 ### Changed
 
 - The third worker thread of a logger with a `ring` output is named
-  `dot-logger-disk`, not `dot-logger-del`: it also writes files out ahead of
-  their synchronization and publishes full ones. Scripts that look for the old
+  `dot-logger-disk`, not `dot-logger-del`: on Linux it also writes files out ahead
+  of their synchronization and publishes full ones. Scripts that look for the old
   name need the new one.
 - `Writer::try_log` derives the wall-clock time of a record from the monotonic
   clock and an offset that the logger compares with the system clock about

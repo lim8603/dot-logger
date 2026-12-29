@@ -5,9 +5,9 @@
 | Intent / Milestone | INT-001 / MS-011 |
 | 요구사항 | FR-010(조회) · NFR-009 |
 | 담당 | AI |
-| 상태 | In Progress(푸시와 세 OS CI가 남음) |
+| 상태 | In Progress(develop에 푸시, 세 OS CI가 남음) |
 | 마지막 갱신일 | 2026-12-29 |
-| 다음 액션 | Human 확인 → develop 푸시 → 세 OS CI |
+| 다음 액션 | 세 OS CI가 초록이면 Done(푸시는 2026-12-29 Human 「승인」) |
 | 의존 | [TASK-065](TASK-065.md)(이 저하가 생긴 곳), [TASK-062](TASK-062.md) S6(찾은 곳, EV-197) |
 | 브랜치 | `feature/task-067-query-interleaved` |
 

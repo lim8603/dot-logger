@@ -5,9 +5,9 @@
 | Intent / Milestone | INT-001 / MS-011 |
 | 요구사항 | 유실 방지, 채택 편의 |
 | 담당 | AI |
-| 상태 | In Progress(S4, 독립 리뷰) |
+| 상태 | In Progress(S4, 푸시와 머지 전) |
 | 마지막 갱신일 | 2026-12-29 |
-| 다음 액션 | REV-149 처리 → Human에게 푸시와 develop 머지를 물음 |
+| 다음 액션 | Human이 푸시와 develop 머지를 정함 |
 | 의존 | TASK-068. TASK-069 S2가 이 옵션을 기다린다 |
 | 시한 | 다음 버전을 내기 전 |
 
@@ -58,7 +58,7 @@
 | S1 | 설계안과 이름 | Human이 이름을 정함 | Done(2026-12-29) |
 | S2 | 구현(실패 시험 먼저) | 아래 시험이 통과. 끈 구성의 `Plan` 골든과 속도 검사(`check-slowdown.py`)가 그대로. 로컬 전체 검사 | Done(2026-12-29). 새 시험은 고치기 전에 실패, 전체 검사 16/16, 속도 검사 통과 |
 | S3 | 제품 코드로 다시 재고 문서 | 위 조건의 거절 0을 두 묶음에서 확인. 작은 기록에서 켤 때의 CPU와 처리량도 잰다. 계약 §18.4 · ADR-012 §4 · CHANGELOG · 설정 안내 · 맞지 않는 옛 안내(`Budget::sync_every` rustdoc, CHANGELOG 0.2.0의 Known issues, 릴리즈 노트 K15 · R23)를 고침 | Done(2026-12-29). 아래 「측정」 |
-| S4 | 독립 리뷰, Linux와 Windows CI, develop 머지 | Pass, Human 승인 | In Progress |
+| S4 | 독립 리뷰, Linux와 Windows CI, develop 머지 | Pass, Human 승인 | [REV-149](../../05_verification/reviews/REV-149_TASK070_SYNC_AHEAD_REVIEW.md) Pass. 남은 것: 푸시, CI, 머지 |
 
 S2의 시험: `continuous`만 있는 로거에서 켜면 두 쓰기 경로 모두 미리 동기화가 일어남(Linux) / 끄면 스레드가 없음 / 메모리가 켤 때만 256 KiB 늚 / `ring`과 함께면 더 늘지 않음 / Linux가 아니거나 파일이 없으면 경고와 `Some(false)`, 메모리 그대로 / 뒤 설정의 `false`가 앞의 `true`를 덮음 / 설정 파일의 키와 `explain()`의 출처.
 

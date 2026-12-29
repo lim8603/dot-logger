@@ -7,7 +7,7 @@
 | 대상 | `feature/task-070-sync-ahead`, `2f05ee80..8b15c942`. 조치 `1cbf2106` |
 | 기준 | [TASK-070](../../04_implementation/tasks/TASK-070.md), [계약 §18.4 · §25.3 · §27](../../03_design_artifacts/interface_contract.md), ADR-012 §4 |
 | 종합 판정 | 최초 **Conditional**(P1 0 · P2 3 · P3 3) → 1차 재확인 **Pass**(6건 해소, 신규 0건) |
-| 상태 | **Resolved**(브랜치 CI 전). 다음 번호 REV-150 · RV-643 |
+| 상태 | **Closed**(브랜치 CI `52493975810`: Linux · Windows 통과). 다음 번호 REV-150 · RV-643 |
 
 리뷰어가 메시지로 보낸 결과를 개발 세션이 옮겨 적었다. 제품 코드의 결함 지적은 없다. P2 셋은 문서와 측정 노트의 것이다.
 

@@ -77,6 +77,7 @@ on_both_paths! {
     events_protect_only_the_output_that_keeps_them
     a_panic_of_the_file_thread_leaves_its_records_unconfirmed
     a_panic_leaves_nothing_pending_while_a_loan_is_held
+    a_continuous_output_is_synced_ahead_only_when_asked
 }
 
 const MIB: usize = 1024 * 1024;
@@ -1978,4 +1979,47 @@ fn several_file_threads_keep_the_dispatcher() {
     let (direct, dispatched) = (WritePath::Direct, WritePath::Dispatched);
     assert_eq!([plan(1, 1), plan(2, 1), plan(1, 3)], [direct; 3]);
     assert_eq!([plan(2, 2), plan(2, 3)], [dispatched; 2]);
+}
+
+/// `Budget::sync_ahead` gives a logger without a `ring` the disk thread, which
+/// syncs what is written long before the periodic sync. Off, nobody does.
+fn a_continuous_output_is_synced_ahead_only_when_asked(direct: bool) {
+    const RECORDS: u32 = 6;
+    for on in [true, false] {
+        let temp = Temp::new();
+        let logger = builder(direct, &temp, LONG, 64)
+            .budget(Budget::new().sync_ahead(on))
+            .writer_with("w", WriterQuota::small(8, 64).with_raw(2, 2 * MIB))
+            .start()
+            .unwrap();
+        assert_eq!(logger.health().write_path, WritePath::of(direct));
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(logger.health().sync_ahead, on.then_some(linux));
+        let hooks = Arc::clone(&logger.shared.disk_thread);
+        let mut writer = logger.take_writer("w").unwrap();
+        let blob = logger.channel::<[u8]>("blob").unwrap();
+        for number in 0..RECORDS {
+            let begun = Instant::now();
+            while !try_raw(&mut writer, blob, number, 2 * MIB) {
+                assert!(begun.elapsed() < BOUND, "no slot for record {number}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let begun = Instant::now();
+        while on && linux && hooks.ahead.load(Ordering::Acquire) == 0 {
+            assert!(begun.elapsed() < BOUND, "nothing was synced ahead");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(writer);
+        let Shutdown::Closed(report) = logger.shutdown(BOUND).unwrap() else {
+            panic!("closes");
+        };
+        assert!(report.is_success(), "{report:?}");
+        let mut records = Vec::new();
+        stored(&temp.0, &mut records);
+        assert_eq!(records.len(), RECORDS as usize);
+        if !on {
+            assert_eq!(hooks.ahead.load(Ordering::Acquire), 0);
+        }
+    }
 }

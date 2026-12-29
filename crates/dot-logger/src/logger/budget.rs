@@ -162,16 +162,17 @@ pub struct Budget {
     batch_wait: Duration,
     idle_wait: Duration,
     worker_cpus: Option<(Vec<usize>, Requirement)>,
+    sync_ahead: bool,
     /// Memory left to the preset: exact requirement plus 10 %.
     memory_auto: bool,
     /// Fields a setter gave, as `1 << field` (API §25.3 decision 2): a later
     /// `budget()`/`config()` call overrides only these. A value equal to the
     /// default, and `worker_cpus(&[], ..)`, still count as given.
-    given: u8,
+    given: u16,
 }
 
 /// Budget fields in the order `PlanSources` reports them (API §25.3).
-pub(crate) const FIELDS: [&str; 8] = [
+pub(crate) const FIELDS: [&str; 9] = [
     "memory",
     "sync_every",
     "drop_deadline",
@@ -180,6 +181,7 @@ pub(crate) const FIELDS: [&str; 8] = [
     "batching",
     "idle_wait",
     "worker_cpus",
+    "sync_ahead",
 ];
 pub(crate) const MEMORY: usize = 0;
 pub(crate) const SYNC_EVERY: usize = 1;
@@ -189,6 +191,7 @@ const IO_THREADS: usize = 4;
 const BATCHING: usize = 5;
 const IDLE_WAIT: usize = 6;
 const WORKER_CPUS: usize = 7;
+const SYNC_AHEAD: usize = 8;
 
 impl Budget {
     /// Empty budget: loss values unset, performance values at facade defaults
@@ -216,8 +219,10 @@ impl Budget {
     /// waits for it, and meanwhile the output returns no slots. Writers whose
     /// slots last less than that are refused with `Capacity`. One SSD took 64
     /// to 85 ms for 1 s of 64 KiB records at 100 MB/s; with 64 raw slots
-    /// (42 ms) 2 % of them were refused, and none at 100 ms (9 s runs). Shorten the
-    /// period or add slots ([`WriterQuota`]).
+    /// (42 ms) 2 % of them were refused, and none at 100 ms (9 s runs). On Linux
+    /// a logger with a [`Retention::ring`] output does not have this problem, and
+    /// [`sync_ahead`](Self::sync_ahead) solves it for the others. Elsewhere shorten
+    /// the period or add slots ([`WriterQuota`]).
     /// Required with a file output; a network-only logger has no periodic
     /// sync and reports a given value as `PlanWarning::Unused`.
     pub fn sync_every(mut self, period: Duration) -> Self {
@@ -282,6 +287,33 @@ impl Budget {
         self.given |= 1 << WORKER_CPUS;
         self
     }
+    /// Synchronize the open files ahead of [`sync_every`](Self::sync_every), so
+    /// that each barrier finds little left to write and large records are not
+    /// refused meanwhile. Default `false`, Linux only.
+    ///
+    /// One more thread (`dot-logger-disk`, 256 KiB) serves every file output of
+    /// the logger. It synchronizes an open file after each MiB written, and
+    /// finishes full files. A logger with a [`Retention::ring`] output always
+    /// has this thread and needs no setting; `false` does not take it away.
+    /// What `sync_every` promises stays the same.
+    ///
+    /// It costs CPU time for the additional synchronizations: 0.24 of a core
+    /// instead of 0.18 for 64 KiB records at 100 MB/s. A disk that is itself slow
+    /// for longer than the slots last still refuses records. A process that is
+    /// killed can leave up to five unfinished files (`.active`) in each output
+    /// instead of one, and on a disk that cannot keep up, a barrier can be
+    /// reported later.
+    ///
+    /// On other systems and without a file output nothing is started: `start()`
+    /// succeeds, [`PlanWarning::NoSyncAhead`] and [`Health::sync_ahead`] say so.
+    ///
+    /// [`PlanWarning::NoSyncAhead`]: crate::logger::PlanWarning::NoSyncAhead
+    /// [`Health::sync_ahead`]: crate::logger::Health::sync_ahead
+    pub fn sync_ahead(mut self, on: bool) -> Self {
+        self.sync_ahead = on;
+        self.given |= 1 << SYNC_AHEAD;
+        self
+    }
 }
 
 impl Budget {
@@ -315,6 +347,9 @@ impl Budget {
         }
         if later.gave(WORKER_CPUS) {
             self.worker_cpus = later.worker_cpus.clone();
+        }
+        if later.gave(SYNC_AHEAD) {
+            self.sync_ahead = later.sync_ahead;
         }
         self.given |= later.given;
     }
@@ -632,6 +667,8 @@ pub(crate) struct Tuning {
     pub(crate) batch_records: usize,
     pub(crate) batch_wait: Duration,
     pub(crate) idle_wait: Duration,
+    /// Start the disk thread ([`super::disk`]).
+    pub(crate) disk_thread: bool,
 }
 
 /// Every core configuration the default worker needs.
@@ -650,6 +687,8 @@ pub(crate) struct Derived {
     /// Event window of each output, in declaration order.
     pub(crate) events: Vec<Option<EventSpec>>,
     pub(crate) tuning: Tuning,
+    /// `Health::sync_ahead`.
+    pub(crate) sync_ahead: Option<bool>,
     /// Memory the plan needs before any margin.
     pub(crate) required: usize,
     /// Worker CPU list and the platform observation it was validated against.
@@ -832,14 +871,16 @@ pub(crate) fn derive(
         .filter_map(|r| r.events.and_then(|w| w.limits))
         .try_fold(0usize, |sum, (n, _)| sum.checked_add(n))
         .ok_or_else(overflow)?;
-    let disk_stack = if retention
-        .iter()
-        .any(|r| r.mode != RetentionMode::Continuous)
-    {
-        DISK_STACK_BYTES
-    } else {
-        0
-    };
+    // Only Linux syncs ahead (`disk.rs`).
+    let sync_ahead = budget
+        .sync_ahead
+        .then_some(files && cfg!(target_os = "linux"));
+    // The one decision for both write paths. A ring closes its deleted files there.
+    let disk_thread = sync_ahead == Some(true)
+        || retention
+            .iter()
+            .any(|r| r.mode != RetentionMode::Continuous);
+    let disk_stack = if disk_thread { DISK_STACK_BYTES } else { 0 };
     let worker = threads
         .checked_mul(STACK_BYTES)
         .and_then(|n| n.checked_add(disk_stack))
@@ -1200,7 +1241,9 @@ pub(crate) fn derive(
             batch_records,
             batch_wait: budget.batch_wait,
             idle_wait: budget.idle_wait,
+            disk_thread,
         },
+        sync_ahead,
         required: need,
         cpus: budget.worker_cpus.clone(),
         platform: platform(budget.worker_cpus.as_ref()),

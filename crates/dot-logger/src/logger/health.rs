@@ -123,6 +123,10 @@ pub struct Health {
     pub durability: Durability,
     /// How records get from the writers to the file.
     pub write_path: WritePath,
+    /// Whether open files are synchronized ahead: `None` when not asked for with
+    /// `Budget::sync_ahead` (a `ring` output does it on Linux all the same),
+    /// `Some(false)` when it was but is not possible here.
+    pub sync_ahead: Option<bool>,
     /// The network output's loss accounting; `None` without
     /// `LoggerBuilder::network_output` (including `remote()` alone).
     #[cfg(feature = "remote")]
@@ -219,6 +223,7 @@ pub(crate) struct Shared {
     /// File outputs' sync interval.
     sync_every: Duration,
     write_path: WritePath,
+    sync_ahead: Option<bool>,
     /// Test-only fault injection: 1 panics the host, 2 panics an IO thread,
     /// 3 panics its cleanup, 4 fails its start.
     #[cfg(test)]
@@ -327,6 +332,7 @@ impl Shared {
         telemetry: bool,
         sync_every: Duration,
         write_path: WritePath,
+        sync_ahead: Option<bool>,
     ) -> Self {
         Self {
             worker_failed: AtomicBool::new(false),
@@ -354,6 +360,7 @@ impl Shared {
             network_last: crate::sync::warm_mutex(Default::default()),
             sync_every,
             write_path,
+            sync_ahead,
             #[cfg(test)]
             inject: AtomicU8::new(0),
             #[cfg(test)]
@@ -533,6 +540,7 @@ impl Shared {
                 }
             },
             write_path: self.write_path,
+            sync_ahead: self.sync_ahead,
             #[cfg(feature = "remote")]
             network: self.network_health(),
             #[cfg(feature = "remote")]

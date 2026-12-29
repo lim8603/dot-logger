@@ -9,7 +9,7 @@
 
 use dot_logger::logger::{
     Budget, ChannelOptions, EncodeError, Level, Logger, LoggerBuilder, LoggerConfig, Missing,
-    Record, Retention, Schema, Shutdown, StartError, ValueSource, WriterQuota,
+    PlanWarning, Record, Retention, Schema, Shutdown, StartError, ValueSource, WriterQuota,
 };
 use dot_logger::platform::Requirement;
 use std::path::PathBuf;
@@ -392,6 +392,62 @@ fn explicit_defaults_and_cleared_cpus_count_as_set() {
     assert_eq!(source(&b, "budget.batching"), ValueSource::Default);
 }
 
+/// The disk thread's stack is planned once, and only where the thread does
+/// something: a `ring` has it anyway, and other systems do not sync ahead.
+#[test]
+fn sync_ahead_takes_memory_only_where_it_starts_a_thread() {
+    let linux = cfg!(target_os = "linux");
+    let plan = |outputs: &[Retention], on: Option<bool>| {
+        let mut b = code();
+        for (i, retention) in outputs.iter().enumerate() {
+            b = b.file_output(dir(&i.to_string()), *retention);
+        }
+        if let Some(on) = on {
+            b = b.budget(Budget::new().sync_ahead(on));
+        }
+        b.plan().unwrap()
+    };
+    let continuous = Retention::continuous(RING);
+    for outputs in [&[continuous][..], &[continuous, continuous]] {
+        let plain = plan(outputs, None);
+        assert_eq!(plan(outputs, Some(false)), plain);
+        let on = plan(outputs, Some(true));
+        let stack = if linux { 256 * 1024 } else { 0 };
+        assert_eq!(on.required_bytes, plain.required_bytes + stack);
+        assert_eq!(on.write_path, plain.write_path);
+        assert_eq!(on.warnings.contains(&PlanWarning::NoSyncAhead), !linux);
+    }
+    for outputs in [&[ring()][..], &[ring(), continuous]] {
+        let plain = plan(outputs, None);
+        assert_eq!(plan(outputs, Some(false)), plain);
+        let on = plan(outputs, Some(true));
+        assert_eq!(on.required_bytes, plain.required_bytes);
+        assert_eq!(on.warnings.contains(&PlanWarning::NoSyncAhead), !linux);
+    }
+}
+
+/// A later `false` takes an earlier `true` back, and leaving it out keeps it.
+#[test]
+fn a_later_budget_turns_sync_ahead_off_again() {
+    let on = code()
+        .file_output(dir("a"), Retention::continuous(RING))
+        .budget(Budget::new().sync_ahead(true));
+    let plain = code()
+        .file_output(dir("a"), Retention::continuous(RING))
+        .plan()
+        .unwrap();
+    assert_eq!(source(&on, "budget.sync_ahead"), ValueSource::Code);
+    let kept = on.config(LoggerConfig::new().budget(Budget::new().io_threads(1)));
+    assert_eq!(source(&kept, "budget.sync_ahead"), ValueSource::Code);
+    assert_ne!(kept.plan().unwrap(), plain);
+    let off = kept.config(LoggerConfig::new().budget(Budget::new().sync_ahead(false)));
+    assert_eq!(
+        source(&off, "budget.sync_ahead"),
+        ValueSource::Config { call: 1 }
+    );
+    assert_eq!(off.plan().unwrap(), plain);
+}
+
 // --- sources (RV-312) ---
 
 #[test]
@@ -418,6 +474,7 @@ fn sources_list_every_key_in_a_fixed_order() {
             "budget.batching",
             "budget.idle_wait",
             "budget.worker_cpus",
+            "budget.sync_ahead",
             "output.a",
             "channel.pose.outputs",
             "channel.pose.minimum",

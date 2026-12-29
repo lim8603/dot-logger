@@ -58,11 +58,7 @@ pub(super) fn run(
     }
     // A failed network output is sealed once its ledger is free (RV-270).
     let mut sealing = false;
-    let mut disk_queue = config
-        .retention
-        .iter()
-        .any(RetentionConfig::deletes)
-        .then(DiskQueue::new);
+    let mut disk_queue = config.tuning.disk_thread.then(DiskQueue::new);
     let (mut logs, directories) = open_logs(
         |target| Ok(router.writer_budget(target)?),
         config,
@@ -929,6 +925,7 @@ mod tests {
                 false,
                 Duration::from_secs(1),
                 crate::logger::WritePath::Dispatched,
+                None,
             );
             router.scope(|mut dispatch, mut outputs| {
                 let now = Instant::now();

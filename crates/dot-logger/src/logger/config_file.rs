@@ -391,7 +391,6 @@ fn string<'t>(value: &'t Value<'_>) -> Result<&'t str> {
     }
 }
 
-#[cfg(feature = "remote")]
 fn boolean(value: &Value<'_>) -> Result<bool> {
     match value.get_ref() {
         DeValue::Boolean(b) => Ok(*b),
@@ -639,6 +638,7 @@ fn read_budget(value: &Value<'_>) -> Result<Budget> {
             "idle_wait",
             "worker_cpus",
             "writer_quota",
+            "sync_ahead",
         ],
         false,
     )?;
@@ -658,6 +658,7 @@ fn read_budget(value: &Value<'_>) -> Result<Budget> {
                 b.worker_cpus(&cpus, requirement)
             }),
             "writer_quota" => first.set(budget, read_quota(value), Budget::writer_quota),
+            "sync_ahead" => first.set(budget, boolean(value), Budget::sync_ahead),
             _ => budget,
         };
     }

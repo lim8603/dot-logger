@@ -158,7 +158,7 @@ pub enum ValueSource {
 ///
 /// Keys, always all present and in this order: `budget.<field>` for
 /// `memory`, `sync_every`, `drop_deadline`, `writer_quota`, `io_threads`,
-/// `batching`, `idle_wait`, `worker_cpus`; `output.<name>` in final output
+/// `batching`, `idle_wait`, `worker_cpus`, `sync_ahead`; `output.<name>` in final output
 /// order (an unnamed file output is `output.file#<N>`, `N` its file index);
 /// `channel.<topic>.outputs`, `.minimum`, `.important_from` in channel
 /// registration order; `writer.<name>.quota` in writer registration order.

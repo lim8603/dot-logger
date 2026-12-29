@@ -111,3 +111,8 @@ pub mod prelude {
         Shutdown, Sizing, Writer, WriterQuota,
     };
 }
+
+/// Compiles the example in the configuration guide.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/configuration.md")]
+struct ConfigurationGuide;

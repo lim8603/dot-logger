@@ -61,14 +61,10 @@
 
 ### 환경 설정
 
+로거의 설정(예산, 보존, 채널, 선택 기능)은 [설정 안내](../../docs/configuration.md)에 기본값, 시작할 값, 증상별 대응이 있다. 아래는 그 밖의 것이다.
+
 | 설정 항목 | 기본값 | 설명 |
 | --- | --- | --- |
-| `Preset::control(hz)` / `Budget` | 없음(필수) | 메모리 분할, 동기화 간격, 종료 기한, writer 할당 |
-| `Retention::ring(bytes)` | 없음(필수) | 출력별 디스크 상한 |
-| `EventWindow` | 꺼짐 | 이벤트 전후 보존 구간, hold, 개수·바이트 한도 |
-| `ChannelOptions::minimum` / `important_from` | 모두 기록 / 없음 | 채널별 최소 level, Important 기준 |
-| `WriterQuota::important(n)` | 0 | Important 예약 slot. 0이면 포화 보호 없음 |
-| `LoggerBuilder::telemetry()` | 꺼짐 | 1초 표본과 10/60/300초 창. 꺼져 있으면 지표는 `Unavailable` |
 | 원격 서버 주소 | `127.0.0.1:0`(임의 포트) | 실제 주소는 `logger.remote_addr()` |
 | `DOT_LOGGER_TOKEN` | 없음 | 원격 토큰(CLI·client·viewer). 인자로 넘기지 않는다 |
 | 전원 경보 대응 | 꺼짐 | 고급 경로 `ControlOwner::enable_emergency`로 시작 전에 선언 |

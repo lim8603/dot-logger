@@ -5,9 +5,9 @@
 | Intent / Milestone | INT-001 / MS-011 |
 | 요구사항 | 채택 편의, 유지보수성 |
 | 담당 | AI |
-| 상태 | In Progress(S1 초안, Human이 읽기 전) |
+| 상태 | Done(2026-12-29) |
 | 마지막 갱신일 | 2026-12-29 |
-| 다음 액션 | Human이 초안을 읽음 → S2(TASK-068 S3과 B3 뒤) |
+| 다음 액션 | 없음. Human이 읽고 고칠 점을 주면 반영한다(읽었는지는 확인하지 않음) |
 | 의존 | S1은 없음. S2는 TASK-068의 S3과 B3(`continuous`의 미리 동기화 옵션) |
 | 시한 | 다음 버전을 내기 전 |
 
@@ -31,7 +31,7 @@
 | 단계 | 할 일 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S1 | 초안 | 위 네 부분. 추천값마다 근거(EV나 `perf_runs`)가 있거나, 없으면 추천 대신 정하는 방법만 있다. 기본값은 코드와 대조했다. **Human이 읽어 봄** | 초안을 썼다(`docs/configuration.md`). 링크와 설정 이름은 코드와 대조했다 |
-| S2 | 마무리 | TASK-068 S3에서 바뀌는 `io_threads`의 배정과 B3 옵션을 넣는다. 예제가 CI에서 컴파일된다. README · 운영서 · 사용 설명서의 겹치는 표를 이 문서로 잇는다. 독립 리뷰 | Planned |
+| S2 | 마무리 | TASK-068 S3에서 바뀌는 `io_threads`의 배정과 B3 옵션을 넣는다. 예제가 CI에서 컴파일된다. README · 운영서 · 사용 설명서의 겹치는 표를 이 문서로 잇는다. 독립 리뷰 | 썼다. 아래 「S2의 결과」. [REV-150](../../05_verification/reviews/REV-150_TASK069_CONFIGURATION_GUIDE_REVIEW.md) Pass, CI `52506609194`(Linux · Windows 통과), develop 머지(2026-12-29 Human 「응, 푸시하고 CI 통과하면 develop에 합쳐줘」) |
 
 ## 지킬 것
 
@@ -39,9 +39,11 @@
 - 같은 표를 두 곳에 두지 않는다.
 - 설정을 더하거나 기본값을 바꾸지 않는다. 쓰다가 필요해 보이면 따로 묻는다.
 
-## S2에서 확인할 것
+## S2의 결과
 
-- 예제는 아직 컴파일해 보지 않았다.
-- `Retention::reserve`에 닿았을 때 `ring`이 멈추는지 오래된 파일을 더 지우는지. 초안은 「기록이 멈춘다」고 적었다.
-- `idle_wait`의 표는 배분 경로(스레드 둘)에서 잰 값이다. 파일만 쓰는 로거의 값은 재지 않았다.
-- 재 본 값이 없어 추천을 적지 않은 것: `batching`, `worker_cpus`, `copy_bytes_per_turn`.
+- **예제:** 코드 예제는 rustdoc 시험(`ConfigurationGuide`)이 컴파일하고, 설정 파일 예제는 `the_documented_option_file_plans`가 읽어 계획까지 세운다. 둘 다 CI의 시험에 들어간다.
+- **`Retention::reserve`:** 초안의 「기록이 멈춘다」는 `ring`에 맞지 않았다. `ring`은 오래된 파일을 먼저 지우고 지울 것이 없을 때 멈춘다. `continuous`는 바로 멈춘다(`SegmentLog::room`).
+- **`idle_wait`:** 파일만 쓰는 로거를 쟀다([측정](../../05_verification/perf_runs/task069-2026-12-29/notes.md)). 이 PC에서는 기본값(500 µs)보다 길게 해도 CPU가 고르게 줄지 않는다(깊이 잠든 코어를 깨우는 비용. 1 ms는 1.1 ~ 3.9%로 흔들리고 10 ms만 확실히 낮다). 초안의 「길게 하면 준다」를 고쳐 먼저 재 보라고 적었고 rustdoc에도 적었다.
+- **넣은 것:** `io_threads`는 파일 수까지만 뜨고 메모리도 그만큼만 잡는다(TASK-068 S3), `sync_ahead`(TASK-070).
+- **겹치는 표:** 운영서의 로거 설정 표를 빼고 이 문서로 이었다. README와 사용 설명서에도 링크를 넣었다.
+- **추천을 적지 않은 것:** `batching`, `worker_cpus`, `copy_bytes_per_turn`은 재 본 값이 없다. 문서에는 뜻과 정하는 방법만 있다.

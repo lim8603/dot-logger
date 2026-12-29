@@ -1,0 +1,87 @@
+## loggers: M rec/s durable on SSD | peak MiB | B/rec | lost | runs | syncs | retries
+nanolog            3.02 (2.95 - 3.04) | 133 (133 - 133) | 264 | 0 | 5 | [None, None, None, None, None] | [None, None, None, None, None]
+quill              2.57 (2.36 - 2.58) | 446 (446 - 447) | 342 | 0 | 5 | [4, 4, 5, 4, 4] | [None, None, None, None, None]
+rosbag2-default    2.53 (2.48 - 2.57) | 11 (11 - 11) | 303 | 0 | 5 | [9, 11, 10, 10, 10] | [None, None, None, None, None]
+dot-logger         2.31 (2.28 - 2.33) | 16 (16 - 17) | 377 | 0 | 5 | [None, None, None, None, None] | [10569681, 10897962, 10341498, 10486004, 10317760]
+fmtlog             2.24 (2.22 - 2.26) | 5 (5 - 5) | 303 | 0 | 5 | [5, 5, 5, 5, 5] | [None, None, None, None, None]
+rosbag2-crc        2.08 (2.06 - 2.11) | 11 (11 - 11) | 303 | 0 | 5 | [11, 11, 11, 11, 11] | [None, None, None, None, None]
+spdlog             1.74 (1.70 - 1.75) | 10 (10 - 10) | 297 | 0 | 5 | [8, 8, 8, 8, 8] | [None, None, None, None, None]
+tracing            0.87 (0.78 - 0.89) | 45 (45 - 45) | 300 | 0 | 5 | [19, 22, 21, 19, 19] | [0, 0, 0, 0, 0]
+## call latency, ns: p50 | p99 | p99.9 | longest call of a run: median (min - max); the max is the longest of all runs | lost | syncs
+fmtlog             20 (20 - 20) | 80 (61 - 80) | 91 (90 - 100) | 491 (451 - 611) | 0 | [19, 19, 19, 19, 19]
+nanolog            30 (30 - 30) | 130 (130 - 130) | 171 (171 - 190) | 591 (400 - 831) | 0 | [None, None, None, None, None]
+quill              40 (40 - 40) | 120 (120 - 120) | 150 (150 - 160) | 3887 (3737 - 5039) | 0 | [20, 20, 20, 20, 20]
+dot-logger         100 (100 - 100) | 150 (150 - 200) | 240 (230 - 331) | 1403 (781 - 9978) | 0 | [None, None, None, None, None]
+rosbag2-default    170 (161 - 180) | 231 (221 - 301) | 441 (411 - 511) | 699007 (688208 - 983982) | 0 | [22, 21, 21, 21, 22]
+rosbag2-crc        251 (251 - 270) | 380 (360 - 401) | 641 (521 - 1112) | 1057637 (682857 - 1167730) | 0 | [21, 21, 21, 21, 22]
+rosbag2-crc+cache  1513 (1513 - 1513) | 3066 (2435 - 3156) | 4759 (4338 - 4909) | 28372 (19746 - 33341) | 0 | [22, 21, 21, 21, 22]
+spdlog             1593 (1583 - 1593) | 3837 (2745 - 4499) | 5670 (5510 - 5800) | 27351 (21078 - 37429) | 0 | [20, 20, 20, 20, 20]
+tracing            2344 (2334 - 2355) | 3687 (3376 - 4328) | 5220 (4268 - 6693) | 31598 (23494 - 46676) | 0 | [20, 20, 20, 20, 20]
+## most received
+4096 128 175250 (174446 - 176844) 718 MB/s 3 runs
+4096 512 266970 (254677 - 271208) 1094 MB/s 3 runs
+1024 512 482303 (478542 - 486286) 494 MB/s 3 runs
+256 512 453089 (448785 - 462949) 116 MB/s 3 runs
+file alone 256 2297973 (2244934 - 2321996) refused [510133, 356007, 404054] [True, True, True]
+## query: median of ns/rec (min - max)
+p1 memory all 95 (95 - 95) ns/rec, 38.0 (37.9 - 38.2) ms, 400000 rec
+p1 memory 1ms 7500 (7250 - 7500) ns/rec, 3.0 (2.9 - 3.0) ms, 400 rec
+p1 memory replay 173 (173 - 174) ns/rec, 69.1 (69.0 - 69.8) ms, 400000 rec
+p1 memory poll us p50 0.08 p99 0.10 p99.9 9.5 max 5472 longest of all 5493
+p1 memory open 220 (217 - 223) ns/rec, 88.0 (86.9 - 89.1) ms, 400000 rec
+p1 ssd-cold all 289 (286 - 298) ns/rec, 115.5 (114.3 - 119.3) ms, 400000 rec
+p1 ssd-cold 1ms 14500 (8750 - 19500) ns/rec, 5.8 (3.5 - 7.8) ms, 400 rec
+p1 ssd-cold replay 318 (315 - 325) ns/rec, 127.0 (126.1 - 130.0) ms, 400000 rec
+p1 ssd-cold poll us p50 0.08 p99 0.20 p99.9 48.1 max 10227 longest of all 11432
+p1 ssd-cold open 352 (351 - 363) ns/rec, 140.8 (140.4 - 145.3) ms, 400000 rec
+p8 memory all 703 (699 - 703) ns/rec, 281.2 (279.8 - 281.3) ms, 400000 rec
+p8 memory 1ms 7500 (7500 - 7500) ns/rec, 3.0 (3.0 - 3.0) ms, 400 rec
+p8 memory replay 725 (722 - 726) ns/rec, 290.1 (289.0 - 290.4) ms, 400000 rec
+p8 memory poll us p50 0.09 p99 1.39 p99.9 6.5 max 75123 longest of all 75128
+p8 memory open 261 (260 - 262) ns/rec, 104.5 (104.1 - 104.8) ms, 400000 rec
+p8 ssd-cold all 1469 (1468 - 1480) ns/rec, 587.6 (587.1 - 591.8) ms, 400000 rec
+p8 ssd-cold 1ms 11000 (10750 - 14750) ns/rec, 4.4 (4.3 - 5.9) ms, 400 rec
+p8 ssd-cold replay 1530 (1526 - 1533) ns/rec, 611.9 (610.4 - 613.2) ms, 400000 rec
+p8 ssd-cold poll us p50 0.13 p99 7.18 p99.9 155.1 max 77133 longest of all 79162
+p8 ssd-cold open 410 (399 - 411) ns/rec, 163.8 (159.6 - 164.4) ms, 400000 rec
+p32 memory all 579 (574 - 580) ns/rec, 222.3 (220.4 - 222.8) ms, 384000 rec
+p32 memory 1ms 15135 (15135 - 15676) ns/rec, 2.8 (2.8 - 2.9) ms, 185 rec
+p32 memory channel 358 (354 - 396) ns/rec, 8.6 (8.5 - 9.5) ms, 24000 rec
+p32 memory replay 652 (648 - 664) ns/rec, 250.3 (248.9 - 255.0) ms, 384000 rec
+p32 memory poll us p50 0.09 p99 2.92 p99.9 5.4 max 74926 longest of all 75113
+p32 memory open 277 (274 - 281) ns/rec, 106.5 (105.2 - 107.8) ms, 384000 rec
+p32 ssd-cold all 751 (732 - 754) ns/rec, 288.2 (281.0 - 289.6) ms, 384000 rec
+p32 ssd-cold 1ms 25946 (24865 - 27027) ns/rec, 4.8 (4.6 - 5.0) ms, 185 rec
+p32 ssd-cold channel 633 (633 - 683) ns/rec, 15.2 (15.2 - 16.4) ms, 24000 rec
+p32 ssd-cold replay 826 (822 - 858) ns/rec, 317.0 (315.6 - 329.6) ms, 384000 rec
+p32 ssd-cold poll us p50 0.09 p99 3.34 p99.9 43.7 max 77318 longest of all 81883
+p32 ssd-cold open 431 (428 - 440) ns/rec, 165.5 (164.3 - 168.8) ms, 384000 rec
+k4 memory all 520 (520 - 530) ns/rec, 20.8 (20.8 - 21.2) ms, 40000 rec
+k4 memory 1ms 7500 (7500 - 7500) ns/rec, 0.3 (0.3 - 0.3) ms, 40 rec
+k4 memory replay 560 (560 - 575) ns/rec, 22.4 (22.4 - 23.0) ms, 40000 rec
+k4 memory poll us p50 0.14 p99 6.89 p99.9 9.0 max 489 longest of all 491
+k4 memory open 645 (630 - 670) ns/rec, 25.8 (25.2 - 26.8) ms, 40000 rec
+k4 ssd-cold all 2732 (2675 - 2770) ns/rec, 109.3 (107.0 - 110.8) ms, 40000 rec
+k4 ssd-cold 1ms 30000 (27500 - 102500) ns/rec, 1.2 (1.1 - 4.1) ms, 40 rec
+k4 ssd-cold replay 2725 (2662 - 2752) ns/rec, 109.0 (106.5 - 110.1) ms, 40000 rec
+k4 ssd-cold poll us p50 0.15 p99 71.43 p99.9 120.2 max 1364 longest of all 1816
+k4 ssd-cold open 2838 (2815 - 2915) ns/rec, 113.5 (112.6 - 116.6) ms, 40000 rec
+## lossless
+net size:256 128 passes 3 rate None none | next lossy (69585, 60, 'gap', 16, 'refused', 0, 'of', 4175100)
+net size:4096 128 passes 3 rate 42365 ok | next lossy (44595, 60, 'gap', 17, 'refused', 0, 'of', 2675700)
+net size:65536 128 passes 3 rate 14599 ok | next lossy (16789, 20, 'gap', 1439, 'refused', 0, 'of', 335780)
+net h6 128 passes 3 rate 12.3 ok | next lossy (12.94, 60, 'gap', 100, 'refused', 0, 'of', 3889764)
+net size:256 512 passes 3 rate 174363 ok | next lossy (183540, 60, 'gap', 30, 'refused', 0, 'of', 11012400)
+net size:4096 512 passes 3 rate 66913 ok | next lossy (76950, 20, 'gap', 195, 'refused', 0, 'of', 1539000)
+net size:64 128 passes 1 rate 85433 ok | next lossy (89930, 60, 'gap', 42, 'refused', 0, 'of', 5395800)
+net size:1024 128 passes 1 rate 66123 ok | next lossy (76042, 20, 'gap', 15, 'refused', 0, 'of', 1520840)
+net size:1048576 8 passes 1 rate 736 ok | next lossy (846, 20, 'gap', 7, 'refused', 0, 'of', 16920)
+net size:1024 512 passes 1 rate 158700 ok | next lossy (182505, 20, 'gap', 47, 'refused', 0, 'of', 3650100)
+file-net size:256 128 passes 1 rate 62818 ok | next lossy (72241, 20, 'gap', 199, 'refused', 0, 'of', 1444820)
+file-net size:4096 128 passes 1 rate None not measured, SSD budget: 36.5 of 38 GB used | next lossy (45229, 60, 'gap', 16, 'refused', 0, 'of', 2713740)
+file-net size:65536 128 passes 1 rate 2309 ok | next lossy (2431, 60, 'gap', 0, 'refused', 3, 'of', 145860)
+## CPU used outside, cores: median, max | samples over 0.5
+A others 0.05 0.63 | 6 of 107
+C most 0.14 0.57 | 1 of 10
+D read back 0.07 0.08 | 0 of 4
+B lossless 0.10 0.85 | 3 of 730

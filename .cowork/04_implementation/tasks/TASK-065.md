@@ -166,7 +166,7 @@
 - 앱이 빌려 간 칸(`Loan`)이 남아 있으면 지금처럼 `Closed`가 되지 않는다. 시한에 `Incomplete`가 나가고 `raw_loaned`가 그 수를 보인다. 돌아오면 `Closed`다. 기록의 쓰기와 마지막 동기화는 기다리지 않고 먼저 끝낸다.
 - `raw_in_use` · `raw_queued` · `raw_return_pending`은 0이다. 없는 단계이고, 링에 남은 큰 기록은 `ingress`에 있다.
 
-**B3(긴 `sync_every`에서 큰 기록이 거절됨)은 S5로 풀리지 않는다.** 동기화 동안 칸이 묶이는 것은 두 경로가 같다. 이월 그대로 둔다.
+**B3(긴 `sync_every`에서 큰 기록이 거절됨)은 S5와 무관하다.** 동기화 동안 칸이 묶이는 것은 두 경로가 같다. `ring`은 미리 하는 동기화(EV-193)로 해결됐고 `continuous`에 남아 있다([측정](../../05_verification/perf_runs/b3-2026-12-29/notes.md)).
 
 **S5의 시험(두 경로에서 돌린다)**
 

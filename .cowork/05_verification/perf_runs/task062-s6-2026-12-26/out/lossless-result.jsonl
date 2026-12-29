@@ -1,0 +1,14 @@
+{"mode": "net", "profile": "size:256", "window": 128, "passes": 3, "rate": null, "state": "none"}
+{"mode": "net", "profile": "size:4096", "window": 128, "passes": 3, "rate": 41400, "state": "ok"}
+{"mode": "net", "profile": "size:65536", "window": 128, "passes": 3, "rate": 12695, "state": "ok"}
+{"mode": "net", "profile": "h6", "window": 128, "passes": 3, "rate": 12.47, "state": "ok"}
+{"mode": "net", "profile": "size:256", "window": 512, "passes": 3, "rate": 159600, "state": "ok"}
+{"mode": "net", "profile": "size:4096", "window": 512, "passes": 3, "rate": 76950, "state": "ok"}
+{"mode": "net", "profile": "size:64", "window": 128, "passes": 1, "rate": 78200, "state": "ok"}
+{"mode": "net", "profile": "size:1024", "window": 128, "passes": 1, "rate": 57499, "state": "ok"}
+{"mode": "net", "profile": "size:1048576", "window": 8, "passes": 1, "rate": 640, "state": "ok"}
+{"mode": "net", "profile": "size:1024", "window": 512, "passes": 1, "rate": 158700, "state": "ok"}
+{"mode": "file-net", "profile": "size:256", "window": 128, "passes": 1, "rate": 47500, "state": "ok"}
+{"mode": "file-net", "profile": "size:4096", "window": 128, "passes": 1, "rate": 41400, "state": "ok"}
+{"mode": "file-net", "profile": "size:65536", "window": 128, "passes": 1, "rate": null, "state": "not measured, SSD budget: 23.2 of 32 GB used"}
+{"mode": "file-net", "profile": "size:65536", "window": 128, "passes": 1, "rate": 2431, "state": "ok (resumed)"}

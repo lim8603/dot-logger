@@ -1,0 +1,15 @@
+diff -r src-now/crates/dot-logger/src/logger/budget.rs src-proto/crates/dot-logger/src/logger/budget.rs
+838c838
+<         .any(|r| r.mode != RetentionMode::Continuous)
+---
+>         .any(|_| true)
+diff -r src-now/crates/dot-logger/src/logger/host/direct.rs src-proto/crates/dot-logger/src/logger/host/direct.rs
+1128c1128
+<         .any(RetentionConfig::deletes)
+---
+>         .any(|_| true)
+diff -r src-now/crates/dot-logger/src/logger/host.rs src-proto/crates/dot-logger/src/logger/host.rs
+541c541
+<         .any(RetentionConfig::deletes)
+---
+>         .any(|_| true)

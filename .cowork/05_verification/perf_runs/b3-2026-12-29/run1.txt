@@ -1,0 +1,6 @@
+old sync=1000ms slots=64 sent=12200 refused=302 (2.48%) closed=true bursts=["1.05s", "2.05s", "2.69s", "4.06s", "5.05s", "6.05s", "7.05s", "7.96s"]
+v020 sync=1000ms slots=64 sent=12200 refused=0 (0.00%) closed=true bursts=[]
+now sync=1000ms slots=64 sent=12200 refused=0 (0.00%) closed=true bursts=[]
+now sync=1000ms slots=64 sent=12200 refused=0 (0.00%) closed=true bursts=[]
+v020 sync=1000ms slots=64 sent=12200 refused=0 (0.00%) closed=true bursts=[]
+old sync=1000ms slots=64 sent=12200 refused=320 (2.62%) closed=true bursts=["1.05s", "2.06s", "2.67s", "4.05s", "5.05s", "6.05s", "7.05s", "7.95s"]

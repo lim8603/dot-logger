@@ -98,7 +98,8 @@ at risk. With large records a long period needs more slots, because each
 synchronization has more to write. *Measured* with 64 KiB records at 100 MB/s, 64
 slots (42 ms) and a `continuous` output: 2 % refused at 1 s, none at 100 ms. A
 `ring` output on Linux writes ahead between the synchronizations and refused none
-at 1 s or 5 s.
+at 1 s or 5 s. `Budget::sync_ahead(true)` does the same for a logger with only
+`continuous` outputs: none refused at 1 s.
 
 ## What you can tune
 
@@ -141,6 +142,7 @@ and [performance](performance.md#network-output-without-a-loss).
 |---|---|---|
 | `Retention::reserve(bytes)` | When the disk is shared: recording stops before it is full | |
 | `Retention::events(..)` | To keep the files around a `mark_event` out of the ring's reach | Only with `ring`. `hold` and `limits` have no default |
+| `Budget::sync_ahead(true)` | With only `continuous` outputs, large records and a long `sync_every`: when records are refused with `Capacity` while the disk is fast enough on average | Linux only; elsewhere `health().sync_ahead` is `Some(false)`. *Measured* with 64 KiB records at 100 MB/s: 0.18 to 0.24 of a core; with 256 B at 100,000 a second, 11 to 16 % more CPU per record. It does not help while the disk itself is slow. On Linux a `ring` output has it already |
 | `WriterQuota::important(n)` | So that important records still fit when normal ones are refused | Must be fewer than the small slots |
 | `ChannelOptions::important_from(level)` | To call records important by their level | Does nothing without the reserve above; the plan warns |
 | `ChannelOptions::minimum(level)` | To skip less severe records | They are not counted as lost |
@@ -162,7 +164,7 @@ Cargo features, all off: `remote`, `config-file`, `tracing-adapter`, `influxdb`,
 
 | What you see | Why | What to do |
 |---|---|---|
-| `LogError::Capacity` | The slots filled before the disk took the records | More slots; a shorter `sync_every` if the records are large; `important` slots for what must not be refused; `minimum` or sampling for less load. If it goes on, the disk is too slow |
+| `LogError::Capacity` | The slots filled before the disk took the records | More slots; `sync_ahead` or a shorter `sync_every` if the records are large; `important` slots for what must not be refused; `minimum` or sampling for less load. If it goes on, the disk is too slow |
 | `LogError::TooLarge` | The record is larger than its slot | A larger `small_slot_bytes`, or a raw slot for large records |
 | `StartError::Budget` | The memory does not suffice; the error has both amounts | More `memory_bytes`, or fewer slots |
 | `StartError::Missing` | A value without a default was left out | Set it, or use a preset |

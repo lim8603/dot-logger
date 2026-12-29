@@ -1,8 +1,9 @@
 //! The disk thread. It takes the slow disk work that need not hold the file
 //! thread: closing deleted files, writing out the open one ahead of its sync, and
 //! publishing full ones. One serves every output of a logger that has a `ring`
-//! output; without one the file thread does all of this itself, and nothing is
-//! written ahead.
+//! output or asks for it with `Budget::sync_ahead` (`budget::derive` decides);
+//! without one the file thread does all of this itself, and nothing is written
+//! ahead.
 //!
 //! Deleting a file has two parts. Removing its name takes microseconds, can
 //! fail, and decides that the file no longer belongs to the log: the caller
@@ -360,11 +361,11 @@ impl Deleter {
     }
 }
 
-/// The files of one facade output: a [`FileStore`] whose deletions go
-/// through the disk thread.
+/// The files of one facade output: a [`FileStore`] that leaves to the disk
+/// thread, where there is one, what the module text says.
 pub(crate) struct OutputStore<F: FnMut() -> io::Result<u64>> {
     files: FileStore<F>,
-    /// `None` when no output of the logger deletes.
+    /// `None` when the logger has no disk thread.
     disk_queue: Option<DiskQueue>,
     /// `None` when this output never deletes.
     deleter: Option<Deleter>,
@@ -566,7 +567,11 @@ impl<'scope> DiskThread<'scope> {
                             hooks.pass();
                             drop(file);
                         }
-                        Ok(Work::SyncAhead(ahead)) => ahead.sync(),
+                        Ok(Work::SyncAhead(ahead)) => {
+                            ahead.sync();
+                            #[cfg(test)]
+                            hooks.ahead.fetch_add(1, Ordering::Release);
+                        }
                         Ok(Work::Publish(publish)) => {
                             #[cfg(test)]
                             hooks.pass();
@@ -622,6 +627,8 @@ pub(crate) struct TestHooks {
     /// The same for a file it has begun to publish: nobody can take it back.
     pub(crate) hold_begun: AtomicBool,
     pub(crate) held_begun: AtomicBool,
+    /// Syncs ahead the thread has run.
+    pub(crate) ahead: AtomicUsize,
 }
 #[cfg(test)]
 impl TestHooks {

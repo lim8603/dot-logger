@@ -844,7 +844,7 @@ let report = logger.shutdown(Duration::from_secs(3))?.wait_closed()?;
 - host thread(이름 `dot-logger-host`, management): dispatcher turn, raw reclaim, `Budget.sync_every` 주기의 `request_sync`/`next_sync`, completion feedback 적용, telemetry 표본(S3).
 - IO thread `Budget.io_threads`개(기본 1): file target을 round-robin으로 배정한다. 파일 수보다 많이 달라고 하면 파일 수만큼 뜨고, 메모리도 그만큼만 잡는다. `write_batch` 크기와 최대 보유 지연은 `Budget`에서 온다. 회전·보존·`SyncWork`는 기존 `SegmentLog` 계약을 따른다.
 - **디스크 스레드의 추가 일(Linux, 이 스레드가 있는 로거의 모든 파일 출력, 2026-12-25, [EV-193](../05_verification/verification_evidence.md#ev-193)):** ① 쓰는 중인 파일을 1 MiB마다 미리 동기화한다(결과는 쓰지 않는다). ② 다 쓴 파일을 동기화하고 이름을 바꾸고 디렉터리를 동기화한다. 넘긴 파일은 출력마다 4개 · 64 MiB까지이고(하나는 크기와 상관없이), `Synced`는 해당 파일이 모두 끝난 뒤에만 알린다(포화 때는 그만큼 늦어진다). 파일 스레드가 기다려야 할 때 시작하지 않은 파일은 도로 가져와 한다. 강제 종료 뒤 `.active`가 출력마다 다섯 개까지 남을 수 있다.
-- 디스크 스레드(이름 `dot-logger-disk`, 스택 256 KiB. 지운 파일 닫기 말고도 미리 동기화와 다 쓴 파일의 발행을 한다): `ring` 출력이 있을 때만 로거마다 하나. 지운 파일의 이름은 IO thread가 지우고 결과를 바로 받으며, 삭제에서 이 스레드가 하는 일은 **마지막 핸들을 닫는 것뿐**이다(256 MiB 파일에 약 40 ms). 출력마다 닫기를 기다리는 파일은 최대 1개이고, 앞의 것이 안 끝났으면 IO thread가 그 자리에서 끝까지 지운다. 그동안 실제 디스크 사용량은 보관 한도를 넘을 수 있다(상한은 출력마다 파일 하나). 여유 공간이 `reserve` + 파일 상한보다 적으면 지울 파일을 고르기 전에 로거의 밀린 닫기와 이 출력의 미리 하는 동기화를 모두 기다린다(`continuous` 출력도 같다. 어느 출력이 같은 디스크인지는 가리지 않으며, 이 기다림에는 기한이 없다). 만들지 못하면 `start()` 오류다(TASK-060 S4).
+- 디스크 스레드(이름 `dot-logger-disk`, 스택 256 KiB. 지운 파일 닫기 말고도 미리 동기화와 다 쓴 파일의 발행을 한다): `ring` 출력이 있거나, Linux에서 `Budget::sync_ahead(true)`이고 파일 출력이 있을 때 로거마다 하나([§27](#27-continuous-출력의-미리-동기화-task-070)). 지운 파일의 이름은 IO thread가 지우고 결과를 바로 받으며, 삭제에서 이 스레드가 하는 일은 **마지막 핸들을 닫는 것뿐**이다(256 MiB 파일에 약 40 ms). 출력마다 닫기를 기다리는 파일은 최대 1개이고, 앞의 것이 안 끝났으면 IO thread가 그 자리에서 끝까지 지운다. 그동안 실제 디스크 사용량은 보관 한도를 넘을 수 있다(상한은 출력마다 파일 하나). 여유 공간이 `reserve` + 파일 상한보다 적으면 지울 파일을 고르기 전에 로거의 밀린 닫기와 이 출력의 미리 하는 동기화를 모두 기다린다(`continuous` 출력도 같다. 어느 출력이 같은 디스크인지는 가리지 않으며, 이 기다림에는 기한이 없다). 만들지 못하면 `start()` 오류다(TASK-060 S4).
 - CPU affinity는 `Budget.cpu_ids`에 지정한 경우에만 적용한다. 적용 실패는 기존 `Requirement` 규칙(Optional은 결과에 보존, Required는 `start()` 거절)을 따른다.
 - 대기: idle backoff로 재운다(상한 `Budget.idle_wait`, 기본 500 µs — 2026-12-22 Human, TASK-060 원인 2). RT writer는 worker를 깨우지 않는다(무대기).
 
@@ -1669,7 +1669,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 
 | 키 | 순서 | 비고 |
 |---|---|---|
-| `budget.memory`·`budget.sync_every`·`budget.drop_deadline`·`budget.writer_quota`·`budget.io_threads`·`budget.batching`·`budget.idle_wait`·`budget.worker_cpus` | 이 순서 | `budget.memory`를 preset이 정하면 `Preset`. 파일 출력이 없을 때 `budget.sync_every`는 준 값이 있어도 `Derived`(`Plan.sync_every = ZERO`, 준 값은 `PlanWarning::Unused`) |
+| `budget.memory`·`budget.sync_every`·`budget.drop_deadline`·`budget.writer_quota`·`budget.io_threads`·`budget.batching`·`budget.idle_wait`·`budget.worker_cpus`·`budget.sync_ahead` | 이 순서 | `budget.memory`를 preset이 정하면 `Preset`. 파일 출력이 없을 때 `budget.sync_every`는 준 값이 있어도 `Derived`(`Plan.sync_every = ZERO`, 준 값은 `PlanWarning::Unused`) |
 | `output.<name>` | 최종 출력 목록 순서 | 이름 없는 파일 출력은 `output.file#<N>`(보고·조회만, 선택에는 참조 불가). **`N`은 최종 목록의 파일 출력 순번(0부터, 이름 있는 파일 출력도 세고 네트워크 출력은 세지 않음)** — `ChannelOptions::outputs`의 숫자 index와 같다(RV-320). 예: 선언 순서 `file_output(a)`·`network_output("net")`·`file_output_named("disk")`·`file_output(b)` → `output.file#0`·`output.net`·`output.disk`·`output.file#2` |
 | `channel.<topic>.outputs`·`.minimum`·`.important_from` | 채널 등록 순서, 필드는 이 순서 | 토픽에 `.`이 있어도 마지막 `.` 뒤가 필드다 |
 | `writer.<name>.quota` | writer 등록 순서 | 대입이 없으면 `Default`(budget 기본 quota 상속) |
@@ -1686,6 +1686,7 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | | `io_threads` | 정수 ≥ 0 | 선택 | `io_threads` |
 | | `batching` | `{ records = 정수, wait = 시간 }` 둘 다 필수 | 선택 | `batching(records, wait)` |
 | | `worker_cpus` | `{ cpus = [정수…], requirement = "required"\|"optional" }` 둘 다 필수. `cpus = []`는 제한 해제 | 선택 | `worker_cpus(cpus, requirement)` |
+| | `sync_ahead` | 참·거짓 | 선택 | `sync_ahead` |
 | | `writer_quota` | quota 표(아래) | 선택 | `writer_quota` |
 | quota 표 | `small_slots`·`small_slot_bytes` | 정수·크기 | 둘 다 필수 | `WriterQuota::small` |
 | | `raw_slots`·`raw_slot_bytes` | 정수·크기 | 둘 다 주거나 둘 다 생략(기본 0). 하나만이면 `MissingKey` | `with_raw` |
@@ -1880,3 +1881,18 @@ viewer는 read 권한으로 `Query`·`ReadBlob`만 열고, 각 WS 소켓은 고�
 | 동기화 실패의 수 | 마지막으로 성공한 동기화 뒤에 쓴 기록을 모두 `Sync`로 센다 |
 | 쓰기 스레드의 panic | 접수를 바로 닫고 `Health`에 바로 실패가 보인다. 끝나지 않은 기록은 `Unconfirmed`로 한 번 세고 종료 보고에서는 `totals.unknown`에 있다(`pending`은 0). `shutdown(시한)`은 남은 파일의 발행이 끝나면 `Closed`를, 발행이 멈춰 있으면 시한에 `Incomplete`를 돌려주고 최종 `Closed`는 발행이 끝난 뒤 온다. 응답이 없다고 보고 더 기다리는 5 s의 여유는 쓰지 않는다 |
 | `profiling` | 배분기를 재는 구간(`TargetQueue` 등)과 계수는 0이다 |
+
+## 27. `continuous` 출력의 미리 동기화 (TASK-070)
+
+`Budget::sync_ahead(bool)`(설정 파일 `[budget] sync_ahead`). 기본은 `false`이고 그때는 메모리 · 스레드 · 동작이 전과 같다. 이름과 기본값은 2026-12-29 Human.
+
+| 구성 | `true`일 때 |
+|---|---|
+| Linux, 파일 출력이 모두 `continuous` | 디스크 스레드 하나(§18.4)와 스택 256 KiB. 모든 파일 출력을 1 MiB마다 미리 동기화하고 다 쓴 파일을 발행한다 |
+| Linux, `ring` 출력이 있음 | 달라지는 것이 없다. 이 스레드가 이미 있다. `false`를 주어도 없애지 않는다 |
+| Linux가 아님, 또는 파일 출력이 없음 | 더하는 것이 없다. `start()`는 되고 `PlanWarning::NoSyncAhead`와 `Health::sync_ahead = Some(false)`로 알린다 |
+
+- `Health::sync_ahead`: 요청하지 않으면 `None`(`ring` 로거도 같다), 요청했고 되면 `Some(true)`, 요청했지만 여기서 안 되면 `Some(false)`.
+- `sync_every`의 뜻은 그대로다. 내구성은 파일 스레드의 동기화가 정하고 미리 한 동기화의 결과는 쓰지 않는다.
+- 디스크 스레드에 딸린 성질도 함께 온다(§18.4): 강제 종료 뒤 `.active`가 출력마다 다섯 개까지 남을 수 있고, 디스크가 밀리면 `Synced`가 늦어질 수 있다. 스레드를 만들지 못하면 `start()` 오류다.
+- 스레드의 있고 없음은 `budget::derive` 한 곳에서 정하고 두 쓰기 경로가 그 결과를 쓴다.

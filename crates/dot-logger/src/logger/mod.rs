@@ -905,6 +905,9 @@ pub enum PlanWarning {
         /// What the other path would need.
         dispatched_bytes: usize,
     },
+    /// [`Budget::sync_ahead`] was asked for, but this logger has no file output
+    /// or this system does not support it: nothing is synchronized ahead.
+    NoSyncAhead,
 }
 
 /// Collects declarations; allocates nothing until [`start`](Self::start).
@@ -912,7 +915,7 @@ pub enum PlanWarning {
 pub struct LoggerBuilder {
     budget: Option<Budget>,
     /// Who last gave each budget field, in `budget::FIELDS` order.
-    budget_sources: [Option<ValueSource>; 8],
+    budget_sources: [Option<ValueSource>; budget::FIELDS.len()],
     outputs: output::Outputs,
     /// A `config()` replaced the outputs (H7): final selections by index
     /// are refused from then on, even after an output-less `config()`.
@@ -1430,6 +1433,9 @@ impl LoggerBuilder {
         if !files && sync_given {
             warnings.push(PlanWarning::Unused(Missing::SyncEvery));
         }
+        if derived.sync_ahead == Some(false) {
+            warnings.push(PlanWarning::NoSyncAhead);
+        }
         if derived.direct {
             // The same plan on the other path, whatever memory it is given.
             let budget = budget.clone().memory_bytes(usize::MAX / 4);
@@ -1689,6 +1695,7 @@ impl LoggerBuilder {
             self.telemetry,
             derived.tuning.sync_every,
             WritePath::of(derived.direct),
+            derived.sync_ahead,
         ));
         #[cfg(feature = "remote")]
         shared.placed(remote_placed);

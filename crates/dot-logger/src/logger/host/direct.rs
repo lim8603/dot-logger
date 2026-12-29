@@ -1077,11 +1077,7 @@ pub(super) fn run(
         core.loss_bank().cloned(),
     )
     .ok_or(StartError::InvalidBudget)?;
-    let mut disk_queue = config
-        .retention
-        .iter()
-        .any(RetentionConfig::deletes)
-        .then(DiskQueue::new);
+    let mut disk_queue = config.tuning.disk_thread.then(DiskQueue::new);
     let (mut logs, directories) = open_logs(
         |target| {
             Ok(match target {
@@ -1485,6 +1481,7 @@ mod tests {
                 false,
                 Duration::from_secs(1),
                 crate::logger::WritePath::Dispatched,
+                None,
             );
             router.scope(|mut dispatch, mut outputs| {
                 let mut target = IoTarget {
@@ -1555,6 +1552,7 @@ mod tests {
             false,
             Duration::from_secs(1),
             crate::logger::WritePath::Dispatched,
+            None,
         );
         let probe: Probe = Box::new(|| Ok(u64::MAX));
         let store = FileStore::new(&temp.0, &budget, probe).unwrap();

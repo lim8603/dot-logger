@@ -270,7 +270,7 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
 
 - 원본 하나면 `--output NEW_FILE`, 여러 개면 `--output NEW_DIRECTORY` 아래 `<sequence>.mcap`로 쓴다.
 - 결과 행마다 sequence, revision, 복구 구간과 제외 구간이 나온다.
-- 출력 디렉터리에 남은 `.active` 파일을 모두, sequence 순서대로 manifest의 `sources`에 적는다. Linux에서 `ring` 출력이 있는 로거는 파일 출력마다(`continuous` 포함) 최대 5개까지 남을 수 있다(쓰던 파일과, 다 썼지만 아직 이름이 확정되지 않은 파일).
+- 출력 디렉터리에 남은 `.active` 파일을 모두, sequence 순서대로 manifest의 `sources`에 적는다. Linux에서 `ring` 출력이 있거나 `Budget::sync_ahead`를 켠 로거는 파일 출력마다(`continuous` 포함) 최대 5개까지 남을 수 있다(쓰던 파일과, 다 썼지만 아직 이름이 확정되지 않은 파일).
 
 #### 주의사항
 

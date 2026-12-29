@@ -1,0 +1,21 @@
+2026-12-29 18:12:34
+ 18:12:34 up 1 day,  8:12,  1 user,  load average: 4.08, 6.76, 3.57
+raw off sync=1000 slots=64 kept=7456 refused=169 (2.22%) ok=true rate=1473/s cpu=0.894s cores=0.179 ns_per_rec=119853 close=0.06s
+raw on sync=1000 slots=64 kept=7625 refused=0 (0.00%) ok=true rate=1523/s cpu=1.230s cores=0.246 ns_per_rec=161369 close=0.01s
+pace off sync=1000 slots=100000 kept=200100 refused=0 (0.00%) ok=true rate=99837/s cpu=0.315s cores=0.157 ns_per_rec=1573 close=0.00s
+pace on sync=1000 slots=100000 kept=200100 refused=0 (0.00%) ok=true rate=99902/s cpu=0.382s cores=0.191 ns_per_rec=1909 close=0.00s
+full off sync=100 slots=65536 kept=2801427 refused=29954073 (91.45%) ok=true rate=1330872/s cpu=3.365s cores=1.683 ns_per_rec=1201 close=0.10s
+full on sync=100 slots=65536 kept=4619608 refused=25680692 (84.75%) ok=true rate=2121800/s cpu=4.506s cores=2.253 ns_per_rec=975 close=0.18s
+raw on sync=1000 slots=64 kept=6841 refused=784 (10.28%) ok=true rate=1364/s cpu=1.003s cores=0.201 ns_per_rec=146600 close=0.02s
+raw off sync=1000 slots=64 kept=6771 refused=854 (11.20%) ok=true rate=1312/s cpu=0.813s cores=0.163 ns_per_rec=120029 close=0.16s
+pace on sync=1000 slots=100000 kept=200100 refused=0 (0.00%) ok=true rate=99877/s cpu=0.363s cores=0.182 ns_per_rec=1817 close=0.00s
+pace off sync=1000 slots=100000 kept=200100 refused=0 (0.00%) ok=true rate=99829/s cpu=0.314s cores=0.157 ns_per_rec=1567 close=0.00s
+full on sync=100 slots=65536 kept=4795905 refused=24858795 (83.83%) ok=true rate=2329880/s cpu=4.526s cores=2.263 ns_per_rec=944 close=0.06s
+full off sync=100 slots=65536 kept=2791961 refused=28242539 (91.00%) ok=true rate=1327382/s cpu=3.351s cores=1.675 ns_per_rec=1200 close=0.10s
+raw off sync=1000 slots=64 kept=7461 refused=164 (2.15%) ok=true rate=1472/s cpu=0.877s cores=0.175 ns_per_rec=117519 close=0.07s
+raw on sync=1000 slots=64 kept=7625 refused=0 (0.00%) ok=true rate=1520/s cpu=1.217s cores=0.243 ns_per_rec=159582 close=0.02s
+pace off sync=1000 slots=100000 kept=200100 refused=0 (0.00%) ok=true rate=95150/s cpu=0.338s cores=0.169 ns_per_rec=1687 close=0.10s
+pace on sync=1000 slots=100000 kept=200100 refused=0 (0.00%) ok=true rate=99489/s cpu=0.340s cores=0.170 ns_per_rec=1698 close=0.01s
+full off sync=100 slots=65536 kept=1556230 refused=32694970 (95.46%) ok=true rate=702584/s cpu=2.844s cores=1.422 ns_per_rec=1828 close=0.22s
+full on sync=100 slots=65536 kept=4125724 refused=26318576 (86.45%) ok=true rate=2005930/s cpu=4.229s cores=2.115 ns_per_rec=1025 close=0.06s
+ 18:13:38 up 1 day,  8:13,  1 user,  load average: 2.48, 5.81, 3.44

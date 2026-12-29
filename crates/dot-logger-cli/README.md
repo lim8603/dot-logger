@@ -162,8 +162,8 @@ cargo run -p dot-logger-cli -- recover --manifest .logger/session.json --output 
   under `--output NEW_DIRECTORY`. Existing paths are never overwritten.
 - After a crash or a power loss, list every `.active` file of the output as a
   source, in sequence order. On Linux each file output of a logger that has a
-  `ring` output can leave up to five: the open file and full files still
-  waiting for their final name.
+  `ring` output or uses `Budget::sync_ahead` can leave up to five: the open
+  file and full files still waiting for their final name.
 - Each source gets a row with its `result`, and the job ends with the outcome
   and exit code below. An interrupted file does not stop the job: later sources
   are recovered as well.

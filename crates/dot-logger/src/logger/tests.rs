@@ -288,6 +288,7 @@ fn health_reports_overdue_sync_telemetry_age_and_remote_placement() {
         true,
         Duration::from_secs(1),
         crate::logger::WritePath::Dispatched,
+        None,
     );
     let health = shared.health(S / 2, overdue);
     assert_eq!(health.state, HealthState::Running);
@@ -2419,6 +2420,43 @@ fn ring_synced_every(temp: &Temp, outputs: usize, sync: Duration) -> Logger {
         builder = builder.file_output(&temp.0, Retention::ring(16 * MIB as u64));
     }
     builder.start().unwrap()
+}
+
+/// A `ring` syncs ahead on Linux whether asked or not; `health()` answers only
+/// who asked.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_ring_reports_sync_ahead_only_when_asked() {
+    let linux = cfg!(target_os = "linux");
+    for (asked, reported) in [(None, None), (Some(false), None), (Some(true), Some(linux))] {
+        let temp = Temp::new();
+        let mut budget = Budget::new()
+            .memory_bytes(64 * MIB)
+            .sync_every(LONG)
+            .drop_deadline(Duration::from_secs(3))
+            .writer_quota(WriterQuota::small(8, 64).with_raw(4, MIB));
+        if let Some(on) = asked {
+            budget = budget.sync_ahead(on);
+        }
+        let logger = Logger::builder()
+            .budget(budget)
+            .channel::<[u8]>("blob")
+            .writer("control")
+            .file_output(&temp.0, Retention::ring(16 * MIB as u64))
+            .start()
+            .unwrap();
+        assert_eq!(logger.health().sync_ahead, reported);
+        let mut writer = logger.take_writer("control").unwrap();
+        log_frames(&logger, &mut writer, |n| n == 4);
+        let begun = Instant::now();
+        while linux && logger.shared.disk_thread.ahead.load(Ordering::Acquire) == 0 {
+            assert!(begun.elapsed() < BOUND, "nothing was synced ahead");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(writer);
+        let ended = logger.shutdown(BOUND).unwrap();
+        assert!(matches!(ended, Shutdown::Closed(report) if report.is_success()));
+    }
 }
 
 /// Log 1 MiB raw records until `enough`; every record must get a slot and be

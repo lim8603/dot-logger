@@ -471,6 +471,27 @@ fn sync_every_without_a_file_output_is_unused() {
     );
 }
 
+/// Without a file there is nothing to synchronize ahead: no memory for the disk
+/// thread, and both the plan and the running logger say so.
+#[test]
+fn sync_ahead_without_a_file_output_is_reported() {
+    let with = |budget: Budget| {
+        Logger::builder()
+            .budget(budget)
+            .network_output("n", network())
+            .channel::<Pose>("pose")
+            .writer("w")
+    };
+    let plain = with(network_only_budget()).plan().unwrap();
+    let asked = with(network_only_budget().sync_ahead(true));
+    let plan = asked.plan().unwrap();
+    assert_eq!(plan.warnings, vec![PlanWarning::NoSyncAhead]);
+    assert_eq!(plan.required_bytes, plain.required_bytes);
+    let logger = asked.start().unwrap();
+    assert_eq!(logger.health().sync_ahead, Some(false));
+    let _ = logger.shutdown(Duration::from_secs(5)).unwrap();
+}
+
 /// A network-only logger starts with no file and no IO thread: no
 /// directory, `Durability::None`, no per-file health, event windows are
 /// `NotConfigured`, records are accepted, and shutdown closes with every

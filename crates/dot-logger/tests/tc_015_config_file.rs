@@ -9,7 +9,8 @@
 
 use dot_logger::logger::{
     Budget, ChannelOptions, ConfigFileError, ConfigFileErrorKind as Kind, EncodeError, Level,
-    Logger, LoggerBuilder, LoggerConfig, Record, Retention, Schema, Shutdown, WriterQuota,
+    Logger, LoggerBuilder, LoggerConfig, Record, Retention, Schema, Shutdown, ValueSource,
+    WriterQuota,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -103,6 +104,49 @@ fn code() -> LoggerBuilder {
 }
 
 // --- reading ---
+
+#[test]
+fn sync_ahead_reads_as_in_code() {
+    let text = |line: &str| {
+        format!(
+            "version = 1\n[budget]\nmemory = \"64 MiB\"\nsync_every = \"1 s\"\n\
+             drop_deadline = \"3 s\"\n{line}\n\
+             writer_quota = {{ small_slots = 64, small_slot_bytes = 64 }}\n\
+             [[output]]\nname = \"disk\"\nkind = \"file\"\ndirectory = \"logs\"\n\
+             retention = {{ continuous = \"64 MiB\" }}\n"
+        )
+    };
+    let from_file = |on: &str| {
+        let text = text(&format!("sync_ahead = {on}"));
+        code().config(load(&text).unwrap()).plan().unwrap()
+    };
+    let in_code = |on| {
+        code()
+            .budget(
+                Budget::new()
+                    .memory_bytes(64 << 20)
+                    .sync_every(Duration::from_secs(1))
+                    .drop_deadline(Duration::from_secs(3))
+                    .sync_ahead(on)
+                    .writer_quota(WriterQuota::small(64, 64)),
+            )
+            .file_output(base().join("logs"), Retention::continuous(64 << 20))
+            .plan()
+            .unwrap()
+    };
+    assert_eq!(from_file("true"), in_code(true));
+    assert_eq!(from_file("false"), in_code(false));
+    assert_ne!(from_file("true"), from_file("false"));
+    // A file that leaves it out keeps the earlier value, one that has it wins.
+    let source = |b: &LoggerBuilder| b.explain().unwrap().get("budget.sync_ahead");
+    let on = code().config(load(&text("sync_ahead = true")).unwrap());
+    let kept = on.config(load(&text("")).unwrap());
+    assert_eq!(source(&kept), Some(ValueSource::Config { call: 0 }));
+    assert_eq!(kept.plan().unwrap(), from_file("true"));
+    let off = kept.config(load(&text("sync_ahead = false")).unwrap());
+    assert_eq!(source(&off), Some(ValueSource::Config { call: 2 }));
+    assert_eq!(off.plan().unwrap(), from_file("false"));
+}
 
 #[test]
 fn a_minimal_file_loads_and_plans_like_code() {
@@ -323,6 +367,8 @@ fn paired_and_exclusive_keys() {
         "worker_cpus = { cpus = [], requirement = \"optional\" }",
     ))
     .unwrap();
+    assert_eq!(kind(&budget("sync_ahead = 1")), Kind::Type);
+    assert_eq!(kind(&budget("sync_ahead = \"true\"")), Kind::Type);
     assert_eq!(kind(&doc("[writer.w]\n")), Kind::MissingKey);
     assert_eq!(
         kind("version = 1\n[[output]]\nname = \"a\"\nkind = \"tape\"\n"),

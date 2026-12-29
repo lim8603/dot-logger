@@ -24,6 +24,7 @@ struct logger::Budget
   fn batching(self, records: usize, wait: Duration) -> Self
   fn idle_wait(self, wait: Duration) -> Self
   fn worker_cpus(self, cpus: &[usize], requirement: Requirement) -> Self
+  fn sync_ahead(self, on: bool) -> Self
   impl Clone for Budget
   impl Debug for Budget
   impl Default for Budget
@@ -190,6 +191,7 @@ struct logger::EventMark
   field tracing_dropped: Option<u64>
   field durability: Durability
   field write_path: WritePath
+  field sync_ahead: Option<bool>
   field network: Option<super::NetworkHealth>
   field tap: Option<super::TapReport>
   impl Clone for Health
@@ -612,6 +614,7 @@ struct logger::ChannelOptions
   variant NoImportantReserve
   variant Unused(Missing)
   variant DirectMemory { required_bytes: usize, dispatched_bytes: usize }
+  variant NoSyncAhead
   impl Clone for PlanWarning
   impl Copy for PlanWarning
   impl Debug for PlanWarning

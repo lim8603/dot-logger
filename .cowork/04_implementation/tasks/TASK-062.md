@@ -5,9 +5,9 @@
 | Intent / Milestone | INT-001 / 정하지 않음(S1 결과를 보고 새 Milestone으로 할지 Human 결정) |
 | 요구사항 | NFR-001 · NFR-009 · FR-010(조회) |
 | 담당 | AI |
-| 상태 | In Progress |
+| 상태 | Done(2026-12-29) |
 | 마지막 갱신일 | 2026-12-29 |
-| 다음 액션 | S6: 공개(develop 머지와 푸시)를 Human이 확인. 그 뒤 여러 스레드가 쓴 파일의 조회 저하를 고칠지 결정([메모](../../05_verification/perf_runs/task062-s6-2026-12-29/notes.md)) |
+| 다음 액션 | 없음. 여러 스레드가 쓴 파일의 조회 저하는 이월 B4 |
 | 의존 | [TASK-061](TASK-061.md)(SSD 저하의 원인, 비교 벤치) |
 | 브랜치 | develop에서 분야마다 `feature/task-062-…` |
 
@@ -25,7 +25,7 @@
 | S3 | 시제품과 측정 | 저장소 밖 사본에서 한 번에 하나씩 넣고 전후를 번갈아 잰다. 반복한 차이가 없거나 보장을 약하게 하면 버리고, 버린 이유를 남긴다 | Done(2026-12-25, [보고서](../../05_verification/perf_runs/task062-s3-2026-12-25/report.md)) |
 | S4 | 제품 반영 | 효과가 확인된 것만. 실패 시험 먼저, 독립 리뷰, CI, 재측정, CHANGELOG | Done(2026-12-26, [EV-195](../../05_verification/verification_evidence.md#ev-195), develop 머지 Human 「둘다 합치자」) |
 | S5 | 정리 | 넣은 것 · 버린 것 · 다시 볼 조건을 표로 남기고 다음 차례를 제안한다 | Done(2026-12-26, 아래 「S5 정리」) |
-| S6 | 성능 공개 | 같은 PC · 같은 방식([비교 보고서](../../05_verification/perf_runs/task061-compare-2026-12-25/report.md)의 `s4/`, 모두 100 ms마다 동기화)으로 다시 재서 `docs/performance.md`(영문)에 환경 · 측정 방법 · 로거별 설정 · 결과(처리량, 지연, CPU, 메모리, 유실) · 하는 일의 차이 · 한계 · 재현 방법을 적는다. README에는 요약 표와 링크만 두고, 지금의 긴 성능 설명도 그 리포트로 옮긴다. REV-123의 후속 의견 4를 따른다. 공개 전 독립 리뷰와 Human 확인 | In Progress(첫 초안은 EV-196 · REV-128 Pass이나 로거의 CPU가 같은 조건이 아니었고 TASK-065로 쓰기 경로가 바뀌어 다시 쟀다([EV-197](../../05_verification/verification_evidence.md#ev-197)). 문서 REV-144 Pass. 공개는 Human 확인 뒤) |
+| S6 | 성능 공개 | 같은 PC · 같은 방식([비교 보고서](../../05_verification/perf_runs/task061-compare-2026-12-25/report.md)의 `s4/`, 모두 100 ms마다 동기화)으로 다시 재서 `docs/performance.md`(영문)에 환경 · 측정 방법 · 로거별 설정 · 결과(처리량, 지연, CPU, 메모리, 유실) · 하는 일의 차이 · 한계 · 재현 방법을 적는다. README에는 요약 표와 링크만 두고, 지금의 긴 성능 설명도 그 리포트로 옮긴다. REV-123의 후속 의견 4를 따른다. 공개 전 독립 리뷰와 Human 확인 | Done([EV-197](../../05_verification/verification_evidence.md#ev-197), REV-144 Pass, 공개 2026-12-29 Human 「성능 문서 develop에 합쳐 푸시해줘」). 첫 초안(EV-196)은 로거의 CPU가 같은 조건이 아니었고 TASK-065로 쓰기 경로가 바뀌어 다시 쟀다 |
 
 ## 분야와 출발점
 

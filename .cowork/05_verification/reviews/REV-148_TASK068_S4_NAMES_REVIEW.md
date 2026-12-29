@@ -7,7 +7,7 @@
 | 대상 | `feature/task-068-s4`, `02019a40..8ed8b85d`. 조치 `36431566` · `a627d4c6` |
 | 기준 | [TASK-068](../../04_implementation/tasks/TASK-068.md) 「S4의 결과」, [계약 §18.4](../../03_design_artifacts/interface_contract.md#184-기본-worker) |
 | 종합 판정 | 최초 **Conditional**(P1 0 · P2 2 · P3 1) → 1차 재확인 **Pass**(3건 해소, 신규 0건) |
-| 상태 | **Resolved**(브랜치 CI 전). 다음 번호 REV-149 · RV-637 |
+| 상태 | **Closed**(브랜치 CI `52485598581`: Linux · Windows 통과). 다음 번호 REV-149 · RV-637 |
 
 리뷰어가 메시지로 보낸 결과를 개발 세션이 옮겨 적었다.
 

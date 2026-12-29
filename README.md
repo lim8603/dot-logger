@@ -468,7 +468,8 @@ No feature is enabled by default.
 - **Platform.** Measured on one Linux x86_64 PC, with both a generic and a
   PREEMPT_RT kernel. CI runs the tests, including the real-time allocation
   tests, on Ubuntu 24.04, Windows Server 2025 and macOS 15 with both Rust
-  versions, and they pass. A CI job also writes a log on each of the three
+  versions, and they pass; macOS runs apart from the other two and at the latest
+  before a release. A CI job also writes a log on each of the three
   systems and reads all three logs back on each of them. Performance was not
   measured on Windows or macOS.
 - **Power loss** was verified with simulated UPS signals and real file IO,

@@ -1,0 +1,22 @@
+name: Rust contracts, macOS
+
+# The macOS part of ci.yml, once a night on develop. GitHub's macOS runners are at
+# times not to be had: a run dropped for want of one is no defect, the next night
+# looks again. A test that fails is one.
+#
+# GitHub runs schedules only from the default branch, main, so this file has to be
+# there. The jobs and the code are develop's.
+on:
+  schedule:
+    - cron: '30 18 * * *' # 03:30 in Korea
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    uses: lim8603/dot-logger/.github/workflows/ci.yml@develop
+    with:
+      only: macos
+      ref: develop

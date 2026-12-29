@@ -21,3 +21,6 @@ Thumbs.db
 
 # Python bytecode from scripts importing each other
 __pycache__/
+
+# scripts/check-slowdown.py builds the bench with the lock file of each version
+tests/slowdown/Cargo.lock

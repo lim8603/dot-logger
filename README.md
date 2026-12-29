@@ -563,11 +563,18 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 python3 scripts/check-feature-matrix.py --toolchain 1.85.0
 python3 scripts/check-integration-surface.py   # needs nightly-2026-10-26
 cargo run --locked -p dot-logger-api-consumer
+python3 scripts/check-slowdown.py              # Linux, on a quiet machine
 ```
 
 `check-integration-surface.py` guards the `logger` API surface and the recipe
 limits. When it reports a surface change, review it, update the snapshot with
 `--bless`, and commit the snapshot with the change.
+
+`check-slowdown.py` compares the CPU of a record, the time of a call and the
+time to query and replay with those of the last release, or of the commit it is
+given. CI has no steady clock for that, so run it before a release and after a
+change to a write path or to the reader. CI counts reads instead
+(`tc_006_written_files`).
 
 ## License
 

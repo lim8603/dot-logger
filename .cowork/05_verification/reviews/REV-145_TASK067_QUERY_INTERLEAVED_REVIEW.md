@@ -6,8 +6,8 @@
 | 요청 | 개발 세션 `c4a58163`, Orca 메시지 `msg_16bd67058b09` |
 | 대상 | `/home/lim8603/src/dot-logger`, `feature/task-067-query-interleaved`, `290d91f7..bb9ddb74` ([query/window.rs](../../../crates/dot-logger/src/query/window.rs), [query/mod.rs](../../../crates/dot-logger/src/query/mod.rs), [TASK-067.md](../../04_implementation/tasks/TASK-067.md), [TASK-062.md](../../04_implementation/tasks/TASK-062.md), [project_state.md](../../06_evolution/project_state.md), [CHANGELOG.md](../../../CHANGELOG.md), [README.md](../../../README.md), [docs/performance.md](../../../docs/performance.md), `perf_runs/task067-2026-12-29/*`, 30개 파일) |
 | 기준 | [TASK-067.md](../../04_implementation/tasks/TASK-067.md), [interface_contract.md §read_bytes](../../03_design_artifacts/interface_contract.md#L483), `REV-126` (`RV-536`·`RV-537`·`RV-539`), [query/mod.rs](../../../crates/dot-logger/src/query/mod.rs), [tc_006_query.rs](../../../crates/dot-logger/tests/tc_006_query.rs), [tc_005_retention.rs](../../../crates/dot-logger/tests/tc_005_retention.rs) |
-| 종합 판정 | **Conditional** (P1 0건, **P2 2건**: `RV-621`·`RV-622`, **P3 1건**: `RV-623` · 다음 번호 `RV-624`) |
-| 상태 | **Open** |
+| 종합 판정 | **Pass** (1차 재확인 2026-12-29, `ada7723a..23062923` · 기존 `RV-621`~`RV-623` 3건 모두 해소, 신규 0건 · 다음 번호 `RV-624`) |
+| 상태 | **Resolved** |
 
 ## 1. 요약정리
 
@@ -56,9 +56,9 @@
 
 | ID | 중요도 | 위치 | 요약 | 상태 |
 |---|---|---|---|---|
-| RV-621 | P2 | [query/window.rs:206-263](../../../crates/dot-logger/src/query/window.rs#L206-L263), [607-622](../../../crates/dot-logger/src/query/window.rs#L607-L622), [query/mod.rs:73-81](../../../crates/dot-logger/src/query/mod.rs#L73-L81), [840-859](../../../crates/dot-logger/src/query/mod.rs#L840-L859) | `Windows::fill`이 루프에서 `allowance`를 차감하지 않고 `behind_last`도 `allowance`를 무시해 단일 `read`/`page` 호출이 `read_bytes`·`ReadPermit` 남은 허락량을 최대 15.8배 초과해 읽고 자기 창을 스스로 축출·강등함 | Open |
-| RV-622 | P2 | [query/window.rs:81-85](../../../crates/dot-logger/src/query/window.rs#L81-L85), [175-177](../../../crates/dot-logger/src/query/window.rs#L175-L177), [270-296](../../../crates/dot-logger/src/query/window.rs#L270-L296) | `Upcoming::run`의 `due`가 `payload_len == 0` 기록을 포함해 불필요한 선읽기(110배)와 정상 순차 파일의 `wasted` 오판·강등을 유발함 | Open |
-| RV-623 | P3 | [CHANGELOG.md:101](../../../CHANGELOG.md#L101), [TASK-067.md:51,83,87](../../04_implementation/tasks/TASK-067.md#L51), [docs/performance.md:261](../../../docs/performance.md#L261), [query/window.rs](../../../crates/dot-logger/src/query/window.rs) | `CHANGELOG.md` `0.47 µs`(`475.8 ns → 0.48 µs`), `TASK-067.md` S1 `c16 mem p99.9`·S2 `k4` `10,460` 절사·S2 누락 저하(`n32 p99` 등), `docs/performance.md` 재현 경로 보완, `replace()` `!paid` 생존 변이(`M7a`) 시험 보강 | Open |
+| RV-621 | P2 | [query/window.rs:206-263](../../../crates/dot-logger/src/query/window.rs#L206-L263), [607-622](../../../crates/dot-logger/src/query/window.rs#L607-L622), [query/mod.rs:73-81](../../../crates/dot-logger/src/query/mod.rs#L73-L81), [840-859](../../../crates/dot-logger/src/query/mod.rs#L840-L859) | `Windows::fill`이 루프에서 `allowance`를 차감하지 않고 `behind_last`도 `allowance`를 무시해 단일 `read`/`page` 호출이 `read_bytes`·`ReadPermit` 남은 허락량을 최대 15.8배 초과해 읽고 자기 창을 스스로 축출·강등함 | Resolved |
+| RV-622 | P2 | [query/window.rs:81-85](../../../crates/dot-logger/src/query/window.rs#L81-L85), [175-177](../../../crates/dot-logger/src/query/window.rs#L175-L177), [270-296](../../../crates/dot-logger/src/query/window.rs#L270-L296) | `Upcoming::run`의 `due`가 `payload_len == 0` 기록을 포함해 불필요한 선읽기(110배)와 정상 순차 파일의 `wasted` 오판·강등을 유발함 | Resolved |
+| RV-623 | P3 | [CHANGELOG.md:101](../../../CHANGELOG.md#L101), [TASK-067.md:51,83,87](../../04_implementation/tasks/TASK-067.md#L51), [docs/performance.md:261](../../../docs/performance.md#L261), [query/window.rs](../../../crates/dot-logger/src/query/window.rs) | `CHANGELOG.md` `0.47 µs`(`475.8 ns → 0.48 µs`), `TASK-067.md` S1 `c16 mem p99.9`·S2 `k4` `10,460` 절사·S2 누락 저하(`n32 p99` 등), `docs/performance.md` 재현 경로 보완, `replace()` `!paid` 생존 변이(`M7a`) 시험 보강 | Resolved |
 
 ## 5. 상세 내역
 
@@ -123,3 +123,15 @@
 - **읽기만 한 확인:**
   - `query/window.rs`, `query/mod.rs`, `replay/mod.rs`, `storage/catalog.rs`, `storage/recovery.rs`, `tc_006_query.rs`, `tc_005_retention.rs`, `REV-126`, `TASK-067.md`, `docs/performance.md`, `README.md`, `CHANGELOG.md`, `s2/stage-d/{sha.txt,env.txt,load.jsonl,progress.txt}`, `s2/q.rs`, `s2/ab.sh`, `absum.py`, `prototype.diff`.
 - **미실행:** 전체 16/16 로컬 검사 재실행(개발 세션 `f7c7aa2f` 보고 신뢰), `cargo clippy`/Miri 재실행, 벤치마크 재실행, `TASK-067.md:20,22,89,90`의 미수록 원자료 항목.
+
+## 7. 1차 재확인 (2026-12-29, `ada7723a..23062923`)
+
+- **판정:** **Pass (`Resolved`)** — 기존 `RV-621`~`RV-623` 3건 모두 해소, 신규 지적 0건(다음 번호 `RV-624`). 앞 커밋 `ada7723a`는 요청대로 범위 밖(`TASK-068` 등록)으로 두었다.
+- **항목별 해소 확인:**
+  1. **`RV-621` (Resolved):** [query/window.rs:212-239, 273](../../../crates/dot-logger/src/query/window.rs#L212-L239)에서 `fill()`이 `let mut left = next.allowance;`를 두고 매 `read_exact` 뒤 `left -= length as u64;`로 차감하며(`length <= longest <= left`), `behind_last()`도 `gap <= room.min(next.allowance)`로 묶었다. 같은 `source`의 비겹침 파일 오프셋 불변식 아래 중간 창들의 길이 합이 `rows[next.at].payload_offset - rows[behind].payload_offset <= next.allowance - out.len()`이므로 오류 없이 단건 폴백으로 빠져도 총 물리 읽기량이 `next.allowance`를 넘지 않는다(오류 후 재시도 예외는 `Upcoming::allowance` 주석과 [TASK-067.md:36](../../04_implementation/tasks/TASK-067.md#L36)에 명시). 새 시험 `no_record_reads_more_than_is_allowed`([query/window.rs:610-627](../../../crates/dot-logger/src/query/window.rs#L610-L627))가 `allowance` `256`·`1000`·`20_000`·`300_000` 네 구간에서 기록당 누적 읽기 `bytes <= allowance`를 직접 단언한다.
+  2. **`RV-622` (Resolved):** [query/window.rs:85](../../../crates/dot-logger/src/query/window.rs#L85)의 `due`가 `(1..=self.inline_bytes).contains(&row.record.payload_len)`로 바뀌어 `payload_len == 0` 기록과 `inline_bytes == 0` 경계를 모두 제외한다. 새 시험 `empty_records_do_not_count`([query/window.rs:631-654](../../../crates/dot-logger/src/query/window.rs#L631-L654))가 2/3 빈 기록 혼합 순차 6,000건(`(way, wasted) == (0, 0)`)과 7,000 B 뒤 빈 기록(`(1, 64)`)을 모두 검증한다.
+  3. **`RV-623` (Resolved):** [CHANGELOG.md:101, 105-108](../../../CHANGELOG.md#L101)(`0.48 µs`, 메모리 `p99.9` `about 10 µs, with 4-KiB records of 4 threads 66 µs`, 기록당 누적 읽기 상한), [TASK-067.md:36, 51, 83, 87, 90](../../04_implementation/tasks/TASK-067.md#L36)(S1 `c16` `7 → 15 µs`, S2 `k4` `10,463`, 누락 저하 보강, `after-rev145.txt`), [docs/performance.md:264-266](../../../docs/performance.md#L264-L266)(`perf_runs/task067-2026-12-29/s2/` 경로와 `66 µs` 출처) 반영을 확인했다. 새 시험 `large_records_out_of_order_are_soon_read_alone`([query/window.rs:656-666](../../../crates/dot-logger/src/query/window.rs#L656-L666))은 30,000 B 비순차 600건(창당 `expected = 2` 중 `served = 1`만 쓰여 `old.served * 2 < old.expected`는 거짓이지만 `!paid`가 참인 경계)으로 생존 변이 `M7a`를 결정론적으로 잡는 구조임을 확인했다.
+- **검증 방법과 범위:**
+  - **실제로 실행한 확인:** `git -C /home/lim8603/src/dot-logger diff --check ada7723a 23062923`(경고 0건), `(cd /home/lim8603/src/dot-logger && python3 scripts/check-integration-surface.py --no-run)`(Pass).
+  - **읽기만 한 확인:** [query/window.rs](../../../crates/dot-logger/src/query/window.rs), [CHANGELOG.md](../../../CHANGELOG.md), [docs/performance.md](../../../docs/performance.md), [TASK-067.md](../../04_implementation/tasks/TASK-067.md), `s2/after-rev145.txt`, `REV-145` 처리담당 기록.
+  - **미실행:** `cargo test` 및 전체 검사 직접 실행(개발 세션의 로컬 전체 검사와 겹치지 않도록 생략).

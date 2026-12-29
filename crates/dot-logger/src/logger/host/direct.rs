@@ -1171,14 +1171,7 @@ pub(super) fn run(
             #[cfg(test)]
             flags.core_closed.store(true, Ordering::Release);
             let (core_report, unsynced) = books.report(true, drained_at >= ordered.deadline, 0);
-            // Only returned writers and a successful, fully drained shutdown
-            // prove that nothing can still change a loss counter.
-            if core_report.is_success()
-                && writers_outstanding(mailboxes) == 0
-                && books.numbers.active_calls() == 0
-            {
-                core.prove_loss_quiescent();
-            }
+            confirm_losses(core, &core_report, mailboxes, books.numbers.active_calls());
             flags.finish.store(true, Ordering::Release);
             flags.stop.store(true, Ordering::Release);
             writer.thread().unpark();
@@ -1318,24 +1311,8 @@ fn manage(
             None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         let order = match command {
-            Ok(Command::Shutdown { deadline, reply }) => Some((deadline, Some(reply))),
-            Ok(Command::Configure {
-                channel,
-                deadline,
-                reply,
-            }) => {
-                if configuring.is_some() {
-                    let _ = reply.send(Err(ConfigError::Busy));
-                } else {
-                    configuring = Some(Configure {
-                        channel,
-                        deadline,
-                        reply,
-                    });
-                }
-                None
-            }
-            Ok(Command::Woken) | Err(RecvTimeoutError::Timeout) => None,
+            Ok(command) => command.accept(&mut configuring),
+            Err(RecvTimeoutError::Timeout) => None,
             // The handle vanished without shutdown, and the writing thread
             // ended. The channel does not block any more.
             Err(RecvTimeoutError::Disconnected) => {

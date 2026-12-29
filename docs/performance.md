@@ -261,6 +261,9 @@ Not measured again; kept because nothing above replaces them.
 The [raw data and scripts](../.cowork/05_verification/perf_runs/task062-s6-2026-12-29/)
 are in the repository: `build.sh` builds the tools, `s6.py` runs the stages
 (about 70 minutes, about 100 GB written to the SSD), `sum.py` prints the tables.
+Reading files back was measured again with its stage D
+([data](../.cowork/05_verification/perf_runs/task067-2026-12-29/s2/)); the 66 µs
+of 4 producers come from `final-a.txt` and `final-b.txt` there.
 The CPU at the same rate is
 [`cost.py`](../.cowork/05_verification/perf_runs/task064-2026-12-26/cost.py) and
 `table.py` next to it. The other loggers are fetched and built by

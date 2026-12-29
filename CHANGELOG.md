@@ -98,13 +98,14 @@ version.
 - Query pages and replay read the payloads that follow each other in a file
   together instead of one by one, and the file from front to back as far as the
   buffer holds what is due. On the test machine, paging through 256-byte records
-  of 8 threads in one file takes 0.47 µs a record from an SSD with a cold page
+  of 8 threads in one file takes 0.48 µs a record from an SSD with a cold page
   cache and 0.27 µs from memory; of one thread, 0.28 and 0.09 µs. Opening a
   snapshot and querying a narrow time range take about as long as before. A
   replay poll that reads for several records takes longer than one that read a
-  single record: the slowest 0.1 % take up to 70 µs from memory. One read covers
-  at most 64 KiB and never more than `QueryConfig::read_bytes` or the file's pin
-  still permit; one record may wait for several. The buffer is the one the
+  single record: the slowest 0.1 % take about 10 µs from memory, with 4-KiB
+  records of 4 threads 66 µs. One read covers at most 64 KiB; one record may wait
+  for several, together never more than `QueryConfig::read_bytes` or the file's
+  pin still permit. The buffer is the one the
   initial scan already reserved, now up to 1 MiB of it, so
   `QueryConfig::reservation` does not change.
 - The network output sends a backlog in whole HTTP/2 frames. Records of about

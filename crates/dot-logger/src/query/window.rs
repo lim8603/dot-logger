@@ -53,8 +53,8 @@ pub(super) struct Upcoming<'a> {
     pub(super) query: Query,
     /// Longer payloads become blobs, which a window never serves.
     pub(super) inline_bytes: usize,
-    /// Bytes the caller may still read, this record's included. One read
-    /// never covers more.
+    /// Bytes the caller may still read, this record's included. What is read
+    /// for this record never exceeds it, short of a second try after an error.
     pub(super) allowance: u64,
 }
 
@@ -82,7 +82,7 @@ impl Upcoming<'_> {
         let source = self.rows[self.at].source;
         let now = timestamp(&self.rows[self.at], self.query.basis).ok()?;
         let due = |row: &Row| {
-            row.record.payload_len <= self.inline_bytes
+            (1..=self.inline_bytes).contains(&row.record.payload_len)
                 && matches_filter(row, self.query)
                 && timestamp(row, self.query.basis).is_ok_and(|t| now <= t && t < self.query.to)
         };
@@ -209,8 +209,9 @@ impl Windows {
         out: &mut [u8],
     ) -> bool {
         let mut from = self.behind_last(next).unwrap_or(next.at);
+        let mut left = next.allowance;
         loop {
-            let longest = next.allowance.min(self.size as u64);
+            let longest = left.min(self.size as u64);
             let Some(run) = next.run(from, longest) else {
                 if from == next.at {
                     return false;
@@ -235,6 +236,7 @@ impl Windows {
             if reader.seek(SeekFrom::Start(start)).is_err() || reader.read_exact(bytes).is_err() {
                 return false;
             }
+            left -= length as u64;
             let here = run.behind > next.at;
             self.windows[slot] = Window {
                 source: next.rows[next.at].source,
@@ -268,7 +270,7 @@ impl Windows {
             .max()?;
         let room = (self.buffer.len() - self.size) as u64;
         let gap = (next.end(next.at)).saturating_sub(next.rows.get(behind)?.payload_offset);
-        (in_order && behind <= next.at && gap <= room).then_some(behind)
+        (in_order && behind <= next.at && gap <= room.min(next.allowance)).then_some(behind)
     }
 
     /// The window to give up: one that served all it was read for, else the one
@@ -604,22 +606,63 @@ mod tests {
         }
     }
 
+    /// Not in one read, nor in all that one record waits for.
     #[test]
-    fn no_read_covers_more_than_is_allowed() {
-        let (mut files, rows) = files(1, 4000, 256, 121, runs(8, 50));
+    fn no_record_reads_more_than_is_allowed() {
+        for allowance in [256, 1000, 20_000, 300_000] {
+            let (mut files, rows) = files(1, 8000, 256, 121, runs(8, 50));
+            let mut windows = Windows::new(vec![0; 1 << 20]);
+            for at in order(&rows, ALL) {
+                let mut out = [0; 256];
+                let next = Upcoming {
+                    allowance,
+                    ..next(&rows, at, ALL)
+                };
+                let before = totals(&files).1;
+                windows.read(&mut files[0], &next, &mut out).unwrap();
+                let bytes = totals(&files).1 - before;
+                assert!(bytes as u64 <= allowance, "{bytes} of {allowance}");
+            }
+        }
+    }
+
+    /// An empty payload is never read, so it is no reason to read what lies
+    /// before it, and a window does not wait for it.
+    #[test]
+    fn empty_records_do_not_count() {
+        let (mut files, mut rows) = files(1, 6000, 256, 121, |n| n as u64);
+        for (n, row) in rows.iter_mut().enumerate() {
+            if n % 3 > 0 {
+                row.record.payload_len = 0;
+            }
+        }
         let order = order(&rows, ALL);
         let mut windows = Windows::new(vec![0; 1 << 20]);
-        for &at in &order {
-            let mut out = [0; 256];
-            let next = Upcoming {
-                allowance: 1000,
-                ..next(&rows, at, ALL)
-            };
-            let before = totals(&files);
-            windows.read(&mut files[0], &next, &mut out).unwrap();
-            let after = totals(&files);
-            assert!(after.1 - before.1 <= (after.0 - before.0) * 1000);
-        }
+        read_all(&mut windows, &mut files, &rows, &order);
+        assert_eq!((windows.way, windows.wasted), (0, 0));
+
+        let far = [row(0, 0, 64, 1), row(0, 7064, 0, 2)];
+        let before = totals(&files);
+        read_all(
+            &mut Windows::new(vec![0; 1 << 20]),
+            &mut files,
+            &far,
+            &[0, 1],
+        );
+        let after = totals(&files);
+        assert_eq!((after.0 - before.0, after.1 - before.1), (1, 64));
+    }
+
+    /// A window that served one of its two records read the other in vain.
+    #[test]
+    fn large_records_out_of_order_are_soon_read_alone() {
+        let count = 600;
+        let (mut files, rows) = files(1, count, 30_000, 121, shuffled);
+        let order = order(&rows, ALL);
+        let mut windows = Windows::new(vec![0; 1 << 20]);
+        read_all(&mut windows, &mut files, &rows, &order);
+        let (_, bytes) = totals(&files);
+        assert!(bytes < count * 30_000 * 5 / 4, "{bytes} bytes");
     }
 
     #[test]

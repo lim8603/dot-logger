@@ -161,33 +161,51 @@ def toolchain_channel():
     stop("rust-toolchain.toml names no channel")
 
 
-def others(own):
-    """CPU seconds of every other process so far."""
+def cpu_seconds():
+    """CPU seconds of every process but this one: pid -> (its own, its own and its waited-for children's)."""
     used = {}
     for stat in glob.glob("/proc/[0-9]*/stat"):
         try:
-            text = open(stat).read()
+            with open(stat) as f:
+                text = f.read()
         except OSError:
-            continue
-        fields = text.rsplit(")", 1)[1].split()
-        used[int(text.split()[0])] = (int(fields[11]) + int(fields[12])) / HZ
-    used.pop(own, None)
+            continue  # gone since the listing
+        own, waited = (sum(map(int, text.rsplit(")", 1)[1].split()[i:i + 2])) / HZ for i in (11, 13))
+        used[int(text.split()[0])] = (own, own + waited)
     used.pop(os.getpid(), None)
     return used
 
 
+def outside(before, after):
+    """CPU seconds other programs used between two readings. What ran and ended in between has gone to the parent
+    that waited for it, so the sums count it; a process nobody waited for lowers them, so what the living used
+    is the least it can be."""
+    sums = sum(v[1] for v in after.values()) - sum(v[1] for v in before.values())
+    living = sum(max(0, v[0] - before.get(pid, (0, 0))[0]) for pid, v in after.items())
+    return max(sums, living)
+
+
+def not_a_number(text):
+    raise ValueError(f"the bench reported {text}")
+
+
 def run(program, *args):
     """One run of the bench: its numbers, and the cores other programs used meanwhile."""
-    begun, before = time.monotonic(), others(None)
+    begun, before = time.monotonic(), cpu_seconds()
     child = subprocess.Popen([program, *map(str, args)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    out, err = child.communicate(timeout=300)
-    after, took = others(child.pid), time.monotonic() - begun
+    try:
+        out, err = child.communicate(timeout=300)
+    finally:
+        # However this ends, nothing goes on writing to a folder about to be removed.
+        child.kill()
+        child.wait()
+    after, took = cpu_seconds(), time.monotonic() - begun
     if child.returncode:
         stop(f"{' '.join(map(str, args))}: exit {child.returncode}: {err.strip()[-600:]}")
-    figures = json.loads(out)
+    figures = json.loads(out, parse_constant=not_a_number)
     if figures.pop("refused", 0):
         stop(f"{program}: records refused at a rate this machine should bear ({' '.join(map(str, args))})")
-    return figures, sum(v - before.get(k, 0) for k, v in after.items()) / took
+    return figures, outside(before, after) / took
 
 
 class Check:
@@ -195,34 +213,38 @@ class Check:
         self.programs, self.memory, self.disk, self.log = programs, memory, disk, log
         self.noisy = []
 
-    def quiet(self, *args):
+    def quiet(self, side, shape, mode, folder, *args):
         """Repeat a run that other programs disturbed; keep the last one and remember it if none was quiet."""
         for left in reversed(range(TRIES)):
-            figures, outside = run(*args)
-            if outside <= MOST_OUTSIDE:
+            if mode != "read":  # a second log beside the first would be read with it
+                for old in pathlib.Path(folder).iterdir():
+                    shutil.rmtree(old)
+            figures, cores = run(self.programs[side], mode, folder, *args)
+            if cores <= MOST_OUTSIDE:
                 return figures
             if left:
                 time.sleep(5)
-        self.noisy.append((args[1], round(outside, 1)))
+        self.noisy.append(f"{mode} {shape} ({side}, {cores:.1f} cores)")
         return figures
 
     def side(self, side, jobs):
         """Every figure of one version once: (kind, shape, how, figure) -> value."""
-        program, found = self.programs[side], {}
+        found = {}
         keep = lambda job, figures: found.update({(*job, k): v for k, v in figures.items() if k != "records"})
         for shape, (*form, rate, seconds) in SHAPES.items():
             reads = [j for j in jobs if j[0] == "read" and j[1] == shape]
             if ("write", shape, "") not in jobs and not reads:
                 continue
             with tempfile.TemporaryDirectory(prefix="slowdown.", dir=self.memory) as d:
-                figures = self.quiet(program, "write", d, *form, rate, seconds)
+                figures = self.quiet(side, shape, "write", d, *form, rate, seconds)
                 keep(("write", shape, ""), figures)
                 for job in reads:
-                    with tempfile.TemporaryDirectory(prefix="slowdown.", dir=self.disk) as cold:
-                        place = d
-                        if job[2] == "cold":
+                    if job[2] == "cold":
+                        with tempfile.TemporaryDirectory(prefix="slowdown.", dir=self.disk) as cold:
                             place = shutil.copytree(d, cold + "/log")
-                        back = self.quiet(program, "read", place, form[0], form[1], job[2])
+                            back = self.quiet(side, shape, "read", place, form[0], form[1], "cold")
+                    else:
+                        back = self.quiet(side, shape, "read", d, form[0], form[1], "warm")
                     if back["records"] != figures["records"]:
                         stop(f"{side}, {shape}: {figures['records']} written, {back['records']} read")
                     back["read_cost"] = back["reads"] * BYTES_PER_READ + back["bytes"]
@@ -230,7 +252,7 @@ class Check:
         for shape, count in CALLS.items():
             if ("calls", shape, "") in jobs:
                 with tempfile.TemporaryDirectory(prefix="slowdown.", dir=self.memory) as d:
-                    keep(("calls", shape, ""), self.quiet(program, "calls", d, *SHAPES[shape][:4], count))
+                    keep(("calls", shape, ""), self.quiet(side, shape, "calls", d, *SHAPES[shape][:4], count))
         return found
 
     def rounds(self, name, count, jobs):
@@ -282,6 +304,8 @@ def main():
     parser.add_argument("--disk", help="folder on the disk to read from (default: the build folder)")
     parser.add_argument("--out", help="file for every single value, one JSON line each")
     a = parser.parse_args()
+    if a.rounds < 1:
+        parser.error("--rounds must be at least 1")
     if platform.system() != "Linux":
         stop("Linux only")
     if int(pathlib.Path("/proc/sys/kernel/perf_event_paranoid").read_text()) > 1:
@@ -294,7 +318,7 @@ def main():
     home = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "slowdown"
     home.mkdir(parents=True, exist_ok=True)
     disk = a.disk or str(home)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))  # leave no logs behind
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))  # an exception, so that everything is cleaned up
     lock = open(LOCK, "a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -315,18 +339,24 @@ def main():
     out.write(json.dumps({"base": names["base"], "head": names["head"], "kernel": platform.release(),
                           "at": time.strftime("%FT%T%z")}) + "\n")
     check = Check(programs, a.memory, disk, out)
-    first = check.rounds("1", a.rounds, jobs)
-    suspects = slower(first)
-    table(first, suspects)
     confirmed = []
+    try:
+        first = check.rounds("1", a.rounds, jobs)
+        suspects = slower(first)
+        table(first, suspects)
+        if suspects:
+            print(f"\n{len(suspects)} above the limit (!); once more, only these", flush=True)
+            again = check.rounds("2", a.rounds, {k[:3] for k in suspects})
+    except BaseException:
+        if not a.out:
+            os.unlink(out.name)  # half a measurement
+        raise
     if suspects:
-        print(f"\n{len(suspects)} above the limit (!); once more, only these", flush=True)
-        again = check.rounds("2", a.rounds, {k[:3] for k in suspects})
         confirmed = [k for k in suspects if k in slower(again)]
         table({k: v for k, v in again.items() if k in suspects}, confirmed)
     print(f"\nevery value: {out.name}")
     if check.noisy:
-        print(f"other programs used over {MOST_OUTSIDE} cores in {len(check.noisy)} runs: {check.noisy[:5]}")
+        print(f"other programs used over {MOST_OUTSIDE} cores in {len(check.noisy)} runs: {', '.join(check.noisy[:5])}")
     for key in confirmed:
         print(f"SLOWER  {' '.join(filter(None, key))}: {change(first[key]):+.1%}, {change(again[key]):+.1%} (limit {limit(key):.0%})")
     if check.noisy:
@@ -337,4 +367,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        stop("interrupted")
+    except Exception as e:  # exit code 1 would say "slower"
+        stop(f"{type(e).__name__}: {e}")

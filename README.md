@@ -573,8 +573,8 @@ limits. When it reports a surface change, review it, update the snapshot with
 `check-slowdown.py` compares the CPU of a record, the time of a call and the
 time to query and replay with those of the last release, or of the commit it is
 given. CI has no steady clock for that, so run it before a release and after a
-change to a write path or to the reader. CI counts reads instead
-(`tc_006_written_files`).
+change to a write path or to the reader. CI counts how often
+and where a query reads instead (`tc_006_written_files`).
 
 ## License
 

@@ -47,10 +47,15 @@ enum Of {
 struct Counter(i32);
 impl Counter {
     fn new(event: Event, of: Of) -> Self {
-        // perf_event_attr: type (hardware), size, config, ..., flags (bit 1: inherit).
-        let mut attr = [0u32; 32];
-        (attr[1], attr[2]) = (128, event as u32);
-        attr[10] = u32::from(of == Of::Process) << 1;
+        // perf_event_attr: type (0, hardware) and size, config, ..., flags (bit 1: inherit).
+        let mut attr = [0u64; 16];
+        attr[0] = if cfg!(target_endian = "little") {
+            128 << 32
+        } else {
+            128
+        };
+        attr[1] = event as u64;
+        attr[5] = u64::from(of == Of::Process) << 1;
         // SAFETY: `attr` is a perf_event_attr of the size it names.
         let fd = unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 0) };
         assert!(
@@ -62,9 +67,23 @@ impl Counter {
     }
     fn read(&self) -> u64 {
         let mut value = 0u64;
-        // SAFETY: eight bytes are read into `value`.
-        assert!(unsafe { libc::read(self.0, (&raw mut value).cast(), 8) } == 8);
-        value
+        loop {
+            // SAFETY: eight bytes are read into `value`.
+            if unsafe { libc::read(self.0, (&raw mut value).cast(), 8) } == 8 {
+                return value;
+            }
+            let error = std::io::Error::last_os_error();
+            assert!(
+                error.kind() == std::io::ErrorKind::Interrupted,
+                "counter: {error}"
+            );
+        }
+    }
+}
+impl Drop for Counter {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor is this counter's own and used no more.
+        unsafe { libc::close(self.0) };
     }
 }
 
@@ -169,6 +188,7 @@ fn write(dir: &str, shape: &Shape, rate: u64, length: Duration) {
         }
     });
     stop(logger);
+    assert!(total.2 > 0 && own.2 > 0, "nothing was counted");
     let per = |v: u64, n: u64| v as f64 / n as f64;
     println!(
         "{{\"records\":{},\"refused\":{},\"instructions\":{:.1},\"cycles\":{:.1},\"caller_cycles\":{:.1},\"caller_instructions\":{:.1}}}",
@@ -405,7 +425,10 @@ fn read(dir: &str, writers: usize, outputs: usize, cold: bool) {
         }
     }
     let replay = from.elapsed();
-    assert_eq!(records, replayed);
+    assert!(
+        records > 0 && records == replayed,
+        "{records} read, {replayed} replayed"
+    );
     let per = |v: f64| v / records as f64;
     println!(
         "{{\"records\":{records},\"open_ns\":{:.1},\"query_ns\":{:.1},\"reads\":{:.5},\"bytes\":{:.1},\"replay_ns\":{:.1},\"poll_p99\":{}}}",

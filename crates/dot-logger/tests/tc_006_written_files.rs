@@ -244,6 +244,8 @@ fn a_query_reads_the_files_of_several_writers_in_their_order() {
         } = read(&temp.0);
         println!("{name}: {reads} reads, {jumps} jumps, {bytes} bytes");
         assert!(jumps < most, "{name}: {jumps} jumps in {reads} reads");
+        // Many small reads in order are no jumps, and cost all the same.
+        assert!(reads < records / 20, "{name}: {reads} reads");
         assert!(bytes < records * 3 * BYTES, "{name}: {bytes} bytes");
     }
 }

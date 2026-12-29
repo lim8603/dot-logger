@@ -112,6 +112,8 @@ S2가 S3보다 먼저다. 합치다가 느려지는 것을 알아채야 하기 �
 | `Progress` 둘 | `ShutdownProgress`, `Numbers` | 종료 진행과 기록 번호 |
 
 - `host.rs`의 머리에 두 경로를 고르는 규칙과 어림 기준값(묶음의 1 MiB, 미리 동기화의 1 MiB, 넘긴 파일 넷과 64 MiB, raw 칸의 절반, 읽기의 8 KiB)을 한 표로 적었다.
+- 그대로 둔 것: `Ending`과 `Held`. 같은 이름의 타입이 있지만 서로 다른 모듈의 안쪽에서만 쓰여 함께 보이지 않는다.
+- `tc_006_written_files.rs`와 `scripts/check-slowdown.py`의 설명에서 작업 번호를 뺐다.
 - 제 선언이 아닌 곳에 붙어 있던 문서 주석(`log_required`)과 사실과 다르던 주석(panic 뒤의 묶음)을 고쳤다.
 
 ## 하지 않는 것

@@ -1,0 +1,408 @@
+n8 base mem all        400000 rec   0.1816 s    454 ns/rec  reads/rec 0.199 bytes/rec 615
+n8 base mem 1ms           400 rec   0.0030 s   7514 ns/rec  reads/rec 0.040 bytes/rec 1007
+n8 base mem replay     400000 rec   0.2111 s    528 ns/rec  reads/rec 0.207  poll us p50 0.08 p99 3.40 p99.9 8.0 max 75087
+n8 base mem open       400000 rec   0.1062 s    266 ns/rec  25 files 151 MB
+n8 base ssd all        400000 rec   0.4849 s   1212 ns/rec  reads/rec 0.199 bytes/rec 615
+n8 base ssd 1ms           400 rec   0.0097 s  24221 ns/rec  reads/rec 0.040 bytes/rec 1007
+n8 base ssd replay     400000 rec   0.5096 s   1274 ns/rec  reads/rec 0.207  poll us p50 0.11 p99 5.88 p99.9 161.8 max 81419
+n8 base ssd open       400000 rec   0.1555 s    389 ns/rec  25 files 151 MB
+n8 proto mem all        400000 rec   0.1223 s    306 ns/rec  reads/rec 0.030 bytes/rec 439
+n8 proto mem 1ms           400 rec   0.0029 s   7362 ns/rec  reads/rec 0.022 bytes/rec 901
+n8 proto mem replay     400000 rec   0.1547 s    387 ns/rec  reads/rec 0.030  poll us p50 0.09 p99 3.15 p99.9 3.7 max 73985
+n8 proto mem open       400000 rec   0.1055 s    264 ns/rec  25 files 151 MB
+n8 proto ssd all        400000 rec   0.4769 s   1192 ns/rec  reads/rec 0.030 bytes/rec 439
+n8 proto ssd 1ms           400 rec   0.0086 s  21617 ns/rec  reads/rec 0.022 bytes/rec 901
+n8 proto ssd replay     400000 rec   0.5232 s   1308 ns/rec  reads/rec 0.030  poll us p50 0.13 p99 3.93 p99.9 158.8 max 76897
+n8 proto ssd open       400000 rec   0.1524 s    381 ns/rec  25 files 151 MB
+o8 base mem all        400000 rec   0.1443 s    361 ns/rec  reads/rec 0.073 bytes/rec 1010
+o8 base mem 1ms           400 rec   0.0030 s   7442 ns/rec  reads/rec 0.028 bytes/rec 1682
+o8 base mem replay     400000 rec   0.1764 s    441 ns/rec  reads/rec 0.080  poll us p50 0.08 p99 4.55 p99.9 8.8 max 74360
+o8 base mem open       400000 rec   0.1052 s    263 ns/rec  25 files 151 MB
+o8 base ssd all        400000 rec   0.2106 s    526 ns/rec  reads/rec 0.073 bytes/rec 1010
+o8 base ssd 1ms           400 rec   0.0076 s  18893 ns/rec  reads/rec 0.028 bytes/rec 1682
+o8 base ssd replay     400000 rec   0.2300 s    575 ns/rec  reads/rec 0.080  poll us p50 0.08 p99 3.74 p99.9 48.7 max 79357
+o8 base ssd open       400000 rec   0.1512 s    378 ns/rec  25 files 151 MB
+o8 proto mem all        400000 rec   0.1233 s    308 ns/rec  reads/rec 0.034 bytes/rec 504
+o8 proto mem 1ms           400 rec   0.0029 s   7286 ns/rec  reads/rec 0.018 bytes/rec 861
+o8 proto mem replay     400000 rec   0.1537 s    384 ns/rec  reads/rec 0.034  poll us p50 0.09 p99 3.10 p99.9 3.6 max 73266
+o8 proto mem open       400000 rec   0.1068 s    267 ns/rec  25 files 151 MB
+o8 proto ssd all        400000 rec   0.2166 s    542 ns/rec  reads/rec 0.034 bytes/rec 504
+o8 proto ssd 1ms           400 rec   0.0041 s  10356 ns/rec  reads/rec 0.018 bytes/rec 861
+o8 proto ssd replay     400000 rec   0.2226 s    557 ns/rec  reads/rec 0.034  poll us p50 0.08 p99 2.42 p99.9 52.9 max 74441
+o8 proto ssd open       400000 rec   0.1507 s    377 ns/rec  25 files 151 MB
+m8 base mem all         80000 rec   0.0434 s    542 ns/rec  reads/rec 0.345 bytes/rec 658
+m8 base mem 1ms            40 rec   0.0004 s  10694 ns/rec  reads/rec 1.000 bytes/rec 256
+m8 base mem replay      80000 rec   0.0469 s    586 ns/rec  reads/rec 0.318  poll us p50 0.08 p99 2.25 p99.9 8.1 max 13011
+m8 base mem open        80000 rec   0.0202 s    252 ns/rec  5 files 30 MB
+m8 base ssd all         80000 rec   0.0639 s    799 ns/rec  reads/rec 0.345 bytes/rec 658
+m8 base ssd 1ms            40 rec   0.0019 s  48056 ns/rec  reads/rec 1.000 bytes/rec 256
+m8 base ssd replay      80000 rec   0.0692 s    865 ns/rec  reads/rec 0.318  poll us p50 0.09 p99 3.89 p99.9 64.7 max 13973
+m8 base ssd open        80000 rec   0.0287 s    359 ns/rec  5 files 30 MB
+m8 proto mem all         80000 rec   0.0226 s    282 ns/rec  reads/rec 0.032 bytes/rec 511
+m8 proto mem 1ms            40 rec   0.0004 s  10828 ns/rec  reads/rec 0.050 bytes/rec 1848
+m8 proto mem replay      80000 rec   0.0283 s    353 ns/rec  reads/rec 0.032  poll us p50 0.08 p99 2.90 p99.9 3.5 max 12792
+m8 proto mem open        80000 rec   0.0202 s    253 ns/rec  5 files 30 MB
+m8 proto ssd all         80000 rec   0.0445 s    556 ns/rec  reads/rec 0.032 bytes/rec 511
+m8 proto ssd 1ms            40 rec   0.0012 s  29858 ns/rec  reads/rec 0.050 bytes/rec 1848
+m8 proto ssd replay      80000 rec   0.0473 s    591 ns/rec  reads/rec 0.032  poll us p50 0.08 p99 2.60 p99.9 64.6 max 13811
+m8 proto ssd open        80000 rec   0.0295 s    369 ns/rec  5 files 30 MB
+n32 base mem all        384000 rec   0.2239 s    583 ns/rec  reads/rec 0.288 bytes/rec 1565
+n32 base mem 1ms           228 rec   0.0028 s  12465 ns/rec  reads/rec 0.285 bytes/rec 1846
+n32 base mem channel     24000 rec   0.0088 s    366 ns/rec  reads/rec 0.008 bytes/rec 479
+n32 base mem replay     384000 rec   0.2513 s    654 ns/rec  reads/rec 0.288  poll us p50 0.09 p99 3.28 p99.9 6.1 max 74945
+n32 base mem open       384000 rec   0.1076 s    280 ns/rec  32 files 146 MB
+n32 base ssd all        384000 rec   0.2685 s    699 ns/rec  reads/rec 0.288 bytes/rec 1565
+n32 base ssd 1ms           228 rec   0.0055 s  24108 ns/rec  reads/rec 0.285 bytes/rec 1846
+n32 base ssd channel     24000 rec   0.0136 s    567 ns/rec  reads/rec 0.008 bytes/rec 479
+n32 base ssd replay     384000 rec   0.3049 s    794 ns/rec  reads/rec 0.288  poll us p50 0.09 p99 3.47 p99.9 41.9 max 75935
+n32 base ssd open       384000 rec   0.1606 s    418 ns/rec  32 files 146 MB
+n32 proto mem all        384000 rec   0.1360 s    354 ns/rec  reads/rec 0.083 bytes/rec 447
+n32 proto mem 1ms           228 rec   0.0029 s  12746 ns/rec  reads/rec 0.211 bytes/rec 1480
+n32 proto mem channel     24000 rec   0.0089 s    372 ns/rec  reads/rec 0.013 bytes/rec 471
+n32 proto mem replay     384000 rec   0.1656 s    431 ns/rec  reads/rec 0.083  poll us p50 0.08 p99 3.10 p99.9 3.7 max 73840
+n32 proto mem open       384000 rec   0.1086 s    283 ns/rec  32 files 146 MB
+n32 proto ssd all        384000 rec   0.1960 s    510 ns/rec  reads/rec 0.083 bytes/rec 447
+n32 proto ssd 1ms           228 rec   0.0048 s  21080 ns/rec  reads/rec 0.211 bytes/rec 1480
+n32 proto ssd channel     24000 rec   0.0164 s    682 ns/rec  reads/rec 0.013 bytes/rec 471
+n32 proto ssd replay     384000 rec   0.2281 s    594 ns/rec  reads/rec 0.083  poll us p50 0.08 p99 2.75 p99.9 38.5 max 74924
+n32 proto ssd open       384000 rec   0.1589 s    414 ns/rec  32 files 146 MB
+p1 base mem all        100000 rec   0.0095 s     95 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 base mem 1ms           400 rec   0.0006 s   1579 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 base mem replay     100000 rec   0.0169 s    169 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 9.3 max 1252
+p1 base mem open       100000 rec   0.0215 s    215 ns/rec  7 files 38 MB
+p1 base ssd all        100000 rec   0.0279 s    279 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 base ssd 1ms           400 rec   0.0015 s   3829 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 base ssd replay     100000 rec   0.0304 s    304 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 44.0 max 1921
+p1 base ssd open       100000 rec   0.0340 s    340 ns/rec  7 files 38 MB
+p1 proto mem all        100000 rec   0.0090 s     90 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 proto mem 1ms           400 rec   0.0006 s   1496 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 proto mem replay     100000 rec   0.0164 s    164 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 9.0 max 886
+p1 proto mem open       100000 rec   0.0215 s    215 ns/rec  7 files 38 MB
+p1 proto ssd all        100000 rec   0.0280 s    280 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 proto ssd 1ms           400 rec   0.0015 s   3847 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 proto ssd replay     100000 rec   0.0296 s    296 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.11 p99.9 43.6 max 1650
+p1 proto ssd open       100000 rec   0.0347 s    347 ns/rec  7 files 38 MB
+c16 base mem all        100000 rec   0.0748 s    748 ns/rec  reads/rec 0.590 bytes/rec 455
+c16 base mem 1ms           400 rec   0.0007 s   1717 ns/rec  reads/rec 0.025 bytes/rec 1294
+c16 base mem channel     12500 rec   0.0019 s    149 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 base mem replay     100000 rec   0.0905 s    905 ns/rec  reads/rec 0.692  poll us p50 0.87 p99 1.35 p99.9 7.3 max 16808
+c16 base mem open       100000 rec   0.0273 s    273 ns/rec  7 files 38 MB
+c16 base ssd all        100000 rec   0.1583 s   1583 ns/rec  reads/rec 0.590 bytes/rec 455
+c16 base ssd 1ms           400 rec   0.0022 s   5564 ns/rec  reads/rec 0.025 bytes/rec 1294
+c16 base ssd channel     12500 rec   0.0377 s   3019 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 base ssd replay     100000 rec   0.1735 s   1735 ns/rec  reads/rec 0.692  poll us p50 0.90 p99 26.61 p99.9 143.5 max 17598
+c16 base ssd open       100000 rec   0.0388 s    388 ns/rec  7 files 38 MB
+c16 proto mem all        100000 rec   0.0285 s    285 ns/rec  reads/rec 0.029 bytes/rec 439
+c16 proto mem 1ms           400 rec   0.0007 s   1695 ns/rec  reads/rec 0.018 bytes/rec 932
+c16 proto mem channel     12500 rec   0.0019 s    151 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 proto mem replay     100000 rec   0.0365 s    365 ns/rec  reads/rec 0.029  poll us p50 0.09 p99 3.08 p99.9 4.5 max 16476
+c16 proto mem open       100000 rec   0.0281 s    281 ns/rec  7 files 38 MB
+c16 proto ssd all        100000 rec   0.1205 s   1205 ns/rec  reads/rec 0.029 bytes/rec 439
+c16 proto ssd 1ms           400 rec   0.0021 s   5274 ns/rec  reads/rec 0.018 bytes/rec 932
+c16 proto ssd channel     12500 rec   0.0386 s   3087 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 proto ssd replay     100000 rec   0.1314 s   1314 ns/rec  reads/rec 0.029  poll us p50 0.13 p99 4.31 p99.9 164.0 max 17374
+c16 proto ssd open       100000 rec   0.0384 s    384 ns/rec  7 files 38 MB
+k4 base mem all         20000 rec   0.0175 s    874 ns/rec  reads/rec 0.074 bytes/rec 4272
+k4 base mem 1ms            40 rec   0.0002 s   3999 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 base mem replay      20000 rec   0.0180 s    899 ns/rec  reads/rec 0.074  poll us p50 0.15 p99 8.65 p99.9 12.6 max 2889
+k4 base mem open        20000 rec   0.0170 s    851 ns/rec  2 files 84 MB
+k4 base ssd all         20000 rec   0.1753 s   8764 ns/rec  reads/rec 0.074 bytes/rec 4272
+k4 base ssd 1ms            40 rec   0.0018 s  44278 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 base ssd replay      20000 rec   0.1764 s   8821 ns/rec  reads/rec 0.074  poll us p50 0.24 p99 236.53 p99.9 353.4 max 4019
+k4 base ssd open        20000 rec   0.0574 s   2871 ns/rec  2 files 84 MB
+k4 proto mem all         20000 rec   0.0174 s    870 ns/rec  reads/rec 0.074 bytes/rec 4273
+k4 proto mem 1ms            40 rec   0.0002 s   4320 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 proto mem replay      20000 rec   0.0174 s    870 ns/rec  reads/rec 0.074  poll us p50 0.15 p99 8.32 p99.9 10.8 max 2846
+k4 proto mem open        20000 rec   0.0183 s    916 ns/rec  2 files 84 MB
+k4 proto ssd all         20000 rec   0.1751 s   8753 ns/rec  reads/rec 0.074 bytes/rec 4273
+k4 proto ssd 1ms            40 rec   0.0016 s  40004 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 proto ssd replay      20000 rec   0.1726 s   8630 ns/rec  reads/rec 0.074  poll us p50 0.24 p99 236.04 p99.9 330.8 max 3544
+k4 proto ssd open        20000 rec   0.0569 s   2843 ns/rec  2 files 84 MB
+n64 base mem all        102400 rec   0.0337 s    329 ns/rec  reads/rec 0.038 bytes/rec 1044
+n64 base mem 1ms           233 rec   0.0008 s   3578 ns/rec  reads/rec 0.172 bytes/rec 3561
+n64 base mem replay     102400 rec   0.0413 s    403 ns/rec  reads/rec 0.038  poll us p50 0.08 p99 4.49 p99.9 9.1 max 17172
+n64 base mem open       102400 rec   0.0284 s    277 ns/rec  7 files 39 MB
+n64 base ssd all        102400 rec   0.1109 s   1083 ns/rec  reads/rec 0.038 bytes/rec 1044
+n64 base ssd 1ms           233 rec   0.0028 s  12063 ns/rec  reads/rec 0.172 bytes/rec 3561
+n64 base ssd replay     102400 rec   0.1161 s   1133 ns/rec  reads/rec 0.038  poll us p50 0.09 p99 5.90 p99.9 173.2 max 18054
+n64 base ssd open       102400 rec   0.0384 s    375 ns/rec  7 files 39 MB
+n64 proto mem all        102400 rec   0.0308 s    300 ns/rec  reads/rec 0.037 bytes/rec 509
+n64 proto mem 1ms           233 rec   0.0007 s   3114 ns/rec  reads/rec 0.064 bytes/rec 1787
+n64 proto mem replay     102400 rec   0.0386 s    377 ns/rec  reads/rec 0.037  poll us p50 0.09 p99 3.08 p99.9 3.6 max 17013
+n64 proto mem open       102400 rec   0.0263 s    256 ns/rec  7 files 39 MB
+n64 proto ssd all        102400 rec   0.1309 s   1278 ns/rec  reads/rec 0.037 bytes/rec 509
+n64 proto ssd 1ms           233 rec   0.0026 s  11234 ns/rec  reads/rec 0.064 bytes/rec 1787
+n64 proto ssd replay     102400 rec   0.1396 s   1363 ns/rec  reads/rec 0.037  poll us p50 0.13 p99 5.37 p99.9 149.3 max 18118
+n64 proto ssd open       102400 rec   0.0394 s    385 ns/rec  7 files 39 MB
+n8 base mem all        400000 rec   0.1811 s    453 ns/rec  reads/rec 0.199 bytes/rec 615
+n8 base mem 1ms           400 rec   0.0030 s   7611 ns/rec  reads/rec 0.040 bytes/rec 1007
+n8 base mem replay     400000 rec   0.2115 s    529 ns/rec  reads/rec 0.207  poll us p50 0.08 p99 3.37 p99.9 7.9 max 75386
+n8 base mem open       400000 rec   0.1063 s    266 ns/rec  25 files 151 MB
+n8 base ssd all        400000 rec   0.4839 s   1210 ns/rec  reads/rec 0.199 bytes/rec 615
+n8 base ssd 1ms           400 rec   0.0045 s  11129 ns/rec  reads/rec 0.040 bytes/rec 1007
+n8 base ssd replay     400000 rec   0.5055 s   1264 ns/rec  reads/rec 0.207  poll us p50 0.11 p99 6.00 p99.9 161.3 max 76814
+n8 base ssd open       400000 rec   0.1511 s    378 ns/rec  25 files 151 MB
+n8 proto mem all        400000 rec   0.1216 s    304 ns/rec  reads/rec 0.030 bytes/rec 439
+n8 proto mem 1ms           400 rec   0.0030 s   7562 ns/rec  reads/rec 0.022 bytes/rec 901
+n8 proto mem replay     400000 rec   0.1529 s    382 ns/rec  reads/rec 0.030  poll us p50 0.09 p99 3.15 p99.9 3.7 max 74082
+n8 proto mem open       400000 rec   0.1064 s    266 ns/rec  25 files 151 MB
+n8 proto ssd all        400000 rec   0.4803 s   1201 ns/rec  reads/rec 0.030 bytes/rec 439
+n8 proto ssd 1ms           400 rec   0.0042 s  10382 ns/rec  reads/rec 0.022 bytes/rec 901
+n8 proto ssd replay     400000 rec   0.5302 s   1325 ns/rec  reads/rec 0.030  poll us p50 0.13 p99 3.96 p99.9 161.4 max 80406
+n8 proto ssd open       400000 rec   0.1525 s    381 ns/rec  25 files 151 MB
+o8 base mem all        400000 rec   0.1431 s    358 ns/rec  reads/rec 0.073 bytes/rec 1010
+o8 base mem 1ms           400 rec   0.0030 s   7512 ns/rec  reads/rec 0.028 bytes/rec 1682
+o8 base mem replay     400000 rec   0.1757 s    439 ns/rec  reads/rec 0.080  poll us p50 0.08 p99 4.39 p99.9 8.8 max 74451
+o8 base mem open       400000 rec   0.1064 s    266 ns/rec  25 files 151 MB
+o8 base ssd all        400000 rec   0.2102 s    525 ns/rec  reads/rec 0.073 bytes/rec 1010
+o8 base ssd 1ms           400 rec   0.0040 s  10093 ns/rec  reads/rec 0.028 bytes/rec 1682
+o8 base ssd replay     400000 rec   0.2310 s    577 ns/rec  reads/rec 0.080  poll us p50 0.08 p99 4.06 p99.9 47.9 max 75614
+o8 base ssd open       400000 rec   0.1533 s    383 ns/rec  25 files 151 MB
+o8 proto mem all        400000 rec   0.1235 s    309 ns/rec  reads/rec 0.034 bytes/rec 504
+o8 proto mem 1ms           400 rec   0.0029 s   7355 ns/rec  reads/rec 0.018 bytes/rec 861
+o8 proto mem replay     400000 rec   0.1527 s    382 ns/rec  reads/rec 0.034  poll us p50 0.08 p99 3.11 p99.9 3.6 max 73285
+o8 proto mem open       400000 rec   0.1058 s    264 ns/rec  25 files 151 MB
+o8 proto ssd all        400000 rec   0.2214 s    554 ns/rec  reads/rec 0.034 bytes/rec 504
+o8 proto ssd 1ms           400 rec   0.0039 s   9865 ns/rec  reads/rec 0.018 bytes/rec 861
+o8 proto ssd replay     400000 rec   0.2407 s    602 ns/rec  reads/rec 0.034  poll us p50 0.10 p99 2.73 p99.9 53.6 max 74697
+o8 proto ssd open       400000 rec   0.1584 s    396 ns/rec  25 files 151 MB
+m8 base mem all         80000 rec   0.0448 s    560 ns/rec  reads/rec 0.345 bytes/rec 658
+m8 base mem 1ms            40 rec   0.0005 s  12126 ns/rec  reads/rec 1.000 bytes/rec 256
+m8 base mem replay      80000 rec   0.0476 s    595 ns/rec  reads/rec 0.318  poll us p50 0.08 p99 2.51 p99.9 8.4 max 13177
+m8 base mem open        80000 rec   0.0200 s    250 ns/rec  5 files 30 MB
+m8 base ssd all         80000 rec   0.0646 s    808 ns/rec  reads/rec 0.345 bytes/rec 658
+m8 base ssd 1ms            40 rec   0.0016 s  39551 ns/rec  reads/rec 1.000 bytes/rec 256
+m8 base ssd replay      80000 rec   0.0668 s    835 ns/rec  reads/rec 0.318  poll us p50 0.09 p99 4.00 p99.9 58.1 max 13811
+m8 base ssd open        80000 rec   0.0295 s    369 ns/rec  5 files 30 MB
+m8 proto mem all         80000 rec   0.0226 s    282 ns/rec  reads/rec 0.032 bytes/rec 511
+m8 proto mem 1ms            40 rec   0.0004 s  10600 ns/rec  reads/rec 0.050 bytes/rec 1848
+m8 proto mem replay      80000 rec   0.0285 s    356 ns/rec  reads/rec 0.032  poll us p50 0.09 p99 2.90 p99.9 3.5 max 12767
+m8 proto mem open        80000 rec   0.0201 s    252 ns/rec  5 files 30 MB
+m8 proto ssd all         80000 rec   0.0444 s    555 ns/rec  reads/rec 0.032 bytes/rec 511
+m8 proto ssd 1ms            40 rec   0.0012 s  29827 ns/rec  reads/rec 0.050 bytes/rec 1848
+m8 proto ssd replay      80000 rec   0.0473 s    591 ns/rec  reads/rec 0.032  poll us p50 0.08 p99 2.56 p99.9 63.6 max 13569
+m8 proto ssd open        80000 rec   0.0310 s    387 ns/rec  5 files 30 MB
+n32 base mem all        384000 rec   0.2225 s    579 ns/rec  reads/rec 0.288 bytes/rec 1565
+n32 base mem 1ms           228 rec   0.0030 s  13059 ns/rec  reads/rec 0.285 bytes/rec 1846
+n32 base mem channel     24000 rec   0.0088 s    366 ns/rec  reads/rec 0.008 bytes/rec 479
+n32 base mem replay     384000 rec   0.2500 s    651 ns/rec  reads/rec 0.288  poll us p50 0.09 p99 3.22 p99.9 6.0 max 74889
+n32 base mem open       384000 rec   0.1074 s    280 ns/rec  32 files 146 MB
+n32 base ssd all        384000 rec   0.2712 s    706 ns/rec  reads/rec 0.288 bytes/rec 1565
+n32 base ssd 1ms           228 rec   0.0051 s  22352 ns/rec  reads/rec 0.285 bytes/rec 1846
+n32 base ssd channel     24000 rec   0.0144 s    599 ns/rec  reads/rec 0.008 bytes/rec 479
+n32 base ssd replay     384000 rec   0.3006 s    783 ns/rec  reads/rec 0.288  poll us p50 0.09 p99 3.25 p99.9 38.1 max 76143
+n32 base ssd open       384000 rec   0.1628 s    424 ns/rec  32 files 146 MB
+n32 proto mem all        384000 rec   0.1374 s    358 ns/rec  reads/rec 0.083 bytes/rec 447
+n32 proto mem 1ms           228 rec   0.0029 s  12636 ns/rec  reads/rec 0.211 bytes/rec 1480
+n32 proto mem channel     24000 rec   0.0092 s    383 ns/rec  reads/rec 0.013 bytes/rec 471
+n32 proto mem replay     384000 rec   0.1684 s    438 ns/rec  reads/rec 0.083  poll us p50 0.09 p99 3.13 p99.9 3.7 max 75356
+n32 proto mem open       384000 rec   0.1089 s    284 ns/rec  32 files 146 MB
+n32 proto ssd all        384000 rec   0.1949 s    508 ns/rec  reads/rec 0.083 bytes/rec 447
+n32 proto ssd 1ms           228 rec   0.0051 s  22192 ns/rec  reads/rec 0.211 bytes/rec 1480
+n32 proto ssd channel     24000 rec   0.0151 s    630 ns/rec  reads/rec 0.013 bytes/rec 471
+n32 proto ssd replay     384000 rec   0.2296 s    598 ns/rec  reads/rec 0.083  poll us p50 0.08 p99 2.85 p99.9 40.0 max 75900
+n32 proto ssd open       384000 rec   0.1555 s    405 ns/rec  32 files 146 MB
+p1 base mem all        100000 rec   0.0095 s     95 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 base mem 1ms           400 rec   0.0006 s   1510 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 base mem replay     100000 rec   0.0170 s    170 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 9.3 max 1265
+p1 base mem open       100000 rec   0.0216 s    216 ns/rec  7 files 38 MB
+p1 base ssd all        100000 rec   0.0281 s    281 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 base ssd 1ms           400 rec   0.0015 s   3723 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 base ssd replay     100000 rec   0.0311 s    311 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.23 p99.9 47.4 max 2080
+p1 base ssd open       100000 rec   0.0351 s    351 ns/rec  7 files 38 MB
+p1 proto mem all        100000 rec   0.0092 s     92 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 proto mem 1ms           400 rec   0.0008 s   2065 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 proto mem replay     100000 rec   0.0171 s    171 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 9.5 max 1112
+p1 proto mem open       100000 rec   0.0215 s    215 ns/rec  7 files 38 MB
+p1 proto ssd all        100000 rec   0.0270 s    270 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 proto ssd 1ms           400 rec   0.0016 s   3997 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 proto ssd replay     100000 rec   0.0333 s    333 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.20 p99.9 53.8 max 2124
+p1 proto ssd open       100000 rec   0.0347 s    347 ns/rec  7 files 38 MB
+c16 base mem all        100000 rec   0.0777 s    777 ns/rec  reads/rec 0.590 bytes/rec 455
+c16 base mem 1ms           400 rec   0.0008 s   2120 ns/rec  reads/rec 0.025 bytes/rec 1294
+c16 base mem channel     12500 rec   0.0019 s    152 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 base mem replay     100000 rec   0.0923 s    923 ns/rec  reads/rec 0.692  poll us p50 0.87 p99 1.89 p99.9 8.3 max 16963
+c16 base mem open       100000 rec   0.0284 s    284 ns/rec  7 files 38 MB
+c16 base ssd all        100000 rec   0.1588 s   1588 ns/rec  reads/rec 0.590 bytes/rec 455
+c16 base ssd 1ms           400 rec   0.0024 s   5956 ns/rec  reads/rec 0.025 bytes/rec 1294
+c16 base ssd channel     12500 rec   0.0358 s   2862 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 base ssd replay     100000 rec   0.1746 s   1746 ns/rec  reads/rec 0.692  poll us p50 0.89 p99 26.72 p99.9 144.4 max 17646
+c16 base ssd open       100000 rec   0.0409 s    409 ns/rec  7 files 38 MB
+c16 proto mem all        100000 rec   0.0289 s    289 ns/rec  reads/rec 0.029 bytes/rec 439
+c16 proto mem 1ms           400 rec   0.0007 s   1827 ns/rec  reads/rec 0.018 bytes/rec 932
+c16 proto mem channel     12500 rec   0.0019 s    149 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 proto mem replay     100000 rec   0.0359 s    359 ns/rec  reads/rec 0.029  poll us p50 0.08 p99 3.07 p99.9 4.1 max 16497
+c16 proto mem open       100000 rec   0.0276 s    276 ns/rec  7 files 38 MB
+c16 proto ssd all        100000 rec   0.1211 s   1211 ns/rec  reads/rec 0.029 bytes/rec 439
+c16 proto ssd 1ms           400 rec   0.0021 s   5232 ns/rec  reads/rec 0.018 bytes/rec 932
+c16 proto ssd channel     12500 rec   0.0384 s   3074 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 proto ssd replay     100000 rec   0.1218 s   1218 ns/rec  reads/rec 0.029  poll us p50 0.09 p99 4.32 p99.9 157.2 max 17855
+c16 proto ssd open       100000 rec   0.0419 s    419 ns/rec  7 files 38 MB
+k4 base mem all         20000 rec   0.0177 s    883 ns/rec  reads/rec 0.074 bytes/rec 4272
+k4 base mem 1ms            40 rec   0.0002 s   4668 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 base mem replay      20000 rec   0.0180 s    902 ns/rec  reads/rec 0.074  poll us p50 0.15 p99 8.71 p99.9 12.9 max 2899
+k4 base mem open        20000 rec   0.0169 s    844 ns/rec  2 files 84 MB
+k4 base ssd all         20000 rec   0.1666 s   8329 ns/rec  reads/rec 0.074 bytes/rec 4272
+k4 base ssd 1ms            40 rec   0.0014 s  34791 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 base ssd replay      20000 rec   0.1759 s   8797 ns/rec  reads/rec 0.074  poll us p50 0.25 p99 236.52 p99.9 330.9 max 3533
+k4 base ssd open        20000 rec   0.0569 s   2847 ns/rec  2 files 84 MB
+k4 proto mem all         20000 rec   0.0185 s    923 ns/rec  reads/rec 0.074 bytes/rec 4273
+k4 proto mem 1ms            40 rec   0.0002 s   3828 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 proto mem replay      20000 rec   0.0184 s    922 ns/rec  reads/rec 0.074  poll us p50 0.15 p99 9.05 p99.9 14.4 max 2826
+k4 proto mem open        20000 rec   0.0178 s    890 ns/rec  2 files 84 MB
+k4 proto ssd all         20000 rec   0.1734 s   8671 ns/rec  reads/rec 0.074 bytes/rec 4273
+k4 proto ssd 1ms            40 rec   0.0014 s  36079 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 proto ssd replay      20000 rec   0.1703 s   8513 ns/rec  reads/rec 0.074  poll us p50 0.24 p99 231.10 p99.9 324.3 max 3432
+k4 proto ssd open        20000 rec   0.0581 s   2904 ns/rec  2 files 84 MB
+n64 base mem all        102400 rec   0.0335 s    327 ns/rec  reads/rec 0.038 bytes/rec 1044
+n64 base mem 1ms           233 rec   0.0008 s   3343 ns/rec  reads/rec 0.172 bytes/rec 3561
+n64 base mem replay     102400 rec   0.0412 s    403 ns/rec  reads/rec 0.038  poll us p50 0.08 p99 4.60 p99.9 9.1 max 17332
+n64 base mem open       102400 rec   0.0277 s    271 ns/rec  7 files 39 MB
+n64 base ssd all        102400 rec   0.1079 s   1054 ns/rec  reads/rec 0.038 bytes/rec 1044
+n64 base ssd 1ms           233 rec   0.0027 s  11781 ns/rec  reads/rec 0.172 bytes/rec 3561
+n64 base ssd replay     102400 rec   0.1136 s   1110 ns/rec  reads/rec 0.038  poll us p50 0.11 p99 5.41 p99.9 170.9 max 17961
+n64 base ssd open       102400 rec   0.0372 s    363 ns/rec  7 files 39 MB
+n64 proto mem all        102400 rec   0.0308 s    301 ns/rec  reads/rec 0.037 bytes/rec 509
+n64 proto mem 1ms           233 rec   0.0007 s   3037 ns/rec  reads/rec 0.064 bytes/rec 1787
+n64 proto mem replay     102400 rec   0.0394 s    385 ns/rec  reads/rec 0.037  poll us p50 0.10 p99 3.09 p99.9 3.7 max 16865
+n64 proto mem open       102400 rec   0.0262 s    256 ns/rec  7 files 39 MB
+n64 proto ssd all        102400 rec   0.1340 s   1309 ns/rec  reads/rec 0.037 bytes/rec 509
+n64 proto ssd 1ms           233 rec   0.0027 s  11530 ns/rec  reads/rec 0.064 bytes/rec 1787
+n64 proto ssd replay     102400 rec   0.1424 s   1391 ns/rec  reads/rec 0.037  poll us p50 0.13 p99 7.02 p99.9 158.8 max 18011
+n64 proto ssd open       102400 rec   0.0379 s    370 ns/rec  7 files 39 MB
+n8 base mem all        400000 rec   0.1815 s    454 ns/rec  reads/rec 0.199 bytes/rec 615
+n8 base mem 1ms           400 rec   0.0030 s   7574 ns/rec  reads/rec 0.040 bytes/rec 1007
+n8 base mem replay     400000 rec   0.2132 s    533 ns/rec  reads/rec 0.207  poll us p50 0.08 p99 3.42 p99.9 8.1 max 75408
+n8 base mem open       400000 rec   0.1052 s    263 ns/rec  25 files 151 MB
+n8 base ssd all        400000 rec   0.4774 s   1194 ns/rec  reads/rec 0.199 bytes/rec 615
+n8 base ssd 1ms           400 rec   0.0045 s  11187 ns/rec  reads/rec 0.040 bytes/rec 1007
+n8 base ssd replay     400000 rec   0.5084 s   1271 ns/rec  reads/rec 0.207  poll us p50 0.12 p99 5.95 p99.9 161.6 max 76799
+n8 base ssd open       400000 rec   0.1475 s    369 ns/rec  25 files 151 MB
+n8 proto mem all        400000 rec   0.1212 s    303 ns/rec  reads/rec 0.030 bytes/rec 439
+n8 proto mem 1ms           400 rec   0.0030 s   7412 ns/rec  reads/rec 0.022 bytes/rec 901
+n8 proto mem replay     400000 rec   0.1524 s    381 ns/rec  reads/rec 0.030  poll us p50 0.08 p99 3.17 p99.9 3.8 max 74620
+n8 proto mem open       400000 rec   0.1065 s    266 ns/rec  25 files 151 MB
+n8 proto ssd all        400000 rec   0.4898 s   1225 ns/rec  reads/rec 0.030 bytes/rec 439
+n8 proto ssd 1ms           400 rec   0.0042 s  10420 ns/rec  reads/rec 0.022 bytes/rec 901
+n8 proto ssd replay     400000 rec   0.5229 s   1307 ns/rec  reads/rec 0.030  poll us p50 0.12 p99 3.88 p99.9 161.5 max 76088
+n8 proto ssd open       400000 rec   0.1511 s    378 ns/rec  25 files 151 MB
+o8 base mem all        400000 rec   0.1438 s    359 ns/rec  reads/rec 0.073 bytes/rec 1010
+o8 base mem 1ms           400 rec   0.0030 s   7450 ns/rec  reads/rec 0.028 bytes/rec 1682
+o8 base mem replay     400000 rec   0.1757 s    439 ns/rec  reads/rec 0.080  poll us p50 0.08 p99 4.48 p99.9 8.8 max 74600
+o8 base mem open       400000 rec   0.1066 s    267 ns/rec  25 files 151 MB
+o8 base ssd all        400000 rec   0.2088 s    522 ns/rec  reads/rec 0.073 bytes/rec 1010
+o8 base ssd 1ms           400 rec   0.0043 s  10626 ns/rec  reads/rec 0.028 bytes/rec 1682
+o8 base ssd replay     400000 rec   0.2376 s    594 ns/rec  reads/rec 0.080  poll us p50 0.08 p99 4.38 p99.9 49.0 max 78530
+o8 base ssd open       400000 rec   0.1544 s    386 ns/rec  25 files 151 MB
+o8 proto mem all        400000 rec   0.1224 s    306 ns/rec  reads/rec 0.034 bytes/rec 504
+o8 proto mem 1ms           400 rec   0.0030 s   7545 ns/rec  reads/rec 0.018 bytes/rec 861
+o8 proto mem replay     400000 rec   0.1534 s    383 ns/rec  reads/rec 0.034  poll us p50 0.09 p99 3.11 p99.9 3.6 max 73265
+o8 proto mem open       400000 rec   0.1066 s    266 ns/rec  25 files 151 MB
+o8 proto ssd all        400000 rec   0.2185 s    546 ns/rec  reads/rec 0.034 bytes/rec 504
+o8 proto ssd 1ms           400 rec   0.0040 s  10042 ns/rec  reads/rec 0.018 bytes/rec 861
+o8 proto ssd replay     400000 rec   0.2375 s    594 ns/rec  reads/rec 0.034  poll us p50 0.09 p99 2.73 p99.9 55.0 max 76462
+o8 proto ssd open       400000 rec   0.1545 s    386 ns/rec  25 files 151 MB
+m8 base mem all         80000 rec   0.0432 s    540 ns/rec  reads/rec 0.345 bytes/rec 658
+m8 base mem 1ms            40 rec   0.0005 s  11287 ns/rec  reads/rec 1.000 bytes/rec 256
+m8 base mem replay      80000 rec   0.0471 s    588 ns/rec  reads/rec 0.318  poll us p50 0.09 p99 2.52 p99.9 8.2 max 12940
+m8 base mem open        80000 rec   0.0204 s    255 ns/rec  5 files 30 MB
+m8 base ssd all         80000 rec   0.0639 s    799 ns/rec  reads/rec 0.345 bytes/rec 658
+m8 base ssd 1ms            40 rec   0.0015 s  36656 ns/rec  reads/rec 1.000 bytes/rec 256
+m8 base ssd replay      80000 rec   0.0677 s    847 ns/rec  reads/rec 0.318  poll us p50 0.08 p99 3.87 p99.9 63.4 max 13592
+m8 base ssd open        80000 rec   0.0300 s    375 ns/rec  5 files 30 MB
+m8 proto mem all         80000 rec   0.0225 s    281 ns/rec  reads/rec 0.032 bytes/rec 511
+m8 proto mem 1ms            40 rec   0.0004 s  10808 ns/rec  reads/rec 0.050 bytes/rec 1848
+m8 proto mem replay      80000 rec   0.0284 s    354 ns/rec  reads/rec 0.032  poll us p50 0.08 p99 2.91 p99.9 3.6 max 12820
+m8 proto mem open        80000 rec   0.0199 s    249 ns/rec  5 files 30 MB
+m8 proto ssd all         80000 rec   0.0438 s    548 ns/rec  reads/rec 0.032 bytes/rec 511
+m8 proto ssd 1ms            40 rec   0.0012 s  29403 ns/rec  reads/rec 0.050 bytes/rec 1848
+m8 proto ssd replay      80000 rec   0.0477 s    596 ns/rec  reads/rec 0.032  poll us p50 0.08 p99 2.69 p99.9 62.5 max 13586
+m8 proto ssd open        80000 rec   0.0292 s    365 ns/rec  5 files 30 MB
+n32 base mem all        384000 rec   0.2229 s    581 ns/rec  reads/rec 0.288 bytes/rec 1565
+n32 base mem 1ms           228 rec   0.0029 s  12749 ns/rec  reads/rec 0.285 bytes/rec 1846
+n32 base mem channel     24000 rec   0.0089 s    370 ns/rec  reads/rec 0.008 bytes/rec 479
+n32 base mem replay     384000 rec   0.2510 s    654 ns/rec  reads/rec 0.288  poll us p50 0.09 p99 3.27 p99.9 6.1 max 74745
+n32 base mem open       384000 rec   0.1095 s    285 ns/rec  32 files 146 MB
+n32 base ssd all        384000 rec   0.2738 s    713 ns/rec  reads/rec 0.288 bytes/rec 1565
+n32 base ssd 1ms           228 rec   0.0058 s  25464 ns/rec  reads/rec 0.285 bytes/rec 1846
+n32 base ssd channel     24000 rec   0.0144 s    598 ns/rec  reads/rec 0.008 bytes/rec 479
+n32 base ssd replay     384000 rec   0.3030 s    789 ns/rec  reads/rec 0.288  poll us p50 0.09 p99 3.40 p99.9 41.4 max 75679
+n32 base ssd open       384000 rec   0.1604 s    418 ns/rec  32 files 146 MB
+n32 proto mem all        384000 rec   0.1386 s    361 ns/rec  reads/rec 0.083 bytes/rec 447
+n32 proto mem 1ms           228 rec   0.0030 s  13030 ns/rec  reads/rec 0.211 bytes/rec 1480
+n32 proto mem channel     24000 rec   0.0091 s    379 ns/rec  reads/rec 0.013 bytes/rec 471
+n32 proto mem replay     384000 rec   0.1669 s    435 ns/rec  reads/rec 0.083  poll us p50 0.09 p99 3.11 p99.9 3.7 max 74322
+n32 proto mem open       384000 rec   0.1110 s    289 ns/rec  32 files 146 MB
+n32 proto ssd all        384000 rec   0.1985 s    517 ns/rec  reads/rec 0.083 bytes/rec 447
+n32 proto ssd 1ms           228 rec   0.0048 s  21075 ns/rec  reads/rec 0.211 bytes/rec 1480
+n32 proto ssd channel     24000 rec   0.0152 s    633 ns/rec  reads/rec 0.013 bytes/rec 471
+n32 proto ssd replay     384000 rec   0.2266 s    590 ns/rec  reads/rec 0.083  poll us p50 0.09 p99 2.73 p99.9 38.0 max 74882
+n32 proto ssd open       384000 rec   0.1616 s    421 ns/rec  32 files 146 MB
+p1 base mem all        100000 rec   0.0094 s     94 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 base mem 1ms           400 rec   0.0006 s   1449 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 base mem replay     100000 rec   0.0171 s    171 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 9.2 max 1264
+p1 base mem open       100000 rec   0.0214 s    214 ns/rec  7 files 38 MB
+p1 base ssd all        100000 rec   0.0280 s    280 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 base ssd 1ms           400 rec   0.0015 s   3728 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 base ssd replay     100000 rec   0.0312 s    312 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 44.3 max 2479
+p1 base ssd open       100000 rec   0.0340 s    340 ns/rec  7 files 38 MB
+p1 proto mem all        100000 rec   0.0091 s     91 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 proto mem 1ms           400 rec   0.0006 s   1571 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 proto mem replay     100000 rec   0.0166 s    166 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 8.9 max 933
+p1 proto mem open       100000 rec   0.0213 s    213 ns/rec  7 files 38 MB
+p1 proto ssd all        100000 rec   0.0286 s    286 ns/rec  reads/rec 0.006 bytes/rec 371
+p1 proto ssd 1ms           400 rec   0.0015 s   3783 ns/rec  reads/rec 0.007 bytes/rec 363
+p1 proto ssd replay     100000 rec   0.0295 s    295 ns/rec  reads/rec 0.006  poll us p50 0.08 p99 0.10 p99.9 44.6 max 1620
+p1 proto ssd open       100000 rec   0.0339 s    339 ns/rec  7 files 38 MB
+c16 base mem all        100000 rec   0.0749 s    749 ns/rec  reads/rec 0.590 bytes/rec 455
+c16 base mem 1ms           400 rec   0.0007 s   1630 ns/rec  reads/rec 0.025 bytes/rec 1294
+c16 base mem channel     12500 rec   0.0018 s    142 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 base mem replay     100000 rec   0.0896 s    896 ns/rec  reads/rec 0.692  poll us p50 0.86 p99 1.32 p99.9 7.1 max 16613
+c16 base mem open       100000 rec   0.0271 s    271 ns/rec  7 files 38 MB
+c16 base ssd all        100000 rec   0.1551 s   1551 ns/rec  reads/rec 0.590 bytes/rec 455
+c16 base ssd 1ms           400 rec   0.0021 s   5179 ns/rec  reads/rec 0.025 bytes/rec 1294
+c16 base ssd channel     12500 rec   0.0375 s   2999 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 base ssd replay     100000 rec   0.1707 s   1707 ns/rec  reads/rec 0.692  poll us p50 0.90 p99 26.90 p99.9 142.7 max 17388
+c16 base ssd open       100000 rec   0.0390 s    390 ns/rec  7 files 38 MB
+c16 proto mem all        100000 rec   0.0290 s    290 ns/rec  reads/rec 0.029 bytes/rec 439
+c16 proto mem 1ms           400 rec   0.0007 s   1671 ns/rec  reads/rec 0.018 bytes/rec 932
+c16 proto mem channel     12500 rec   0.0018 s    146 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 proto mem replay     100000 rec   0.0361 s    361 ns/rec  reads/rec 0.029  poll us p50 0.09 p99 3.09 p99.9 3.9 max 16590
+c16 proto mem open       100000 rec   0.0274 s    274 ns/rec  7 files 38 MB
+c16 proto ssd all        100000 rec   0.1205 s   1205 ns/rec  reads/rec 0.029 bytes/rec 439
+c16 proto ssd 1ms           400 rec   0.0021 s   5270 ns/rec  reads/rec 0.018 bytes/rec 932
+c16 proto ssd channel     12500 rec   0.0353 s   2826 ns/rec  reads/rec 0.025 bytes/rec 383
+c16 proto ssd replay     100000 rec   0.1312 s   1312 ns/rec  reads/rec 0.029  poll us p50 0.13 p99 4.13 p99.9 161.1 max 17338
+c16 proto ssd open       100000 rec   0.0394 s    394 ns/rec  7 files 38 MB
+k4 base mem all         20000 rec   0.0178 s    891 ns/rec  reads/rec 0.074 bytes/rec 4272
+k4 base mem 1ms            40 rec   0.0002 s   4700 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 base mem replay      20000 rec   0.0181 s    907 ns/rec  reads/rec 0.074  poll us p50 0.15 p99 8.72 p99.9 14.1 max 2868
+k4 base mem open        20000 rec   0.0167 s    834 ns/rec  2 files 84 MB
+k4 base ssd all         20000 rec   0.1722 s   8608 ns/rec  reads/rec 0.074 bytes/rec 4272
+k4 base ssd 1ms            40 rec   0.0019 s  47189 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 base ssd replay      20000 rec   0.1664 s   8318 ns/rec  reads/rec 0.074  poll us p50 0.24 p99 226.53 p99.9 307.6 max 3733
+k4 base ssd open        20000 rec   0.0577 s   2887 ns/rec  2 files 84 MB
+k4 proto mem all         20000 rec   0.0169 s    846 ns/rec  reads/rec 0.074 bytes/rec 4273
+k4 proto mem 1ms            40 rec   0.0002 s   4217 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 proto mem replay      20000 rec   0.0174 s    869 ns/rec  reads/rec 0.074  poll us p50 0.15 p99 8.29 p99.9 10.5 max 2814
+k4 proto mem open        20000 rec   0.0185 s    927 ns/rec  2 files 84 MB
+k4 proto ssd all         20000 rec   0.1739 s   8694 ns/rec  reads/rec 0.074 bytes/rec 4273
+k4 proto ssd 1ms            40 rec   0.0012 s  29162 ns/rec  reads/rec 0.175 bytes/rec 4169
+k4 proto ssd replay      20000 rec   0.1704 s   8522 ns/rec  reads/rec 0.074  poll us p50 0.24 p99 228.51 p99.9 331.2 max 3869
+k4 proto ssd open        20000 rec   0.0575 s   2874 ns/rec  2 files 84 MB
+n64 base mem all        102400 rec   0.0337 s    329 ns/rec  reads/rec 0.038 bytes/rec 1044
+n64 base mem 1ms           233 rec   0.0008 s   3415 ns/rec  reads/rec 0.172 bytes/rec 3561
+n64 base mem replay     102400 rec   0.0410 s    400 ns/rec  reads/rec 0.038  poll us p50 0.08 p99 4.45 p99.9 9.2 max 17069
+n64 base mem open       102400 rec   0.0276 s    269 ns/rec  7 files 39 MB
+n64 base ssd all        102400 rec   0.1092 s   1067 ns/rec  reads/rec 0.038 bytes/rec 1044
+n64 base ssd 1ms           233 rec   0.0035 s  15031 ns/rec  reads/rec 0.172 bytes/rec 3561
+n64 base ssd replay     102400 rec   0.1138 s   1111 ns/rec  reads/rec 0.038  poll us p50 0.09 p99 5.55 p99.9 172.3 max 18035
+n64 base ssd open       102400 rec   0.0373 s    364 ns/rec  7 files 39 MB
+n64 proto mem all        102400 rec   0.0306 s    299 ns/rec  reads/rec 0.037 bytes/rec 509
+n64 proto mem 1ms           233 rec   0.0007 s   2847 ns/rec  reads/rec 0.064 bytes/rec 1787
+n64 proto mem replay     102400 rec   0.0385 s    376 ns/rec  reads/rec 0.037  poll us p50 0.09 p99 3.04 p99.9 3.6 max 16947
+n64 proto mem open       102400 rec   0.0260 s    254 ns/rec  7 files 39 MB
+n64 proto ssd all        102400 rec   0.1293 s   1263 ns/rec  reads/rec 0.037 bytes/rec 509
+n64 proto ssd 1ms           233 rec   0.0027 s  11669 ns/rec  reads/rec 0.064 bytes/rec 1787
+n64 proto ssd replay     102400 rec   0.1431 s   1397 ns/rec  reads/rec 0.037  poll us p50 0.13 p99 7.03 p99.9 162.9 max 17979
+n64 proto ssd open       102400 rec   0.0368 s    360 ns/rec  7 files 39 MB

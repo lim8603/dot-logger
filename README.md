@@ -367,8 +367,8 @@ in a row, over loopback to one subscriber:
    of eight 60 s runs. Use a larger window for small records.
 
 Paging through files on an SSD takes 0.3 µs per record of 256 B that one thread
-wrote and 0.8 to 1.5 µs when several did, after opening them, which checks every
-record and takes 0.4 µs each.
+wrote and 0.5 µs when several did, after opening them, which checks every record
+and takes 0.4 µs each.
 
 Measured on 2026-12-29 on one PC with the development version after 0.2.0;
 0.2.0 is slower in most of these. All sizes, reading files back, conditions,

@@ -51,7 +51,7 @@ pub struct QueryConfig {
     /// Maximum indexed messages across all frozen segments.
     pub max_records: usize,
     /// Maximum container body/chunk bytes, checked before reading. The buffer of
-    /// this size serves the initial scan; up to 512 KiB of it then hold several
+    /// this size serves the initial scan; up to 1 MiB of it then holds several
     /// neighbouring payloads per read, so a small value makes pages slower.
     pub max_record_bytes: usize,
     /// Maximum frozen length per source, checked before scanning.
@@ -796,6 +796,7 @@ impl<R: Read + Seek> Snapshot<R> {
             // A failed/cancelled rebuild must never publish a partial index as
             // the previous query's cache. Rows and source boundaries are frozen.
             self.ordered_query = None;
+            self.windows.restart();
             self.order.clear();
             for (i, row) in self.rows.iter().enumerate() {
                 self.alive(now, cancel)?;
@@ -843,8 +844,8 @@ impl<R: Read + Seek> Snapshot<R> {
                 let left = permitted.map_or(self.remaining, |p| p.remaining().min(self.remaining));
                 let next = Upcoming {
                     rows: &self.rows,
-                    order: &self.order,
-                    at,
+                    at: row_id,
+                    query: cursor.query,
                     inline_bytes: inline_limit,
                     allowance: left.saturating_add(len as u64),
                 };

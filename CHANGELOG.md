@@ -95,30 +95,24 @@ version.
   file on an SSD take 14 % fewer CPU cycles each at 100,000 records/s and 9 %
   fewer at 500,000 records/s, and the 99th percentile of a `try_log` call went
   from 371 to 351 ns.
-- Query pages and replay read neighbouring payloads together instead of one by
-  one. On the test machine, paging through all records of an open snapshot
-  takes 1.8 to 3.7 times less time from an SSD with a cold page cache, and 1.9
-  to 9 times less from memory: most with one producer and small records, least
-  with many files at once. Opening a snapshot and querying a narrow time range
-  take about as long as before. A replay poll that reads for several records
-  takes longer (99th percentile up to 9 µs instead of 2). One read covers at
-  most 64 KiB and never more than `QueryConfig::read_bytes` or the file's pin
-  still permit. The buffer is the one the initial scan already reserved, so
+- Query pages and replay read the payloads that follow each other in a file
+  together instead of one by one, and the file from front to back as far as the
+  buffer holds what is due. On the test machine, paging through 256-byte records
+  of 8 threads in one file takes 0.48 µs a record from an SSD with a cold page
+  cache and 0.27 µs from memory; of one thread, 0.28 and 0.09 µs. Opening a
+  snapshot and querying a narrow time range take about as long as before. A
+  replay poll that reads for several records takes longer than one that read a
+  single record: the slowest 0.1 % take about 10 µs from memory, with 4-KiB
+  records of 4 threads 66 µs. One read covers at most 64 KiB; one record may wait
+  for several, together never more than `QueryConfig::read_bytes` or the file's
+  pin still permit. The buffer is the one the
+  initial scan already reserved, now up to 1 MiB of it, so
   `QueryConfig::reservation` does not change.
 - The network output sends a backlog in whole HTTP/2 frames. Records of about
   1 to 16 KiB no longer cost a second socket write for a few hundred bytes: on
   loopback, with more records offered than fit, one subscriber received about
   40% more 4 KiB records per second with a 512-record window and 10 to 17%
   more with the default one. Nothing waits for a frame to fill.
-
-### Known issues
-
-- Paging through and replaying a file that several threads wrote takes longer
-  than with files of 0.2.0: for 8 threads and 256-byte records 1.2 to 1.5 µs a
-  record instead of 0.55 from an SSD with a cold page cache, and 0.4 to 0.7
-  instead of 0.35 from memory. The direct write path (see Changed) puts the
-  waiting records of one thread after those of another, so a page in the order
-  of time jumps within the file. Files of one thread are not affected.
 
 ### Documentation
 

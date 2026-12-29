@@ -160,7 +160,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | [REV-142](../05_verification/reviews/REV-142_TASK066_CACHE_REVIEW.md) | TASK-066 판정 자료의 rosbag2 캐시 절과 최대 호출 시간, `fc5acc8a..9c8f825d` | **Resolved** | 1차 재확인 Pass(`61e5d617`). RV-617(잃은 수의 대기 방식, 넘칠 때의 대비) 조치, 신규 0건 |
 | [REV-143](../05_verification/reviews/REV-143_S7_CI_AND_S6_PLAN_REVIEW.md) | Windows CI 시험 수정(`34739da5..87ba7d7d`)과 성능 재측정 계획 | **Resolved** | 1차 재확인 Pass. 시험 수정 지적 0건, RV-618 · 619(집계 도구, 상한 규칙) 조치 |
 | [REV-144](../05_verification/reviews/REV-144_TASK062_S6_PERFORMANCE_DOC_REVIEW.md) | 성능 공개 문서와 재측정, `b2cd16fe..4fd53105` | **Resolved** | 1차 재확인 Pass. 숫자 불일치 0건, RV-620(문구) 조치 |
-| [REV-145](../05_verification/reviews/REV-145_TASK067_QUERY_INTERLEAVED_REVIEW.md) | TASK-067 조회 창, `290d91f7..23062923` | **Resolved** | 1차 재확인 Pass. RV-621(허락량을 합으로) · 622(빈 기록) · 623(문서, 시험 보강) 조치. 다음 번호 REV-146 · RV-624 |
+| [REV-145](../05_verification/reviews/REV-145_TASK067_QUERY_INTERLEAVED_REVIEW.md) | TASK-067 조회 창, `290d91f7..23062923` | **Resolved** | 1차 재확인 Pass. RV-621(허락량을 합으로) · 622(빈 기록) · 623(문서, 시험 보강) 조치. 다음 번호 REV-146 · RV-624. **다음 리뷰부터 세션 `17e5b540-b613-4249-98ea-fa6411ed2b20`**(Antigravity, `61e5d617`의 후임) |
 
 이전 회차별 대상·판정·처리 이력은 [리뷰 문서](../05_verification/reviews/)와 [상태 아카이브](state_archive.md)의 #014·#024·#029 이관을 따른다.
 

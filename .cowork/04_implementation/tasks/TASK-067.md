@@ -5,9 +5,9 @@
 | Intent / Milestone | INT-001 / MS-011 |
 | 요구사항 | FR-010(조회) · NFR-009 |
 | 담당 | AI |
-| 상태 | In Progress(develop에 푸시, 세 OS CI가 남음) |
+| 상태 | Done(2026-12-29) |
 | 마지막 갱신일 | 2026-12-29 |
-| 다음 액션 | 세 OS CI가 초록이면 Done(푸시는 2026-12-29 Human 「승인」) |
+| 다음 액션 | 없음 |
 | 의존 | [TASK-065](TASK-065.md)(이 저하가 생긴 곳), [TASK-062](TASK-062.md) S6(찾은 곳, EV-197) |
 | 브랜치 | `feature/task-067-query-interleaved` |
 
@@ -65,8 +65,8 @@
 | 단계 | 할 일 | 종료 상태 | 상태 |
 |---|---|---|---|
 | S1 | 원인 확인과 설계안 | 원인을 계측으로 확인하고, 시제품으로 효과를 잰 설계안. **Human 확인** | Done(2026-12-29 Human 「좋아 좋아~」) |
-| S2 | 제품에 넣기 | 실패 시험 먼저, 두 묶음 재측정과 재생 호출의 분포, 독립 리뷰, 세 OS CI | 구현함(`f7c7aa2f`, `23062923`), [REV-145](../../05_verification/reviews/REV-145_TASK067_QUERY_INTERLEAVED_REVIEW.md) Pass. 아래 「S2의 결과」 |
-| S3 | 문서 | `max_record_bytes`의 rustdoc, CHANGELOG, `docs/performance.md`의 조회 표와 README를 새 값으로 | 고쳤다, REV-145 Pass |
+| S2 | 제품에 넣기 | 실패 시험 먼저, 두 묶음 재측정과 재생 호출의 분포, 독립 리뷰, 세 OS CI | 구현함(`f7c7aa2f`, `23062923`), [REV-145](../../05_verification/reviews/REV-145_TASK067_QUERY_INTERLEAVED_REVIEW.md) Pass, CI `52428362380` 19/19(2026-12-29, 세 OS). Done. 아래 「S2의 결과」 |
+| S3 | 문서 | `max_record_bytes`의 rustdoc, CHANGELOG, `docs/performance.md`의 조회 표와 README를 새 값으로 | Done(REV-145 Pass) |
 
 ## S2의 결과
 

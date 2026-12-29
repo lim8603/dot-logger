@@ -83,13 +83,14 @@
 |------|------|-------------|
 | 통합 테스트 통과 | 전체 통과 | `05_verification/verification_evidence.md`, `05_verification/test_case.md`, 필요 시 관련 `04_implementation/tasks/TASK-*.md` |
 | NFR 검증 | 목표값 충족 | `05_verification/verification_evidence.md`, `05_verification/test_strategy.md`, `05_verification/test_case.md` |
+| 속도 저하 | `scripts/check-slowdown.py`가 마지막 릴리즈보다 느려진 것이 없다고 하거나, 걸린 것마다 까닭과 받아들인 결정이 있음 | `05_verification/verification_evidence.md` |
 | 문서 최종 업데이트 | 완료 | `05_verification/verification_evidence.md`, `06_evolution/project_state.md`, release 대상 기준 본문 |
 | 산출물 범위 충족 | `deliverable_plan.md` 기준 필수 산출물 생성 가능 | `05_verification/verification_evidence.md`, `02_project_definition/deliverable_plan.md`, `07_delivery/*` |
 
 #### 게이트 5 판정 규칙
 
 - `verification_evidence.md`를 기준 인덱스로 보고, Release 대상 범위의 최신 검증 결과와 문서 상태를 원본 기준 문서에서 다시 확인한다.
-- Integration / E2E / NFR / 문서 / 산출물 준비 상태는 evidence, `test_case.md`, `test_strategy.md`, `project_state.md`, `deliverable_plan.md`, `07_delivery/*`가 서로 일치해야 한다.
+- Integration / E2E / NFR / 속도 저하 / 문서 / 산출물 준비 상태는 evidence, `test_case.md`, `test_strategy.md`, `project_state.md`, `deliverable_plan.md`, `07_delivery/*`가 서로 일치해야 한다.
 - 미충족이면 Release를 보류하고 실패 범위, 누락 문서, 누락 산출물, 재검증 계획을 기록한다.
 - 예외는 Human 승인 후 미충족 항목, 수용 사유, 후속 보완 계획을 남긴다.
 

@@ -7,12 +7,33 @@ on:
   # --ref <branch>), so a platform check happens before they are merged.
   push:
     branches: [main, develop]
+  #
+  # macOS runs apart: GitHub at times has no macOS runner at all, and a run that
+  # waits for one must not hold up what Linux and Windows found. It runs nightly
+  # on develop (ci-macos.yml), and has to pass by hand before a merge to main:
+  #   gh workflow run ci.yml --ref <branch> -f only=macos
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Which systems
+        type: choice
+        default: linux-windows
+        options: [linux-windows, macos, all]
+  workflow_call:
+    inputs:
+      only:
+        type: string
+        required: true
+      ref:
+        description: What to check out
+        type: string
+        required: true
 
-# A newer push to the same ref cancels the run it supersedes.
+# A newer push to the same ref cancels the run it supersedes, but a macOS run and
+# the others leave each other alone.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.only }}
   cancel-in-progress: true
 
 permissions:
@@ -29,7 +50,7 @@ jobs:
       # other steps run once per OS and toolchain (shard 1 on Windows, which
       # has no protocol or consumer step of the matrix script).
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: ${{ fromJSON(inputs.only == 'macos' && '["macos-15"]' || inputs.only == 'all' && '["ubuntu-24.04", "windows-2025", "macos-15"]' || '["ubuntu-24.04", "windows-2025"]') }}
         toolchain: [1.85.0, 1.96.0]
         shard: [0, 1, 2]
         exclude:
@@ -47,6 +68,8 @@ jobs:
       MAIN: ${{ matrix.shard == (matrix.os == 'windows-2025' && 1 || 0) }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -92,9 +115,12 @@ jobs:
 
   # NFR-008 (TASK-029, API §20): facade surface snapshot and recipe limits.
   integration-surface:
+    if: inputs.only != 'macos'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -111,15 +137,18 @@ jobs:
       - name: Check facade surface and recipes
         run: python scripts/check-integration-surface.py
 
-  # TASK-024 S1: native files written on each OS are read back on every OS.
+  # TASK-024 S1: native files written on each OS are read back on every OS. A macOS
+  # run writes and reads on all three: that is where its files meet the others.
   exchange-write:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: ${{ fromJSON((inputs.only == 'macos' || inputs.only == 'all') && '["ubuntu-24.04", "windows-2025", "macos-15"]' || '["ubuntu-24.04", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install fixed Rust toolchain
         run: rustup toolchain install 1.96.0 --profile minimal
       - name: Write the exchange set
@@ -136,10 +165,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: ${{ fromJSON((inputs.only == 'macos' || inputs.only == 'all') && '["ubuntu-24.04", "windows-2025", "macos-15"]' || '["ubuntu-24.04", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install fixed Rust toolchain
         run: rustup toolchain install 1.96.0 --profile minimal
       - uses: actions/download-artifact@v7
@@ -147,12 +178,15 @@ jobs:
           pattern: exchange-*
           path: exchange-in
       - name: Read every OS's files
-        run: cargo +1.96.0 run --locked --release -p dot-logger --example os_exchange -- verify exchange-in/exchange-Linux exchange-in/exchange-Windows exchange-in/exchange-macOS
+        run: cargo +1.96.0 run --locked --release -p dot-logger --example os_exchange -- verify exchange-in/exchange-Linux exchange-in/exchange-Windows ${{ (inputs.only == 'macos' || inputs.only == 'all') && 'exchange-in/exchange-macOS' || '' }}
 
   audit:
+    if: inputs.only != 'macos'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install fixed Rust toolchain
         run: rustup toolchain install 1.96.0 --profile minimal
       - name: Install fixed audit tool
@@ -161,9 +195,12 @@ jobs:
         run: cargo +1.96.0 audit --deny unsound
 
   raw-memory:
+    if: inputs.only != 'macos'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install fixed Miri toolchain
         run: rustup toolchain install nightly-2026-10-26 --profile minimal --component miri
       - name: Prepare Miri sysroot

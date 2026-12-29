@@ -468,7 +468,8 @@ No feature is enabled by default.
 - **Platform.** Measured on one Linux x86_64 PC, with both a generic and a
   PREEMPT_RT kernel. CI runs the tests, including the real-time allocation
   tests, on Ubuntu 24.04, Windows Server 2025 and macOS 15 with both Rust
-  versions, and they pass. A CI job also writes a log on each of the three
+  versions, and they pass; macOS runs apart from the other two and at the latest
+  before a release. A CI job also writes a log on each of the three
   systems and reads all three logs back on each of them. Performance was not
   measured on Windows or macOS.
 - **Power loss** was verified with simulated UPS signals and real file IO,
@@ -563,11 +564,18 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 python3 scripts/check-feature-matrix.py --toolchain 1.85.0
 python3 scripts/check-integration-surface.py   # needs nightly-2026-10-26
 cargo run --locked -p dot-logger-api-consumer
+python3 scripts/check-slowdown.py              # Linux, on a quiet machine
 ```
 
 `check-integration-surface.py` guards the `logger` API surface and the recipe
 limits. When it reports a surface change, review it, update the snapshot with
 `--bless`, and commit the snapshot with the change.
+
+`check-slowdown.py` compares the CPU of a record, the time of a call and the
+time to query and replay with those of the last release, or of the commit it is
+given. CI has no steady clock for that, so run it before a release and after a
+change to a write path or to the reader. CI counts how often
+and where a query reads instead (`tc_006_written_files`).
 
 ## License
 

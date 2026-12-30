@@ -3,11 +3,11 @@
 | 항목 | 내용 |
 |---|---|
 | 일자 / 리뷰어 | 2026-12-30 / Antigravity 독립 리뷰 세션 `d4bfc3c8` |
-| 요청 | 개발 세션 `e0b99c9d`, Orca 메시지 `msg_dbebeeafbb23` |
-| 대상 | `feature/cli-overflow-test`, `e874a1ee`(기준 develop `3b5328cb`). 시험 파일 하나 |
+| 요청 | 개발 세션 `e0b99c9d`, Orca 메시지 `msg_dbebeeafbb23`, 재확인 `msg_313f160ff05d` |
+| 대상 | `feature/cli-overflow-test`, `e874a1ee`(기준 develop `3b5328cb`). 시험 파일 하나. 조치 `e5722479` |
 | 배경 | develop CI `52577421319`에서 `remote_tail_reports_overflow_gaps_or_disconnects`가 한 번 실패 |
-| 종합 판정 | 최초 **Conditional**(P1 0 · P2 2 · P3 1) → 조치, 1차 재확인 대기 |
-| 상태 | **In Progress**. 다음 번호 REV-153 · RV-663 |
+| 종합 판정 | 최초 **Conditional**(P1 0 · P2 2 · P3 1) → 1차 재확인 **Pass**(3건 해소, 신규 0건) |
+| 상태 | **Resolved**(브랜치 CI 전). 다음 번호 REV-153 · RV-663 |
 
 리뷰어가 메시지로 보낸 결과를 개발 세션이 옮겨 적었다. **실패는 시험의 경합이고 제품의 결함이 아니다**(리뷰어가 로그와 코드로 따로 판단).
 

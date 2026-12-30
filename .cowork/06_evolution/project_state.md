@@ -99,7 +99,7 @@ Done Task는 [Task 목록](../04_implementation/task_registry.md)을 따른다(4
 | TASK-053·054 | MS-013 단계 5·6(처리량 공개 → DB 게이트) | AI | 053 Done, NFR-009 수락(2026-12-25 Human) · 054 Planned | 2026-12-29 | 스텝·일정은 [MS-013 §7.1](../04_implementation/milestones/MS-013.md#71-task와-일정-2026-11-28-등록) |
 | TASK-043 | RT용 미룬 서식 로그 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |
 | TASK-044 | `Record` derive 또는 prost 연동 | AI | Planned | 2026-11-23 | MS-011, 0.2 후보 — 기능 논의 |
-| TASK-026 | dot-probe 실제 첫 적용과 화면 연동 | AI | Planned | 2026-12-19 | **TASK-053 직후 착수**(2026-12-19 Human). 그 전 착수 준비만([TASK-026](../04_implementation/tasks/TASK-026.md) 「착수 준비」) |
+| TASK-026 | dot-probe 실제 첫 적용과 화면 연동 | AI | In Progress | 2026-12-30 | [Task 문서](../04_implementation/tasks/TASK-026.md). 붙이는 일은 Probe의 Pulse 세션, 여기서는 지원. 판은 `v0.3.0` |
 
 ## 코드리뷰 현황 (Reviews)
 

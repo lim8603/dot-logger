@@ -123,7 +123,9 @@ impl Record for LogRecord<'_, '_> {
 /// event, a formatter error, an event logged from inside formatting, or any
 /// event after shutdown is dropped and counted in `Health::tracing_dropped`.
 /// Never waits for the worker. Install it once, e.g. with
-/// `tracing::subscriber::set_global_default` or `log::set_boxed_logger`.
+/// `tracing::subscriber::set_global_default` or `log::set_boxed_logger`. To keep
+/// the log output an application already has, put it into a
+/// `tracing_subscriber` layer instead: `examples/tracing_layer.rs`.
 #[derive(Clone)]
 pub struct TracingSink {
     pub(crate) state: Arc<SinkState>,

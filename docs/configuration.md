@@ -84,6 +84,12 @@ minimum = "info"
 
 Read the plan before you deploy, and keep it: it reproduces the configuration.
 
+**Call `start()` from an ordinary thread**, before you create or raise your
+real-time ones. On Linux the logger's threads take over the scheduling policy,
+priority, nice value and CPU set of the thread that starts them, so from a
+`SCHED_FIFO` thread the file writing would run at that priority too. Only the CPUs
+can be set apart, with `worker_cpus`.
+
 ## What you must decide
 
 These decide what can be lost, so they have no default. A preset fills in all but
@@ -191,7 +197,7 @@ and [performance](performance.md#network-output-without-a-loss).
 | `ChannelOptions::important_from(level)` | To call records important by their level | Does nothing for a writer without the reserve above. The plan warns only when no writer has one |
 | `ChannelOptions::minimum(level)` | To skip less severe records | They are not counted as lost |
 | `ChannelOptions::outputs_named(..)` | To send a channel to some of the outputs | Next to files, the network output gets only channels that name it |
-| `worker_cpus(cpus, ..)` | To keep the logger's threads off the cores of your real-time threads | It is not isolation: other programs still run there |
+| `worker_cpus(cpus, ..)` | To keep the logger's threads off the cores of your real-time threads | It is not isolation: other programs still run there. Priorities are not set: see [`start()`](#start-here) |
 | `telemetry()` | For rates and counters in `health()`, sampled every second | Every record updates counters. Off, `health().telemetry` is `None` |
 | `network_output`, `remote` | To stream records. Prefer `network_output`: it counts every copy | Loopback only, unless TLS and tokens are set. Moves the logger to the dispatcher path |
 | `NetworkOutput::loss_file(..)` | To keep a summary of network losses on disk | One more thread |

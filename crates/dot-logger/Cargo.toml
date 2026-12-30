@@ -48,6 +48,8 @@ fs4.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# Only the example and test of a layer beside other log outputs.
+tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "registry"] }
 
 # TASK-023 harness only: per-thread affinity and absolute monotonic release.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -101,6 +103,11 @@ required-features = ["remote"]
 name = "recipe_l3_network"
 path = "../../examples/recipes/l3_network.rs"
 required-features = ["remote"]
+
+[[example]]
+name = "tracing_layer"
+path = "../../examples/tracing_layer.rs"
+required-features = ["tracing-adapter"]
 
 # TASK-051 S4 (API §25.3): one program, its outputs from an option file.
 [[example]]

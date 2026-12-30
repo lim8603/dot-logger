@@ -150,6 +150,9 @@ cargo run --locked -p dot-logger --features remote --example recipe_l3_remote
 cargo run --locked -p dot-logger --features remote --example recipe_l3_network
 ```
 
+An application that already has a `tracing` output keeps it and adds the logger as a
+layer: [`examples/tracing_layer.rs`](examples/tracing_layer.rs).
+
 The L3 remote and network recipes print their server address and exit after
 writing; with nobody subscribed, the network recipe reports its 1,000 copies
 as lost. To try subscriptions, use the longer-running `live_host` example described in

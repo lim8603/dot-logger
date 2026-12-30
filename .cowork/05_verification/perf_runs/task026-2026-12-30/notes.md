@@ -32,6 +32,7 @@
 | 50 | 151 | 105 | 64 MiB | 72.6% | 0 | 0.11 s | 10 MB/s |
 
 - 사건 창의 `protected_bytes`는 쓰는 중인 파일을 파일 상한(4 GiB 링에서 256 MiB)으로 셈한다. 1 GiB 링에 1 GiB 한도는 `StartError::Retention`으로 거절됐다(`protected_bytes` + 파일 둘이 링 안에 들어야 한다).
-- `layer.rs`: 공개 API(`adapters::tracing::tracing_event`와 `Writer`)만으로 만든 `tracing_subscriber::Layer`가 `fmt` 출력 옆에서 WARN 이상만 파일에 넣는다.
+- 로그를 기존 출력 옆에 붙이는 것은 `TracingSink`를 감싼 `Layer`로 된다(`examples/tracing_layer.rs`). 처음에 만들어 본 방식(`tracing_event`와 `Writer`를 `try_lock`으로)은 여러 스레드가 함께 쓰면 버릴 수 있어 쓰지 않는다.
+- 스레드 셋(`host` · `io` · `disk`)은 `start()`를 부른 스레드의 것을 그대로 물려받았다: `SCHED_FIFO` 10, `SCHED_BATCH` · nice 5 · 코어 2-3(`/proc/<pid>/task`로 확인).
 
 미확인: 실제 전원 차단에서 잃는 양, 로거 50개보다 많을 때, 몇 분보다 긴 실행, 메모리를 잠근 프로세스.

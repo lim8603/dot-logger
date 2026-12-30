@@ -1541,6 +1541,13 @@ impl LoggerBuilder {
 
     /// Validate, preallocate, start the default worker and create the output
     /// namespaces. On error nothing keeps running and nothing is left on disk.
+    ///
+    /// Call it from an ordinary thread, before it becomes a real-time one. On
+    /// Linux the logger's threads take over the scheduling policy, real-time
+    /// priority, nice value and CPU set of the thread that calls this, and the
+    /// logger changes none of them but the CPUs ([`Budget::worker_cpus`]).
+    /// Started from a `SCHED_FIFO` thread, its file writing would compete with
+    /// your control loop.
     #[cfg_attr(not(feature = "remote"), allow(unused_mut))]
     pub fn start(mut self) -> Result<Logger, StartError> {
         let Resolved {

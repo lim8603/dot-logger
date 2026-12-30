@@ -1864,9 +1864,17 @@ fn calibrate_failures_map_to_stable_exit_codes_and_write_no_profile() {
 const HOST_WORKERS: usize = 2;
 
 /// Run `work` while every thread of the server stands still, so that nothing a
-/// client sends is taken in between. `work` must not panic: the threads would
-/// stay held.
+/// client sends is taken in between. Only for the `body` of `with_host`: it runs
+/// on none of the `HOST_WORKERS` threads, which this waits for.
 fn while_the_server_stands_still<T>(work: impl FnOnce() -> T) -> T {
+    /// Lets the threads go on, also when `work` panics: the runtime waits for
+    /// them when it is dropped.
+    struct Release(std::sync::Arc<std::sync::Barrier>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.wait();
+        }
+    }
     let gate = std::sync::Arc::new(std::sync::Barrier::new(HOST_WORKERS + 1));
     for _ in 0..HOST_WORKERS {
         let gate = gate.clone();
@@ -1876,9 +1884,8 @@ fn while_the_server_stands_still<T>(work: impl FnOnce() -> T) -> T {
         });
     }
     gate.wait();
-    let result = work();
-    gate.wait();
-    result
+    let _release = Release(gate);
+    work()
 }
 
 /// Serves `reply` from a loopback host with a Manage token and runs `body`
@@ -2225,6 +2232,8 @@ fn remote_tail_reports_overflow_gaps_or_disconnects() {
                 let gaps = rows.iter().filter(|r| r["kind"] == "gap").count();
                 if disconnect {
                     assert_eq!(status.code(), Some(3), "{text}");
+                    // Not the deadline, which has the same exit code.
+                    assert_eq!(last["data"]["outcome"], "gone_or_expired", "{text}");
                     assert_eq!(gaps, 0, "{text}");
                     assert_eq!(last["data"]["acknowledged"], 0, "{text}");
                 } else {
@@ -2234,6 +2243,15 @@ fn remote_tail_reports_overflow_gaps_or_disconnects() {
                     assert_eq!(last["data"]["acknowledged"], 2);
                 }
                 drop((first, second));
+                // The next round must not take this subscription for its own.
+                let start = Instant::now();
+                while hub.subscriptions(&mut ids) != 0 {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(10),
+                        "still subscribed"
+                    );
+                    std::thread::sleep(Duration::from_millis(1));
+                }
             }
         },
     );

@@ -8,7 +8,7 @@
 | 설계 | [도메인](../../03_design_artifacts/domain_model.md) · [인터페이스](../../03_design_artifacts/interface_contract.md) · [데이터](../../03_design_artifacts/data_model.md) |
 | ADR | ADR-003~009 Accepted |
 | 담당 | AI |
-| 상태 | In Progress(착수 준비) |
+| 상태 | In Progress(2026-12-30 Pulse가 `v0.3.0`으로 붙이기 시작) |
 | 마지막 갱신일 | 2026-12-30 |
 | 다음 액션 | `feature/task-026-probe-support`(REV-153 Pass)의 푸시와 머지를 Human에게 물음. 그 뒤 로봇 id로 로거를 고르는 예제. 판은 `v0.3.0` |
 | 의존 | TASK-020·TASK-021, 라이브러리 기능 MS(MS-002~006·008·009) 완료 |

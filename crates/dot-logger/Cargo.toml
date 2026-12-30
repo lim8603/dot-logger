@@ -109,6 +109,11 @@ name = "tracing_layer"
 path = "../../examples/tracing_layer.rs"
 required-features = ["tracing-adapter"]
 
+[[example]]
+name = "tracing_layer_robots"
+path = "../../examples/tracing_layer_robots.rs"
+required-features = ["tracing-adapter"]
+
 # TASK-051 S4 (API §25.3): one program, its outputs from an option file.
 [[example]]
 name = "config_file"

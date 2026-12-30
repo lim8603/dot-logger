@@ -11,6 +11,8 @@ version.
 
 - `examples/tracing_layer.rs`: the logger as a `tracing_subscriber` layer beside the
   log output an application already has. It needs nothing newer than 0.3.0.
+- `examples/tracing_layer_robots.rs`: the same with several loggers in one process,
+  picked by a span field.
 - `LoggerBuilder::start` and the configuration guide say what the logger's threads
   take over from the thread that starts them: on Linux its scheduling policy,
   priority, nice value and CPU set.

@@ -10,7 +10,7 @@
 | 담당 | AI |
 | 상태 | In Progress(2026-12-30 Pulse가 `v0.3.0`으로 붙이기 시작) |
 | 마지막 갱신일 | 2026-12-30 |
-| 다음 액션 | 로봇 id로 로거를 고르는 예제(시뮬레이터 전까지). Pulse의 물음에 답함. 판은 `v0.3.0` |
+| 다음 액션 | 로봇 id로 로거를 고르는 예제(`feature/task-026-robot-layer`, REV-154 Pass)의 푸시와 머지를 Human에게 물음. Pulse의 물음에 답함. 판은 `v0.3.0` |
 | 의존 | TASK-020·TASK-021, 라이브러리 기능 MS(MS-002~006·008·009) 완료 |
 | 예상 소요 | 2~4 인일, 장비/리뷰 대기 제외 |
 
@@ -28,7 +28,7 @@
 - [x] 착수 판: `v0.3.0`(2026-12-30).
 - [ ] Probe에 줄 것: TASK-053 처리량 수치와 로봇 크기 정하기 안내(ring·`message_bytes`·구독 한도, `Health::network` 감시, **수신 창은 작은 기록 위주에 큰 기록이 섞이면 128 이상** — 창 64는 h6 k=1에서도 가끔 Gap, TASK-053 「S1 결과」), 0.1 → 0.2 깨지는 변경 요약(CHANGELOG `[0.2.0-alpha.1]` Changed).
 - [x] **Probe 반입 요청 4건의 분류**(2026-12-30 Human 「실제 일할 pulse하고 논의해서, 결정하고 진행해」, Forge 동의 `msg_67fb3cd50346`, Pulse 동의 `msg_869232dc699a`):
-  - 붙이며 함께: `tracing` Layer는 `TracingSink`를 감싸는 예제 `examples/tracing_layer.rs`(예제 파일은 v0.3.0 태그 뒤에 더했고, 공개된 v0.3.0의 API만 쓴다). **더할 것: 여러 로거 가운데 하나를 span의 필드(로봇 id)로 고르는 예제**(시뮬레이터 전까지, 급하지 않음. span의 필드를 기록에 넣을 필요는 없다). 빈 채로 붙였다가 나중에 `TracingSink`를 채우는 것도 v0.3.0에서 됨(확인함). 작업 스레드의 우선순위는 상속 규칙을 `start()`와 설정 안내에 적었고, 낮추는 설정은 필요 없다고 한다.
+  - 붙이며 함께: `tracing` Layer는 `TracingSink`를 감싸는 예제 `examples/tracing_layer.rs`(예제 파일은 v0.3.0 태그 뒤에 더했고, 공개된 v0.3.0의 API만 쓴다). 여러 로거 가운데 하나를 span의 필드 `robot`(숫자)으로 고르는 것은 `examples/tracing_layer_robots.rs`(REV-154 Pass. span의 필드는 기록에 넣지 않고, 갈 로거가 없는 이벤트는 센다). 빈 채로 붙였다가 나중에 `TracingSink`를 채우는 것도 v0.3.0에서 됨(확인함). 작업 스레드의 우선순위는 상속 규칙을 `start()`와 설정 안내에 적었고, 낮추는 설정은 필요 없다고 한다.
   - 나중: 이전 세션까지의 총량 관리는 다음 버전 후보다. Pulse가 바라는 모양: `start()` 때 같은 폴더의 이전 세션을 합쳐 한도를 넘으면 오래된 것부터 지움, 끌 수 있음, 열린 세션은 건드리지 않음, `mark_event`가 있던 세션은 나중에 지우되 한도는 넘지 못함. **열린 세션을 밖에서 가릴 방법이 지금 없으므로 잠금부터 만들어야 한다.** 그때까지는 Probe가 지운다(이름 규칙과 `Logger::directories()`를 알려 줌). 비상 flush는 만들지 않고 `shutdown(deadline)`으로 한다. Probe S5에서 3초 안에 못 끝나면 다시 본다.
 - [ ] **후속(REV-153에서 나온 것, 제품 코드):** 손실 요약 파일의 스레드 `dot-logger-loss`는 `worker_cpus`를 적용하지 못해도 알리지 않는다(`logger/remote.rs`의 `let _ = pin_current(cpus)`. 다른 스레드는 `Required`면 `start()`가 실패하고 `Optional`이면 `Health::affinity`에 나온다). `NetworkOutput::loss_file`을 쓸 때만 해당하고 Probe의 첫 구성에는 없다. 다음 버전에서 다른 스레드와 같게 한다.
 - [x] Probe의 첫 구성을 v0.3.0으로 재고([측정](../../05_verification/perf_runs/task026-2026-12-30/notes.md)) Forge의 물음 일곱에 답했다(2026-12-30, 물음 `msg_4dc888dfb93d`, 답 `msg_cf1a59974f91`과 정정 하나). 막는 것 없음.

@@ -151,7 +151,9 @@ cargo run --locked -p dot-logger --features remote --example recipe_l3_network
 ```
 
 An application that already has a `tracing` output keeps it and adds the logger as a
-layer: [`examples/tracing_layer.rs`](examples/tracing_layer.rs).
+layer: [`examples/tracing_layer.rs`](examples/tracing_layer.rs). With several loggers in
+one process, a span field can pick the logger:
+[`examples/tracing_layer_robots.rs`](examples/tracing_layer_robots.rs).
 
 The L3 remote and network recipes print their server address and exit after
 writing; with nobody subscribed, the network recipe reports its 1,000 copies

@@ -1860,6 +1860,34 @@ fn calibrate_failures_map_to_stable_exit_codes_and_write_no_profile() {
     assert_eq!(result.1[0]["kind"], "calibration");
 }
 
+/// Threads that run the server of `with_host`.
+const HOST_WORKERS: usize = 2;
+
+/// Run `work` while every thread of the server stands still, so that nothing a
+/// client sends is taken in between. Only for the `body` of `with_host`: it runs
+/// on none of the `HOST_WORKERS` threads, which this waits for.
+fn while_the_server_stands_still<T>(work: impl FnOnce() -> T) -> T {
+    /// Lets the threads go on, also when `work` panics: the runtime waits for
+    /// them when it is dropped.
+    struct Release(std::sync::Arc<std::sync::Barrier>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.wait();
+        }
+    }
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(HOST_WORKERS + 1));
+    for _ in 0..HOST_WORKERS {
+        let gate = gate.clone();
+        tokio::spawn(async move {
+            gate.wait();
+            gate.wait();
+        });
+    }
+    gate.wait();
+    let _release = Release(gate);
+    work()
+}
+
 /// Serves `reply` from a loopback host with a Manage token and runs `body`
 /// (endpoint, hub) on a blocking thread; the budget is released afterwards.
 fn with_host(
@@ -1874,7 +1902,7 @@ fn with_host(
 ) {
     use dot_logger::{adapters::remote::*, query::QueryBudget};
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(HOST_WORKERS)
         .enable_all()
         .build()
         .unwrap();
@@ -2166,13 +2194,12 @@ fn remote_tail_reports_overflow_gaps_or_disconnects() {
                     assert!(start.elapsed() < Duration::from_secs(10), "no subscription");
                     std::thread::sleep(Duration::from_millis(1));
                 }
-                // `--records 1`: the second record overflows while the first is unACKed.
-                let first = hub
-                    .offer(ids[0], remote_record(1, 1), &[9], false, 1)
-                    .unwrap();
-                let second = hub
-                    .offer(ids[0], remote_record(2, 1), &[9], false, 1)
-                    .unwrap();
+                // `--records 1`: the second record overflows while the first is
+                // unACKed, so the server must not take that ACK before it.
+                let [first, second] = while_the_server_stands_still(|| {
+                    [1, 2].map(|n| hub.offer(ids[0], remote_record(n, 1), &[9], false, 1))
+                })
+                .map(Result::unwrap);
                 let mut stdout = BufReader::new(child.stdout.take().unwrap());
                 let mut text = String::new();
                 if !disconnect {
@@ -2205,6 +2232,8 @@ fn remote_tail_reports_overflow_gaps_or_disconnects() {
                 let gaps = rows.iter().filter(|r| r["kind"] == "gap").count();
                 if disconnect {
                     assert_eq!(status.code(), Some(3), "{text}");
+                    // Not the deadline, which has the same exit code.
+                    assert_eq!(last["data"]["outcome"], "gone_or_expired", "{text}");
                     assert_eq!(gaps, 0, "{text}");
                     assert_eq!(last["data"]["acknowledged"], 0, "{text}");
                 } else {
@@ -2214,6 +2243,15 @@ fn remote_tail_reports_overflow_gaps_or_disconnects() {
                     assert_eq!(last["data"]["acknowledged"], 2);
                 }
                 drop((first, second));
+                // The next round must not take this subscription for its own.
+                let start = Instant::now();
+                while hub.subscriptions(&mut ids) != 0 {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(10),
+                        "still subscribed"
+                    );
+                    std::thread::sleep(Duration::from_millis(1));
+                }
             }
         },
     );

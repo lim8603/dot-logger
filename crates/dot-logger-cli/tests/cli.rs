@@ -1860,6 +1860,27 @@ fn calibrate_failures_map_to_stable_exit_codes_and_write_no_profile() {
     assert_eq!(result.1[0]["kind"], "calibration");
 }
 
+/// Threads that run the server of `with_host`.
+const HOST_WORKERS: usize = 2;
+
+/// Run `work` while every thread of the server stands still, so that nothing a
+/// client sends is taken in between. `work` must not panic: the threads would
+/// stay held.
+fn while_the_server_stands_still<T>(work: impl FnOnce() -> T) -> T {
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(HOST_WORKERS + 1));
+    for _ in 0..HOST_WORKERS {
+        let gate = gate.clone();
+        tokio::spawn(async move {
+            gate.wait();
+            gate.wait();
+        });
+    }
+    gate.wait();
+    let result = work();
+    gate.wait();
+    result
+}
+
 /// Serves `reply` from a loopback host with a Manage token and runs `body`
 /// (endpoint, hub) on a blocking thread; the budget is released afterwards.
 fn with_host(
@@ -1874,7 +1895,7 @@ fn with_host(
 ) {
     use dot_logger::{adapters::remote::*, query::QueryBudget};
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(HOST_WORKERS)
         .enable_all()
         .build()
         .unwrap();
@@ -2166,13 +2187,12 @@ fn remote_tail_reports_overflow_gaps_or_disconnects() {
                     assert!(start.elapsed() < Duration::from_secs(10), "no subscription");
                     std::thread::sleep(Duration::from_millis(1));
                 }
-                // `--records 1`: the second record overflows while the first is unACKed.
-                let first = hub
-                    .offer(ids[0], remote_record(1, 1), &[9], false, 1)
-                    .unwrap();
-                let second = hub
-                    .offer(ids[0], remote_record(2, 1), &[9], false, 1)
-                    .unwrap();
+                // `--records 1`: the second record overflows while the first is
+                // unACKed, so the server must not take that ACK before it.
+                let [first, second] = while_the_server_stands_still(|| {
+                    [1, 2].map(|n| hub.offer(ids[0], remote_record(n, 1), &[9], false, 1))
+                })
+                .map(Result::unwrap);
                 let mut stdout = BufReader::new(child.stdout.take().unwrap());
                 let mut text = String::new();
                 if !disconnect {

@@ -279,8 +279,9 @@ impl Budget {
         self.given |= 1 << IDLE_WAIT;
         self
     }
-    /// Restrict every worker thread (host, file and disk threads) to these CPUs to reduce interference with RT threads; this is
-    /// not isolation. Default: no restriction. An unknown or duplicate CPU always rejects `start()`. An
+    /// Restrict every thread of the logger (host, file, disk, remote, network and
+    /// loss file) to these CPUs to reduce interference with RT threads; this is
+    /// not isolation. Linux only. Default: no restriction. An unknown or duplicate CPU always rejects `start()`. An
     /// `Optional` placement that the platform cannot apply is reported by
     /// `Health::affinity`; a `Required` one rejects `start()`.
     pub fn worker_cpus(mut self, cpus: &[usize], requirement: Requirement) -> Self {

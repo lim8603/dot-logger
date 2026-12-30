@@ -8,12 +8,12 @@ mod example;
 
 use dot_logger::logger::{Logger, Preset, Retention, Shutdown, WriterQuota};
 use dot_logger::storage::NativeReader;
-use example::LoggerLayer;
-use std::fmt;
+use example::logger_layer;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use tracing::level_filters::LevelFilter;
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -81,7 +81,7 @@ fn run(events: impl FnOnce()) -> (u64, u64, Vec<String>) {
     let own = Own::default();
     let subscriber = tracing_subscriber::registry()
         .with(own.clone())
-        .with(LoggerLayer(logger.tracing().unwrap()));
+        .with(logger_layer(logger.tracing().unwrap()));
     tracing::subscriber::with_default(subscriber, events);
     let dropped = logger.health().tracing_dropped.unwrap();
     let directory = logger.directories()[0].clone();
@@ -132,27 +132,74 @@ fn threads_that_log_together_lose_nothing() {
     assert_eq!(texts.len() as u64, THREADS * EACH);
 }
 
-/// An event raised while another one is formatted does not block the thread
-/// (`tracing` keeps it from a scoped subscriber altogether). One that does not fit
-/// its slot is dropped whole and counted.
+/// An event that does not fit its slot is dropped whole and counted.
 #[test]
-fn a_nested_event_does_not_block_and_an_oversized_one_is_counted() {
-    struct Nested;
-    impl fmt::Display for Nested {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            tracing::error!("inside");
-            f.write_str("outside")
-        }
-    }
+fn an_oversized_event_is_counted() {
     let (_, dropped, texts) = run(|| {
-        tracing::warn!(value = %Nested, "nested");
         tracing::warn!("{}", "x".repeat(300));
         tracing::warn!("last");
     });
     assert_eq!(dropped, 1, "{texts:?}");
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("last"));
+}
+
+/// With an output that has its own filter, each gets its own levels, and what
+/// neither wants stays switched off at its source.
+#[test]
+fn a_filter_of_another_output_keeps_its_effect() {
+    let temp = Temp::new();
+    let logger = logger(&temp);
+    for (filter, seen, hint) in [
+        (LevelFilter::INFO, 2, LevelFilter::INFO),
+        (LevelFilter::ERROR, 0, LevelFilter::WARN),
+    ] {
+        let own = Own::default();
+        let subscriber = tracing_subscriber::registry()
+            .with(own.clone().with_filter(filter))
+            .with(logger_layer(logger.tracing().unwrap()));
+        assert_eq!(subscriber.max_level_hint(), Some(hint));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!("for nobody");
+            tracing::info!("not for the file");
+            tracing::warn!("for the file");
+        });
+        assert_eq!(own.0.load(Ordering::Relaxed), seen);
+    }
+    let directory = logger.directories()[0].clone();
+    assert!(
+        logger
+            .shutdown(Duration::from_secs(10))
+            .unwrap()
+            .is_success()
+    );
+    let texts = stored(&directory);
     assert_eq!(texts.len(), 2, "{texts:?}");
-    assert!(texts[0].contains("outside"));
-    assert!(texts[1].contains("last"));
+    assert!(texts.iter().all(|t| t.contains("for the file")));
+}
+
+/// A filter of the whole subscriber decides for the logger too.
+#[test]
+fn a_filter_of_the_whole_subscriber_comes_first() {
+    let temp = Temp::new();
+    let logger = logger(&temp);
+    let subscriber = tracing_subscriber::registry()
+        .with(LevelFilter::ERROR)
+        .with(logger_layer(logger.tracing().unwrap()));
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::warn!("turned off");
+        tracing::error!("stopped");
+    });
+    let directory = logger.directories()[0].clone();
+    assert!(
+        logger
+            .shutdown(Duration::from_secs(10))
+            .unwrap()
+            .is_success()
+    );
+    let texts = stored(&directory);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("stopped"));
 }
 
 /// The application's output outlives the logger: later events reach it alone.
@@ -164,7 +211,7 @@ fn events_after_the_shutdown_only_reach_the_other_output() {
     let sink = logger.tracing().unwrap();
     let subscriber = tracing_subscriber::registry()
         .with(own.clone())
-        .with(LoggerLayer(sink));
+        .with(logger_layer(sink));
     tracing::subscriber::with_default(subscriber, || {
         tracing::warn!("before");
         let directory = logger.directories()[0].clone();

@@ -10,19 +10,46 @@
 //! Nothing changes about the events themselves: JSON text in the channel, too large
 //! or too many ones dropped and counted in `Health::tracing_dropped`, spans ignored.
 //! As always with `tracing`, not from real-time threads: those use `Writer::try_log`.
+//!
+//! A filter for the whole subscriber (`.with(LevelFilter::ERROR)`, an `EnvFilter`)
+//! also decides for the logger: what it turns off never gets to the file. Give such a
+//! filter to the one output it is meant for, with `with_filter`.
+//!
+//! Records of the `log` crate reach a `tracing` subscriber only through the
+//! `tracing-log` crate: call `tracing_log::LogTracer::init()` once. In the file their
+//! target is then `log`, and their own target is the field `log.target`.
 use dot_logger::logger::{Logger, Preset, Retention, TracingSink, WriterQuota};
 use std::time::Duration;
+use tracing::level_filters::LevelFilter;
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
+use tracing_subscriber::filter::dynamic_filter_fn;
 use tracing_subscriber::layer::{Context, SubscriberExt};
+use tracing_subscriber::registry::LookupSpan;
 
-/// Copy this into your application.
-pub struct LoggerLayer(pub TracingSink);
+/// Copy this and [`LoggerLayer`] into your application.
+///
+/// The filter is for the logger alone and turns nothing off for the other outputs.
+/// Without it, and with filters on the other outputs, every `debug!` in the program
+/// would cost time again although nobody wants it.
+pub fn logger_layer<S>(sink: TracingSink) -> impl Layer<S>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    let level = sink.max_level_hint().unwrap_or(LevelFilter::TRACE);
+    // Not `with_filter(level)`: that answer is remembered for each place in the
+    // program and not asked again, and an error raised while another output formats
+    // an `info!` would be lost without being counted.
+    let filter = dynamic_filter_fn(move |event, _| *event.level() <= level);
+    LoggerLayer(sink).with_filter(filter.with_max_level_hint(level))
+}
+
+struct LoggerLayer(TracingSink);
 
 impl<S: Subscriber> Layer<S> for LoggerLayer {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-        // Asked here and not in `Layer::enabled`, which would answer for the
-        // other layers too.
+        // Asked again: an event raised while another output formats this one
+        // overwrites what the filter had answered.
         if self.0.enabled(event.metadata()) {
             self.0.event(event);
         }
@@ -40,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .start()?;
     let subscriber = tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer()) // what the application had
-        .with(LoggerLayer(logger.tracing()?));
+        .with(logger_layer(logger.tracing()?));
     tracing::subscriber::set_global_default(subscriber)?;
 
     tracing::info!("on the screen only");

@@ -21,16 +21,20 @@ pub(super) struct Temp(pub(super) PathBuf);
 impl Temp {
     pub(super) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "dot-logger-gap009-{}-{nanos}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
+        // Miri runs its seeds side by side in one process: they share the process
+        // number and each counts from 0, so a name can be taken already.
+        let path = loop {
+            let path = std::env::temp_dir().join(format!(
+                "dot-logger-gap009-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("{}: {error}", path.display()),
+            }
+        };
         Self(path)
     }
 }

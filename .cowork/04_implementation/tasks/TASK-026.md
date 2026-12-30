@@ -8,9 +8,9 @@
 | 설계 | [도메인](../../03_design_artifacts/domain_model.md) · [인터페이스](../../03_design_artifacts/interface_contract.md) · [데이터](../../03_design_artifacts/data_model.md) |
 | ADR | ADR-003~009 Accepted |
 | 담당 | AI |
-| 상태 | In Progress(착수 준비) |
+| 상태 | In Progress(2026-12-30 Pulse가 `v0.3.0`으로 붙이기 시작) |
 | 마지막 갱신일 | 2026-12-30 |
-| 다음 액션 | 요청 4건의 시기를 Human이 정함. dot-probe 쪽은 Human이 이야기해 둠(2026-12-30). 판은 `v0.3.0` |
+| 다음 액션 | `feature/task-026-probe-support`(REV-153 Pass)의 푸시와 머지를 Human에게 물음. 그 뒤 로봇 id로 로거를 고르는 예제. 판은 `v0.3.0` |
 | 의존 | TASK-020·TASK-021, 라이브러리 기능 MS(MS-002~006·008·009) 완료 |
 | 예상 소요 | 2~4 인일, 장비/리뷰 대기 제외 |
 
@@ -27,9 +27,12 @@
 
 - [x] 착수 판: `v0.3.0`(2026-12-30).
 - [ ] Probe에 줄 것: TASK-053 처리량 수치와 로봇 크기 정하기 안내(ring·`message_bytes`·구독 한도, `Health::network` 감시, **수신 창은 작은 기록 위주에 큰 기록이 섞이면 128 이상** — 창 64는 h6 k=1에서도 가끔 Gap, TASK-053 「S1 결과」), 0.1 → 0.2 깨지는 변경 요약(CHANGELOG `[0.2.0-alpha.1]` Changed).
-- [ ] Probe 반입 요청 4건(2026-12-08, project_state 기능 논의 안건) 착수 전 분류: 반입을 막는 것 / 붙이며 함께 / 나중.
+- [x] **Probe 반입 요청 4건의 분류**(2026-12-30 Human 「실제 일할 pulse하고 논의해서, 결정하고 진행해」, Forge 동의 `msg_67fb3cd50346`, Pulse 동의 `msg_869232dc699a`):
+  - 붙이며 함께: `tracing` Layer는 `TracingSink`를 감싸는 예제 `examples/tracing_layer.rs`(예제 파일은 v0.3.0 태그 뒤에 더했고, 공개된 v0.3.0의 API만 쓴다). **더할 것: 여러 로거 가운데 하나를 span의 필드(로봇 id)로 고르는 예제**(시뮬레이터 전까지, 급하지 않음. span의 필드를 기록에 넣을 필요는 없다). 빈 채로 붙였다가 나중에 `TracingSink`를 채우는 것도 v0.3.0에서 됨(확인함). 작업 스레드의 우선순위는 상속 규칙을 `start()`와 설정 안내에 적었고, 낮추는 설정은 필요 없다고 한다.
+  - 나중: 이전 세션까지의 총량 관리는 다음 버전 후보다. Pulse가 바라는 모양: `start()` 때 같은 폴더의 이전 세션을 합쳐 한도를 넘으면 오래된 것부터 지움, 끌 수 있음, 열린 세션은 건드리지 않음, `mark_event`가 있던 세션은 나중에 지우되 한도는 넘지 못함. **열린 세션을 밖에서 가릴 방법이 지금 없으므로 잠금부터 만들어야 한다.** 그때까지는 Probe가 지운다(이름 규칙과 `Logger::directories()`를 알려 줌). 비상 flush는 만들지 않고 `shutdown(deadline)`으로 한다. Probe S5에서 3초 안에 못 끝나면 다시 본다.
+- [ ] **후속(REV-153에서 나온 것, 제품 코드):** 손실 요약 파일의 스레드 `dot-logger-loss`는 `worker_cpus`를 적용하지 못해도 알리지 않는다(`logger/remote.rs`의 `let _ = pin_current(cpus)`. 다른 스레드는 `Required`면 `start()`가 실패하고 `Optional`이면 `Health::affinity`에 나온다). `NetworkOutput::loss_file`을 쓸 때만 해당하고 Probe의 첫 구성에는 없다. 다음 버전에서 다른 스레드와 같게 한다.
 - [x] Probe의 첫 구성을 v0.3.0으로 재고([측정](../../05_verification/perf_runs/task026-2026-12-30/notes.md)) Forge의 물음 일곱에 답했다(2026-12-30, 물음 `msg_4dc888dfb93d`, 답 `msg_cf1a59974f91`과 정정 하나). 막는 것 없음.
-- [x] **Probe가 정한 것(2026-12-30, `msg_5df11c745fd9`):** `v0.3.0` 고정, 링 12 GiB(하루 3.8 GB라 약 3.4일), 동기화 250 ms, 로그 작성자의 칸 2,048 B에 글의 상한 1,024 B, 사건 창 보호 1 GiB, `start()`는 RT 스레드를 만들기 전의 일반 스레드에서, 시뮬레이터 로거는 처음에 10개까지. 메모리를 잠근 프로세스 · 긴 실행 · 실제 전원 차단의 손실은 Probe의 S5에서 재서 보내 온다. **붙이는 세션은 Pulse**(메인 PC `orca_session_id:bd7162be-c2d4-40e6-a7a5-590facfa0ea3`)이고 지금 일을 끝낸 뒤 시작한다. 일정과 결정은 Forge(메인 PC `b03a9327-c483-4e60-a06e-8506223a6fbd`)가 맡는다. 이 PC에서는 메인 PC의 세션에 답장만 할 수 있고, 먼저 알릴 것은 세션 관리자나 Human을 거친다. 미니PC에서 잴 때 시작과 끝을 알려 온다(그동안 빌드 · 시험을 멈춘다).
+- [x] **Probe가 정한 것(2026-12-30, `msg_5df11c745fd9`):** `v0.3.0` 고정, 링 12 GiB(하루 3.8 GB라 약 3.4일), 동기화 250 ms, 로그 작성자의 칸 2,048 B에 글의 상한 1,024 B, 사건 창 보호 1 GiB, `start()`는 RT 스레드를 만들기 전의 일반 스레드에서, 시뮬레이터 로거는 처음에 10개까지. 메모리를 잠근 프로세스 · 긴 실행 · 실제 전원 차단의 손실은 Probe의 S5에서 재서 보내 온다. **붙이는 세션은 Pulse**(메인 PC `orca_session_id:8f2b49e0-9657-4795-a92a-babeb9aaa4e9`)이고 지금 일을 끝낸 뒤 시작한다. 일정과 결정은 Forge(메인 PC `b03a9327-c483-4e60-a06e-8506223a6fbd`)가 맡는다. 이 PC에서는 메인 PC의 세션에 답장만 할 수 있고, 먼저 알릴 것은 세션 관리자나 Human을 거친다. 미니PC에서 잴 때 시작과 끝을 알려 온다(그동안 빌드 · 시험을 멈춘다).
 
 ## 진입 조건
 

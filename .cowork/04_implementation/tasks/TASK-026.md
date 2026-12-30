@@ -8,9 +8,9 @@
 | 설계 | [도메인](../../03_design_artifacts/domain_model.md) · [인터페이스](../../03_design_artifacts/interface_contract.md) · [데이터](../../03_design_artifacts/data_model.md) |
 | ADR | ADR-003~009 Accepted |
 | 담당 | AI |
-| 상태 | Planned |
-| 마지막 갱신일 | 2026-12-19 |
-| 다음 액션 | **TASK-053(처리량 공개) 직후 착수**(2026-12-19 Human 「그렇게 하자. 처리량 공개 직후 프로브 반입으로 준비하자」). 그 전에는 아래 「착수 준비」만 |
+| 상태 | In Progress(착수 준비) |
+| 마지막 갱신일 | 2026-12-30 |
+| 다음 액션 | 요청 4건의 시기를 Human이 정함. dot-probe 쪽은 Human이 이야기해 둠(2026-12-30). 판은 `v0.3.0` |
 | 의존 | TASK-020·TASK-021, 라이브러리 기능 MS(MS-002~006·008·009) 완료 |
 | 예상 소요 | 2~4 인일, 장비/리뷰 대기 제외 |
 
@@ -25,10 +25,10 @@
 
 ## 착수 준비 (TASK-053 동안)
 
-- [ ] 착수 판: TASK-053 결과(처리량 공개)를 담은 최신판 — 0.2 alpha 다음 판을 낼지는 TASK-053 끝날 때 판단(MS-010).
+- [x] 착수 판: `v0.3.0`(2026-12-30).
 - [ ] Probe에 줄 것: TASK-053 처리량 수치와 로봇 크기 정하기 안내(ring·`message_bytes`·구독 한도, `Health::network` 감시, **수신 창은 작은 기록 위주에 큰 기록이 섞이면 128 이상** — 창 64는 h6 k=1에서도 가끔 Gap, TASK-053 「S1 결과」), 0.1 → 0.2 깨지는 변경 요약(CHANGELOG `[0.2.0-alpha.1]` Changed).
 - [ ] Probe 반입 요청 4건(2026-12-08, project_state 기능 논의 안건) 착수 전 분류: 반입을 막는 것 / 붙이며 함께 / 나중.
-- [ ] Probe에 착수 예정·판 알림: TASK-259 §2의 경로(Probe Forge가 브리핑 때 이 저장소 `project_state.md` TASK-026 칸을 읽음)로 전달 — 2026-12-19 결정을 main에 push하면 보인다. 이 PC에서 메인 PC 세션으로는 직접 보내지 못한다(메인 PC가 다른 컴퓨터의 메시지를 받는 bot을 열어 두지 않음 — `orca bot list`, 2026-12-20). 메인 PC → 이 PC는 된다: 현재 Pulse 좌석은 `orca_session_id:eb625f31-6b7a-4225-9058-b7e865d51255`(Pulse #588, 2026-12-22 알림)이고, 고정 판(태그 또는 main 커밋)이 정해지면 `msg_c5d3375278b4`에 회신한다. TASK-053 끝날 때 착수 신호는 같은 칸 + 가능하면 메시지.
+- [x] Probe의 첫 구성을 v0.3.0으로 재고([측정](../../05_verification/perf_runs/task026-2026-12-30/notes.md)) Forge의 물음 일곱에 답했다(2026-12-30, 물음 `msg_4dc888dfb93d`, 답 `msg_cf1a59974f91`과 정정 하나). 막는 것 없음. Probe가 정할 것: 링 크기(하루 3.8 GB로 계획의 1.7 GB보다 큼), 로그 한 줄의 상한, `start()`를 부르는 자리.
 
 ## 진입 조건
 

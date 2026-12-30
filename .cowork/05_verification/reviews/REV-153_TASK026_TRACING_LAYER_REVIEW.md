@@ -7,7 +7,7 @@
 | 대상 | `feature/task-026-probe-support`, `17dea6fc..c3cee00f`(기준 develop `17dea6fc`). 조치 `176f98fc` · `d821e527` |
 | 배경 | [TASK-026](../../04_implementation/tasks/TASK-026.md) 지원. 예제, 시험, rustdoc, 문서, 시험용 의존성만 바뀌고 제품의 동작은 그대로다 |
 | 종합 판정 | 최초 **Conditional**(P1 0 · P2 3 · P3 2) → 1차 재확인 **Pass**(5건 해소, 신규 0건) → 2차 재확인 **Pass**(CI 실패의 수정 `0d9653e2`, 신규 0건) |
-| 상태 | **Resolved**(브랜치 CI 전). 다음 번호 REV-154 · RV-668 |
+| 상태 | **Closed**(브랜치 CI `52671953528`: Linux · Windows 15/15 통과, 2026-12-30 develop 머지). 다음 번호 REV-154 · RV-668 |
 
 리뷰어가 메시지로 보낸 결과를 개발 세션이 옮겨 적었다.
 
